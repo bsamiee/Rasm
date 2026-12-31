@@ -144,4 +144,5 @@ template <typename Tap>
     };
     return brush.radius >= 0.75F * pixel && center.a > 0.0F ? painted() : center;
 }
+
 #endif

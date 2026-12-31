@@ -33,8 +33,6 @@ auto planned(const effect_background_points_scene& scene, const scheduling_reque
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(effect_background_points, effect_background_points_scene, scene)
 
 }

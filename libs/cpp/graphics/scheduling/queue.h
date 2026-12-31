@@ -3,12 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
+
 #ifdef __OBJC__
 #import <Metal/MTLFunctionStitching.h>
 #import <objc/NSObject.h>
 #endif
-
-#include "data/parameters/parameter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,12 +26,6 @@ extern "C" {
 #define SCHEDULING_ERROR_VALUE_KEY "SchedulingValue"
 #define SCHEDULING_ERROR_LEAST_KEY "SchedulingLeast"
 #define SCHEDULING_ERROR_MOST_KEY "SchedulingMost"
-
-#ifdef __OBJC__
-#define METAL_OBJECT(Protocol) __unsafe_unretained id<Protocol>
-#else
-#define METAL_OBJECT(Protocol) void*
-#endif
 
 enum : uint32_t { scheduling_color_limit = 8U };
 
@@ -92,6 +86,12 @@ typedef struct scheduling_attachments {
 } scheduling_attachments;
 
 typedef void* _Nullable (*scheduling_continuation)(void* _Nullable context, double seconds);
+
+#ifdef __OBJC__
+#define METAL_OBJECT(Protocol) __unsafe_unretained id<Protocol>
+#else
+#define METAL_OBJECT(Protocol) void*
+#endif
 
 typedef struct scheduling_commands {
     METAL_OBJECT(NSObject)

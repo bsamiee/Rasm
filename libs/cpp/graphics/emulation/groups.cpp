@@ -28,9 +28,11 @@
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t most_lanes = std::numeric_limits<std::uint64_t>::digits;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum class State : std::uint8_t { running, waiting, finished };
 
@@ -110,6 +112,14 @@ public:
     }
 
 private:
+    std::vector<Lane> lanes_;
+    std::span<Lane> active_{};
+    std::size_t running_ = 0U;
+    std::uint32_t width_;
+    bool whole_ = true;
+    std::mutex guard_{};
+    std::unordered_map<std::uintptr_t, std::vector<graphics::emulation::Block>> memory_{};
+
     auto release(Lane& lane, const std::uint64_t met) -> void {
         ++running_;
         lane.met = met;
@@ -142,14 +152,6 @@ private:
         std::ranges::for_each(std::views::indices(barrier.size()) | std::views::filter(waiting), [&](std::size_t index) { release(barrier[index], 0U); });
         whole_ = whole_ && (barrier.empty() || running_ == 0UZ || running_ == barrier.size());
     }
-
-    std::vector<Lane> lanes_;
-    std::span<Lane> active_{};
-    std::size_t running_ = 0U;
-    std::uint32_t width_;
-    bool whole_ = true;
-    std::mutex guard_{};
-    std::unordered_map<std::uintptr_t, std::vector<graphics::emulation::Block>> memory_{};
 };
 
 struct Seat {

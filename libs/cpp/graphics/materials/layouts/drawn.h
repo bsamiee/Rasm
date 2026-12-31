@@ -16,9 +16,9 @@
 #include "graphics/vector/outlines.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #pragma clang assume_nonnull begin
 
@@ -34,7 +34,11 @@ static_assert(sizeof(material_drawing) == 24U && alignof(material_drawing) == 8U
 
 #pragma clang assume_nonnull end
 
-#else
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Drawn_edge {
     Dual<2> distance;

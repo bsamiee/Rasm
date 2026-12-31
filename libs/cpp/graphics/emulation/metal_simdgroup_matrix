@@ -30,6 +30,8 @@ struct simdgroup_matrix {
 using simdgroup_half8x8 = simdgroup_matrix<half>;
 using simdgroup_float8x8 = simdgroup_matrix<float>;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 namespace emulation {
 
 template <typename T, int Columns, int Rows, typename Visit>
@@ -48,8 +50,6 @@ constexpr auto transfer(Matrix& matrix, const ulong row, const vec<ulong, 2> ori
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename T, int Columns = 8, int Rows = Columns, typename U>
 constexpr auto make_filled_simdgroup_matrix(const U value) -> simdgroup_matrix<T, Columns, Rows> {

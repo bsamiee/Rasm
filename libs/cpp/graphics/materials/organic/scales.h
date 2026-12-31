@@ -85,6 +85,8 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_scaled_skin {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Nearest_scale {
     Row_member member;
     Dual<2> edge MEANING("Meters to its border, below 0 on the bare skin beside it");

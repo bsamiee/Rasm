@@ -214,8 +214,6 @@ auto planned(const imaging_correlation& correlation, const scheduling_request& r
         });
 }
 
-// --- [CONVOLUTION]
-
 // --- [TILES]
 
 auto axis(std::uint32_t taps, std::uint32_t pixels, std::uint32_t side) -> Axis {
@@ -253,7 +251,7 @@ auto tiled(const imaging_convolution& convolution, const scheduling_request& req
     };
 }
 
-// --- [PASSES]
+// --- [SPREADS]
 
 auto transform_spread(Plan& plan, const Tiling& tiling, Resource spread, Resource spectrum) -> void {
     const auto side = tiling.size_constant();
@@ -317,8 +315,6 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, Resource scene, Resource 
     });
     return picture;
 }
-
-// --- [SPREADING]
 
 auto planned(const imaging_convolution& convolution, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(convolution, convolution.width, convolution.height).transform([&] {
@@ -540,11 +536,8 @@ auto planned(const imaging_detail& detail, const scheduling_request& request) ->
 // --- [INTERFACE]
 
 SCHEDULING_PLAN(imaging_convolution, imaging_convolution, convolution)
-
 SCHEDULING_PLAN(imaging_deconvolution, imaging_deconvolution, deconvolution)
-
 SCHEDULING_PLAN(imaging_correlation, imaging_correlation, correlation)
-
 SCHEDULING_PLAN(imaging_detail, imaging_detail, detail)
 
 }

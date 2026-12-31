@@ -98,15 +98,16 @@ static_assert(sizeof(material_page) == 32U && sizeof(material_listed) == 24U && 
 static_assert(sizeof(material_pages) == 552U && __builtin_offsetof(material_pages, level) == 72U);
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool material_points_stated [[function_constant(material_points_constant)]];
 
-static inline auto material_has_points() -> bool { return is_function_constant_defined(material_points_stated) && material_points_stated; }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Page_place {
     float2 at;
@@ -208,7 +209,7 @@ struct Prepared_pages {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [POINTS]
+static inline auto material_has_points() -> bool { return is_function_constant_defined(material_points_stated) && material_points_stated; }
 
 static inline auto packed_texel(const uint2 at) -> uint { return at.x | (at.y << 16U); }
 

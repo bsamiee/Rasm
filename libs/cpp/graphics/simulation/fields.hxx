@@ -202,7 +202,6 @@ auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) no
 }
 
 auto controls_of(const simulation_fields& follows, std::size_t list, std::size_t row = 0U) -> std::vector<field_control>;
-
 auto graph_of(const simulation_fields& follows [[clang::lifetimebound]], std::span<const field_control> controls [[clang::lifetimebound]], Field_moment moment) -> field_graph;
 
 template <typename Record>

@@ -23,8 +23,6 @@ constexpr constant float rival_distance = 1.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-auto root_light(const float4 light) -> float3 { return metal::sqrt(metal::clamp(light.rgb, 0.0F, float(HALF_MAX))); }
-
 struct Patch {
     metal::array<half3, uint(window_side* window_side)> window;
 
@@ -99,52 +97,63 @@ struct Matcher {
     auto slope(const int2 spot) const -> metal::float2x3 { return relighting.patch.slope(spot) - metal::float2x3(relighting.light(across, spot), relighting.light(down, spot)); }
 
     template <int Stride, typename Value>
-    [[gnu::always_inline]] auto errors(const float2 motion, const Value value) const {
-        const auto raw = collected<Patch::count(Stride)>([&](const uint tap) {
-            const int2 spot = Patch::spot(int(tap) * Stride);
-            return root_light(target.sample(edge_linear, at + float2(spot) + motion)) - relighting.patch.lightness(spot);
-        });
-        const auto change = [&](const int2 spot) { return raw[Patch::tap(spot) / uint(Stride)]; };
-        const Drift drift = relighting.drift<Stride>(change);
-        return Patch::mean<Stride>([&](const int2 spot) {
-            const float3 missed = change(spot) - relighting.light(drift, spot);
-            return value(spot, missed) * (1.0F / (1.0F + metal::length_squared(missed) * doubt));
-        });
-    }
+    [[gnu::always_inline]] auto errors(const float2 motion, const Value value) const;
 
-    auto cost(const float2 motion) const -> float {
-        return errors<2>(motion, [](const int2, const float3 missed) { return metal::length_squared(missed); });
-    }
+    auto cost(const float2 motion) const -> float;
 
-    auto measured(const float2 motion) const -> metal::float2x3 {
-        return errors<1>(motion, [&](const int2 spot, const float3 missed) {
-            const metal::float2x3 change = slope(spot);
-            const float3 information(metal::length_squared(change[0]), metal::dot(change[0], change[1]), metal::length_squared(change[1]));
-            return metal::float2x3(information, float3(missed * change, 1.0F));
-        });
-    }
+    auto measured(const float2 motion) const -> metal::float2x3;
 
-    auto refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
-        const float3 motion = fold(
-            Steps<imaging_flow_most_steps>(steps),
-            float3(start, MAXFLOAT),
-            [&](const uint, const float3 held) {
-                const metal::float2x3 normal = measured(held.xy);
-                const float2 diagonal = normal[0].xz + noise;
-                const float2 wanted = noise * (prior - held.xy) - normal[1].xy;
-                const float2 step = (diagonal.yx * wanted - normal[0].y * wanted.yx) / metal::max(diagonal.x * diagonal.y - normal[0].y * normal[0].y, FLT_MIN);
-                const float2 taken = step * metal::min(1.0F, float(patch_radius) / metal::max(metal::length(step), FLT_MIN));
-                return float3(held.xy + taken, metal::length(taken));
-            },
-            [](const float3 held) { return held.z > settled_step; });
-        const metal::float2x3 normal = measured(motion.xy);
-        const float2 spread = 0.5F * float2(normal[0].x + normal[0].z, normal[0].x - normal[0].z);
-        const float least = metal::max(spread.x - metal::length(float2(spread.y, normal[0].y)), 0.0F);
-        return float3(motion.xy, normal[1].z * least / metal::max(least + noise, FLT_MIN));
-    }
+    auto refined(const float2 start, const float2 prior, const uint steps) const -> float3;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto root_light(const float4 light) -> float3 { return metal::sqrt(metal::clamp(light.rgb, 0.0F, float(HALF_MAX))); }
+
+template <int Stride, typename Value>
+[[gnu::always_inline]] auto Matcher::errors(const float2 motion, const Value value) const {
+    const auto raw = collected<Patch::count(Stride)>([&](const uint tap) {
+        const int2 spot = Patch::spot(int(tap) * Stride);
+        return root_light(target.sample(edge_linear, at + float2(spot) + motion)) - relighting.patch.lightness(spot);
+    });
+    const auto change = [&](const int2 spot) { return raw[Patch::tap(spot) / uint(Stride)]; };
+    const Drift drift = relighting.drift<Stride>(change);
+    return Patch::mean<Stride>([&](const int2 spot) {
+        const float3 missed = change(spot) - relighting.light(drift, spot);
+        return value(spot, missed) * (1.0F / (1.0F + metal::length_squared(missed) * doubt));
+    });
+}
+
+auto Matcher::cost(const float2 motion) const -> float {
+    return errors<2>(motion, [](const int2, const float3 missed) { return metal::length_squared(missed); });
+}
+
+auto Matcher::measured(const float2 motion) const -> metal::float2x3 {
+    return errors<1>(motion, [&](const int2 spot, const float3 missed) {
+        const metal::float2x3 change = slope(spot);
+        const float3 information(metal::length_squared(change[0]), metal::dot(change[0], change[1]), metal::length_squared(change[1]));
+        return metal::float2x3(information, float3(missed * change, 1.0F));
+    });
+}
+
+auto Matcher::refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
+    const float3 motion = fold(
+        Steps<imaging_flow_most_steps>(steps),
+        float3(start, MAXFLOAT),
+        [&](const uint, const float3 held) {
+            const metal::float2x3 normal = measured(held.xy);
+            const float2 diagonal = normal[0].xz + noise;
+            const float2 wanted = noise * (prior - held.xy) - normal[1].xy;
+            const float2 step = (diagonal.yx * wanted - normal[0].y * wanted.yx) / metal::max(diagonal.x * diagonal.y - normal[0].y * normal[0].y, FLT_MIN);
+            const float2 taken = step * metal::min(1.0F, float(patch_radius) / metal::max(metal::length(step), FLT_MIN));
+            return float3(held.xy + taken, metal::length(taken));
+        },
+        [](const float3 held) { return held.z > settled_step; });
+    const metal::float2x3 normal = measured(motion.xy);
+    const float2 spread = 0.5F * float2(normal[0].x + normal[0].z, normal[0].x - normal[0].z);
+    const float least = metal::max(spread.x - metal::length(float2(spread.y, normal[0].y)), 0.0F);
+    return float3(motion.xy, normal[1].z * least / metal::max(least + noise, FLT_MIN));
+}
 
 auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const imaging_flow settings, const uint2 id) -> float4 {
     struct Choice {

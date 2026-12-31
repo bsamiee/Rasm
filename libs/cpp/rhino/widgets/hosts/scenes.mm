@@ -197,13 +197,6 @@ struct Scope {
     }
 };
 
-auto append_members(const CRhinoObject& object, ON_SimpleArray<ON_UUID>& ids) -> void {
-    viewport::for_each_member(object, [&ids](const CRhinoObject& held) {
-        ids.Append(held.ModelObjectId());
-        append_members(held, ids);
-    });
-}
-
 struct Division {
     viewport::Object_clipping object;
     viewport::Clipping clipping;
@@ -243,50 +236,6 @@ struct Object_display_attributes : Display_attributes<CDisplayPipelineMaterial,
     }
 };
 
-auto fraction(float value) -> std::expected<float, values::Rhino_error> {
-    return require(value >= 0.0F && value <= 1.0F, values::Rhino_error::out_of_range).transform([value] { return value; });
-}
-
-auto Object_display_attributes::append(const rhino_display_attribute& spec) -> std::expected<void, values::Rhino_error> {
-    const auto& data = spec.data;
-    const auto style = [this](auto value) -> std::expected<void, values::Rhino_error> {
-        attributes.emplace_back(std::move(value));
-        return {};
-    };
-    return values::visit_enumerator(spec.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_tinted>) { return style(Color<&CDisplayPipelineAttributes::m_ObjectColor>{values::color_of(data.color)}); },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_color_fade>) {
-                return fraction(data.fade.amount).and_then([&](float amount) { return style(Fade{.color = values::color_of(data.fade.toward), .amount = amount}); });
-            },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_dither_transparency>) {
-                return fraction(data.dither).and_then([&](float amount) { return style(Transparency{.amount = amount}); });
-            },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_diagonal_hatch>) {
-                return all(fraction(data.hatch.strength), values::positive(static_cast<double>(data.hatch.width))).and_then([&] { return style(data.hatch); });
-            },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_edged>) { return style(Color<&CDisplayPipelineAttributes::m_nTEColor>{values::color_of(data.color)}); },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_outlined>) { return style(Color<&CDisplayPipelineAttributes::m_nTSiColor>{values::color_of(data.color)}); },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_placed>) {
-                return values::check(std::bit_cast<ON_Xform>(data.pose)).transform([this](const ON_Xform& motion) { pose = pose.then({.motion = motion}); });
-            },
-            [this](magic_enum::enum_constant<rhino_display_attribute_kind_hidden>) -> std::expected<void, values::Rhino_error> {
-                pose.visible = false;
-                return {};
-            },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_wireframe>) {
-                const auto& wire = data.wireframe;
-                return all(fraction(wire.face_opacity),
-                    require(wire.width > 0, values::Rhino_error::out_of_range),
-                    require(!wire.override_lines || wire.lines == rhino_wireframe_lines_none || magic_enum::enum_flags_contains(wire.lines), values::Rhino_error::invalid))
-                    .and_then([&] { return style(wire); });
-            },
-            [&](magic_enum::enum_constant<rhino_display_attribute_kind_shaded>) {
-                return present(data.material, values::Rhino_error::invalid).and_then([&](const ON_Material& material) { return style(CDisplayPipelineMaterial{material}); });
-            }
-        });
-}
-
 struct Conduit_settings {
     std::vector<Object_display_attributes> looks;
     std::vector<ON_ClippingPlaneInfo> clipping;
@@ -302,6 +251,13 @@ struct Conduit_settings {
 
     auto moves() const noexcept -> bool { return (object_channels & CSupportChannels::SC_CALCBOUNDINGBOX) != 0U; }
 };
+
+auto append_members(const CRhinoObject& object, ON_SimpleArray<ON_UUID>& ids) -> void {
+    viewport::for_each_member(object, [&ids](const CRhinoObject& held) {
+        ids.Append(held.ModelObjectId());
+        append_members(held, ids);
+    });
+}
 
 auto channels_of(const Conduit_settings& spec, bool draws) -> UINT {
     const UINT modes = (spec.lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U) | (spec.depth || !spec.clipping.empty() ? CSupportChannels::SC_CALCCLIPPINGPLANES : 0U);
@@ -763,8 +719,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto host_handles(const Scene& state, rhino_handle list) -> std::vector<rhino_handle> { return hosts_of(state, list) | std::views::keys | std::ranges::to<std::vector>(); }
-
 // --- [REDRAWS]
 
 namespace {
@@ -841,9 +795,65 @@ Scene::Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t l
 
 auto Scene::open() const noexcept -> bool { return !viewport->closing.stop_requested(); }
 
+auto lock_scene(const std::weak_ptr<Scene>& display) -> std::shared_ptr<Scene> {
+    auto state = display.lock();
+    return state && state->open() ? std::move(state) : nullptr;
+}
+
+auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access> {
+    const auto state = lock_scene(display);
+    return borrowed(state.get()).and_then([&state, list](const Scene& held) {
+        return held.lists.find(list).transform([&state](const std::shared_ptr<List>& found) { return std::optional{List_access{.state = state, .list = found}}; }).value_or(std::nullopt);
+    });
+}
+
 // --- [CONDUITS]
 
 namespace {
+
+auto fraction(float value) -> std::expected<float, values::Rhino_error> {
+    return require(value >= 0.0F && value <= 1.0F, values::Rhino_error::out_of_range).transform([value] { return value; });
+}
+
+auto Object_display_attributes::append(const rhino_display_attribute& spec) -> std::expected<void, values::Rhino_error> {
+    const auto& data = spec.data;
+    const auto style = [this](auto value) -> std::expected<void, values::Rhino_error> {
+        attributes.emplace_back(std::move(value));
+        return {};
+    };
+    return values::visit_enumerator(spec.kind,
+        Overloaded{
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_tinted>) { return style(Color<&CDisplayPipelineAttributes::m_ObjectColor>{values::color_of(data.color)}); },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_color_fade>) {
+                return fraction(data.fade.amount).and_then([&](float amount) { return style(Fade{.color = values::color_of(data.fade.toward), .amount = amount}); });
+            },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_dither_transparency>) {
+                return fraction(data.dither).and_then([&](float amount) { return style(Transparency{.amount = amount}); });
+            },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_diagonal_hatch>) {
+                return all(fraction(data.hatch.strength), values::positive(static_cast<double>(data.hatch.width))).and_then([&] { return style(data.hatch); });
+            },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_edged>) { return style(Color<&CDisplayPipelineAttributes::m_nTEColor>{values::color_of(data.color)}); },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_outlined>) { return style(Color<&CDisplayPipelineAttributes::m_nTSiColor>{values::color_of(data.color)}); },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_placed>) {
+                return values::check(std::bit_cast<ON_Xform>(data.pose)).transform([this](const ON_Xform& motion) { pose = pose.then({.motion = motion}); });
+            },
+            [this](magic_enum::enum_constant<rhino_display_attribute_kind_hidden>) -> std::expected<void, values::Rhino_error> {
+                pose.visible = false;
+                return {};
+            },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_wireframe>) {
+                const auto& wire = data.wireframe;
+                return all(fraction(wire.face_opacity),
+                    require(wire.width > 0, values::Rhino_error::out_of_range),
+                    require(!wire.override_lines || wire.lines == rhino_wireframe_lines_none || magic_enum::enum_flags_contains(wire.lines), values::Rhino_error::invalid))
+                    .and_then([&] { return style(wire); });
+            },
+            [&](magic_enum::enum_constant<rhino_display_attribute_kind_shaded>) {
+                return present(data.material, values::Rhino_error::invalid).and_then([&](const ON_Material& material) { return style(CDisplayPipelineMaterial{material}); });
+            }
+        });
+}
 
 auto lighting_of(const rhino_conduit& conduit) -> std::expected<std::optional<Lighting>, values::Rhino_error> {
     return decode_optional(borrowed(conduit.lights), [&conduit](const auto&) {
@@ -927,7 +937,11 @@ auto enable_conduit(Scene& state) -> std::expected<void, values::Rhino_error> {
     return state.conduit ? enabled() : install();
 }
 
+}
+
 // --- [REGISTRATION]
+
+namespace {
 
 auto decode(const Scene& state, const rhino_display_list& spec, std::optional<const Rows&> prior, std::optional<rhino_refused_row&> detail) -> std::expected<Rows, values::Rhino_error> {
     return validate_list_rows(state.viewport->drawings, spec, prior).and_then(prepare_list_parts).transform_error([detail](const Refusal& refusal) {
@@ -936,18 +950,6 @@ auto decode(const Scene& state, const rhino_display_list& spec, std::optional<co
     });
 }
 
-}
-
-auto lock_scene(const std::weak_ptr<Scene>& display) -> std::shared_ptr<Scene> {
-    auto state = display.lock();
-    return state && state->open() ? std::move(state) : nullptr;
-}
-
-auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access> {
-    const auto state = lock_scene(display);
-    return borrowed(state.get()).and_then([&state, list](const Scene& held) {
-        return held.lists.find(list).transform([&state](const std::shared_ptr<List>& found) { return std::optional{List_access{.state = state, .list = found}}; }).value_or(std::nullopt);
-    });
 }
 
 auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now, std::optional<rhino_refused_row&> detail)
@@ -1000,7 +1002,22 @@ auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t do
         [](const std::shared_ptr<List>& list, const CRhinoViewport& view) static { return presentation(*list, view); }, state.lists.copy(handle), viewport::viewport_in(document, viewport));
 }
 
+// --- [DRAWING]
+
+auto List_access::draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void {
+    const auto result = widgets::draw(*list, *state, pipeline, selection, now);
+    const auto refused = [](values::Rhino_error reason) static { os_log_error(OS_LOG_DEFAULT, "display list draw refused: %u", static_cast<unsigned int>(reason)); };
+    const auto refusal = result ? std::nullopt : std::optional{result.error()};
+    std::ranges::for_each(refusal, refused);
+}
+
+auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+    return state.lists.copy(handle).and_then([&](const std::shared_ptr<List>& held_list) { return draw(*held_list, state, target, Selection{}, now); });
+}
+
 // --- [RELEASE]
+
+auto host_handles(const Scene& state, rhino_handle list) -> std::vector<rhino_handle> { return hosts_of(state, list) | std::views::keys | std::ranges::to<std::vector>(); }
 
 auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error> {
     const auto retire_and_redraw = [](const auto& retired) {
@@ -1026,17 +1043,6 @@ auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::R
         });
     };
     return handle.pool == state.lists.serial() ? release_list() : state.hosts.take(handle).transform(retire_and_redraw);
-}
-
-auto List_access::draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void {
-    const auto result = widgets::draw(*list, *state, pipeline, selection, now);
-    const auto refused = [](values::Rhino_error reason) static { os_log_error(OS_LOG_DEFAULT, "display list draw refused: %u", static_cast<unsigned int>(reason)); };
-    const auto refusal = result ? std::nullopt : std::optional{result.error()};
-    std::ranges::for_each(refusal, refused);
-}
-
-auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    return state.lists.copy(handle).and_then([&](const std::shared_ptr<List>& held_list) { return draw(*held_list, state, target, Selection{}, now); });
 }
 
 // --- [HOSTS]

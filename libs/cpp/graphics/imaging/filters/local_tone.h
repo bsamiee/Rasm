@@ -93,7 +93,6 @@ static_assert(sizeof(imaging_depth_veil) == 4U && alignof(imaging_depth_veil) ==
 static_assert(sizeof(imaging_nearby_tone) == 136U && alignof(imaging_nearby_tone) == 4U);
 
 #ifndef __METAL_VERSION__
-// --- [PLAN]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_local_tone_role : uint32_t {
     imaging_local_tone_role_scene MEANING("Linear light, premultiplied by its coverage"),
@@ -125,18 +124,24 @@ typedef struct imaging_tone_by_area {
 
 static_assert(sizeof(imaging_detail_gain) == 8U && alignof(imaging_detail_gain) == 4U);
 static_assert(sizeof(imaging_tone_by_area) == 176U && alignof(imaging_tone_by_area) == 8U);
+
 #endif
+
+#ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] RECORD(imaging_local_tone_role) size_t
     imaging_local_tone_plan(const imaging_tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
 #endif
+
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [LEVELS]
 
 [[gnu::always_inline]] static inline auto level_of(const float4 color, const imaging_local_tone tone) -> float {
@@ -174,4 +179,5 @@ template <typename Tap>
     const float base = sum.x / sum.y;
     return float4(color.rgb * metal::exp2(tone_change(level + base, tone) + record.gain * kept_detail(-base, level, 0U, tone)), color.a);
 }
+
 #endif

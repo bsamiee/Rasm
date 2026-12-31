@@ -118,6 +118,8 @@ MEANING("Pieces the shards fall into out to a distance from the blow, counting t
 
 #else
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 // --- [CRACKS]
 
 struct Radial_crack {

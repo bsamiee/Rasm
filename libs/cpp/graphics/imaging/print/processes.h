@@ -17,6 +17,15 @@
 #include "graphics/shading/textures.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_plate_constant_exposure = 0, imaging_plate_constant_marks = 2 };
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_separation_table {
+    imaging_separation_table_coarsest MEANING("Colors along a side of the first table. Each next one doubles its steps and starts from the last") = 3U,
+    imaging_separation_table_side = 33U
+} imaging_separation_table;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [PRESS]
@@ -115,8 +124,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_exposure 
     imaging_plate_exposure_track MEANING("What the feed roller carried on by one turn")
 } imaging_plate_exposure;
 
-enum { imaging_plate_constant_exposure = 0, imaging_plate_constant_marks = 2 };
-
 typedef struct SUBJECT(tone) imaging_plate_curve {
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone the plate begins to print at");
     float full PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone it prints solid at, 0 to leave the tones as they are");
@@ -207,11 +214,6 @@ typedef struct SUBJECT(tone) imaging_print_process {
     float time SUPPLIED("Seconds at which the plate fields are read");
 } imaging_print_process;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_separation_table {
-    imaging_separation_table_coarsest MEANING("Colors along a side of the first table. Each next one doubles its steps and starts from the last") = 3U,
-    imaging_separation_table_side = 33U
-} imaging_separation_table;
-
 typedef struct SUBJECT(tone) imaging_halftone {
     shading_texture_table films MEANING("Tones of the plates over every color, 33 rows for each four plates, as `imaging_separation_table` solves them");
     shading_texture_table inks MEANING("Solved inks, as `imaging_ink_table` writes them");
@@ -230,9 +232,19 @@ static_assert(sizeof(imaging_print_process) % 16U == 0U && sizeof(imaging_print_
 static_assert(
     sizeof(imaging_halftone) == 32U + sizeof(imaging_print_process) && alignof(imaging_halftone) == 8U && sizeof(imaging_halftone) % 16U == 0U && __builtin_offsetof(imaging_halftone, process) == 32U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline imaging_plate_extent imaging_plate_setter_extent(const imaging_plate_setter setter) {
+    const float dots = setter.resolution / 0.0254F;
+    const float columns = __builtin_ceilf((setter.trim.x + 2.0F * setter.margin) * dots);
+    const float rows = __builtin_ceilf((setter.trim.y + 2.0F * setter.margin) * dots);
+    const imaging_plate_extent extent = {.columns = STATIC_CAST(uint32_t, columns), .rows = STATIC_CAST(uint32_t, rows)};
+    return extent;
+}
+
 #ifdef __METAL_VERSION__
 
-// --- [LAYERS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Printed_light {
     Band_spectrum passed;
@@ -306,19 +318,7 @@ struct Print_face {
     float roughness;
 };
 
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline imaging_plate_extent imaging_plate_setter_extent(const imaging_plate_setter setter) {
-    const float dots = setter.resolution / 0.0254F;
-    const float columns = __builtin_ceilf((setter.trim.x + 2.0F * setter.margin) * dots);
-    const float rows = __builtin_ceilf((setter.trim.y + 2.0F * setter.margin) * dots);
-    const imaging_plate_extent extent = {.columns = STATIC_CAST(uint32_t, columns), .rows = STATIC_CAST(uint32_t, rows)};
-    return extent;
-}
-
-#ifdef __METAL_VERSION__
 
 // --- [JOB]
 

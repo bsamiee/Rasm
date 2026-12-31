@@ -310,8 +310,6 @@ static_assert(sizeof(Run) == sizeof(uint));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CHAINS]
-
 static inline auto junction_key(const device viewport_segment& segment, const device viewport_topology& topology, constant viewport_lines& lines, const uint corner) -> uint {
     return segment.pen * lines.vertices + topology.first_vertex + corner + 1U;
 }
@@ -333,23 +331,8 @@ static inline auto junction_of(const uint key, const uint last, const Held held_
     return met.found ? met.row : uint(viewport_none);
 }
 
-// --- [RUNS]
-
 static inline auto row_holding(const device uint* const starts, const uint rows, const uint index) -> uint {
     return partition_point(0U, rows, [&](const uint row) { return starts[row + 1U] <= index; });
-}
-
-static inline auto stroke_of(const viewport_pen pen, const viewport_line_state state) -> viewport_pen_stroke {
-    switch (state) {
-    case viewport_line_state_gone:
-        return {viewport_none, viewport_none, viewport_none, 0U, 0U};
-    case viewport_line_state_shown:
-        return pen.visible;
-    case viewport_line_state_hidden:
-        return pen.hidden;
-    case viewport_line_state_within:
-        return pen.within;
-    }
 }
 
 static inline auto cut_state(const uint2 names, const viewport_identity left, const viewport_identity under, const viewport_identity right) -> viewport_line_state {
@@ -363,6 +346,19 @@ static inline auto cut_state(const uint2 names, const viewport_identity left, co
 
 static inline auto station_values(const float distance, const viewport_line_sample sample, const float turn) -> packed_float4 {
     return packed_float4(distance, metal::max(sample.behind, 0.0F), metal::max(-sample.behind, 0.0F), turn);
+}
+
+static inline auto stroke_of(const viewport_pen pen, const viewport_line_state state) -> viewport_pen_stroke {
+    switch (state) {
+    case viewport_line_state_gone:
+        return {viewport_none, viewport_none, viewport_none, 0U, 0U};
+    case viewport_line_state_shown:
+        return pen.visible;
+    case viewport_line_state_hidden:
+        return pen.hidden;
+    case viewport_line_state_within:
+        return pen.within;
+    }
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

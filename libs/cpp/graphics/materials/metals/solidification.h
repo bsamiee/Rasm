@@ -6,6 +6,20 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/fibers/strands.h"
+#include "graphics/materials/tooling/tool_marks.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_pool_waves = 12 };
@@ -68,17 +82,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_pool {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/fibers/strands.h"
-#include "graphics/materials/tooling/tool_marks.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/section.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Crystal_face {
     Dual<2> relief;

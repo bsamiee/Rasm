@@ -37,13 +37,6 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto firsts(std::span<const imaging_match_region> regions, std::uint32_t imaging_match_region::* count) {
-    const auto counts = regions | std::views::transform(count);
-    std::array<std::uint32_t, imaging_match_regions + 1U> starts{};
-    std::partial_sum(counts.begin(), counts.end(), std::next(starts.begin()));
-    return starts;
-}
-
 // --- [REFUSALS]
 
 auto carried(std::span<const imaging_match_region> regions, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
@@ -81,6 +74,13 @@ auto fitted(Plan& plan, const imaging_match_fit& fit, std::uint32_t region, std:
 }
 
 // --- [PICTURE]
+
+auto firsts(std::span<const imaging_match_region> regions, std::uint32_t imaging_match_region::* count) {
+    const auto counts = regions | std::views::transform(count);
+    std::array<std::uint32_t, imaging_match_regions + 1U> starts{};
+    std::partial_sum(counts.begin(), counts.end(), std::next(starts.begin()));
+    return starts;
+}
 
 auto planned(const imaging_match& match, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto regions = borrowed(match.regions, match.region_count);

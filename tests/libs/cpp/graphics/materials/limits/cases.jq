@@ -1,6 +1,10 @@
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 def stages($chains): .. | objects | (.stage? | strings), (.chain? | strings | $chains[.] | stages($chains));
 
 def case($stage; $claim; $law; $more): "TEST_CASE(\"\($stage) \($claim)\", \"[limits]\") { limits::\($law)(\"\($stage)\"\($more)); }";
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 . as $book | .chains as $chains
 | [$chains | to_entries[] | .key as $name | .value | stages($chains) | {stage: ., chain: $name}] | group_by(.stage) | map({key: .[0].stage, value: (map(.chain) | unique | map(tojson) | join(", "))}) | from_entries as $by_stage

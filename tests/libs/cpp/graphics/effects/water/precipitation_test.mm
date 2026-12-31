@@ -18,13 +18,15 @@
 
 namespace effects {
 
-using Catch::Matchers::WithinRel;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
+using Catch::Matchers::WithinRel;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr std::uint32_t side = 128;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
     const float across = std::cos(turn);

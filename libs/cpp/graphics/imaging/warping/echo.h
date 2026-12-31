@@ -71,9 +71,10 @@ typedef struct SUBJECT(motion) imaging_echo {
 
 static_assert(sizeof(imaging_echo) == 104U && alignof(imaging_echo) == 4U && __builtin_offsetof(imaging_echo, delay) == 72U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Lays distinct moments over the present, or feeds back a keyed result from a stream. A delay refusal gives the longest delay that fits in memory") size_t imaging_echo_plan(
     const imaging_echo* _Nonnull echo, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

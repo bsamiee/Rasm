@@ -20,13 +20,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum : uint32_t {
-    imaging_guided_constant_scalar MEANING("Averages the red channel alone"),
-    imaging_guided_constant_colored MEANING("Guide has color beside its light"),
-    imaging_guided_constant_column MEANING("Averages columns in place of rows"),
-    imaging_guided_constant_fitted MEANING("Turns the averages into lines over the guide")
-};
-
 typedef struct imaging_guide_measure {
     imaging_light_weights light;
     float color PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight of a step in color beside a step in light, 0 for light alone. Two colors of equal light part above it") USUAL(0.0F, 2.0F);
@@ -71,6 +64,13 @@ static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_fil
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum : uint32_t {
+    imaging_guided_constant_scalar MEANING("Averages the red channel alone"),
+    imaging_guided_constant_colored MEANING("Guide has color beside its light"),
+    imaging_guided_constant_column MEANING("Averages columns in place of rows"),
+    imaging_guided_constant_fitted MEANING("Turns the averages into lines over the guide")
+};
+
 PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
 
 #ifndef __METAL_VERSION__
@@ -84,6 +84,7 @@ PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F
 }
 #endif
 #else
+
 namespace graphics::imaging {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -146,4 +147,5 @@ template <typename Tap>
 }
 
 }
+
 #endif

@@ -6,6 +6,7 @@
 #include "graphics/shading/climate.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __cplusplus
 #include "graphics/shading/weather.h"
 #endif
@@ -85,6 +86,23 @@ static inline float material_place_years(const float since, const float until, c
     return end > start ? end - start : 0.0F;
 }
 
+MEANING("What each lane of an answer is a share of, 1 for an amount. Years at several places add up amounts, and shares times these") static inline packed_float4 material_setting_weights(
+    const material_setting_quantity quantity, const packed_float4 answer) {
+    const float lit = quantity == material_setting_quantity_light ? answer.x : 1.0F;
+    const float dried = quantity == material_setting_quantity_drying ? answer.w : lit;
+    const float rained = quantity == material_setting_quantity_rain ? answer.x : 1.0F;
+    const packed_float4 weights = {1.0F, lit, quantity == material_setting_quantity_rain ? answer.y : dried, quantity == material_setting_quantity_air ? answer.z : rained};
+    return weights;
+}
+
+static inline packed_float4 material_setting_mean(const material_setting_quantity quantity, const packed_float4 mean) {
+    const packed_float4 weights = material_setting_weights(quantity, mean);
+    const packed_float4 answer = {
+        mean.x, weights.y > 0.0F ? mean.y / weights.y : 0.0F, weights.z > 0.0F ? mean.z / weights.z : 0.0F, quantity != material_setting_quantity_drying && weights.w > 0.0F ? mean.w / weights.w : 0.0F
+    };
+    return answer;
+}
+
 #ifdef __cplusplus
 template <typename Year>
 inline auto material_setting::on(const material_place& place, const packed_float3 normal, const Year annual) const -> packed_float4 {
@@ -120,25 +138,7 @@ inline auto material_setting::on(const material_place& place, const packed_float
 }
 #endif
 
-MEANING("What each lane of an answer is a share of, 1 for an amount. Years at several places add up amounts, and shares times these") static inline packed_float4 material_setting_weights(
-    const material_setting_quantity quantity, const packed_float4 answer) {
-    const float lit = quantity == material_setting_quantity_light ? answer.x : 1.0F;
-    const float dried = quantity == material_setting_quantity_drying ? answer.w : lit;
-    const float rained = quantity == material_setting_quantity_rain ? answer.x : 1.0F;
-    const packed_float4 weights = {1.0F, lit, quantity == material_setting_quantity_rain ? answer.y : dried, quantity == material_setting_quantity_air ? answer.z : rained};
-    return weights;
-}
-
-static inline packed_float4 material_setting_mean(const material_setting_quantity quantity, const packed_float4 mean) {
-    const packed_float4 weights = material_setting_weights(quantity, mean);
-    const packed_float4 answer = {
-        mean.x, weights.y > 0.0F ? mean.y / weights.y : 0.0F, weights.z > 0.0F ? mean.z / weights.z : 0.0F, quantity != material_setting_quantity_drying && weights.w > 0.0F ? mean.w / weights.w : 0.0F
-    };
-    return answer;
-}
-
 #ifdef __METAL_VERSION__
-
 template <typename Read>
 [[gnu::always_inline]] inline auto material_setting::operator()(const Field_site, const Read read) const -> Field_sample {
     struct Total {
@@ -178,5 +178,4 @@ template <typename Read>
     const float4 mean = safe_div(counted.values, float4(counted.years));
     return Field_sample(float4(material_setting_mean(quantity, packed_float4(mean))));
 }
-
 #endif

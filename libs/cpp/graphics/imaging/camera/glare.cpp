@@ -45,6 +45,8 @@ using shading::unpacked;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CAUSES]
+
 auto lobes(const imaging_glare_spread& spread [[clang::lifetimebound]]) -> std::span<const imaging_glare_lobe> {
     const auto all = std::span{spread.lobes};
     return all.first(std::min<std::size_t>(all.size(), spread.count));
@@ -88,7 +90,7 @@ auto spread_by(const imaging_glare_scene& scene, const scheduling_request& reque
     });
 }
 
-// --- [SPREADING]
+// --- [PLANS]
 
 auto planned(const imaging_glare_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_glare_role_picture};

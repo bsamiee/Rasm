@@ -31,6 +31,8 @@ using scheduling::Resource;
 using scheduling::within;
 using scheduling::within_limits;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr auto reference_height = 2.0F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

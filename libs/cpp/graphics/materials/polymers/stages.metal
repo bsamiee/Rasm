@@ -10,11 +10,11 @@
 MATERIAL_STAGE(material_stress_whitening);
 MATERIAL_STAGE(material_bloom);
 MATERIAL_STAGE(material_composite);
+MATERIAL_SPACINGS(material_composite);
 MATERIAL_STAGE(material_compound);
 MATERIAL_STAGE(material_foaming);
 MATERIAL_STAGE(material_molding);
 MATERIAL_STAGE(material_printing);
 MATERIAL_STAGE(material_sheeting);
-MATERIAL_STAGE(material_register);
-MATERIAL_SPACINGS(material_composite);
 MATERIAL_SPACINGS(material_sheeting);
+MATERIAL_STAGE(material_register);

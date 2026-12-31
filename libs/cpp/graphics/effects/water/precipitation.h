@@ -15,11 +15,11 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum {
     effect_precipitation_most_doublings = 14,
@@ -30,6 +30,8 @@ enum {
     effect_precipitation_widest_window = 6,
     effect_precipitation_cycle = 64
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_role : uint32_t {
     effect_precipitation_role_picture MEANING("The scene with what falls between it and the eye"),
@@ -97,6 +99,7 @@ typedef struct effect_precipitation_population {
 } effect_precipitation_population;
 
 #ifndef __METAL_VERSION__
+
 typedef struct SUBJECT(form) effect_precipitation_scene {
     double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
     const shading_light* _Nullable lamps
@@ -113,6 +116,7 @@ typedef struct SUBJECT(form) effect_precipitation_scene {
 } effect_precipitation_scene;
 
 static_assert(sizeof(effect_precipitation_scene) == 1248U && __builtin_offsetof(effect_precipitation_scene, view) == 760U);
+
 #endif
 
 typedef struct effect_precipitation_frame {

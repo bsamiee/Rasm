@@ -18,15 +18,23 @@
 
 namespace effects {
 
+namespace {
+
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 64;
 constexpr shading_weather_spell dry{.wind = {.roughness = 0.03F, .gust_length = 20, .gust_life = 10}, .fall = {.temperature = 262}, .seconds = 3600, .drying = 0.5F, .air = 283};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto mean_of(const std::vector<std::array<float, 4>>& pixels, std::size_t lane) -> double {
+    return std::ranges::fold_left(pixels, 0.0, [lane](double sum, const std::array<float, 4>& texel) { return sum + double{texel[lane]}; }) / static_cast<double>(pixels.size());
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto asphalt_from_above(const shading_weather_storm& storm, double hours) -> effect_ground_weather_scene {
     return {
@@ -44,10 +52,6 @@ auto asphalt_from_above(const shading_weather_storm& storm, double hours) -> eff
         .light = {.direction = {.x = 0, .y = 1, .z = 0}, .sun = {.x = 1, .y = 1, .z = 1}, .sky = {.x = 0.3F, .y = 0.3F, .z = 0.3F}},
         .steps = 16
     };
-}
-
-auto mean_of(const std::vector<std::array<float, 4>>& pixels, std::size_t lane) -> double {
-    return std::ranges::fold_left(pixels, 0.0, [lane](double sum, const std::array<float, 4>& texel) { return sum + double{texel[lane]}; }) / static_cast<double>(pixels.size());
 }
 
 }

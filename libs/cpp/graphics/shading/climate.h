@@ -5,15 +5,11 @@
 #include "primitives.h"
 #include "weather.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-CONSTANT float shading_climate_year_hours = 365.25F * 24.0F;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [PLACE]
 
@@ -83,7 +79,9 @@ typedef struct shading_climate_rain {
 static_assert(sizeof(shading_climate) == 100U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
 static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 96U && sizeof(shading_climate_rain) == 16U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT float shading_climate_year_hours = 365.25F * 24.0F;
 
 PRESET(shading_haze, london) SOURCE(
     "AERONET V3 Level 2 optical depth at 500 nm, mean of monthly means of daily values. London-UCL-UAO, Bayfordbury and NPL_Teddington, 2009 to 2025, each station-month counted once") = {

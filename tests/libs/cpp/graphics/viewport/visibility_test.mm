@@ -30,8 +30,8 @@ using Catch::Matchers::WithinAbs;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr float occlusion_radius = 0.8F;
 constexpr float diagonal = std::numbers::sqrt2_v<float> / 2;
+constexpr float occlusion_radius = 0.8F;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

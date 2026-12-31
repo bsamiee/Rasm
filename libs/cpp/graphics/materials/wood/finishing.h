@@ -9,6 +9,7 @@
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
@@ -106,6 +107,15 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_iron_stain {
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float3 charring_temperatures(293.0F, 573.0F, 873.0F);
+
+template <>
+inline constexpr constant bool separate_formation<material_charring> = false;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Tooled_wood {
     Wood_sample wood;
     Worked_relief marks MEANING("Face left, its dense wood proud and its splits open");
@@ -132,6 +142,46 @@ struct Weathered_wood {
     float mildewed MEANING("Share of that washed wood under mildew");
     Grain_split split MEANING("Cracks in it");
     Dual<2> loss MEANING("Meters worn off, parted and split away");
+};
+
+struct Grain_face {
+    Surface_location chart MEANING("Place across the grain and along it, and on an end of the wood around the pith and out along the rays");
+    bool end;
+
+    [[gnu::always_inline]] static auto of(const Surface_state& held) -> Grain_face {
+        return by_reference([&]() __attribute__((always_inline)) -> Grain_face {
+            constexpr float lengthwise = 0.01F;
+            constexpr float apart = 4.0F;
+            const Surface_location face = worked_frame(held);
+            const auto place = held.stock.coordinates();
+            const float2 rise = metric_relief(face, place[0]).slope;
+            const float2 shift = apart * unit_draws(held.unit.own.element != 0U ? held.unit.own.element : held.element).xy;
+            const auto along = [&] {
+                const metal::float3x3 axes = surface_axes(face);
+                const float2 run = safe_normalize(rise);
+                return (metal::transpose(metal::float3x3(axes[1] * run.x - axes[0] * run.y, axes[0] * run.x + axes[1] * run.y, axes[2])) * face).shifted(float3(shift, 0.0F));
+            };
+            const auto around = [&] {
+                const Dual<2> radius = length(place[1], place[2]);
+                const float girth = math_tau * metal::exp2(metal::rint(metal::log2(metal::max(radius.value, finest_relief))));
+                return Surface_location::of({{{turn(place[1], place[2]) * girth, radius, place[0]}}}, -held.stock.outward, {{float3(girth, 0.0F, 0.0F), float3(0.0F)}}).shifted(float3(0.0F, shift));
+            };
+            const bool across = metal::length_squared(rise) <= lengthwise;
+            return {across ? around() : along(), across};
+        });
+    }
+
+    [[gnu::always_inline]] auto split(const material_fractures& set, const Surface_state& held, const float height, const float reach) const -> Grain_split {
+        return by_reference([&]() __attribute__((always_inline)) -> Grain_split {
+            const auto ground = with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground(chart), held.pieces, held.surroundings.worn.value);
+            const Fractured crack = fractures(set, ground, 1.0F, -metal::log(least_share) * reach);
+            const Fractured::Slot slot = slotted(set, crack, crack.stock.pixel(), 1.0F);
+            const Dual<2> opened = crack.presence * crack.within(crack.opening) + crack.unseen * safe_div(set.network.aperture, set.network.spacing);
+            const Dual<2> share = metal::isfinite(crack.edge.value) ? saturate(opened) : Dual<2>();
+            const Dual<2> whole = 1.0F - share;
+            return {share, slot.depth, height * crack.influence(reach) + slot.depth - crack.lift(set.motion, whole) - crack.settled * whole, slot.light};
+        });
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -174,60 +224,13 @@ struct Weathered_wood {
     return own.split.share.value > 0.0F ? own.wood.split(own.split).in(left) : left;
 }
 
-// --- [SPLITTING]
-
-struct Grain_face {
-    Surface_location chart MEANING("Place across the grain and along it, and on an end of the wood around the pith and out along the rays");
-    bool end;
-
-    [[gnu::always_inline]] static auto of(const Surface_state& held) -> Grain_face {
-        return by_reference([&]() __attribute__((always_inline)) -> Grain_face {
-            constexpr float lengthwise = 0.01F;
-            constexpr float apart = 4.0F;
-            const Surface_location face = worked_frame(held);
-            const auto place = held.stock.coordinates();
-            const float2 rise = metric_relief(face, place[0]).slope;
-            const float2 shift = apart * unit_draws(held.unit.own.element != 0U ? held.unit.own.element : held.element).xy;
-            const auto along = [&] {
-                const metal::float3x3 axes = surface_axes(face);
-                const float2 run = safe_normalize(rise);
-                return (metal::transpose(metal::float3x3(axes[1] * run.x - axes[0] * run.y, axes[0] * run.x + axes[1] * run.y, axes[2])) * face).shifted(float3(shift, 0.0F));
-            };
-            const auto around = [&] {
-                const Dual<2> radius = length(place[1], place[2]);
-                const float girth = math_tau * metal::exp2(metal::rint(metal::log2(metal::max(radius.value, finest_relief))));
-                return Surface_location::of({{{turn(place[1], place[2]) * girth, radius, place[0]}}}, -held.stock.outward, {{float3(girth, 0.0F, 0.0F), float3(0.0F)}}).shifted(float3(0.0F, shift));
-            };
-            const bool across = metal::length_squared(rise) <= lengthwise;
-            return {across ? around() : along(), across};
-        });
-    }
-
-    [[gnu::always_inline]] auto split(const material_fractures& set, const Surface_state& held, const float height, const float reach) const -> Grain_split {
-        return by_reference([&]() __attribute__((always_inline)) -> Grain_split {
-            const auto ground = with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground(chart), held.pieces, held.surroundings.worn.value);
-            const Fractured crack = fractures(set, ground, 1.0F, -metal::log(least_share) * reach);
-            const Fractured::Slot slot = slotted(set, crack, crack.stock.pixel(), 1.0F);
-            const Dual<2> opened = crack.presence * crack.within(crack.opening) + crack.unseen * safe_div(set.network.aperture, set.network.spacing);
-            const Dual<2> share = metal::isfinite(crack.edge.value) ? saturate(opened) : Dual<2>();
-            const Dual<2> whole = 1.0F - share;
-            return {share, slot.depth, height * crack.influence(reach) + slot.depth - crack.lift(set.motion, whole) - crack.settled * whole, slot.light};
-        });
-    }
-};
-
 // --- [CHARRING]
-
-constexpr constant float3 charring_temperatures(293.0F, 573.0F, 873.0F);
 
 [[gnu::always_inline]] inline auto material_charring::cracked(const Surface_state& held) const -> Grain_split {
     return degree * cracks.aperture > 0.0F ? Grain_face::of(held).split({.network = cracks, .motion = motion, .filling = {.open = 1.0F}}, held, crown, crown > 0.0F ? reach : 0.0F) : Grain_split{};
 }
 
 [[gnu::always_inline]] inline auto material_charring::lost(const Surface_state held) const -> Surface_loss { return (Wood_sample::met(held).softness() * depth + cracked(held).loss) * degree; }
-
-template <>
-inline constexpr constant bool separate_formation<material_charring> = false;
 
 [[gnu::always_inline]] inline auto material_charring::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     constexpr float lightest = 0.2F;

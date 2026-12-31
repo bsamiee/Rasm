@@ -92,8 +92,6 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [DUAL_NUMBERS]
-
 [[kernel]] void dual_probe(device shading_dual* output [[buffer(0)]], const device shading_dual* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto read = [&](const uint input) {
         const shading_dual held = inputs[3U * index + input];
@@ -103,8 +101,6 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const Dual<2> found = combined(shading_dual_case(probe_case), read(0U), read(1U), read(2U));
     output[index] = {found.value, packed_float2(found.slope), packed_float3(float3(found.curvature[0], found.curvature[1].y)), found.variance, found.slope_variance()};
 }
-
-// --- [FILTERED_NOISE]
 
 [[kernel]] void pattern_probe(device shading_pattern_sample* output [[buffer(0)]],
     const device packed_float2* points [[buffer(1)]],
@@ -141,8 +137,6 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     output[index] = with_pattern(shading_pattern_case(probe_case), [&](const auto pattern) { return pattern(float2(points[index / (side * side)]) + frame * corner).value; });
 }
 
-// --- [CELL_NOISE]
-
 [[kernel]] void cell_probe(
     device shading_cell_sample* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant int& period [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const Cells<> cells{{}, 1.0F, 0.0F};
@@ -151,8 +145,6 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const auto here = found(point);
     output[index] = {here.identity(), found(point + float2(3 * period, -2 * period)).identity(), packed_float2(point + here.first.from)};
 }
-
-// --- [BOOLEAN_MODEL]
 
 [[kernel]] void boolean_probe(device float* output [[buffer(0)]],
     const device packed_float2* points [[buffer(1)]],

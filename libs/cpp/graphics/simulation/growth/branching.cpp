@@ -279,8 +279,6 @@ public:
     }
 
 private:
-    // --- [GROUND]
-
     auto sow(std::uint32_t generation) -> void {
         scale_ = std::ldexp(1.0F, static_cast<int>(asked_.generations - 1U - generation));
         const auto spacing = scale_ * asked_.spacing;
@@ -305,8 +303,6 @@ private:
         std::ranges::for_each(live_, [&](std::uint32_t place) { sources_.add(places_[place].at, place); });
         std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(grown_.size())), [&](std::uint32_t number) { feel(number); });
     }
-
-    // --- [STATIONS]
 
     auto add(Grown station, Shoot shoot) -> void {
         const auto number = static_cast<std::uint32_t>(grown_.size());
@@ -363,8 +359,6 @@ private:
             lead(heading, name);
         });
     }
-
-    // --- [STEPS]
 
     auto turned(simd_float3 heading, std::uint32_t name, float angle) const -> simd_float3 {
         const auto around = math_tau * drawn(name, side_draw);
@@ -460,8 +454,6 @@ private:
         const auto coming = std::max(static_cast<double>(tick + 1U), std::ceil(double{event} / interval));
         return std::isfinite(event) && grown_.size() < asked_.most ? std::optional{static_cast<std::uint64_t>(coming)} : std::nullopt;
     }
-
-    // --- [LOOPS]
 
     auto apart(std::uint32_t first, std::uint32_t second) const -> bool {
         const auto walked = iterate(std::pair{first, second}, [&](const std::pair<std::uint32_t, std::uint32_t>& at) -> std::optional<std::pair<std::uint32_t, std::uint32_t>> {
@@ -625,8 +617,6 @@ public:
     }
 
 private:
-    // --- [FIELD]
-
     auto screening(float steps) const -> float { return ground_.flat() ? std::log(steps) : -1.0F / steps; }
 
     auto way(simd_float3 place) const -> float {
@@ -637,8 +627,6 @@ private:
     }
 
     auto level(const Site& site) const -> float { return site.crowding - (asked_.pull * site.way / asked_.step); }
-
-    // --- [STATIONS]
 
     auto direction(std::uint32_t number, std::uint32_t index) const -> simd_float3 {
         const auto turn = drawn(field_, number, turn_draw);
@@ -671,8 +659,6 @@ private:
         };
         sites_.append_range(std::views::indices(directions()) | std::views::transform(candidate) | std::views::join);
     }
-
-    // --- [STEPS]
 
     auto picked() const -> std::size_t {
         const auto [least, most] = std::ranges::minmax(sites_ | std::views::transform([&](const Site& site) { return level(site); }));
@@ -733,8 +719,6 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
     const auto nodes = std::views::indices(static_cast<std::uint32_t>(grown.size()));
     const auto starts = [&](std::uint32_t node) { return grown[node].parent == field_none; };
 
-    // --- [WAYS]
-
     std::vector<float> reach(std::from_range, grown | std::views::transform(&Grown::distance));
     std::vector<bool> struck(std::from_range, grown | std::views::transform(&Grown::struck));
     std::vector<std::uint32_t> next(grown.size(), field_none);
@@ -753,8 +737,6 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
         const bool kept = starts(node) || (order[parent] != field_none && (follows(node) || struck[node] || reach[node] - grown[parent].distance >= least));
         order[node] = !kept ? +field_none : starts(node) || struck[node] ? 0U : order[parent] + (follows(node) ? 0U : 1U);
     });
-
-    // --- [ROWS]
 
     auto heads = nodes | std::views::filter([&](std::uint32_t node) { return order[node] != field_none && !follows(node); }) | std::ranges::to<std::vector>();
     std::ranges::sort(heads, {}, [&](std::uint32_t head) { return std::tuple{order[head], grown[head].arrival, head}; });

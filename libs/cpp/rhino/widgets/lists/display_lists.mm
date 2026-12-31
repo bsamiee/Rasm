@@ -49,7 +49,7 @@ namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
+// --- [STATES]
 
 auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool {
     const Rows& rows = *list.rows;
@@ -82,6 +82,26 @@ auto change_state(List& list, std::uint32_t part, rhino_style_state from, rhino_
     });
 }
 
+auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rhino_range {
+    return selection.parts.value_or(rhino_range{.first = 0U, .count = static_cast<std::uint32_t>(list.rows->parts.size())});
+}
+
+auto is_selected(const Reader& reader, const Selection& selection) -> bool {
+    const rhino_part& part = reader.row();
+    const Part_facts& facts = reader.rows().facts[reader.part()];
+    const Placement& placement = reader.placement();
+    const bool taken = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
+    const bool answered = !selection.responsive || facts.responsive;
+    const bool culled = std::ranges::binary_search(selection.culled, reader.part());
+    const rhino_style& row = style_of(reader, part.style);
+    const bool explicit_depth = (row.flags & (rhino_style_flags_visible | rhino_style_flags_xray | rhino_style_flags_overlay)) != 0U;
+    const bool foreground = !facts.field && (explicit_depth ? magic_enum::enum_flags_test(row.flags, rhino_style_flags_overlay) : row.occluded_opacity > 0.0);
+    return !magic_enum::enum_flags_test(reader.rows().presence, rhino_presence_flags_hidden) && taken && answered && !culled && placement.visible && !reader.list().marked[reader.part()].hidden
+           && placement.opacity > 0.0 && (selection.depth == Depth::every || (selection.depth == Depth::front) == foreground);
+}
+
+// --- [LISTS]
+
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     const Rows& rows = *list.rows;
     const auto group = [&rows](std::uint32_t part) { return rows.parts[part].group; };
@@ -95,6 +115,8 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list, now);
 }
+
+auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
 
 namespace {
 
@@ -206,6 +228,10 @@ auto freeze(List& list) noexcept -> void { rest(list, &Value::current); }
 
 auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::current, components); }
 
+auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
+
+auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::initial, components); }
+
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
     return Drag_base{
         .snapshot =
@@ -232,28 +258,6 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             .dark = evaluation.dark
         }
     };
-}
-
-auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
-
-auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::initial, components); }
-
-auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rhino_range {
-    return selection.parts.value_or(rhino_range{.first = 0U, .count = static_cast<std::uint32_t>(list.rows->parts.size())});
-}
-
-auto is_selected(const Reader& reader, const Selection& selection) -> bool {
-    const rhino_part& part = reader.row();
-    const Part_facts& facts = reader.rows().facts[reader.part()];
-    const Placement& placement = reader.placement();
-    const bool taken = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
-    const bool answered = !selection.responsive || facts.responsive;
-    const bool culled = std::ranges::binary_search(selection.culled, reader.part());
-    const rhino_style& row = style_of(reader, part.style);
-    const bool explicit_depth = (row.flags & (rhino_style_flags_visible | rhino_style_flags_xray | rhino_style_flags_overlay)) != 0U;
-    const bool foreground = !facts.field && (explicit_depth ? magic_enum::enum_flags_test(row.flags, rhino_style_flags_overlay) : row.occluded_opacity > 0.0);
-    return !magic_enum::enum_flags_test(reader.rows().presence, rhino_presence_flags_hidden) && taken && answered && !culled && placement.visible && !reader.list().marked[reader.part()].hidden
-           && placement.opacity > 0.0 && (selection.depth == Depth::every || (selection.depth == Depth::front) == foreground);
 }
 
 // --- [COMPARISON]

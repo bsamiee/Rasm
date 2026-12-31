@@ -68,23 +68,14 @@ inline auto mean_of(std::span<const Texel> texels) -> double {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_analysis() -> void;
-
 auto register_camera() -> void;
-
 auto register_composition() -> void;
-
 auto register_film() -> void;
-
 auto register_filters() -> void;
-
 auto register_painting() -> void;
-
 auto register_patterns() -> void;
-
 auto register_print() -> void;
-
 auto register_video() -> void;
-
 auto register_warping() -> void;
 
 }

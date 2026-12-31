@@ -220,4 +220,5 @@ struct Moving_picture {
         return source.sample(edge_linear, depth(at) - depth(beside) > discontinuity ? at : beside);
     }
 };
+
 #endif

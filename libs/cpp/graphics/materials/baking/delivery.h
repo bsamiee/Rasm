@@ -42,7 +42,6 @@ struct Reduced_area {
 static_assert(sizeof(material_delivery_lanes) == 164U && sizeof(material_texel_range) == 2U * sizeof(material_texel));
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/numerics/iteration.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

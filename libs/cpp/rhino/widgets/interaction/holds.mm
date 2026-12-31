@@ -68,8 +68,6 @@ struct Sampled {
     std::span<const rhino_range> frames;
 };
 
-auto limit_of(const Rows& rows, std::uint32_t component, double value) -> ON_Interval { return scale_of(rows.components[component]).side_of(value); }
-
 struct Resolution {
     std::span<double> currents;
     std::span<double> requested;
@@ -79,12 +77,7 @@ struct Resolution {
     std::span<const std::optional<Track_position>> track_positions{};
     bool clamped{};
 
-    auto assign(const Rows& rows, std::uint32_t component, double value) -> void {
-        const ON_Interval limit = limit_of(rows, component, value);
-        requested[component] = value;
-        resolved[component] = std::clamp(value, limit.Min(), limit.Max());
-        clamped = clamped || !limit.Includes(value);
-    }
+    auto assign(const Rows& rows, std::uint32_t component, double value) -> void;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -176,7 +169,6 @@ auto press(
             const ON_Xform placed = motion_xform_of(reader, carriers_of(rows, part), initials);
             auto workspace = std::views::concat(initials, initials, initials) | std::ranges::to<std::vector>();
             const bool scrubs = viewport && guide.sets(rhino_drag_flags_scrub);
-
             std::vector<std::optional<Track_position>> track_candidates(starts.size());
             Drag drag{
                 .guide = std::move(guide),
@@ -264,6 +256,15 @@ auto Holding::contact() const -> rhino_display_contact {
 // --- [MOVING]
 
 namespace {
+
+auto limit_of(const Rows& rows, std::uint32_t component, double value) -> ON_Interval { return scale_of(rows.components[component]).side_of(value); }
+
+auto Resolution::assign(const Rows& rows, std::uint32_t component, double value) -> void {
+    const ON_Interval limit = limit_of(rows, component, value);
+    requested[component] = value;
+    resolved[component] = std::clamp(value, limit.Min(), limit.Max());
+    clamped = clamped || !limit.Includes(value);
+}
 
 auto resolution_of(Holding& held) -> Resolution {
     const std::span<double> workspace = held.drag->workspace;

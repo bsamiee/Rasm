@@ -18,6 +18,12 @@
 
 enum : uint32_t { vector_none MEMBER(vector_shape, absent_index) = ~0U, vector_curve_limit = 1U << 24U, vector_dash_limit = 1U << 16U };
 
+#ifndef __METAL_VERSION__
+
+enum : uint32_t { vector_marks_station_count = 18U };
+
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [OUTLINES]
@@ -129,25 +135,12 @@ static_assert(__builtin_offsetof(vector_stroke, start) == 36U && __builtin_offse
 
 #ifndef __METAL_VERSION__
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [PATHS]
 
 typedef struct vector_outline {
     uint32_t curve_count;
     uint32_t contour_count;
 } vector_outline;
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Turns verbs into curves joined end to end and the contours they form, and returns how many of each there are. Null arrays only count. contours_before has a place for "
-                         "each path and one more, and receives the contours of all paths before it. No path at all comes back where the verbs do not take exactly the points and weights given, "
-                         "one draws before its path has moved, or a weight is not a finite number above 0")
-vector_outline vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
-
-#pragma clang assume_nonnull begin
 
 // --- [CONTROLS]
 
@@ -186,18 +179,6 @@ typedef struct SUBJECT(form) vector_load {
     float opening PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Millimeters the point opens per unit of load");
     packed_float2 range PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Loads at which the point starts and stops opening, in newtons for a nib or millimeters pressed for a brush");
 } vector_load;
-
-[[gnu::nothrow]] MEANING("Width in millimeters at a load in the measure of the tool") float vector_load_width(vector_load tool, float load);
-
-[[gnu::nothrow]] MEANING("Samples a stroke once, including the places it crosses response knots. The field of each control is a vector_driver. Its offset and lanes name consecutive floats of "
-                         "vector_station after position, beginning at the stated byte offset. Repeated answers for one number multiply. A null destination asks for the count") size_t
-vector_controls(vector_tip tip, const vector_pen_sample* _Nullable samples, size_t sample_count, const field_control* _Nullable controls, size_t control_count, vector_station* _Nullable stations);
-
-[[gnu::nothrow]] MEANING("Largest half width and offset with bristles across the stations, starting at the first row given") float vector_stroke_excursion(
-    float width, const vector_station* _Nullable stations, size_t count);
-
-[[gnu::nothrow]] MEANING("Reach including ends and joins, in pixels for viewport lengths and in the unit stated for drawing and path lengths") float vector_stroke_margin(
-    vector_stroke stroke, packed_float2 viewport);
 
 // --- [HANDS]
 
@@ -240,18 +221,6 @@ typedef struct SUBJECT(variation) vector_hand {
 static_assert(sizeof(vector_smoothing) == 24U && alignof(vector_smoothing) == 4U);
 static_assert(sizeof(vector_hand) == 108U && alignof(vector_hand) == 4U);
 
-[[gnu::nothrow]] MEANING("Turns the places a hand was seen at into one path of curves and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. "
-                         "Corners stay corners whatever the window. The samples come back on the path, at their distance along it, with their pressure, angles and time") size_t
-vector_paths_fit(const vector_pen_sample* samples, size_t count, const vector_smoothing* smoothing, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Draws paths as a hand would and returns the bytes that takes, in storage laid out as above. Every contour gets a time from its length and its bends, and samples of "
-                         "pressure and angles from that time. With bow or wobble the paths stray as the hand does, and without either they keep their own curves") size_t
-vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Measures the hand that drew strokes from their samples as they were recorded, a vector_path for each stroke whose verbs are not read. usual states the unit, and what the "
-                         "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend") vector_hand
-vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing smoothing);
-
 // --- [BLENDS]
 
 typedef struct vector_path_blend {
@@ -260,9 +229,6 @@ typedef struct vector_path_blend {
     float spacing MEANING("Longest interval sampled along either contour in drawing units");
     uint32_t steps MEANING("Number of intermediate paths, excluding both originals");
 } vector_path_blend;
-
-[[gnu::nothrow]] MEANING("Pairs contours in order by distance along them, keeping the corners of both. Returns the storage for vector_paths, one path per step") size_t vector_paths_blend(
-    const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [CLEARANCE]
 
@@ -273,9 +239,6 @@ typedef struct vector_clearance {
     packed_float3x2 frame MEANING("Places in the path to pixels, the first center at half a pixel");
     float gap MEANING("Pixels to leave between the contour and the outline");
 } vector_clearance;
-
-[[gnu::nothrow]] MEANING("Stops and resumes each contour at the requested clearance. Each surviving run is a path. Open ends on the same side of a closed seam stay joined") size_t vector_paths_clear(
-    const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [MARKS]
 
@@ -340,23 +303,7 @@ typedef struct vector_pattern {
     vector_mark_crossing crossing MEANING("At a crossing take the higher contribution, add them or lay the later mark on top");
 } vector_pattern;
 
-[[gnu::nothrow]] MEANING("Places the marks of a pattern along each contour in drawing order, with a single mark at a closed seam. A null destination asks for the count") size_t vector_marks(
-    vector_paths paths, vector_pattern pattern, const vector_pattern_station* _Nullable stations, size_t count, vector_mark* _Nullable marks);
-
-[[gnu::nothrow]] MEANING("Draws a row of artwork on each contour. One path per alternative figure, one unit across the strand, increasing x along the strand and y to the right. The origin anchors a "
-                         "rigid mark, the left and right bounds a stretched one. Returns the storage for vector_paths") size_t
-vector_paths_pattern(const vector_paths* paths,
-    const vector_paths* figures,
-    const vector_pattern* pattern,
-    const vector_pattern_station* _Nullable stations,
-    size_t count,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
-
 // --- [HATCHES]
-
-enum : uint32_t { vector_marks_station_count = 18U };
 
 typedef struct SUBJECT(pattern) vector_hatch {
     shading_hatch_family family
@@ -376,15 +323,6 @@ typedef struct SUBJECT(pattern) vector_hatch {
 
 static_assert(sizeof(vector_hatch) == sizeof(shading_hatch_family) + 60U && alignof(vector_hatch) == 8U);
 
-[[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
-                         "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
-                         "row and from area to area. All lines run one way, but for those a pen draws to and fro as one path") size_t
-vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Fills vector_marks_station_count rows for the station_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
-                         "they shade") void
-vector_marks_stations(shading_stroke_marks marks, vector_station* stations);
-
 // --- [AREAS]
 
 typedef struct vector_area {
@@ -395,6 +333,88 @@ typedef struct vector_area {
 } vector_area;
 
 static_assert(sizeof(vector_area) == 28U && alignof(vector_area) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// --- [PATHS]
+
+[[gnu::nothrow]] MEANING("Turns verbs into curves joined end to end and the contours they form, and returns how many of each there are. Null arrays only count. contours_before has a place for "
+                         "each path and one more, and receives the contours of all paths before it. No path at all comes back where the verbs do not take exactly the points and weights given, "
+                         "one draws before its path has moved, or a weight is not a finite number above 0") vector_outline
+vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
+
+#pragma clang assume_nonnull begin
+
+// --- [CONTROLS]
+
+[[gnu::nothrow]] MEANING("Width in millimeters at a load in the measure of the tool") float vector_load_width(vector_load tool, float load);
+
+[[gnu::nothrow]] MEANING("Samples a stroke once, including the places it crosses response knots. The field of each control is a vector_driver. Its offset and lanes name consecutive floats of "
+                         "vector_station after position, beginning at the stated byte offset. Repeated answers for one number multiply. A null destination asks for the count") size_t
+vector_controls(vector_tip tip, const vector_pen_sample* _Nullable samples, size_t sample_count, const field_control* _Nullable controls, size_t control_count, vector_station* _Nullable stations);
+
+[[gnu::nothrow]] MEANING("Largest half width and offset with bristles across the stations, starting at the first row given") float vector_stroke_excursion(
+    float width, const vector_station* _Nullable stations, size_t count);
+
+[[gnu::nothrow]] MEANING("Reach including ends and joins, in pixels for viewport lengths and in the unit stated for drawing and path lengths") float vector_stroke_margin(
+    vector_stroke stroke, packed_float2 viewport);
+
+// --- [HANDS]
+
+[[gnu::nothrow]] MEANING("Turns the places a hand was seen at into one path of curves and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. "
+                         "Corners stay corners whatever the window. The samples come back on the path, at their distance along it, with their pressure, angles and time") size_t
+vector_paths_fit(const vector_pen_sample* samples, size_t count, const vector_smoothing* smoothing, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Draws paths as a hand would and returns the bytes that takes, in storage laid out as above. Every contour gets a time from its length and its bends, and samples of "
+                         "pressure and angles from that time. With bow or wobble the paths stray as the hand does, and without either they keep their own curves") size_t
+vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Measures the hand that drew strokes from their samples as they were recorded, a vector_path for each stroke whose verbs are not read. usual states the unit, and what the "
+                         "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend") vector_hand
+vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing smoothing);
+
+// --- [BLENDS]
+
+[[gnu::nothrow]] MEANING("Pairs contours in order by distance along them, keeping the corners of both. Returns the storage for vector_paths, one path per step") size_t vector_paths_blend(
+    const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+// --- [CLEARANCE]
+
+[[gnu::nothrow]] MEANING("Stops and resumes each contour at the requested clearance. Each surviving run is a path. Open ends on the same side of a closed seam stay joined") size_t vector_paths_clear(
+    const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+// --- [MARKS]
+
+[[gnu::nothrow]] MEANING("Places the marks of a pattern along each contour in drawing order, with a single mark at a closed seam. A null destination asks for the count") size_t vector_marks(
+    vector_paths paths, vector_pattern pattern, const vector_pattern_station* _Nullable stations, size_t count, vector_mark* _Nullable marks);
+
+[[gnu::nothrow]] MEANING("Draws a row of artwork on each contour. One path per alternative figure, one unit across the strand, increasing x along the strand and y to the right. The origin anchors a "
+                         "rigid mark, the left and right bounds a stretched one. Returns the storage for vector_paths") size_t
+vector_paths_pattern(const vector_paths* paths,
+    const vector_paths* figures,
+    const vector_pattern* pattern,
+    const vector_pattern_station* _Nullable stations,
+    size_t count,
+    void* _Nullable storage,
+    size_t size,
+    scheduling_refusal* _Nullable refusal);
+
+// --- [HATCHES]
+
+[[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
+                         "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
+                         "row and from area to area. All lines run one way, but for those a pen draws to and fro as one path") size_t
+vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Fills vector_marks_station_count rows for the station_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
+                         "they shade") void
+vector_marks_stations(shading_stroke_marks marks, vector_station* stations);
+
+// --- [AREAS]
 
 [[gnu::nothrow]] MEANING("Writes the edges of the area each path encloses as a field_tree and returns the bytes that takes, in the units of the paths. Edges buried in the area of their own path "
                          "are left out, holes count as outside, and source is the path. Paths may touch, but an edge in the area of another path stays. An edge leaves its curve by flatness at "

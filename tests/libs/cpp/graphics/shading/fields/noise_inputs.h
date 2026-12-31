@@ -3,7 +3,13 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { shading_pattern_taps = 16 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ENUMERATIONS]
 
 typedef enum shading_pattern_case : uint32_t {
     shading_pattern_case_gradient,
@@ -18,19 +24,6 @@ typedef enum shading_pattern_case : uint32_t {
     shading_pattern_case_border,
     shading_pattern_case_triangular_border
 } shading_pattern_case;
-
-typedef struct shading_pattern_sample {
-    float value;
-    float variance;
-    packed_float2 slope;
-    packed_float2 difference;
-    packed_float2 seen_slope;
-    float slope_variance;
-    float tiled;
-    float shifted;
-} shading_pattern_sample;
-
-enum { shading_pattern_taps = 16 };
 
 typedef enum shading_dual_case : uint32_t {
     shading_dual_case_product,
@@ -49,6 +42,19 @@ typedef enum shading_dual_case : uint32_t {
     shading_dual_case_composed,
     shading_dual_case_along
 } shading_dual_case;
+
+// --- [STRUCTURES]
+
+typedef struct shading_pattern_sample {
+    float value;
+    float variance;
+    packed_float2 slope;
+    packed_float2 difference;
+    packed_float2 seen_slope;
+    float slope_variance;
+    float tiled;
+    float shifted;
+} shading_pattern_sample;
 
 typedef struct shading_dual {
     float value;

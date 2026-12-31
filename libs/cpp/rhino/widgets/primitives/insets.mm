@@ -165,6 +165,17 @@ public:
     }
 };
 
+struct Calibration {
+    double length;
+    double half;
+    double baseline;
+};
+
+struct Scale_caption {
+    Run run;
+    Anchor anchor;
+};
+
 }
 
 struct Capture {
@@ -189,22 +200,11 @@ struct Capture {
     auto outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer>;
 };
 
-namespace {
-
-struct Calibration {
-    double length;
-    double half;
-    double baseline;
-};
-
-struct Scale_caption {
-    Run run;
-    Anchor anchor;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STATES]
+
+namespace {
 
 auto Object_state::of(const CRhinoObject& object) -> Object_state {
     const auto rows = [](const ON_SimpleArray<ON_COMPONENT_INDEX>& components) static { return std::span{components} | std::ranges::to<std::vector>(); };
@@ -516,40 +516,6 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
 
 }
 
-auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer> {
-    const auto tessellate = [&] {
-        const double resolution = std::bit_ceil(static_cast<unsigned int>(std::ceil(diameter)));
-        const auto point = [](const ON_3dPoint& at) static {
-            const auto word = [](double value) static { return static_cast<std::int16_t>(std::lround(std::clamp(value, 0.0, 1.0) * std::numeric_limits<std::int16_t>::max())); };
-            return std::bit_cast<std::uint32_t>(std::array{word(at.x), word(at.y)});
-        };
-        ON_NurbsCurve quadratics;
-        const bool bezier = curve.Degree() == 2 && curve.GetNurbForm(quadratics) != 0 && quadratics.Degree() == 2 && !quadratics.IsRational() && quadratics.MakePiecewiseBezier();
-        const auto controls = std::views::indices(quadratics.CVCount()) | std::views::transform([&](int index) { return ON_3dPoint{quadratics.ControlPoint(index)}; });
-        const auto fits = [](const ON_3dPoint& at) static { return ON_Interval::ZeroToOne.Includes(at.x) && ON_Interval::ZeroToOne.Includes(at.y); };
-        const bool curved = bezier && std::ranges::all_of(controls, fits);
-        ON_PolylineCurve polyline;
-        const bool exact = curved || curve.IsPolyline(&polyline.m_pline) > 1;
-        const bool converted = exact || RhinoConvertCurveToPolyline(curve, 0, 0, ON_DEFAULT_ANGLE_TOLERANCE, 0.0, 0.0, 0.25 / resolution, 0.0, 0.0, polyline);
-        const auto edge = [](const ON_3dPoint& from, const ON_3dPoint& to) static { return std::array{from, ON_3dPoint::Midpoint(from, to), to}; };
-        const auto packed = [point](auto segments) { return segments | std::views::join | std::views::transform(point) | std::ranges::to<std::vector>(); };
-        const auto span = [&](int index) {
-            const int first = index * quadratics.Degree();
-            return std::array{controls[first], controls[first + 1], controls[first + 2]};
-        };
-        const auto vertices = curved                             ? packed(std::views::indices(quadratics.SpanCount()) | std::views::transform(span))
-                              : converted && polyline.IsClosed() ? packed(polyline.m_pline | std::views::pairwise_transform(edge))
-                                                                 : std::vector<std::uint32_t>{};
-        defined = reader.list().defined;
-        extent = exact ? std::numeric_limits<double>::infinity() : resolution;
-        contour = vertices.empty() || vertices.size() > 3UZ * inset_most_arcs
-                      ? nil
-                      : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
-        return contour;
-    };
-    return contour.device == device && extent >= diameter && defined == reader.list().defined ? contour : tessellate();
-}
-
 // --- [SHOTS]
 
 auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, Shot& shot) -> std::expected<void, values::Rhino_error> {
@@ -606,6 +572,8 @@ auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, c
         .and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); })
         .and_then(capture);
 }
+
+// --- [DRAWING]
 
 namespace {
 
@@ -742,6 +710,40 @@ auto draw_caption(Scale_caption& caption, const Resolved_style& style, const ON_
     label(target, caption.run, caption.anchor, plain, false, std::nullopt);
 }
 
+}
+
+auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer> {
+    const auto tessellate = [&] {
+        const double resolution = std::bit_ceil(static_cast<unsigned int>(std::ceil(diameter)));
+        const auto point = [](const ON_3dPoint& at) static {
+            const auto word = [](double value) static { return static_cast<std::int16_t>(std::lround(std::clamp(value, 0.0, 1.0) * std::numeric_limits<std::int16_t>::max())); };
+            return std::bit_cast<std::uint32_t>(std::array{word(at.x), word(at.y)});
+        };
+        ON_NurbsCurve quadratics;
+        const bool bezier = curve.Degree() == 2 && curve.GetNurbForm(quadratics) != 0 && quadratics.Degree() == 2 && !quadratics.IsRational() && quadratics.MakePiecewiseBezier();
+        const auto controls = std::views::indices(quadratics.CVCount()) | std::views::transform([&](int index) { return ON_3dPoint{quadratics.ControlPoint(index)}; });
+        const auto fits = [](const ON_3dPoint& at) static { return ON_Interval::ZeroToOne.Includes(at.x) && ON_Interval::ZeroToOne.Includes(at.y); };
+        const bool curved = bezier && std::ranges::all_of(controls, fits);
+        ON_PolylineCurve polyline;
+        const bool exact = curved || curve.IsPolyline(&polyline.m_pline) > 1;
+        const bool converted = exact || RhinoConvertCurveToPolyline(curve, 0, 0, ON_DEFAULT_ANGLE_TOLERANCE, 0.0, 0.0, 0.25 / resolution, 0.0, 0.0, polyline);
+        const auto edge = [](const ON_3dPoint& from, const ON_3dPoint& to) static { return std::array{from, ON_3dPoint::Midpoint(from, to), to}; };
+        const auto packed = [point](auto segments) { return segments | std::views::join | std::views::transform(point) | std::ranges::to<std::vector>(); };
+        const auto span = [&](int index) {
+            const int first = index * quadratics.Degree();
+            return std::array{controls[first], controls[first + 1], controls[first + 2]};
+        };
+        const auto vertices = curved                             ? packed(std::views::indices(quadratics.SpanCount()) | std::views::transform(span))
+                              : converted && polyline.IsClosed() ? packed(polyline.m_pline | std::views::pairwise_transform(edge))
+                                                                 : std::vector<std::uint32_t>{};
+        defined = reader.list().defined;
+        extent = exact ? std::numeric_limits<double>::infinity() : resolution;
+        contour = vertices.empty() || vertices.size() > 3UZ * inset_most_arcs
+                      ? nil
+                      : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
+        return contour;
+    };
+    return contour.device == device && extent >= diameter && defined == reader.list().defined ? contour : tessellate();
 }
 
 auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& style) -> std::expected<void, values::Rhino_error> {

@@ -31,8 +31,6 @@ using atomic_bool = atomic<bool>;
 
 inline auto atomic_thread_fence(const mem_flags, const memory_order order, const auto...) -> void { __atomic_thread_fence(int(order)); }
 
-// --- [VALUES]
-
 template <typename T>
 auto atomic_load_explicit(const volatile atomic<T>* const held, const memory_order order, const auto...) -> T {
     return emulation::Atomic{&held->value, int(order)}.load();
@@ -54,8 +52,6 @@ template <typename T>
 auto atomic_compare_exchange_weak(volatile atomic<T>* const held, T* const expected, const std::type_identity_t<T> value) -> bool {
     return atomic_compare_exchange_weak_explicit(held, expected, value, memory_order_seq_cst, memory_order_seq_cst);
 }
-
-// --- [ARITHMETIC]
 
 #define ATOMIC_UPDATE(name) \
     template <typename T> \

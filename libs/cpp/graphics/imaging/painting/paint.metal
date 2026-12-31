@@ -21,13 +21,11 @@
 #include "graphics/shading/textures.h"
 #include "paint.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool paint_flakes_stated [[function_constant(imaging_paint_constant_flakes)]];
 
-static inline auto paint_flakes() -> bool { return is_function_constant_defined(paint_flakes_stated) && paint_flakes_stated; }
-
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float micrometers = 1.0e+6F;
 constexpr constant float water_viscosity = 1.0e-3F;
@@ -91,11 +89,6 @@ struct Paint_film {
     friend auto operator*(const Paint_film a, const float amount) -> Paint_film { return {a.planes * amount}; }
 };
 
-template <typename Texture>
-inline auto paint_planes(const Texture painting) -> uint {
-    return (painting.get_array_size() - 1U) / 2U;
-}
-
 struct Painted {
     Paint_film floating;
     Paint_film settled;
@@ -104,24 +97,13 @@ struct Painted {
     float wet;
     float roughness MEANING("Of what is dry below the paint of this layer");
 
-    static auto of(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at) -> Painted {
-        const uint planes = paint_planes(painting);
-        const float4 sheet = painting.read(at, 2U * planes);
-        return {Paint_film::of(painting, at, 0U, planes), Paint_film::of(painting, at, planes, planes), sheet.x, sheet.y, sheet.z, sheet.w};
-    }
+    static auto of(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at) -> Painted;
 
     auto film() const -> Paint_film { return floating + settled; }
 
     auto dried() const -> Painted { return water < driest ? Painted{{}, film(), height, water, 0.0F, roughness} : *this; }
 
-    auto write(const metal::texture2d_array<float, metal::access::write> output, const uint2 at) const -> void {
-        const uint planes = paint_planes(output);
-        Paint_film::each_plane(planes, [&](const uint plane) {
-            output.write(floating[plane], at, plane);
-            output.write(settled[plane], at, planes + plane);
-        });
-        output.write(float4(height, water, wet, roughness), at, 2U * planes);
-    }
+    auto write(const metal::texture2d_array<float, metal::access::write> output, const uint2 at) const -> void;
 };
 
 struct Paint_ground {
@@ -200,53 +182,7 @@ struct Paints {
         return with<&Paint_ground::diffuse>(ground, ground.diffuse.mapped([&](const float4 band) { return saunderson_external(band, index); }));
     }
 
-    auto coated(const Paint_film amounts, const Paint_ground& ground, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
-        struct Grains {
-            float4 facing;
-            float4 edge;
-            float4 middle;
-            float3 stopped;
-        };
-
-        const Pigment body = film(amounts);
-        const auto flecked = [&] {
-            const Grains grains = fold(Steps<imaging_paint_limit_pigments>(4U * planes), Grains{}, [&](const uint index, const Grains held) {
-                const auto read = [&](const uint column) { return table.read(uint2(column, index)); };
-                const float4 flake = read(imaging_paint_column_grains);
-                const float amount = amounts[index / 4U][index % 4U] * flake.x;
-                const auto added = [&] {
-                    const float3 facing = read(imaging_paint_column_facing).rgb;
-                    const float share = -expm1(-amount);
-                    const auto resolved = [&] {
-                        const Dual<2> field = gradient_noise(index)(point / flake.y, Dual<2>::diagonal(float2(pixel / flake.y)));
-                        const float covered = metal::mix(share, patches(field, share).value, frequency_clamp(pixel / flake.y));
-                        return -log1p(-metal::clamp(covered, 0.0F, 1.0F - FLT_EPSILON));
-                    };
-                    const float depth = pixel > 0.0F && pixel < flake.y ? resolved() : amount;
-                    return Grains{
-                        held.facing + depth * float4(facing, 1.0F),
-                        held.edge + depth * float4(read(imaging_paint_column_edge).rgb, flake.z * flake.z),
-                        held.middle + depth * float4(read(imaging_paint_column_middle).rgb, flake.y * flake.y),
-                        held.stopped + depth * (flake.w > 0.0F ? metal::saturate(facing) : float3(1.0F))
-                    };
-                };
-                return amount > 0.0F ? added() : held;
-            });
-            const float fraction = exprel(-grains.facing.w);
-            const float3 open = metal::saturate(1.0F - grains.stopped * fraction);
-            const float3 through = metal::saturate(body.direct().color());
-            const float visible = metal::max3(through.x, through.y, through.z);
-            const float4 beneath(through * open, visible * metal::exp(-grains.facing.w));
-            const float4 among = metal::sqrt(float4(through, visible)) * fraction;
-            return Paint_ground{
-                body.over(ground.diffuse * Band_spectrum::reflecting(open)),
-                ground.facing * beneath + grains.facing * among,
-                ground.edge * beneath + grains.edge * among,
-                ground.middle * beneath + grains.middle * among
-            };
-        };
-        return paint_flakes() ? flecked() : Paint_ground{body.over(ground.diffuse)};
-    }
+    auto coated(const Paint_film amounts, const Paint_ground& ground, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground;
 
     auto over(const Paint_film amounts, const Paint_ground& ground, const float index, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
         return seen(coated(amounts, within(ground), point, pixel), index);
@@ -309,6 +245,78 @@ struct Wet_paint {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PAINT]
+
+static inline auto paint_flakes() -> bool { return is_function_constant_defined(paint_flakes_stated) && paint_flakes_stated; }
+
+template <typename Texture>
+inline auto paint_planes(const Texture painting) -> uint {
+    return (painting.get_array_size() - 1U) / 2U;
+}
+
+inline auto Painted::of(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at) -> Painted {
+    const uint planes = paint_planes(painting);
+    const float4 sheet = painting.read(at, 2U * planes);
+    return {Paint_film::of(painting, at, 0U, planes), Paint_film::of(painting, at, planes, planes), sheet.x, sheet.y, sheet.z, sheet.w};
+}
+
+inline auto Painted::write(const metal::texture2d_array<float, metal::access::write> output, const uint2 at) const -> void {
+    const uint planes = paint_planes(output);
+    Paint_film::each_plane(planes, [&](const uint plane) {
+        output.write(floating[plane], at, plane);
+        output.write(settled[plane], at, planes + plane);
+    });
+    output.write(float4(height, water, wet, roughness), at, 2U * planes);
+}
+
+inline auto Paints::coated(const Paint_film amounts, const Paint_ground& ground, const float2 point, const float pixel) const -> Paint_ground {
+    struct Grains {
+        float4 facing;
+        float4 edge;
+        float4 middle;
+        float3 stopped;
+    };
+
+    const Pigment body = film(amounts);
+    const auto flecked = [&] {
+        const Grains grains = fold(Steps<imaging_paint_limit_pigments>(4U * planes), Grains{}, [&](const uint index, const Grains held) {
+            const auto read = [&](const uint column) { return table.read(uint2(column, index)); };
+            const float4 flake = read(imaging_paint_column_grains);
+            const float amount = amounts[index / 4U][index % 4U] * flake.x;
+            const auto added = [&] {
+                const float3 facing = read(imaging_paint_column_facing).rgb;
+                const float share = -expm1(-amount);
+                const auto resolved = [&] {
+                    const Dual<2> field = gradient_noise(index)(point / flake.y, Dual<2>::diagonal(float2(pixel / flake.y)));
+                    const float covered = metal::mix(share, patches(field, share).value, frequency_clamp(pixel / flake.y));
+                    return -log1p(-metal::clamp(covered, 0.0F, 1.0F - FLT_EPSILON));
+                };
+                const float depth = pixel > 0.0F && pixel < flake.y ? resolved() : amount;
+                return Grains{
+                    held.facing + depth * float4(facing, 1.0F),
+                    held.edge + depth * float4(read(imaging_paint_column_edge).rgb, flake.z * flake.z),
+                    held.middle + depth * float4(read(imaging_paint_column_middle).rgb, flake.y * flake.y),
+                    held.stopped + depth * (flake.w > 0.0F ? metal::saturate(facing) : float3(1.0F))
+                };
+            };
+            return amount > 0.0F ? added() : held;
+        });
+        const float fraction = exprel(-grains.facing.w);
+        const float3 open = metal::saturate(1.0F - grains.stopped * fraction);
+        const float3 through = metal::saturate(body.direct().color());
+        const float visible = metal::max3(through.x, through.y, through.z);
+        const float4 beneath(through * open, visible * metal::exp(-grains.facing.w));
+        const float4 among = metal::sqrt(float4(through, visible)) * fraction;
+        return Paint_ground{
+            body.over(ground.diffuse * Band_spectrum::reflecting(open)),
+            ground.facing * beneath + grains.facing * among,
+            ground.edge * beneath + grains.edge * among,
+            ground.middle * beneath + grains.middle * among
+        };
+    };
+    return paint_flakes() ? flecked() : Paint_ground{body.over(ground.diffuse)};
+}
 
 // --- [GROUND]
 

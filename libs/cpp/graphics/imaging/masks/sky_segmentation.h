@@ -32,9 +32,10 @@ typedef struct SUBJECT(quality) imaging_sky {
 
 static_assert(sizeof(imaging_sky) == 8U && alignof(imaging_sky) == 4U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Passes that find the sky of a picture, with or without a matte that marks it, down to its edge") size_t imaging_sky_plan(
     const imaging_sky* _Nonnull sky, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

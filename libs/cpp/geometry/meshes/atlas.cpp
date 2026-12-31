@@ -27,6 +27,17 @@
 
 namespace geometry::meshes {
 
+namespace {
+
+using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::present;
+using data::outcomes::require;
+
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Charts {
     std::vector<std::uint32_t> numbers;
     std::vector<std::uint32_t> regions;
@@ -37,13 +48,6 @@ struct Charts {
 };
 
 namespace {
-
-using data::outcomes::borrowed;
-using data::outcomes::build_from;
-using data::outcomes::present;
-using data::outcomes::require;
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Crossing {
     std::size_t from{};
@@ -132,15 +136,17 @@ struct Atlas {
     }
 };
 
+}
+
+}
+
+struct mesh_atlas : geometry::meshes::Atlas {};
+
+namespace geometry::meshes {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto shared_part(const mesh_window& first, const mesh_window& second) -> mesh_window {
-    const auto column = std::max(first.x, second.x);
-    const auto row = std::max(first.y, second.y);
-    const auto right = std::max(column, std::min(first.x + first.width, second.x + second.width));
-    const auto bottom = std::max(row, std::min(first.y + first.height, second.y + second.height));
-    return {.x = column, .y = row, .width = right - column, .height = bottom - row};
-}
+namespace {
 
 // --- [CHARTS]
 
@@ -205,6 +211,14 @@ auto charted(const Shape& shape, const Progress& progress) -> std::expected<std:
 
 // --- [OVERLAPS]
 
+auto shared_part(const mesh_window& first, const mesh_window& second) -> mesh_window {
+    const auto column = std::max(first.x, second.x);
+    const auto row = std::max(first.y, second.y);
+    const auto right = std::max(column, std::min(first.x + first.width, second.x + second.width));
+    const auto bottom = std::max(row, std::min(first.y + first.height, second.y + second.height));
+    return {.x = column, .y = row, .width = right - column, .height = bottom - row};
+}
+
 auto box_of(const Eigen::Matrix<float, 2, 3>& corners) -> Eigen::AlignedBox2f { return {corners.rowwise().minCoeff(), corners.rowwise().maxCoeff()}; }
 
 auto box_of(const mesh_window& window) -> Eigen::AlignedBox2f {
@@ -248,19 +262,6 @@ auto tiles_of(const Shape& shape, std::uint32_t slot) -> std::vector<std::array<
 }
 
 // --- [BINS]
-
-auto typical(std::vector<Spacing> spacings) -> float {
-    struct Middle {
-        float pitch{};
-        double below{};
-    };
-
-    sort_range(spacings, [](const Spacing& finer, const Spacing& coarser) static { return finer.pitch < coarser.pitch; });
-    const auto whole = std::ranges::fold_left(spacings, 0.0, [](double held, const Spacing& next) static { return held + static_cast<double>(next.texels); });
-    return std::ranges::fold_left(spacings, Middle{}, [&](const Middle& held, const Spacing& next) {
-        return Middle{.pitch = held.below < 0.5 * whole ? next.pitch : held.pitch, .below = held.below + static_cast<double>(next.texels)};
-    }).pitch;
-}
 
 template <std::invocable<std::uint32_t> Corners, std::predicate<const Eigen::Matrix<float, 2, 3>&, const mesh_window&> Meets>
 auto celled(const Atlas& atlas, std::span<const std::uint32_t> items, const Progress& progress, const Corners& corners_of, const Meets& meets) -> std::expected<Bins, mesh_status> {
@@ -366,18 +367,11 @@ auto draw_cell(const Atlas& atlas, std::size_t index, const mesh_window& window,
     });
 }
 
+}
+
 // --- [CONTINUATION]
 
-auto way_at(const Patch& patch [[clang::lifetimebound]], std::size_t texel) -> std::optional<const Way&> {
-    const auto found = std::ranges::lower_bound(patch.ways, texel, {}, &Way::place);
-    return found != patch.ways.end() && found->place == texel ? std::optional<const Way&>{*found} : std::nullopt;
-}
-
-auto point_of(const mesh_site& site, std::optional<const Way&> past, const Placed& body [[clang::lifetimebound]]) -> std::optional<Surface_point> {
-    return site.body != absent
-               ? std::optional{Surface_point{.body = body, .triangle = site.triangle, .weights = weights_of(site), .ways = past.transform([](const Way& held) static { return held.axes; })}}
-               : std::nullopt;
-}
+namespace {
 
 auto displayed(const Atlas& atlas, const Continued& held) -> bool {
     const Eigen::Vector2f texel{held.row.texel.x, held.row.texel.y};
@@ -515,7 +509,15 @@ auto paired_with(const Atlas& atlas, const mesh_continuation& continuation) -> s
     return landing(atlas, continuation).transform(bits).value_or(0U);
 }
 
-// --- [REACH]
+}
+
+auto continuations(const mesh_atlas& atlas) noexcept -> std::expected<std::vector<mesh_continuation>, mesh_status> {
+    return atlas.raster.reach == 0U ? std::vector<mesh_continuation>{} : attempted([&] { return continued_rows(atlas, atlas.whole(), atlas.raster.reach, {}); });
+}
+
+// --- [WINDOWS]
+
+namespace {
 
 auto cell_reach(const Atlas& atlas, std::size_t index) -> std::optional<Cell_reach> {
     struct Gather {
@@ -554,80 +556,6 @@ auto cell_reach(const Atlas& atlas, std::size_t index) -> std::optional<Cell_rea
 
 }
 
-}
-
-struct mesh_atlas : geometry::meshes::Atlas {};
-
-namespace geometry::meshes {
-
-auto continuations(const mesh_atlas& atlas) noexcept -> std::expected<std::vector<mesh_continuation>, mesh_status> {
-    return atlas.raster.reach == 0U ? std::vector<mesh_continuation>{} : attempted([&] { return continued_rows(atlas, atlas.whole(), atlas.raster.reach, {}); });
-}
-
-namespace {
-
-auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, const Progress& progress) -> std::expected<std::unique_ptr<mesh_atlas>, mesh_status> {
-    auto atlas = std::make_unique<mesh_atlas>();
-    std::vector<Spacing> spacings(shape->triangles.size());
-    const auto space = [&](std::size_t index) {
-        const auto triangle = static_cast<std::uint32_t>(index);
-        const auto corners = atlas->texels(triangle);
-        const auto box = box_of(corners);
-        const auto whole = box_of(atlas->whole());
-        const bool seen = atlas->shows(triangle) && corners.allFinite() && (box.min().array() < whole.max().array()).all() && (box.max().array() > 0.0F).all();
-        const float texels = 0.5F * std::abs((Eigen::Matrix2f{} << corners.col(1) - corners.col(0), corners.col(2) - corners.col(0)).finished().determinant());
-        const float area = 0.5F * shape->face(triangle).norm();
-        spacings[index] = seen && texels > 0.0F && std::isfinite(texels) && std::isfinite(area) ? Spacing{.pitch = std::sqrt(area / texels), .texels = texels} : Spacing{};
-    };
-    const auto border_corners = [&](std::uint32_t border) -> Eigen::Matrix<float, 2, 3> {
-        const auto corners = atlas->texels(border / 3U);
-        return (Eigen::Matrix<float, 2, 3>{} << corners.col(border % 3U), corners.col((border % 3U + 1U) % 3U), corners.col(border % 3U)).finished();
-    };
-    const auto ends = [&](std::uint32_t triangle) {
-        return std::views::indices(3U) | std::views::transform([&, triangle](std::uint32_t side) {
-            const bool open = !atlas->charts->joined[triangle][side] || !atlas->shows(shape->edges().across[triangle][side] / 3U);
-            return open ? std::optional{3U * triangle + side} : std::nullopt;
-        }) | std::views::join;
-    };
-    const auto bin = [&] {
-        const auto seen = std::views::indices(static_cast<std::uint32_t>(spacings.size()))
-                          | std::views::filter([&](std::uint32_t triangle) { return spacings[triangle].texels > 0.0F; })
-                          | std::ranges::to<std::vector>();
-        const auto borders = seen | std::views::transform(ends) | std::views::join | std::ranges::to<std::vector>();
-        atlas->pitch = typical(seen | std::views::transform([&](std::uint32_t triangle) { return spacings[triangle]; }) | std::ranges::to<std::vector>());
-        return build_from(
-            [&](Bins drawn, Bins limits) {
-                atlas->drawn = std::move(drawn);
-                atlas->borders = std::move(limits);
-                return std::move(atlas);
-            },
-            celled(
-                *atlas,
-                seen,
-                progress.part(0.2),
-                [&](std::uint32_t triangle) { return atlas->texels(triangle); },
-                [](const Eigen::Matrix<float, 2, 3>& corners, const mesh_window& cell) static { return touches(corners, box_of(cell)); }),
-            celled(*atlas, borders, progress.part(0.1), border_corners, [](const Eigen::Matrix<float, 2, 3>&, const mesh_window&) static { return true; }));
-    };
-    atlas->shape = shape;
-    atlas->raster = raster;
-    return shape->connect(progress.part(0.4))
-        .and_then([&] { return shape->charts.make(progress.part(0.2), [&](const Progress& part) { return charted(*shape, part); }); })
-        .and_then([&] {
-            atlas->charts = *shape->charts;
-            return each(spacings.size(), items_per_task, progress.part(0.1), space);
-        })
-        .and_then(bin);
-}
-
-}
-
-// --- [PATCHES]
-
-auto Patch::point(std::size_t texel, const Placed& body) const -> std::optional<Surface_point> { return point_of(sites[texel], way_at(*this, texel), body); }
-
-auto lies_on(const mesh_atlas& atlas, const Scene& scene, std::uint32_t body) -> bool { return body < scene.bodies.size() && scene.bodies[body].shape == atlas.shape; }
-
 auto changed_windows(const mesh_atlas& atlas, const std::function<bool(std::span<const std::uint32_t>, const Cell_reach&)>& changed, const Progress& progress)
     -> std::expected<std::vector<mesh_window>, mesh_status> {
     const auto count = atlas.drawn.count();
@@ -648,6 +576,25 @@ auto changed_windows(const mesh_atlas& atlas, const std::function<bool(std::span
         return listed | std::views::chunk_by(beside) | std::views::transform(run) | std::ranges::to<std::vector>();
     });
 }
+
+// --- [PATCHES]
+
+namespace {
+
+auto way_at(const Patch& patch [[clang::lifetimebound]], std::size_t texel) -> std::optional<const Way&> {
+    const auto found = std::ranges::lower_bound(patch.ways, texel, {}, &Way::place);
+    return found != patch.ways.end() && found->place == texel ? std::optional<const Way&>{*found} : std::nullopt;
+}
+
+auto point_of(const mesh_site& site, std::optional<const Way&> past, const Placed& body [[clang::lifetimebound]]) -> std::optional<Surface_point> {
+    return site.body != absent
+               ? std::optional{Surface_point{.body = body, .triangle = site.triangle, .weights = weights_of(site), .ways = past.transform([](const Way& held) static { return held.axes; })}}
+               : std::nullopt;
+}
+
+}
+
+auto Patch::point(std::size_t texel, const Placed& body) const -> std::optional<Surface_point> { return point_of(sites[texel], way_at(*this, texel), body); }
 
 auto each_patch(const Charted_places& held, bool bordered, const Progress& progress, const std::function<void(const Patch&)>& visit) -> std::expected<void, mesh_status> {
     const mesh_atlas& atlas = held.atlas;
@@ -710,7 +657,80 @@ auto places_of(const mesh_places& places, bool surrounded, std::optional<const S
     return places.atlas != nullptr ? charted(*places.atlas) : listed();
 }
 
+auto lies_on(const mesh_atlas& atlas, const Scene& scene, std::uint32_t body) -> bool { return body < scene.bodies.size() && scene.bodies[body].shape == atlas.shape; }
+
 // --- [INTERFACE]
+
+namespace {
+
+auto typical(std::vector<Spacing> spacings) -> float {
+    struct Middle {
+        float pitch{};
+        double below{};
+    };
+
+    sort_range(spacings, [](const Spacing& finer, const Spacing& coarser) static { return finer.pitch < coarser.pitch; });
+    const auto whole = std::ranges::fold_left(spacings, 0.0, [](double held, const Spacing& next) static { return held + static_cast<double>(next.texels); });
+    return std::ranges::fold_left(spacings, Middle{}, [&](const Middle& held, const Spacing& next) {
+        return Middle{.pitch = held.below < 0.5 * whole ? next.pitch : held.pitch, .below = held.below + static_cast<double>(next.texels)};
+    }).pitch;
+}
+
+auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, const Progress& progress) -> std::expected<std::unique_ptr<mesh_atlas>, mesh_status> {
+    auto atlas = std::make_unique<mesh_atlas>();
+    std::vector<Spacing> spacings(shape->triangles.size());
+    const auto space = [&](std::size_t index) {
+        const auto triangle = static_cast<std::uint32_t>(index);
+        const auto corners = atlas->texels(triangle);
+        const auto box = box_of(corners);
+        const auto whole = box_of(atlas->whole());
+        const bool seen = atlas->shows(triangle) && corners.allFinite() && (box.min().array() < whole.max().array()).all() && (box.max().array() > 0.0F).all();
+        const float texels = 0.5F * std::abs((Eigen::Matrix2f{} << corners.col(1) - corners.col(0), corners.col(2) - corners.col(0)).finished().determinant());
+        const float area = 0.5F * shape->face(triangle).norm();
+        spacings[index] = seen && texels > 0.0F && std::isfinite(texels) && std::isfinite(area) ? Spacing{.pitch = std::sqrt(area / texels), .texels = texels} : Spacing{};
+    };
+    const auto border_corners = [&](std::uint32_t border) -> Eigen::Matrix<float, 2, 3> {
+        const auto corners = atlas->texels(border / 3U);
+        return (Eigen::Matrix<float, 2, 3>{} << corners.col(border % 3U), corners.col((border % 3U + 1U) % 3U), corners.col(border % 3U)).finished();
+    };
+    const auto ends = [&](std::uint32_t triangle) {
+        return std::views::indices(3U) | std::views::transform([&, triangle](std::uint32_t side) {
+            const bool open = !atlas->charts->joined[triangle][side] || !atlas->shows(shape->edges().across[triangle][side] / 3U);
+            return open ? std::optional{3U * triangle + side} : std::nullopt;
+        }) | std::views::join;
+    };
+    const auto bin = [&] {
+        const auto seen = std::views::indices(static_cast<std::uint32_t>(spacings.size()))
+                          | std::views::filter([&](std::uint32_t triangle) { return spacings[triangle].texels > 0.0F; })
+                          | std::ranges::to<std::vector>();
+        const auto borders = seen | std::views::transform(ends) | std::views::join | std::ranges::to<std::vector>();
+        atlas->pitch = typical(seen | std::views::transform([&](std::uint32_t triangle) { return spacings[triangle]; }) | std::ranges::to<std::vector>());
+        return build_from(
+            [&](Bins drawn, Bins limits) {
+                atlas->drawn = std::move(drawn);
+                atlas->borders = std::move(limits);
+                return std::move(atlas);
+            },
+            celled(
+                *atlas,
+                seen,
+                progress.part(0.2),
+                [&](std::uint32_t triangle) { return atlas->texels(triangle); },
+                [](const Eigen::Matrix<float, 2, 3>& corners, const mesh_window& cell) static { return touches(corners, box_of(cell)); }),
+            celled(*atlas, borders, progress.part(0.1), border_corners, [](const Eigen::Matrix<float, 2, 3>&, const mesh_window&) static { return true; }));
+    };
+    atlas->shape = shape;
+    atlas->raster = raster;
+    return shape->connect(progress.part(0.4))
+        .and_then([&] { return shape->charts.make(progress.part(0.2), [&](const Progress& part) { return charted(*shape, part); }); })
+        .and_then([&] {
+            atlas->charts = *shape->charts;
+            return each(spacings.size(), items_per_task, progress.part(0.1), space);
+        })
+        .and_then(bin);
+}
+
+}
 
 extern "C" mesh_status mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners, size_t capacity, size_t* count) noexcept {
     return boundary({}, [&](const Progress&) {

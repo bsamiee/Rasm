@@ -27,17 +27,12 @@ typedef struct emulation_lane {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] const emulation_lane* _Nullable emulation_lane_current(void);
-
 [[gnu::nothrow, clang::convergent]] uint64_t emulation_lanes_exchange(emulation_scope scope, const void* value, size_t size, void* gathered);
-
 [[gnu::nothrow, clang::convergent]] void emulation_lanes_wait(emulation_scope scope);
-
 [[gnu::nothrow]] void* emulation_group_memory(const void* key, size_t size);
-
 [[noreturn, gnu::nothrow]] void emulation_lane_absent(const char* function, uint32_t lane);
 
 [[gnu::nothrow]] void emulation_rows_dispatch(uint32_t rows, uint32_t layers, uint32_t workers, void (*form)(const void* kernel, uint32_t row, uint32_t layer), const void* kernel);
-
 [[nodiscard, gnu::nothrow]] emulation_dispatch emulation_groups_dispatch(uint64_t groups,
     uint32_t most,
     uint32_t lanes,

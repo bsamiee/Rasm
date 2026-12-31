@@ -29,8 +29,12 @@ using scheduling::texels;
 using scheduling::within;
 using scheduling::within_limits;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr auto tile_halvings = std::uint32_t{effect_indirect_light_tile_halvings};
 constexpr auto worth_skipping = 4.0F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Cascade {
     scheduling_request request;

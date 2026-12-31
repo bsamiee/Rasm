@@ -28,6 +28,7 @@ typedef struct imaging_pose {
 static_assert(sizeof(imaging_pose) == 8U && alignof(imaging_pose) == 4U);
 
 #ifndef __METAL_VERSION__
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_pose_role : uint32_t {
     imaging_pose_role_picture MEANING("This frame in linear light"),
     imaging_pose_role_objects MEANING("Object numbers in red, read at the nearest pixel"),

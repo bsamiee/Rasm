@@ -58,14 +58,6 @@ typedef struct simulation_particle_shown {
 static_assert(sizeof(simulation_particle_look) == 60U && alignof(simulation_particle_look) == 4U);
 static_assert(sizeof(simulation_particle_sight) == 448U && alignof(simulation_particle_sight) == 4U && sizeof(simulation_particle_shown) == 520U);
 
-// --- [PRESETS]
-
-PRESET(simulation_particle_look, dust) = {.albedo = {0.6F, 0.56F, 0.5F}, .opacity = 1.0F, .softness = 0.6F, .size = 1.0F, .aspect = 1.0F, .shape = effect_sprite_shape_disc};
-
-PRESET(simulation_particle_look, confetti) = {.albedo = {0.8F, 0.2F, 0.3F}, .opacity = 1.0F, .size = 1.0F, .aspect = 0.65F, .turn = 12.0F, .shape = effect_sprite_shape_sheet};
-
-PRESET(simulation_particle_look, ember) = {.albedo = {0.05F, 0.05F, 0.05F}, .emissivity = 0.9F, .opacity = 1.0F, .softness = 0.3F, .size = 1.0F, .aspect = 1.0F, .shape = effect_sprite_shape_disc};
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -92,7 +84,21 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_spr
 
 static_assert(sizeof(simulation_particle_drawing) == 496U);
 
+#pragma clang assume_nonnull end
+
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET(simulation_particle_look, dust) = {.albedo = {0.6F, 0.56F, 0.5F}, .opacity = 1.0F, .softness = 0.6F, .size = 1.0F, .aspect = 1.0F, .shape = effect_sprite_shape_disc};
+PRESET(simulation_particle_look, confetti) = {.albedo = {0.8F, 0.2F, 0.3F}, .opacity = 1.0F, .size = 1.0F, .aspect = 0.65F, .turn = 12.0F, .shape = effect_sprite_shape_sheet};
+PRESET(simulation_particle_look, ember) = {.albedo = {0.05F, 0.05F, 0.05F}, .emissivity = 0.9F, .opacity = 1.0F, .softness = 0.3F, .size = 1.0F, .aspect = 1.0F, .shape = effect_sprite_shape_disc};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
 
 #ifdef __cplusplus
 extern "C" {

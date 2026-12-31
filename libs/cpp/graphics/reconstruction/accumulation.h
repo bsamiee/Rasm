@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_curves>
 
@@ -28,11 +29,15 @@ static_assert(sizeof(reconstruction_accumulation) == 32U && alignof(reconstructi
 #ifdef __METAL_VERSION__
 namespace graphics::shading {
 
-// --- [SURFACE_AGREEMENT]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface {
     float distance;
     float4 normal;
+
+    static auto from(const uint2 stored) -> Surface { return {as_type<float>(stored.x), metal::unpack_snorm10a2_to_float(stored.y)}; }
+
+    auto stored() const -> uint2 { return uint2(as_type<uint>(distance), metal::pack_float_to_snorm10a2(normal)); }
 
     template <typename T, typename Read>
     static auto lean(const metal::texture2d<T, metal::access::read> image, const int2 at, const Read& read, const float here) -> float2 {
@@ -47,10 +52,6 @@ struct Surface {
         const float4 slopes = first * metal::saturate(1.0F - safe_div(bend, metal::abs(first) + metal::abs(second)));
         return metal::select(-slopes.zw, slopes.xy, slopes.xy != 0.0F && (bend.xy <= bend.zw || slopes.zw == 0.0F));
     }
-
-    static auto from(const uint2 stored) -> Surface { return {as_type<float>(stored.x), metal::unpack_snorm10a2_to_float(stored.y)}; }
-
-    auto stored() const -> uint2 { return uint2(as_type<uint>(distance), metal::pack_float_to_snorm10a2(normal)); }
 
     auto matching(const float2 lean, const reconstruction_accumulation settings) const {
         constexpr float stored_turn = 2.0F / 511.0F;
@@ -69,8 +70,6 @@ struct Surface {
     }
 };
 
-// --- [NEIGHBORHOODS]
-
 template <uint Taps>
 struct Neighborhood {
     metal::array<float4, Taps> levels;
@@ -86,8 +85,6 @@ struct Neighborhood {
         });
     }
 };
-
-// --- [TEMPORAL_HISTORY]
 
 struct History {
     float4 mean;
@@ -109,11 +106,77 @@ struct Reprojected_history {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ACCUMULATION]
-
 static inline auto history_decay(const float interval, const float half_life) -> float { return half_life > 0.0F ? metal::exp2(-interval / half_life) : 0.0F; }
 
 static inline auto mean_square(const float3 color) -> float { return metal::length_squared(color) / 3.0F; }
+
+template <typename Agreement>
+static inline auto reproject_history(const metal::texture2d<float> mean, const metal::texture2d<float> state, const float2 at, const Agreement& agreement, const float confidence, const bool sparse)
+    -> Reprojected_history {
+    struct History_taps {
+        metal::float4x4 sums = metal::float4x4(0.0F);
+        float4 low = float4(INFINITY);
+        float4 high = float4(-INFINITY);
+        bool complete = true;
+    };
+
+    const float2 foot = at - 0.5F;
+    const int2 first = int2(metal::floor(foot));
+    const float2 phase = foot - float2(first);
+    const uint2 extent = texture_extent(mean);
+    const auto statistics = [&](const uint2 texel) {
+        const float3 stored = metal::all(texel < extent) ? read_or(state, texel, float4(float(HALF_MAX), 0.0F, 0.0F, 0.0F)).xyz : float3(0.0F);
+        return present(stored) ? stored : float3(0.0F);
+    };
+    const auto joined = [&](const History_taps& held, const uint2 texel, const float central, const float broad, const float cubic) {
+        const float trust = metal::all(texel < extent) && (broad > 0.0F || cubic != 0.0F) ? confidence * agreement(texel) : 0.0F;
+        const float4 stored = trust > 0.0F ? mean.read(texel) : float4(NAN);
+        const float agreed = present(stored) ? trust : 0.0F;
+        const float4 level = agreed > 0.0F ? stored : float4(0.0F);
+        const float3 known = agreed * central > 0.0F ? statistics(texel) : float3(1.0F, 0.0F, 0.0F);
+        const float samples = metal::saturate(known.x);
+        const float share = agreed * central * samples;
+        return History_taps{
+            held.sums + metal::float4x4(share * level, share * float4(known, 1.0F), cubic * level, (agreed * broad * samples) * float4(level.rgb, 1.0F)),
+            cubic != 0.0F ? metal::min(held.low, level) : held.low,
+            cubic != 0.0F ? metal::max(held.high, level) : held.high,
+            held.complete && (cubic == 0.0F || (agreed > 0.5F && samples > 0.0F))
+        };
+    };
+
+    const auto weights = [unit = metal::float4x4(1.0F)](const float share) {
+        const auto tent = [](const float4 offset) { return metal::max(1.0F - metal::abs(offset), 0.0F); };
+        const float4 apart = float4(-1.0F, 0.0F, 1.0F, 2.0F) - share;
+        return metal::float3x4(tent(apart), 0.5F * (tent(apart - 0.5F) + tent(apart + 0.5F)), metal::catmull_rom(share, unit[0], unit[1], unit[2], unit[3]));
+    };
+    const metal::float3x4 across = weights(phase.x);
+    const metal::float3x4 down = weights(phase.y);
+    const History_taps footprint = fold(Steps<16U>(), History_taps{}, [&](const uint tap, const History_taps& held) {
+        const int2 cell(int(tap & 3U), int(tap >> 2U));
+        const auto weight = [&](const int kind) { return across[kind][cell.x] * down[kind][cell.y]; };
+        return joined(held, as_type<uint2>(first + cell - 1), weight(0), weight(1), held.complete ? weight(2) : 0.0F);
+    });
+    const bool found = footprint.sums[1].w > 0.0F;
+
+    const int2 nearest = int2(metal::round(foot));
+    const auto ring = [&](const uint tap, const int reach) { return as_type<uint2>(nearest + Neighborhood<9U>::offset(tap + (tap >> 2U)).xy * reach); };
+    const auto widened = [&](const uint round, const History_taps& wider) {
+        return fold(Steps<8U>(), wider, [&](const uint tap, const History_taps& held) { return joined(held, ring(tap, 2 << round), 1.0F, 1.0F, 0.0F); });
+    };
+    const History_taps taps = found || !sparse ? footprint : fold(Steps<3U>(), History_taps{}, widened, [](const History_taps& held) { return held.sums[1].w == 0.0F; });
+    const auto gathered = [&] {
+        const metal::float4x4 sums = taps.sums;
+        const float4 level = found && taps.complete ? metal::clamp(sums[2], taps.low, taps.high) : sums[0] / sums[1].w;
+        const History own = History::from(level, float3(found ? sums[1].x : 1.0F, sums[1].yz / sums[1].w));
+        const History start{float4(sums[3].rgb / sums[3].w, 1.0F), 1.0F, own.drift, own.variance};
+        const History around = fold(Steps<16U>(metal::is_null_texture(state) ? 0U : 16U), start, [&](const uint tap, const History held) {
+            const History other = History::from(held.mean, statistics(ring(tap & 7U, 3 << (tap >> 3U))));
+            return other.samples > 0.0F ? History{held.mean, held.samples + 1.0F, held.drift + other.drift, held.variance + other.variance} : held;
+        });
+        return Reprojected_history{own, around};
+    };
+    return taps.sums[1].w > 0.0F ? gathered() : Reprojected_history{};
+}
 
 template <uint Taps>
 static inline auto accumulated(const reconstruction_accumulation settings, const thread Neighborhood<Taps>& window, const Reprojected_history before) -> History {
@@ -158,80 +221,6 @@ static inline auto accumulated(const reconstruction_accumulation settings, const
     return !gathered ? History{sampled ? center : mean, float(sampled), 0.0F, 0.0F} : sums[1].y > 0.0F ? blended() : prior;
 }
 
-// --- [HISTORY_REPROJECTION]
-
-template <typename Agreement>
-static inline auto reproject_history(const metal::texture2d<float> mean, const metal::texture2d<float> state, const float2 at, const Agreement& agreement, const float confidence, const bool sparse)
-    -> Reprojected_history {
-    struct History_taps {
-        metal::float4x4 sums = metal::float4x4(0.0F);
-        float4 low = float4(INFINITY);
-        float4 high = float4(-INFINITY);
-        bool complete = true;
-    };
-
-    const float2 foot = at - 0.5F;
-    const int2 first = int2(metal::floor(foot));
-    const float2 phase = foot - float2(first);
-    const uint2 extent = texture_extent(mean);
-    const auto statistics = [&](const uint2 texel) {
-        const float3 stored = metal::all(texel < extent) ? read_or(state, texel, float4(float(HALF_MAX), 0.0F, 0.0F, 0.0F)).xyz : float3(0.0F);
-        return present(stored) ? stored : float3(0.0F);
-    };
-    const auto joined = [&](const History_taps& held, const uint2 texel, const float central, const float broad, const float cubic) {
-        const float trust = metal::all(texel < extent) && (broad > 0.0F || cubic != 0.0F) ? confidence * agreement(texel) : 0.0F;
-        const float4 stored = trust > 0.0F ? mean.read(texel) : float4(NAN);
-        const float agreed = present(stored) ? trust : 0.0F;
-        const float4 level = agreed > 0.0F ? stored : float4(0.0F);
-        const float3 known = agreed * central > 0.0F ? statistics(texel) : float3(1.0F, 0.0F, 0.0F);
-        const float samples = metal::saturate(known.x);
-        const float share = agreed * central * samples;
-        return History_taps{
-            held.sums + metal::float4x4(share * level, share * float4(known, 1.0F), cubic * level, (agreed * broad * samples) * float4(level.rgb, 1.0F)),
-            cubic != 0.0F ? metal::min(held.low, level) : held.low,
-            cubic != 0.0F ? metal::max(held.high, level) : held.high,
-            held.complete && (cubic == 0.0F || (agreed > 0.5F && samples > 0.0F))
-        };
-    };
-
-    // --- [FOOTPRINT]
-
-    const auto weights = [unit = metal::float4x4(1.0F)](const float share) {
-        const auto tent = [](const float4 offset) { return metal::max(1.0F - metal::abs(offset), 0.0F); };
-        const float4 apart = float4(-1.0F, 0.0F, 1.0F, 2.0F) - share;
-        return metal::float3x4(tent(apart), 0.5F * (tent(apart - 0.5F) + tent(apart + 0.5F)), metal::catmull_rom(share, unit[0], unit[1], unit[2], unit[3]));
-    };
-    const metal::float3x4 across = weights(phase.x);
-    const metal::float3x4 down = weights(phase.y);
-    const History_taps footprint = fold(Steps<16U>(), History_taps{}, [&](const uint tap, const History_taps& held) {
-        const int2 cell(int(tap & 3U), int(tap >> 2U));
-        const auto weight = [&](const int kind) { return across[kind][cell.x] * down[kind][cell.y]; };
-        return joined(held, as_type<uint2>(first + cell - 1), weight(0), weight(1), held.complete ? weight(2) : 0.0F);
-    });
-    const bool found = footprint.sums[1].w > 0.0F;
-
-    // --- [SURROUNDINGS]
-
-    const int2 nearest = int2(metal::round(foot));
-    const auto ring = [&](const uint tap, const int reach) { return as_type<uint2>(nearest + Neighborhood<9U>::offset(tap + (tap >> 2U)).xy * reach); };
-    const auto widened = [&](const uint round, const History_taps& wider) {
-        return fold(Steps<8U>(), wider, [&](const uint tap, const History_taps& held) { return joined(held, ring(tap, 2 << round), 1.0F, 1.0F, 0.0F); });
-    };
-    const History_taps taps = found || !sparse ? footprint : fold(Steps<3U>(), History_taps{}, widened, [](const History_taps& held) { return held.sums[1].w == 0.0F; });
-    const auto gathered = [&] {
-        const metal::float4x4 sums = taps.sums;
-        const float4 level = found && taps.complete ? metal::clamp(sums[2], taps.low, taps.high) : sums[0] / sums[1].w;
-        const History own = History::from(level, float3(found ? sums[1].x : 1.0F, sums[1].yz / sums[1].w));
-        const History start{float4(sums[3].rgb / sums[3].w, 1.0F), 1.0F, own.drift, own.variance};
-        const History around = fold(Steps<16U>(metal::is_null_texture(state) ? 0U : 16U), start, [&](const uint tap, const History held) {
-            const History other = History::from(held.mean, statistics(ring(tap & 7U, 3 << (tap >> 3U))));
-            return other.samples > 0.0F ? History{held.mean, held.samples + 1.0F, held.drift + other.drift, held.variance + other.variance} : held;
-        });
-        return Reprojected_history{own, around};
-    };
-    return taps.sums[1].w > 0.0F ? gathered() : Reprojected_history{};
-}
-
 template <typename Window, typename Agreement>
 static inline auto accumulated(const reconstruction_accumulation settings,
     const float4 center,
@@ -261,4 +250,5 @@ static inline auto accumulated(const reconstruction_accumulation settings,
 }
 
 }
+
 #endif

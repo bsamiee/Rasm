@@ -167,6 +167,12 @@ private:
         }
     };
 
+    std::size_t count_{};
+    std::optional<decltype(Key::index)> free_{};
+    decltype(Key::pool) serial_;
+    bool open_{true};
+    std::deque<Slot> slots_{};
+
     // --- [GENERATIONS]
 
     template <std::invocable<Value&> Work>
@@ -192,12 +198,6 @@ private:
         const bool retired = ckd_add(&slot.generation, generation, 1U);
         slot.next = retired ? position : std::exchange(free_, position).value_or(position);
     }
-
-    std::size_t count_{};
-    std::optional<decltype(Key::index)> free_{};
-    decltype(Key::pool) serial_;
-    bool open_{true};
-    std::deque<Slot> slots_{};
 };
 
 }

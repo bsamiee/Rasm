@@ -617,6 +617,8 @@ auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& conte
     return static_cast<int>(hit.has_value());
 }
 
+// --- [SNAPS]
+
 namespace {
 
 auto snap_all(std::ranges::input_range auto&& items, auto submit) -> bool {

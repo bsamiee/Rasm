@@ -25,7 +25,7 @@ namespace {
 using Catch::Matchers::WithinRel;
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr shading_camera_view straight_down{
     .camera =
@@ -41,6 +41,8 @@ constexpr effect_water_scene black_water{
     .steps = 24U,
     .samples = 4U
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto light(const Operation_stage& stage, const effect_water_scene& scene, std::initializer_list<test::metal::Supplied> supplied) -> double {
     return double{stage.picture(effect_water_plan, scene, effect_water_role_picture, supplied).front()[1]};

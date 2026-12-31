@@ -75,7 +75,7 @@ vector_contours_plan(const vector_contours* contours, const scheduling_request* 
 
 #ifdef __METAL_VERSION__
 
-// --- [LIGHT]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Width as a share of the full stroke and white or black ink at a level line. The slope points uphill and light toward its source") static inline auto vector_contour_light(
     const float2 slope, const float2 light, const float minimum) -> float2 {

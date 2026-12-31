@@ -18,9 +18,10 @@
 #include "reaction.h"
 
 namespace graphics::simulation {
+
 namespace {
 
-// --- [QUANTITIES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto growth_quantities(std::uint32_t role, Quantity height, double time) {
     return std::array{
@@ -32,8 +33,6 @@ auto growth_quantities(std::uint32_t role, Quantity height, double time) {
         Quantity{.role = role, .unit = parameter_unit_meter, .first = 3U},
     };
 }
-
-// --- [SOLVERS]
 
 struct Crystal : Grid_problem<> {
     static constexpr std::array walls{simulation_crystal_role_openness};
@@ -88,6 +87,7 @@ struct Reaction : Grid_problem<> {
 };
 
 }
+
 }
 
 SIMULATION_GRID(crystal, crystal, Crystal, simulation_crystal_scene, simulation_reaction_quantity)

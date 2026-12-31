@@ -127,44 +127,6 @@ struct Passage {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto at_station(vector_tip tip, float position, std::span<const Passage> controls, float share) -> vector_station {
-    auto values = std::bit_cast<std::array<float, Passage::width>>(vector_station{.position = position, .left = 1.0F, .right = 1.0F, .tip = tip});
-    std::array<bool, Passage::width> written{};
-    std::ranges::for_each(controls, [&](const Passage& passage) {
-        const auto& control = passage.control.get();
-        const float level = passage.level(share);
-        const auto answer = field_response_at(control.response, packed_float4{level, level, level, level});
-        const std::array lanes{answer.x, answer.y, answer.z, answer.w};
-        const auto at = control.offset / sizeof(float) + passage.lane;
-        values[at] = written[at] ? lanes[passage.lane] * values[at] : lanes[passage.lane];
-        written[at] = true;
-    });
-    return std::bit_cast<vector_station>(values);
-}
-
-// --- [OUTLINES]
-
-auto extended(const vector_curve& curve) -> bool {
-    const auto& [start, leaving, arriving, end] = Cubic::of(curve).controls;
-    return !met(start, end) || !met(start, leaving) || !met(end, arriving);
-}
-
-auto length(const vector_curve& curve, const Projective& space) -> double {
-    const auto shape = Cubic::of(curve);
-    const auto& [start, leaving, arriving, end] = shape.controls;
-    const auto chord = end - start;
-    const auto limit = 0x1p-20 * simd_length_squared(chord);
-    const auto beside = [&](simd_double2 way) { return std::abs(chord.x * way.y - chord.y * way.x) <= limit; };
-    const bool straight =
-        limit > 0 && beside(leaving - start) && beside(arriving - start) && simd_dot(leaving - start, chord) >= 0 && simd_dot(end - arriving, chord) >= 0 && simd_dot(arriving - leaving, chord) >= 0;
-    const auto drawn = shape.placed(space);
-    return straight ? simd_distance(drawn.controls.front(), drawn.controls.back()) : drawn.length_to(1.0, 8);
-}
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
 struct Outline_pen {
     vector_curve* _Nullable curves;
     vector_contour* _Nullable contours;
@@ -254,17 +216,30 @@ struct Outline_pen {
 
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [CONTROLS]
 
-auto vector_load_width(vector_load tool, float load) noexcept -> float { return tool.hairline + (std::clamp(load, tool.range.x, std::max(tool.range.x, tool.range.y)) - tool.range.x) * tool.opening; }
+namespace {
 
-auto vector_stroke_margin(vector_stroke stroke, packed_float2 viewport) noexcept -> float { return vector_length_in_pixels({.value = vector_stroke_reach(stroke), .unit = stroke.unit}, viewport); }
-
-auto vector_stroke_excursion(float width, const vector_station* _Nullable stations, std::size_t count) noexcept -> float {
-    return std::ranges::fold_left(borrowed(stations, count), 0.0F, [&](float held, const vector_station& row) {
-        return std::max(held, std::abs(row.tip.offset) + 0.5F * width * std::max(row.left, row.right) + row.tip.bristles.y);
+auto at_station(vector_tip tip, float position, std::span<const Passage> controls, float share) -> vector_station {
+    auto values = std::bit_cast<std::array<float, Passage::width>>(vector_station{.position = position, .left = 1.0F, .right = 1.0F, .tip = tip});
+    std::array<bool, Passage::width> written{};
+    std::ranges::for_each(controls, [&](const Passage& passage) {
+        const auto& control = passage.control.get();
+        const float level = passage.level(share);
+        const auto answer = field_response_at(control.response, packed_float4{level, level, level, level});
+        const std::array lanes{answer.x, answer.y, answer.z, answer.w};
+        const auto at = control.offset / sizeof(float) + passage.lane;
+        values[at] = written[at] ? lanes[passage.lane] * values[at] : lanes[passage.lane];
+        written[at] = true;
     });
+    return std::bit_cast<vector_station>(values);
 }
+
+}
+
+auto vector_load_width(vector_load tool, float load) noexcept -> float { return tool.hairline + (std::clamp(load, tool.range.x, std::max(tool.range.x, tool.range.y)) - tool.range.x) * tool.opening; }
 
 auto vector_controls(vector_tip tip,
     const vector_pen_sample* _Nullable samples,
@@ -315,14 +290,42 @@ auto vector_controls(vector_tip tip,
                 const float position = hand.length > 0.0F ? (distance - line.front().distance) / hand.length : 0.0F;
                 return at_station(tip, position, readings, part);
             });
-
             first += count;
         });
         return first;
     }).value_or(0UZ);
 }
 
+auto vector_stroke_excursion(float width, const vector_station* _Nullable stations, std::size_t count) noexcept -> float {
+    return std::ranges::fold_left(borrowed(stations, count), 0.0F, [&](float held, const vector_station& row) {
+        return std::max(held, std::abs(row.tip.offset) + 0.5F * width * std::max(row.left, row.right) + row.tip.bristles.y);
+    });
+}
+
+auto vector_stroke_margin(vector_stroke stroke, packed_float2 viewport) noexcept -> float { return vector_length_in_pixels({.value = vector_stroke_reach(stroke), .unit = stroke.unit}, viewport); }
+
 // --- [OUTLINES]
+
+namespace {
+
+auto extended(const vector_curve& curve) -> bool {
+    const auto& [start, leaving, arriving, end] = Cubic::of(curve).controls;
+    return !met(start, end) || !met(start, leaving) || !met(end, arriving);
+}
+
+auto length(const vector_curve& curve, const Projective& space) -> double {
+    const auto shape = Cubic::of(curve);
+    const auto& [start, leaving, arriving, end] = shape.controls;
+    const auto chord = end - start;
+    const auto limit = 0x1p-20 * simd_length_squared(chord);
+    const auto beside = [&](simd_double2 way) { return std::abs(chord.x * way.y - chord.y * way.x) <= limit; };
+    const bool straight =
+        limit > 0 && beside(leaving - start) && beside(arriving - start) && simd_dot(leaving - start, chord) >= 0 && simd_dot(end - arriving, chord) >= 0 && simd_dot(arriving - leaving, chord) >= 0;
+    const auto drawn = shape.placed(space);
+    return straight ? simd_distance(drawn.controls.front(), drawn.controls.back()) : drawn.length_to(1.0, 8);
+}
+
+}
 
 vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
     Outline_pen pen{.curves = curves, .contours = contours};

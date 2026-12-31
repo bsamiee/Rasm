@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "texel.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/lit_surface.h"
@@ -28,12 +29,6 @@
 extern "C" {
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_most_bounces = 64, material_most_scatterings = 256 };
-
-enum : uint32_t { material_usual_settled = 256U };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) material_form : uint32_t {
@@ -53,12 +48,15 @@ typedef struct material_strand_point {
 
 static_assert(sizeof(material_strand_point) == 24U && alignof(material_strand_point) == 4U);
 
+enum { material_most_bounces = 64, material_most_scatterings = 256 };
+
+enum : uint32_t { material_usual_settled = 256U };
+
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
 typedef struct REFERENCE SENDABLE material_lighting material_lighting;
-
 typedef struct REFERENCE SENDABLE material_scene material_scene;
 
 ROWS(shading_light);
@@ -233,14 +231,11 @@ typedef struct MEANING("Outputs of equal size in separate storage, each clear of
                 "of them. Shaded and traced light gathers in the texture itself and starts anew in another");
 } material_picture;
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(material_view, face) = {.toward = {0.0F, 0.0F, 1.0F}, .share = 1.0F};
-
 PRESET(material_view, grazing) = {.toward = {-0.27F, -0.75F, 0.6F}, .distance = 2.5F, .share = 1.0F};
-
 PRESET(material_view, close) = {.toward = {0.0F, 0.0F, 1.0F}, .share = 0.18F};
-
 PRESET(material_view, corner) = {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
 
 PRESET(material_sampling, quick) = {.method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F};

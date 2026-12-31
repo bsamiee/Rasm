@@ -64,11 +64,7 @@ typedef struct REFERENCE simulation_waves simulation_waves;
 
 #pragma clang assume_nonnull end
 
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
 
 #ifdef __cplusplus
 extern "C" {

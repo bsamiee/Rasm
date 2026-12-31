@@ -59,8 +59,6 @@ auto planned(const imaging_color_offset& offset, const scheduling_request& reque
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_color_offset, imaging_color_offset, offset)
 
 }

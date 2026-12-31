@@ -7,9 +7,9 @@
 #include "graphics/shading/random/hash.h"
 #include "halos.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Amplitudes {
     metal::float2x3 perpendicular;

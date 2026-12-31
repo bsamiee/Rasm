@@ -36,6 +36,11 @@
 
 namespace graphics::scheduling {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr auto stands_whole = std::numeric_limits<std::uint32_t>::max();
+inline constexpr auto hands_on = std::numeric_limits<std::uint32_t>::max();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Resource : std::uint32_t { none = 0U, last = std::numeric_limits<std::uint32_t>::max() };
@@ -106,10 +111,6 @@ struct Reach {
     std::uint16_t down{};
 };
 
-inline constexpr auto stands_whole = std::numeric_limits<std::uint32_t>::max();
-
-inline constexpr auto hands_on = std::numeric_limits<std::uint32_t>::max();
-
 struct Reads {
     std::vector<Resource> resources{};
     std::vector<Record> records{};
@@ -123,10 +124,6 @@ struct Reads {
 struct Kept {
     Resource previous;
     Resource next;
-};
-
-inline constexpr auto spelled = [](const char* _Nullable text) static {
-    return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
 };
 
 constexpr auto role_mask(std::convertible_to<std::uint64_t> auto... roles) -> std::uint64_t {
@@ -177,11 +174,11 @@ inline auto references_of(const scheduling_pass& pass [[clang::lifetimebound]]) 
            | std::views::filter([](const Reference& item) static { return item.resource != 0U; });
 }
 
-inline auto preparations_of(std::span<const scheduling_resource> resources) {
-    return resources
-           | std::views::chunk_by([](const scheduling_resource& held, const scheduling_resource& next) static { return held.source == next.source && held.made == next.made; })
-           | std::views::filter([](std::span<const scheduling_resource> outputs) static { return outputs.front().source == scheduling_source_prepared; });
-}
+template <typename Result>
+concept Written_result = requires(const Result& made, std::span<std::byte> room) {
+    { made->write(room) } -> std::same_as<std::size_t>;
+    { made.error() } -> std::same_as<const scheduling_refusal&>;
+};
 
 class Digest {
 public:
@@ -787,9 +784,50 @@ private:
     Own own_{};
 };
 
+struct Field_view {
+    field_chain_header header;
+    std::span<const std::byte> bytes;
+
+    auto size() const -> std::size_t { return std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t); }
+
+    auto fits(std::uint32_t first_role, Control_name control = "fields") const -> std::expected<void, scheduling_refusal> {
+        return within(control, header.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - first_role);
+    }
+
+    auto form() const -> scheduling_constant;
+
+    auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
+        const auto table = start + std::max(bytes.size(), sizeof(header));
+        const auto bound = [&](std::uint32_t slot) {
+            return Handle{.record = record, .offset = table + slot * sizeof(std::uint64_t), .texture = plan.supplied(first_role + slot, plane(scheduling_format_any, 0U, 0U))};
+        };
+        return std::views::indices(header.pictures) | std::views::transform(bound) | std::ranges::to<std::vector>();
+    }
+
+    auto reads(Plan& plan, std::uint32_t first_role, Reads reads = {}, const auto&... following) const -> Reads {
+        reads.handles.append_range(handles(plan, first_role, reads.records.size()));
+        reads.records.emplace_back(*this);
+        (reads.records.emplace_back(following), ...);
+        reads.constants.append_range(std::array{form(), kinds()});
+        return reads;
+    }
+
+    auto kinds() const -> scheduling_constant;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CONTENT]
+
+inline constexpr auto spelled = [](const char* _Nullable text) static {
+    return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
+};
+
+inline auto preparations_of(std::span<const scheduling_resource> resources) {
+    return resources
+           | std::views::chunk_by([](const scheduling_resource& held, const scheduling_resource& next) static { return held.source == next.source && held.made == next.made; })
+           | std::views::filter([](std::span<const scheduling_resource> outputs) static { return outputs.front().source == scheduling_source_prepared; });
+}
 
 constexpr auto planes(scheduling_format format, std::uint32_t width, std::uint32_t height, std::uint32_t count) -> scheduling_resource {
     return {.kind = scheduling_resource_kind_planes, .format = format, .extent = {width, height, count}};
@@ -863,6 +901,39 @@ constexpr auto around(std::uint16_t side) -> Reach { return {.across = side, .do
 
 inline constexpr auto everywhere = around(std::numeric_limits<std::uint16_t>::max());
 
+// --- [FIELDS]
+
+inline auto Field_view::form() const -> scheduling_constant { return constant(field_form_constant, header.steps == 0U ? field_chain_form_none : header.form); }
+
+inline auto Field_view::kinds() const -> scheduling_constant {
+    struct Steps {
+        std::span<const std::byte> rest;
+        std::uint32_t mask{};
+    };
+
+    const auto advance = [](Steps held, std::uint32_t) static {
+        field_step step{};
+        std::ranges::copy(held.rest.first(std::min(held.rest.size(), sizeof(step))), std::as_writable_bytes(std::span{&step, 1UZ}).begin());
+        return Steps{.rest = held.rest.subspan(std::min<std::size_t>(held.rest.size(), step.stride)), .mask = held.mask | field_kind_bit(step.type)};
+    };
+    const auto records = bytes.subspan(std::min(bytes.size(), sizeof(header)));
+    const auto steps = std::views::indices(std::min(header.steps, std::uint32_t{field_steps_limit}));
+    return constant(field_kinds_constant, std::ranges::fold_left(steps, Steps{.rest = records}, advance).mask);
+}
+
+inline constexpr auto fields_of = [](const void* _Nullable fields [[clang::lifetimebound]]) static {
+    const auto* const first = static_cast<const std::byte*>(fields);
+    field_chain_header header{};
+    std::ranges::copy(data::outcomes::borrowed(first, sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
+    return Field_view{.header = header, .bytes = data::outcomes::borrowed(first, header.bytes)};
+};
+
+inline auto Record::append(const Field_view& fields) -> void {
+    const auto start = bytes.size();
+    bytes.resize(start + fields.size());
+    std::ranges::copy(fields.bytes, std::span{bytes}.subspan(start).begin());
+}
+
 // --- [REFUSALS]
 
 inline auto sized(const scheduling_request& request, double most = shading_grid_longest_side) -> std::expected<void, scheduling_refusal> {
@@ -889,70 +960,6 @@ inline constexpr scheduling_planner planner_of =
         return Planner(static_cast<const Settings*>(settings), request, storage, size, refusal);
     };
 }(Planner);
-
-template <typename Result>
-concept Written_result = requires(const Result& made, std::span<std::byte> room) {
-    { made->write(room) } -> std::same_as<std::size_t>;
-    { made.error() } -> std::same_as<const scheduling_refusal&>;
-};
-
-struct Field_view {
-    field_chain_header header;
-    std::span<const std::byte> bytes;
-
-    auto size() const -> std::size_t { return std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t); }
-
-    auto fits(std::uint32_t first_role, Control_name control = "fields") const -> std::expected<void, scheduling_refusal> {
-        return within(control, header.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - first_role);
-    }
-
-    auto form() const -> scheduling_constant { return constant(field_form_constant, header.steps == 0U ? field_chain_form_none : header.form); }
-
-    auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
-        const auto table = start + std::max(bytes.size(), sizeof(header));
-        const auto bound = [&](std::uint32_t slot) {
-            return Handle{.record = record, .offset = table + slot * sizeof(std::uint64_t), .texture = plan.supplied(first_role + slot, plane(scheduling_format_any, 0U, 0U))};
-        };
-        return std::views::indices(header.pictures) | std::views::transform(bound) | std::ranges::to<std::vector>();
-    }
-
-    auto reads(Plan& plan, std::uint32_t first_role, Reads reads = {}, const auto&... following) const -> Reads {
-        reads.handles.append_range(handles(plan, first_role, reads.records.size()));
-        reads.records.emplace_back(*this);
-        (reads.records.emplace_back(following), ...);
-        reads.constants.append_range(std::array{form(), kinds()});
-        return reads;
-    }
-
-    auto kinds() const -> scheduling_constant {
-        struct Steps {
-            std::span<const std::byte> rest;
-            std::uint32_t mask{};
-        };
-
-        const auto advance = [](Steps held, std::uint32_t) static {
-            field_step step{};
-            std::ranges::copy(held.rest.first(std::min(held.rest.size(), sizeof(step))), std::as_writable_bytes(std::span{&step, 1UZ}).begin());
-            return Steps{.rest = held.rest.subspan(std::min<std::size_t>(held.rest.size(), step.stride)), .mask = held.mask | field_kind_bit(step.type)};
-        };
-        const auto records = bytes.subspan(std::min(bytes.size(), sizeof(header)));
-        const auto steps = std::views::indices(std::min(header.steps, std::uint32_t{field_steps_limit}));
-        return constant(field_kinds_constant, std::ranges::fold_left(steps, Steps{.rest = records}, advance).mask);
-    }
-};
-
-inline constexpr auto fields_of = [](const void* _Nullable fields [[clang::lifetimebound]]) static {
-    const auto* const first = static_cast<const std::byte*>(fields);
-    field_chain_header header{};
-    std::ranges::copy(data::outcomes::borrowed(first, sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
-    return Field_view{.header = header, .bytes = data::outcomes::borrowed(first, header.bytes)};
-};
-
-inline auto Record::append(const Field_view& fields) -> void {
-    const auto start = bytes.size();
-    bytes.resize(start + fields.size());
-    std::ranges::copy(fields.bytes, std::span{bytes}.subspan(start).begin());
-}
 
 inline auto answered(const std::expected<void, scheduling_refusal>& found, std::optional<scheduling_refusal&> refusal) noexcept -> bool {
     return found

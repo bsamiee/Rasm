@@ -17,9 +17,11 @@ namespace bench::imaging {
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const std::array dirt{imaging_film_marks_gate_hair, imaging_film_marks_gate_dust};
-const std::array scattered{imaging_film_marks_dust, imaging_film_marks_lint, imaging_film_marks_scratches, imaging_film_marks_abrasion};
 const std::array mold{imaging_film_marks_mold};
+const std::array scattered{imaging_film_marks_dust, imaging_film_marks_lint, imaging_film_marks_scratches, imaging_film_marks_abrasion};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

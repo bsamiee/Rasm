@@ -14,14 +14,6 @@
 #include "groups.h"
 #include "image.hxx"
 
-#ifdef _WIN32
-#define EMULATION_EXPORTED [[gnu::dllexport]]
-#elifdef __APPLE__
-#define EMULATION_EXPORTED [[gnu::visibility("default")]]
-#else
-#define EMULATION_EXPORTED [[gnu::visibility("protected")]]
-#endif
-
 namespace graphics::emulation {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -71,26 +63,34 @@ private:
     mutable const Kernel* _Nullable first_{};
 };
 
+struct Registration {
+    Kernel kernel;
+
+    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, decltype(Kernel::run) run);
+
+    Registration(Registration&&) = delete;
+};
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef _WIN32
+#define EMULATION_EXPORTED [[gnu::dllexport]]
+#elifdef __APPLE__
+#define EMULATION_EXPORTED [[gnu::visibility("default")]]
+#else
+#define EMULATION_EXPORTED [[gnu::visibility("protected")]]
+#endif
+
 extern "C" {
 EMULATION_EXPORTED extern const Kernel_list emulation_kernels;
 }
 
 #undef EMULATION_EXPORTED
 
-struct Registration {
-    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, decltype(Kernel::run) run);
-
-    Registration(Registration&&) = delete;
-
-    Kernel kernel;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto kernels_in(const std::filesystem::path& library) -> std::expected<std::shared_ptr<const Kernel_list>, std::string>;
-
 auto kernel_named(std::string_view name, const Kernel_list& kernels [[clang::lifetimebound]] = emulation_kernels) -> std::optional<const Kernel&>;
-
 auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers = 0U) -> std::expected<void, std::string>;
 
 }

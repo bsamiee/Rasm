@@ -19,37 +19,9 @@
 
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto counter(device uint& value) -> device metal::atomic_uint& { return reinterpret_cast<device metal::atomic_uint&>(value); }
-
-auto exceed(device uint& maximum) -> void { metal::atomic_store_explicit(&counter(maximum), uint(vector_none), metal::memory_order_relaxed); }
-
-MEANING("First of the rows added to a count, or vector_none where that would pass 32 bits, which ends the counting") auto claimed(device uint& total, device uint& maximum, const ulong wanted = 1UL)
-    -> uint {
-    const uint first = reserved(counter(total), uint(wanted));
-    const bool passes = first + wanted >= vector_none;
-    passes ? exceed(maximum) : void();
-    return passes ? uint(vector_none) : first;
-}
-
-auto held_in(const uint room, const uint first, const uint count) -> bool { return first <= room && count <= room - first; }
-
-auto columns_between(const uint first, const uint end) -> uint { return end > first ? metal::insert_bits(0U, ~0U, first, end - first) : 0U; }
-
-auto transposed(const uint bits, const uint lane) -> uint {
-    return fold(Steps<uint(__builtin_ctz(simd_lanes))>(), uint3(bits, ~0U >> (simd_lanes / 2U), simd_lanes / 2U), [&](const uint, const uint3 held) {
-        const uint low = held.y;
-        const uint stride = held.z;
-        const uint peer = metal::simd_shuffle_xor(held.x, ushort(stride));
-        const uint word = (lane & stride) == 0U ? (held.x & low) | ((peer & low) << stride) : (held.x & ~low) | ((peer & ~low) >> stride);
-        return uint3(word, low ^ (low << (stride / 2U)), stride / 2U);
-    }).x;
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [ARRANGEMENT]
+// --- [PLACEMENTS]
 
 struct Placed_instance {
     uint batch;
@@ -67,8 +39,6 @@ struct Arrangement {
     Drawing_block drawing;
     constant vector_window& window;
     constant vector_batch* batches;
-
-    // --- [PLACES]
 
     static auto affine(const metal::float3x2 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix[0], 0.0F), float3(matrix[1], 0.0F), float3(matrix[2], 1.0F)); }
 
@@ -136,8 +106,6 @@ struct Arrangement {
         return even ? metal::sqrt(squared) / matrix[2].z : metal::sqrt(metal::abs(wedge(across, down))) / metal::abs(matrix[2].z);
     }
 
-    // --- [TILES]
-
     auto touched(const uint at, const Placed_space space) const -> vector_tile_range {
         const device vector_item& item = drawing.items()[at];
         const vector_stroke stroke = item.stroke != vector_none ? drawing.strokes()[item.stroke] : vector_stroke{};
@@ -185,8 +153,6 @@ struct Arrangement {
             return held.level != vector_none && held.level != window.root && held.tiles.extent.x > 0U;
         }).tiles;
     }
-
-    // --- [LEVELS]
 
     auto level_owner(const uint level) const -> uint {
         return partition_point(0U, window.batch_count, [&](const uint at) { return batches[at].first_level <= level; }) - 1U;
@@ -255,18 +221,7 @@ struct Outline_arc_writer {
     uint placed;
     uint channels;
 
-    [[gnu::noinline]] auto operator()(const Quadratic_curve traced) const -> void {
-        const float2 start = snap_to_subpixel_grid(traced.start);
-        const float2 end = snap_to_subpixel_grid(traced.end);
-        const float2 low = metal::min3(start, traced.control, end);
-        const float2 high = metal::max3(start, traced.control, end);
-        const float2 control = high.x < region.low.x ? 0.5F * (start + end) : traced.control;
-        const auto stored = [&] {
-            const uint slot = claimed(totals.found.arcs, totals.most);
-            slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), placed, channels}) : void();
-        };
-        metal::any(low != high) && metal::all(low <= region.high) && high.y >= region.low.y ? stored() : void();
-    }
+    [[gnu::noinline]] auto operator()(const Quadratic_curve traced) const -> void;
 };
 
 // --- [WALKS]
@@ -343,11 +298,52 @@ struct Clip_cover {
     bool whole;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto counter(device uint& value) -> device metal::atomic_uint& { return reinterpret_cast<device metal::atomic_uint&>(value); }
+
+auto exceed(device uint& maximum) -> void { metal::atomic_store_explicit(&counter(maximum), uint(vector_none), metal::memory_order_relaxed); }
+
+MEANING("First of the rows added to a count, or vector_none where that would pass 32 bits, which ends the counting") auto claimed(device uint& total, device uint& maximum, const ulong wanted = 1UL)
+    -> uint {
+    const uint first = reserved(counter(total), uint(wanted));
+    const bool passes = first + wanted >= vector_none;
+    passes ? exceed(maximum) : void();
+    return passes ? uint(vector_none) : first;
+}
+
+auto held_in(const uint room, const uint first, const uint count) -> bool { return first <= room && count <= room - first; }
+
+auto columns_between(const uint first, const uint end) -> uint { return end > first ? metal::insert_bits(0U, ~0U, first, end - first) : 0U; }
+
+auto transposed(const uint bits, const uint lane) -> uint {
+    return fold(Steps<uint(__builtin_ctz(simd_lanes))>(), uint3(bits, ~0U >> (simd_lanes / 2U), simd_lanes / 2U), [&](const uint, const uint3 held) {
+        const uint low = held.y;
+        const uint stride = held.z;
+        const uint peer = metal::simd_shuffle_xor(held.x, ushort(stride));
+        const uint word = (lane & stride) == 0U ? (held.x & low) | ((peer & low) << stride) : (held.x & ~low) | ((peer & ~low) >> stride);
+        return uint3(word, low ^ (low << (stride / 2U)), stride / 2U);
+    }).x;
+}
+
+[[gnu::noinline]] auto Outline_arc_writer::operator()(const Quadratic_curve traced) const -> void {
+    const float2 start = snap_to_subpixel_grid(traced.start);
+    const float2 end = snap_to_subpixel_grid(traced.end);
+    const float2 low = metal::min3(start, traced.control, end);
+    const float2 high = metal::max3(start, traced.control, end);
+    const float2 control = high.x < region.low.x ? 0.5F * (start + end) : traced.control;
+    const auto stored = [&] {
+        const uint slot = claimed(totals.found.arcs, totals.most);
+        slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), placed, channels}) : void();
+    };
+    metal::any(low != high) && metal::all(low <= region.high) && high.y >= region.low.y ? stored() : void();
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [PLACING]
+// --- [PLACEMENTS]
 
 [[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]],
     const device uint* const places [[buffer(1)]],

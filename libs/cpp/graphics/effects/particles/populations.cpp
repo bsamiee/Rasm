@@ -40,12 +40,16 @@ using scheduling::storage;
 using scheduling::within;
 using scheduling::within_limits;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Population_costs {
     float tile;
     std::optional<float> neighbors;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [EMISSION]
 
 auto costs(const effect_population_emission& emission) -> std::expected<Population_costs, scheduling_refusal> {
     constexpr auto budget = float{effect_population_budget};
@@ -96,8 +100,6 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
             return scheduling_pass{.function = function, .grid = {emission.tiles, emission.tiles, deep}, .cut = scheduling_axis_flags_all, .weight = weights.tile};
         };
 
-        // --- [PLACES]
-
         const auto counted = [&] {
             const auto counts = plan.result(effect_population_role_starts, content);
             plan.update(over(count_sites), counts, driven, scheduling_access_written);
@@ -108,8 +110,6 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         plan.add({.function = "population_found", .grid = {1U, 1U, 1U}},
             {storage(0U, count, scheduling_access_written), storage(1U, starts, scheduling_access_read, std::uint64_t{threads} * sizeof(std::uint32_t))});
 
-        // --- [ELEMENTS]
-
         const auto elements = plan.result(effect_population_role_elements, buffer<effect_population_element>(emission.capacity));
         driven.resources = {starts};
         plan.update(over(emit_sites), elements, driven, scheduling_access_written);
@@ -117,6 +117,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
             driven.resources = {count};
             plan.update({.function = part_sites, .grid = {emission.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = cost}, elements, driven);
         });
+
         const auto image = [&](effect_population_role role) { return plan.supplied(role, scheduling::plane(scheduling_format_any, 0U, 0U)); };
         plan.output({.function = "population_marks", .grid = {emission.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x},
             scheduling::as_role(effect_population_role_marks, buffer<vector_placement>(emission.capacity)),
@@ -127,7 +128,13 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
     });
 }
 
+}
+
+SCHEDULING_PLAN(effect_population, effect_population, population)
+
 // --- [LAYERS]
+
+namespace {
 
 auto drawable(const effect_population_layer& layer, float pixel, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
     const auto& sprite = layer.sprite;
@@ -169,26 +176,7 @@ auto planned(const effect_population_layer_scene& scene, const scheduling_reques
         });
 }
 
-// --- [SITES]
-
-auto planned(const effect_population_relaxation& relaxation, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(scheduling::sized(request), within_limits(relaxation, relaxation.rounds, relaxation.reach, relaxation.step)).transform([&] {
-        Plan plan{request, effect_population_sites_role_sites};
-        const auto rounds = relaxation.reach > 0.0F && relaxation.step > 0.0F ? relaxation.rounds : 0U;
-        const auto pass = [](Resource sites) static { return scheduling_pass{.function = "population_relax", .weight = sites == Resource::none ? 1.0F : float{effect_population_neighbors}}; };
-        const auto read = [&](Resource sites) { return scheduling::Reads{.resources = {sites}, .records = {Record{relaxation}}}; };
-        const auto last = std::ranges::fold_left(
-            std::views::indices(rounds), Resource::none, [&](Resource sites, std::uint32_t) { return plan.run(pass(sites), plan.picture(scheduling_format_rgba32_float), read(sites)); });
-        plan.output(pass(last), scheduling::as_role(effect_population_sites_role_sites, plan.picture()), read(last));
-        return plan;
-    });
 }
-
-}
-
-// --- [INTERFACE]
-
-SCHEDULING_PLAN(effect_population, effect_population, population)
 
 extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
     return scheduling::answered(extent, texel, refusal, [&] {
@@ -220,6 +208,25 @@ extern "C" auto effect_population_layer_reach(const effect_population_layer* lay
 }
 
 SCHEDULING_PLAN(effect_population_layer, effect_population_layer_scene, scene)
+
+// --- [SITES]
+
+namespace {
+
+auto planned(const effect_population_relaxation& relaxation, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(scheduling::sized(request), within_limits(relaxation, relaxation.rounds, relaxation.reach, relaxation.step)).transform([&] {
+        Plan plan{request, effect_population_sites_role_sites};
+        const auto rounds = relaxation.reach > 0.0F && relaxation.step > 0.0F ? relaxation.rounds : 0U;
+        const auto pass = [](Resource sites) static { return scheduling_pass{.function = "population_relax", .weight = sites == Resource::none ? 1.0F : float{effect_population_neighbors}}; };
+        const auto read = [&](Resource sites) { return scheduling::Reads{.resources = {sites}, .records = {Record{relaxation}}}; };
+        const auto last = std::ranges::fold_left(
+            std::views::indices(rounds), Resource::none, [&](Resource sites, std::uint32_t) { return plan.run(pass(sites), plan.picture(scheduling_format_rgba32_float), read(sites)); });
+        plan.output(pass(last), scheduling::as_role(effect_population_sites_role_sites, plan.picture()), read(last));
+        return plan;
+    });
+}
+
+}
 
 SCHEDULING_PLAN(effect_population_sites, effect_population_relaxation, relaxation)
 

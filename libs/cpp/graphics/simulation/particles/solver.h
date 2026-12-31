@@ -15,6 +15,14 @@
 #include "graphics/shading/fields/pictures.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+
+enum { simulation_particles_picture_limit = 48 };
+
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct simulation_instant {
@@ -94,8 +102,6 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_ro
     simulation_particles_role_moments MEANING("Times at which the cells of every grid give birth, kept while the grids stay as they are"),
     simulation_particles_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each however many fields read it")
 } simulation_particles_role;
-
-enum { simulation_particles_picture_limit = 48 };
 
 static_assert(sizeof(simulation_particle_design) == 80U && sizeof(simulation_particle_step) == 80U);
 

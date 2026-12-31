@@ -25,7 +25,7 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum {
     effect_population_most_painted = 2048,
@@ -35,6 +35,8 @@ enum {
     effect_population_span = 2 * effect_population_radius + 1,
     effect_population_neighbors = effect_population_span * effect_population_span
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) effect_cluster {
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the dense center as a share of the cluster's");
@@ -88,6 +90,7 @@ typedef struct effect_population_marks {
 } effect_population_marks;
 
 #ifndef __METAL_VERSION__
+
 typedef struct effect_population {
     effect_population_emission emission;
     const void* _Nullable fields MEANING("Chain of the fields its elements and clusters follow, as field_graph_lower writes it for the population alone. They are read at the place of each element, "
@@ -96,6 +99,7 @@ typedef struct effect_population {
 } effect_population;
 
 static_assert(sizeof(effect_population) == 608U + sizeof(effect_population_marks) && alignof(effect_population) == 8U);
+
 #endif
 
 typedef enum __attribute__((enum_extensibility(open))) effect_population_role : uint32_t {
@@ -163,6 +167,30 @@ typedef struct SUBJECT(form) effect_population_layer {
     packed_float4 cluster_window MEANING("Origin and extent of the cluster stream in shares of the frame, right and down. Zero extent covers the frame");
 } effect_population_layer;
 
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(open))) effect_population_layer_role : uint32_t {
+    effect_population_layer_role_picture MEANING("The scene with the elements before it, premultiplied"),
+    effect_population_layer_role_scene MEANING("What they are drawn over, premultiplied, which the caller gives. Without it they lie on nothing"),
+    effect_population_layer_role_sites MEANING("Places of the elements, as effect_population_sites_plan pushes them apart, for shading_scatter_settings.sites"),
+    effect_population_layer_role_stream MEANING("Directions they align to, for shading_scatter_settings.stream"),
+    effect_population_layer_role_cluster_sites MEANING("The same for the clusters"),
+    effect_population_layer_role_cluster_stream,
+    effect_population_layer_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
+} effect_population_layer_role;
+
+typedef struct effect_population_layer_scene {
+    effect_population_layer layer MEANING("Its tables are bound by their roles, or hold textures the caller keeps resident");
+    const void* _Nullable outline MEANING("Steps of the outline one after another, each behind its header, as many as its program counts. Null for a disc");
+    effect_canvas canvas MEANING("Colors of the ramp, then that of the outline");
+} effect_population_layer_scene;
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_population_sites_role : uint32_t {
+    effect_population_sites_role_sites MEANING("Offset of the element of each cell from its middle, its rank and 1. The picture repeats, and a texel is a cell")
+} effect_population_sites_role;
+
+#endif
+
 static_assert(sizeof(effect_cluster) == 32U && alignof(effect_cluster) == 4U);
 static_assert(sizeof(effect_population_scatter) == 544U && alignof(effect_population_scatter) == 8U);
 static_assert(sizeof(effect_population_element) == 52U && alignof(effect_population_element) == 4U);
@@ -196,6 +224,40 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
     const float rim = __builtin_fmaxf(outer, 0.0F) + __builtin_fabsf(sprite.style.roughness) + 0.5F * sprite.style.band;
     return pixel + sprite.wind.strength + (sprite.lens.bokeh.iris.circumradius > 0.0F ? opened : size + (effect_population_sprite_plain(sprite) ? 0.0F : rim));
 }
+
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
+    const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the layer asks for, both in points and the texel being one pixel. Past that the picture would miss elements. "
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes. "
+                         "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
+effect_population_layer_fits(const effect_population_layer* layer, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Radius in pixels of the sites a layer reads on the whole canvas, including linear filtering. Applies to aligned pictures. Transform the window with each field and keep "
+                         "periodic site tables whole") float
+effect_population_layer_reach(const effect_population_layer* layer, uint32_t width, uint32_t height);
+
+[[gnu::nothrow]] MEANING("Pass that draws the elements of a population over a picture") size_t effect_population_layer_plan(
+    const effect_population_layer_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that draw a tile of sites and push them apart") size_t effect_population_sites_plan(
+    const effect_population_relaxation* relaxation, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
 
 #ifdef __METAL_VERSION__
 
@@ -621,59 +683,5 @@ template <typename Layer, typename Element>
     const float4 found = Population{layer.population}.fold<effect_population_most_painted>(view, reach, read, clusters, float4(0.0F), near, mean, averaged);
     return site.shown(source_over(site.linear(at.center()), holed ? Sprite::inked(float2(1.0F - found.x, found.y), tint(0.0F), ink) : found));
 }
-
-#else
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
-[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
-    const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the layer asks for, both in points and the texel being one pixel. Past that the picture would miss elements. "
-                         "Where not, the refusal names the control to change, its value and the nearest one that passes. "
-                         "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
-effect_population_layer_fits(const effect_population_layer* layer, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Radius in pixels of the sites a layer reads on the whole canvas, including linear filtering. Applies to aligned pictures. Transform the window with each field and keep "
-                         "periodic site tables whole") float
-effect_population_layer_reach(const effect_population_layer* layer, uint32_t width, uint32_t height);
-
-typedef enum __attribute__((enum_extensibility(open))) effect_population_layer_role : uint32_t {
-    effect_population_layer_role_picture MEANING("The scene with the elements before it, premultiplied"),
-    effect_population_layer_role_scene MEANING("What they are drawn over, premultiplied, which the caller gives. Without it they lie on nothing"),
-    effect_population_layer_role_sites MEANING("Places of the elements, as effect_population_sites_plan pushes them apart, for shading_scatter_settings.sites"),
-    effect_population_layer_role_stream MEANING("Directions they align to, for shading_scatter_settings.stream"),
-    effect_population_layer_role_cluster_sites MEANING("The same for the clusters"),
-    effect_population_layer_role_cluster_stream,
-    effect_population_layer_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
-} effect_population_layer_role;
-
-typedef struct effect_population_layer_scene {
-    effect_population_layer layer MEANING("Its tables are bound by their roles, or hold textures the caller keeps resident");
-    const void* _Nullable outline MEANING("Steps of the outline one after another, each behind its header, as many as its program counts. Null for a disc");
-    effect_canvas canvas MEANING("Colors of the ramp, then that of the outline");
-} effect_population_layer_scene;
-
-[[gnu::nothrow]] MEANING("Pass that draws the elements of a population over a picture") size_t effect_population_layer_plan(
-    const effect_population_layer_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-typedef enum __attribute__((enum_extensibility(closed))) effect_population_sites_role : uint32_t {
-    effect_population_sites_role_sites MEANING("Offset of the element of each cell from its middle, its rank and 1. The picture repeats, and a texel is a cell")
-} effect_population_sites_role;
-
-[[gnu::nothrow]] MEANING("Passes that draw a tile of sites and push them apart") size_t effect_population_sites_plan(
-    const effect_population_relaxation* relaxation, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -6,6 +6,7 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/breakage/chipping.h"
@@ -60,6 +61,8 @@ typedef struct SUBJECT(form) material_forming {
 ROWS(material_forming);
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Opened_body {
     Dual<2> worn MEANING("Meters gone from the whole face");

@@ -30,6 +30,10 @@ public:
     auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
     ~Entry() override = default;
 
+    auto authority() const noexcept -> std::shared_ptr<Authority> { return capture_; }
+
+    auto target() const noexcept -> Part_reference { return target_; }
+
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override;
 
     auto IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool override;
@@ -49,10 +53,6 @@ public:
     auto close(Overlay& overlay, Clock::time_point now, bool keep = false) -> void;
 
     auto finish_pointer(Overlay& overlay, Clock::time_point now) -> void;
-
-    auto authority() const noexcept -> std::shared_ptr<Authority> { return capture_; }
-
-    auto target() const noexcept -> Part_reference { return target_; }
 
 private:
     struct Reading {

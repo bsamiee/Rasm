@@ -216,7 +216,31 @@ static inline float shading_surface_coat_cover(const float coat, const float coa
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant float half_height_variance = 8.0F * M_LN2_F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Mixture {
+    float2 weights;
+
+    static auto of(const float share, const float2 carried) -> Mixture {
+        const float2 split(1.0F - share, share);
+        const float2 received = split * carried;
+        const bool earlier = received.x < received.y;
+        const float lesser = safe_div(metal::min(received.x, received.y), received.x + received.y, earlier ? split.x : split.y);
+        const float2 shares(lesser, 1.0F - lesser);
+        return {earlier ? shares : shares.yx};
+    }
+
+    template <typename T>
+    auto mean(const T first, const T second) const -> T {
+        return weights.x * first + weights.y * second;
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto shading_surface_color(const shading_surface_properties& surface) -> float3 {
     return float3(shading_surface_color(packed_float4(surface.base), packed_float4(surface.conductor), surface.conductor_weight, packed_float4(surface.haze), surface.haze_within));
@@ -274,24 +298,6 @@ template <typename T>
 static inline auto mean_depth(const T depths, const T weights) -> float {
     return metal::any(metal::select(T(0.0F), weights, depths <= 0.0F) > 0.0F) ? 0.0F : metal::dot(weights, depths);
 }
-
-struct Mixture {
-    float2 weights;
-
-    static auto of(const float share, const float2 carried) -> Mixture {
-        const float2 split(1.0F - share, share);
-        const float2 received = split * carried;
-        const bool earlier = received.x < received.y;
-        const float lesser = safe_div(metal::min(received.x, received.y), received.x + received.y, earlier ? split.x : split.y);
-        const float2 shares(lesser, 1.0F - lesser);
-        return {earlier ? shares : shares.yx};
-    }
-
-    template <typename T>
-    auto mean(const T first, const T second) const -> T {
-        return weights.x * first + weights.y * second;
-    }
-};
 
 [[gnu::always_inline]] static inline auto phase_mixed(const shading_surface_properties& first, const shading_surface_properties& second, const float share, const bool matched = false)
     -> shading_surface_properties {

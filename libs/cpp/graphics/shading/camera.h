@@ -4,6 +4,10 @@
 #include "data/parameters/vectors.h"
 #include "primitives.h"
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -15,10 +19,6 @@ constexpr constant float2 image_to_view_axis(1.0F, -1.0F);
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_camera_projection : uint32_t {
     shading_camera_projection_rectilinear MEANING("Straight lines stay straight"),
@@ -98,6 +98,12 @@ typedef struct shading_camera_matrices {
     uint32_t stores_depth MEANING("1 where view_to_clip gives depth as the view stores it");
 } shading_camera_matrices;
 
+typedef struct shading_camera_bend {
+    packed_float2 point MEANING("Where a point lands");
+    packed_float2 rates MEANING("How far it moves across for each step across, and down for each step down");
+    float mixed MEANING("How far it moves across for each step down, and down for each step across");
+} shading_camera_bend;
+
 static_assert(sizeof(shading_camera_distortion) == 28U && alignof(shading_camera_distortion) == 4U);
 static_assert(sizeof(shading_camera_lens) == 72U && alignof(shading_camera_lens) == 4U);
 static_assert(__builtin_offsetof(shading_camera_lens, factor) == 28U && __builtin_offsetof(shading_camera_lens, distortion) == 44U);
@@ -109,12 +115,6 @@ static_assert(__builtin_offsetof(shading_camera_view, depth) == 136U && __builti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DISTORTION]
-
-typedef struct shading_camera_bend {
-    packed_float2 point MEANING("Where a point lands");
-    packed_float2 rates MEANING("How far it moves across for each step across, and down for each step down");
-    float mixed MEANING("How far it moves across for each step down, and down for each step across");
-} shading_camera_bend;
 
 static inline bool shading_camera_bends(const shading_camera_distortion lens) { return lens.k1 != 0.0F || lens.k2 != 0.0F || lens.k3 != 0.0F || lens.k4 != 0.0F || lens.p1 != 0.0F || lens.p2 != 0.0F; }
 
@@ -168,6 +168,7 @@ MEANING("Point of a perfect image plane that lands here, with y down. No number 
 }
 
 #ifndef __METAL_VERSION__
+
 static inline float shading_camera_fold_step(const float term, const float exponent) { return term < 0.0F ? __builtin_powf(-4.0F * term, exponent) : 0.0F; }
 
 static inline float shading_camera_fold_after(const shading_camera_distortion lens, const float squared, const int32_t left) {
@@ -410,6 +411,7 @@ shading_camera_straightened(const shading_camera_lens lens, const float whole) {
 }
 
 #if __STDC_HOSTED__
+
 // --- [POSE]
 
 static inline packed_float3 shading_camera_unit(const float x, const float y, const float z) {
@@ -499,6 +501,7 @@ shading_camera_view_of(const packed_float4x4 world_to_view, const packed_float4x
     };
     return view;
 }
+
 #endif
 #endif
 
@@ -518,6 +521,8 @@ struct Projected {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCREEN_SPACE]
 
 namespace graphics::shading {
 
@@ -573,6 +578,10 @@ world_ray(const shading_camera_pose camera, const float2 pixel, const float2 ope
     return (transform(camera.view_to_world) * float4(view_point(camera.lens, pixel, depth), 1.0F)).xyz;
 }
 
+[[gnu::always_inline]] static inline auto world_point(const shading_camera_view view, const float2 pixel, const float depth) -> float3 {
+    return world_point(view.camera, pixel - float2(view.jitter), depth);
+}
+
 static inline auto camera_space(const shading_camera_pose camera, const float4 world) -> float3 {
     const metal::float4x4 placed = transform(camera.view_to_world);
     return (world.xyz - world.w * placed[3].xyz) * metal::float3x3(placed[0].xyz, placed[1].xyz, placed[2].xyz);
@@ -584,6 +593,11 @@ static inline auto camera_space(const shading_camera_pose camera, const float4 w
     return {present(image_point(camera.lens, view), !distant || camera.lens.kind != shading_camera_projection_orthographic), distant ? INFINITY : view_depth(camera.lens, view)};
 }
 
+[[gnu::always_inline]] static inline auto camera_pixel(const shading_camera_view view, const float4 world) -> Projected {
+    const Projected steady = camera_pixel(view.camera, world);
+    return {steady.point + float2(view.jitter), steady.depth};
+}
+
 template <typename Camera>
 static inline auto pixel_footprint(const Camera& camera, const Ray sight, const float2 pixel) -> float2 {
     const auto span = [&](const float2 offset) {
@@ -593,12 +607,4 @@ static inline auto pixel_footprint(const Camera& camera, const Ray sight, const 
     return metal::sqrt(metal::max(span(float2(1.0F, 0.0F)), span(float2(0.0F, 1.0F))));
 }
 
-[[gnu::always_inline]] static inline auto world_point(const shading_camera_view view, const float2 pixel, const float depth) -> float3 {
-    return world_point(view.camera, pixel - float2(view.jitter), depth);
-}
-
-[[gnu::always_inline]] static inline auto camera_pixel(const shading_camera_view view, const float4 world) -> Projected {
-    const Projected steady = camera_pixel(view.camera, world);
-    return {steady.point + float2(view.jitter), steady.depth};
-}
 #endif

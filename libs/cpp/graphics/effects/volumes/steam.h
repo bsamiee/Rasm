@@ -8,9 +8,11 @@
 #include "graphics/shading/weather.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 CONSTANT uint32_t volume_steam_steps = 32U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(light) effect_steam {
     float temperature PARAMETER(
@@ -22,6 +24,9 @@ typedef struct SUBJECT(light) effect_steam {
 } effect_steam;
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Steam_mixing {
     static constexpr constant float freezing = 273.15F;
     static constexpr constant float pressure = 101325.0F;

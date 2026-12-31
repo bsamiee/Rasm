@@ -1,17 +1,5 @@
 #pragma once
 
-#ifdef __OBJC__
-#import <IOSurface/IOSurfaceObjC.h>
-
-#include <bit>
-#include <string_view>
-
-#include "data/outcomes/traversal.hxx"
-#else
-#include <memory>
-#include <mutex>
-#endif
-
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -33,6 +21,18 @@
 #include "errors.hxx"
 #include "objects.hxx"
 #include "queue.h"
+
+#ifdef __OBJC__
+#import <IOSurface/IOSurfaceObjC.h>
+
+#include <bit>
+#include <string_view>
+
+#include "data/outcomes/traversal.hxx"
+#else
+#include <memory>
+#include <mutex>
+#endif
 
 #pragma clang assume_nonnull begin
 
@@ -118,6 +118,7 @@ private:
 };
 
 #ifdef __OBJC__
+
 struct Extent {
     NSUInteger width;
     NSUInteger height;
@@ -170,6 +171,7 @@ struct Placement {
                || NSIntersectionRange(mapped, other.mapped).length != 0U;
     }
 };
+
 #endif
 
 struct Shape {
@@ -205,29 +207,6 @@ struct Transients {
     auto buffer(std::size_t index) const -> id<MTLBuffer> { return static_cast<id<MTLBuffer>>(resources[index]); }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLTexture>, Failure>;
-
-auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
-
-inline auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
-    return buffer(memory, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
-        std::ranges::copy(contents, data::outcomes::borrowed(static_cast<std::byte*>(made.contents), made.length).begin());
-        return made;
-    });
-}
-
-auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable;
-
-auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable;
-
-auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool;
-
-auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
-
-auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable;
-
 struct Storing {
     Memory memory;
     std::expected<void, Failure> outcome{};
@@ -240,24 +219,49 @@ struct Storing {
         return resource;
     }
 
-    auto image(const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLTexture> {
-        return kept([&] { return texture(memory, shape, options); });
-    }
+    auto image(const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLTexture>;
 
     template <typename Item>
-    auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer> {
-        return kept([&] { return buffer(memory, std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options); });
-    }
+    auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer>;
 
     template <std::ranges::contiguous_range Items>
-    auto copy(const Items& items) -> id<MTLBuffer> {
-        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer(memory, std::as_bytes(std::span{items})); });
-    }
+    auto copy(const Items& items) -> id<MTLBuffer>;
 };
 
-// --- [OBJECTIVE_C]
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLTexture>, Failure>;
+auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
+
+inline auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
+    return buffer(memory, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        std::ranges::copy(contents, data::outcomes::borrowed(static_cast<std::byte*>(made.contents), made.length).begin());
+        return made;
+    });
+}
+
+auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable;
+auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable;
+auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool;
+auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
+auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable;
+
+inline auto Storing::image(const Shape& shape, MTLResourceOptions options) -> id<MTLTexture> {
+    return kept([&] { return texture(memory, shape, options); });
+}
+
+template <typename Item>
+inline auto Storing::room(std::size_t count, MTLResourceOptions options) -> id<MTLBuffer> {
+    return kept([&] { return buffer(memory, std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options); });
+}
+
+template <std::ranges::contiguous_range Items>
+inline auto Storing::copy(const Items& items) -> id<MTLBuffer> {
+    return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer(memory, std::as_bytes(std::span{items})); });
+}
 
 #ifdef __OBJC__
+
 inline auto describe(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
     MTLTextureDescriptor* const made = [MTLTextureDescriptor new];
     made.textureType = shape.texture_type();
@@ -284,6 +288,7 @@ inline auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullab
     const auto right = filled(second);
     return left && right && (first == second || Placement::of(*left).overlaps(Placement::of(*right)));
 }
+
 #endif
 
 }

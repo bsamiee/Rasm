@@ -185,6 +185,8 @@ auto planned(const imaging_flicker_removal& flicker, const scheduling_request& r
 
 }
 
+// --- [INTERFACE]
+
 auto noise_seen(Plan& plan, const imaging_noise& settings, Resource picture, std::uint32_t profile) -> Noise_seen {
     const auto& [reduction, measurement, sizes] = settings;
     const auto content = plan.picture(scheduling_format_rgba32_float);
@@ -206,8 +208,6 @@ auto noise_seen(Plan& plan, const imaging_noise& settings, Resource picture, std
         [&](std::uint32_t grain) { plan.update(over_cells("imaging_noise_deviations"), row, {.resources = {levels[grain]}, .records = {Record{settings}, Record{grain}}}); });
     return {.levels = std::move(levels), .profile = row};
 }
-
-// --- [INTERFACE]
 
 SCHEDULING_PLAN(imaging_noise, imaging_noise, noise)
 SCHEDULING_PLAN(imaging_defects, imaging_defects, defects)

@@ -30,9 +30,11 @@ namespace {
 using test::metal::Operation_stage;
 using test::metal::Supplied;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 64U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lines {
     std::vector<vector_curve> curves;
@@ -42,7 +44,11 @@ struct Lines {
     auto of(const vector_contour& contour) const [[clang::lifetimebound]] -> std::span<const vector_curve> { return std::span{curves}.subspan(contour.first_curve, contour.curve_count); }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto center_of(std::uint32_t x, std::uint32_t y) -> simd_double2 { return {x + 0.5, y + 0.5}; }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto traced(const Operation_stage& stage, std::span<const float> levels, float period, float smoothness, std::initializer_list<Supplied> pictures) -> Lines {
     const vector_contours stated{
@@ -100,33 +106,6 @@ TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exa
     });
 }
 
-TEST_CASE("Levels reach up to one period past the first and find their mirrors, however large they are", "[vector]") {
-    constexpr auto solved = graphics::scheduling::role_mask(vector_contours_role_slopes);
-    const auto [levels, period, held, refused, row] = GENERATE_COPY(table<std::vector<float>, float, std::uint64_t, std::string_view, std::uint32_t>(
-        {{{0x1p24F, 0x1p24F + 4.0F}, 5.0F, 0U, "", 0U},
-            {{0x1p24F, 0x1p24F + 4.0F}, 4.0F, 0U, "levels", 2U},
-            {{1.0F, 0x1p60F}, 0x1p60F, 0U, "", 0U},
-            {{-0x1p60F, -1.0F}, 0x1p60F, 0U, "", 0U},
-            {{0.0F, 0x1p60F}, 0x1p60F, 0U, "levels", 2U},
-            {{0.0F}, 1.0F, solved, "", 0U},
-            {{std::numeric_limits<float>::max()}, 1.0F, solved, "levels", 1U}}));
-    CAPTURE(levels, period);
-    const vector_contours stated{
-        .frame = test::vector::unmoved,
-        .channels = {1, 0, 0, 0},
-        .levels = levels.data(),
-        .level_count = static_cast<std::uint32_t>(levels.size()),
-        .period = period,
-        .curve_capacity = 1U,
-        .path_capacity = 1U
-    };
-    const scheduling_request request{.width = side, .height = side, .held = held};
-    scheduling_refusal refusal{};
-    CHECK((vector_contours_plan(&stated, &request, nullptr, 0UZ, &refusal) > 0UZ) == refused.empty());
-    CHECK(graphics::scheduling::spelled(refusal.control) == refused);
-    CHECK(refusal.row == row);
-}
-
 TEST_CASE("Rows whose directions point apart stay whole, and end at the border or where a row is lost", "[gpu][vector]") {
     constexpr simd_double2 rise{0.137, 0.083};
     constexpr simd_double2 lost{30.3, 33.8};
@@ -152,4 +131,31 @@ TEST_CASE("Rows whose directions point apart stay whole, and end at the border o
             return simd_distance(at, lost) < 6 || std::abs(std::remainder(rows(at), 1.0)) < 0.01;
         }));
     });
+}
+
+TEST_CASE("Levels reach up to one period past the first and find their mirrors, however large they are", "[vector]") {
+    constexpr auto solved = graphics::scheduling::role_mask(vector_contours_role_slopes);
+    const auto [levels, period, held, refused, row] = GENERATE_COPY(table<std::vector<float>, float, std::uint64_t, std::string_view, std::uint32_t>(
+        {{{0x1p24F, 0x1p24F + 4.0F}, 5.0F, 0U, "", 0U},
+            {{0x1p24F, 0x1p24F + 4.0F}, 4.0F, 0U, "levels", 2U},
+            {{1.0F, 0x1p60F}, 0x1p60F, 0U, "", 0U},
+            {{-0x1p60F, -1.0F}, 0x1p60F, 0U, "", 0U},
+            {{0.0F, 0x1p60F}, 0x1p60F, 0U, "levels", 2U},
+            {{0.0F}, 1.0F, solved, "", 0U},
+            {{std::numeric_limits<float>::max()}, 1.0F, solved, "levels", 1U}}));
+    CAPTURE(levels, period);
+    const vector_contours stated{
+        .frame = test::vector::unmoved,
+        .channels = {1, 0, 0, 0},
+        .levels = levels.data(),
+        .level_count = static_cast<std::uint32_t>(levels.size()),
+        .period = period,
+        .curve_capacity = 1U,
+        .path_capacity = 1U
+    };
+    const scheduling_request request{.width = side, .height = side, .held = held};
+    scheduling_refusal refusal{};
+    CHECK((vector_contours_plan(&stated, &request, nullptr, 0UZ, &refusal) > 0UZ) == refused.empty());
+    CHECK(graphics::scheduling::spelled(refusal.control) == refused);
+    CHECK(refusal.row == row);
 }

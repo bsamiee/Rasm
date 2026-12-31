@@ -100,6 +100,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_register {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Melt_front {
     Dual<2> time = INFINITY;
     Dual_vector<2, 2> offset MEANING("Meters from the gate it came from, to the right and down");
@@ -136,8 +138,6 @@ struct Melt_front {
     const auto toward = filling.direction();
     const auto wave = [&](const float size, const uint stream) { return undulation(at, float3(size), branch(seed, stream)); };
 
-    // --- [SHAPE]
-
     const auto sunken = [&](const int way) {
         const float pitch = float2(ribs.pitch)[way];
         const float thickness = float2(ribs.thickness)[way];
@@ -149,8 +149,6 @@ struct Melt_front {
         return pitch * thickness * wall > 0.0F ? followed() : Dual<2>();
     };
     const Dual<2> sink = sunken(0) + sunken(1);
-
-    // --- [SKIN]
 
     const auto copied = [&]() __attribute__((always_inline)) {
         constexpr float clear = 2.8e-5F;
@@ -189,8 +187,6 @@ struct Melt_front {
         const Dual<2> shot = shape_coverage(-path[0]) * shape_coverage(path[0] - jet.length, jet.fold);
         return so.with<&Surface_state::surface>(dulled(so.surface, jet.dulling, (shape_coverage(beside) * shot).value)).raised(mound(beside, weld_width, pixel) * shot * -weld_depth);
     };
-
-    // --- [COMPONENTS]
 
     const auto left = [&](const uint index, const Surface_state& so) __attribute__((always_inline)) {
         constexpr float faint = 4.0F;

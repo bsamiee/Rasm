@@ -86,6 +86,8 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_granite {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Crystal_section {
     shading_surface_properties surface;
     Dual<2> cleavage;

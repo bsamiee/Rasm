@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "data/parameters/parameter.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -94,7 +95,7 @@ struct Place {
     uint phase;
     int slant MEANING("Cells the first axis has moved over each time the second comes round") = 0;
 
-    // --- [DOMAINS]
+    // --- [PLACE_DOMAINS]
 
     [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase, slant}; }
 
@@ -716,7 +717,7 @@ struct Field {
         return field_of([held = *this, move](const auto at) __attribute__((always_inline)) { return held(move(at)); });
     }
 
-    // --- [DOMAINS]
+    // --- [FIELD_DOMAINS]
 
     template <typename Frequency>
     auto scaled(const Frequency frequency) const {
@@ -756,7 +757,7 @@ struct Field {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.moved(at.at + offset(at)); });
     }
 
-    // --- [PROFILE_MAPPING]
+    // --- [COMBINATIONS]
 
     template <typename Profile>
     auto shaped(const Profile profile) const {
@@ -887,7 +888,7 @@ static inline auto curl(const Field<Body> potential) {
     });
 }
 
-// --- [LEVELS_OF_A_NORMAL_FIELD]
+// --- [NORMAL_LEVELS]
 
 static inline auto positive_share(const Dual<2> field, const float blend = 0.0F) -> Dual<2> {
     const float power = field.pixel_variance() + blend * blend / 12.0F + FLT_MIN;

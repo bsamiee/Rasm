@@ -26,12 +26,12 @@
 #include "graphics/shading/textures.h"
 #include "materials/answers.hxx"
 
-namespace {
-
 using material::compiled;
 using material::design_of;
 using material::finished;
 using material::made_by;
+
+namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 

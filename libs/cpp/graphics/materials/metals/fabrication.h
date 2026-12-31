@@ -8,6 +8,14 @@
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/composition.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_profile {
@@ -71,12 +79,6 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
 } material_raised_seam;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/composition.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -23,6 +23,8 @@
 
 namespace {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto contain(std::invocable auto run) -> int try { return std::invoke(run); } catch (const std::exception& error) {
     const auto message = std::string_view{error.what()};
     os_log_error(OS_LOG_DEFAULT, "%{public}.*s", static_cast<int>(message.size()), message.data());

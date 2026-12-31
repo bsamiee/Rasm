@@ -24,33 +24,6 @@ constexpr auto day_hours = double{std::chrono::hours{std::chrono::days{1}}.count
 constexpr auto month_days = double{shading_climate_year_hours} / (day_hours * months);
 constexpr auto day_seconds = double{std::chrono::seconds{std::chrono::days{1}}.count()};
 
-// --- [UPRIGHT FACES] -------------------------------------------------------------------
-
-auto upright_drying(const shading_climate_light& light, double warming, double cooling) -> double {
-    const auto diffuse = 0.5 * (warming * (double{light.sky} + double{light.ground}) - cooling);
-    const auto north = warming * double{shading_climate_beam_on(light, {.x = 1.0F})};
-    const auto south = warming * double{shading_climate_beam_on(light, {.x = -1.0F})};
-    const auto east = warming * double{shading_climate_beam_on(light, {.z = 1.0F})};
-    const auto quadratic = 0.5 * (north + south) - east;
-    const auto linear = 0.5 * (north - south);
-    const auto offset = east + std::min(diffuse, 0.0);
-    const auto mean = 0.5 * quadratic + offset;
-    const auto discriminant = linear * linear - 4.0 * quadratic * offset;
-    const auto clipped = [&] {
-        const auto numerator = -0.5 * (linear + std::copysign(std::sqrt(discriminant), linear));
-        const auto first = quadratic != 0.0 ? numerator / quadratic : 1.0;
-        const auto last = offset / numerator;
-        const auto primitive = [&](double cosine) {
-            const auto x = std::clamp(cosine, -1.0, 1.0);
-            return (mean * std::acos(x) + (linear + 0.5 * quadratic * x) * std::sqrt(1.0 - x * x)) * std::numbers::inv_pi;
-        };
-        const auto start = primitive(std::max(first, last));
-        const auto end = primitive(std::min(first, last));
-        return std::max(start, 0.0) + std::max(end - start, 0.0) + std::max(mean - end, 0.0);
-    };
-    return std::max(diffuse, 0.0) + (discriminant > 0.0 ? clipped() : std::max(mean, 0.0));
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sums {
@@ -80,8 +53,41 @@ struct Sums {
 
     auto drying_light() const -> double { return level > 0.0 ? warming / level : 0.0; }
 
-    auto upright() const -> double { return drying + upright_drying(light(1.0), drying_light(), cooling); }
+    auto upright() const -> double;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [UPRIGHT_FACES]
+
+auto upright_drying(const shading_climate_light& light, double warming, double cooling) -> double {
+    const auto diffuse = 0.5 * (warming * (double{light.sky} + double{light.ground}) - cooling);
+    const auto north = warming * double{shading_climate_beam_on(light, {.x = 1.0F})};
+    const auto south = warming * double{shading_climate_beam_on(light, {.x = -1.0F})};
+    const auto east = warming * double{shading_climate_beam_on(light, {.z = 1.0F})};
+    const auto quadratic = 0.5 * (north + south) - east;
+    const auto linear = 0.5 * (north - south);
+    const auto offset = east + std::min(diffuse, 0.0);
+    const auto mean = 0.5 * quadratic + offset;
+    const auto discriminant = linear * linear - 4.0 * quadratic * offset;
+    const auto clipped = [&] {
+        const auto numerator = -0.5 * (linear + std::copysign(std::sqrt(discriminant), linear));
+        const auto first = quadratic != 0.0 ? numerator / quadratic : 1.0;
+        const auto last = offset / numerator;
+        const auto primitive = [&](double cosine) {
+            const auto x = std::clamp(cosine, -1.0, 1.0);
+            return (mean * std::acos(x) + (linear + 0.5 * quadratic * x) * std::sqrt(1.0 - x * x)) * std::numbers::inv_pi;
+        };
+        const auto start = primitive(std::max(first, last));
+        const auto end = primitive(std::min(first, last));
+        return std::max(start, 0.0) + std::max(end - start, 0.0) + std::max(mean - end, 0.0);
+    };
+    return std::max(diffuse, 0.0) + (discriminant > 0.0 ? clipped() : std::max(mean, 0.0));
+}
+
+auto Sums::upright() const -> double { return drying + upright_drying(light(1.0), drying_light(), cooling); }
+
+// --- [SUMS]
 
 auto combined(const Sums& one, const Sums& other, auto operation) -> Sums {
     const auto over = [&](auto... field) -> Sums { return {operation(one.*field, other.*field)...}; };
@@ -92,7 +98,7 @@ auto operator+(const Sums& one, const Sums& other) -> Sums { return combined(one
 
 }
 
-// --- [INTERFACE]
+// --- [YEARS]
 
 auto shading_climate_year_of(const shading_climate* const climate) noexcept -> shading_climate_year {
     constexpr auto hottest = 6.9;

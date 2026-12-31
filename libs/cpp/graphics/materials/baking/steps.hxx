@@ -34,8 +34,6 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [RECORDING]
-
 struct Planned {
     std::array<scheduling::Bound, std::numeric_limits<std::uint64_t>::digits> bound{};
 

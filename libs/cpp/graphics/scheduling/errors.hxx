@@ -1,11 +1,5 @@
 #pragma once
 
-#ifdef __OBJC__
-#import <Foundation/Foundation.h>
-#include <MacTypes.h>
-#import <Metal/Metal.h>
-#endif
-
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -28,13 +22,18 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "plan.h"
+#include "queue.h"
+
 #ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#include <MacTypes.h>
+#import <Metal/Metal.h>
+
 #include <array>
 
 #include "data/outcomes/overloaded.hxx"
 #endif
-#include "plan.h"
-#include "queue.h"
 
 #pragma clang assume_nonnull begin
 
@@ -80,18 +79,12 @@ struct Rule {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ALIGNMENT]
-
 constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t { return std::saturating_add(length, (alignment - length % alignment) % alignment); }
-
-// --- [BOUNDARY_CONVERSIONS]
 
 template <typename Object>
 auto filled(Object _Nullable object) -> std::optional<Object> {
     return object != nullptr ? std::optional<Object>{object} : std::nullopt;
 }
-
-// --- [CANCELLATION]
 
 inline auto stopped(std::optional<const std::uint32_t&> cancelled) -> bool {
     return cancelled.transform([](const std::uint32_t& flag) static { return __atomic_load_n(&flag, __ATOMIC_RELAXED) != 0U; }).value_or(false);
@@ -160,6 +153,7 @@ inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Fail
 // --- [EXCEPTION_BOUNDARIES]
 
 #ifndef __OBJC__
+
 inline namespace portable {
 
 template <std::invocable Operation>
@@ -174,11 +168,13 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 }
 
 }
+
 #endif
 
 // --- [OBJECTIVE_C]
 
 #ifdef __OBJC__
+
 inline auto text(NSString* _Nullable held) -> std::string_view {
     const char* const found = held.UTF8String;
     return found != nullptr ? std::string_view{found} : std::string_view{};
@@ -290,6 +286,7 @@ template <std::invocable Operation>
 auto reported(void* _Nullable* _Nullable error, Operation operation) noexcept -> scheduling_status {
     return reported(data::outcomes::borrowed(error), contain(std::move(operation)), [](const Failure& refusal) static { return error_of(refusal); });
 }
+
 #endif
 
 }

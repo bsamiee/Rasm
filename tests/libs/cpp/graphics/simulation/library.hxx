@@ -33,9 +33,9 @@ inline constexpr simulation_fluid_parameters weighty{.gravity = {.y = -9.81F}, .
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto summed(std::ranges::input_range auto&& values) -> double { return std::ranges::fold_left(std::forward<decltype(values)>(values), 0.0, std::plus{}); }
-
 constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
+
+auto summed(std::ranges::input_range auto&& values) -> double { return std::ranges::fold_left(std::forward<decltype(values)>(values), 0.0, std::plus{}); }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

@@ -41,6 +41,24 @@ struct graphics_stream final : Stream {};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto graphics_interface_verify(uint64_t digest) noexcept -> scheduling_status { return digest == graphics_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
+
+auto graphics_error_read(const void* error) noexcept -> graphics_fault {
+    NSDictionary<NSErrorUserInfoKey, id>* const details = ((__bridge NSError*)error).userInfo;
+    const auto number = [details](NSString* key) { return static_cast<NSNumber*>(details[key]); };
+    const auto place = [number](NSString* key) {
+        NSNumber* const held = number(key);
+        return held != nil ? held.unsignedIntValue + 1U : 0U;
+    };
+    NSNumber* const value = number(@SCHEDULING_ERROR_VALUE_KEY);
+    return {
+        .operation = place(@SCHEDULING_ERROR_OPERATION_KEY), .role = place(@SCHEDULING_ERROR_ROLE_KEY), .row = place(@SCHEDULING_ERROR_ROW_KEY), .limited = value != nil ? 1U : 0U,
+        .value = value.doubleValue, .least = number(@SCHEDULING_ERROR_LEAST_KEY).doubleValue, .most = number(@SCHEDULING_ERROR_MOST_KEY).doubleValue
+    };
+}
+
+// --- [SESSIONS]
+
 namespace {
 
 auto performed(std::span<const graphics_operation> stated, std::invocable<std::span<const Operation>> auto work) {
@@ -75,24 +93,6 @@ auto performed(std::span<const graphics_operation> stated, std::invocable<std::s
 }
 
 }
-
-auto graphics_interface_verify(uint64_t digest) noexcept -> scheduling_status { return digest == graphics_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
-
-auto graphics_error_read(const void* error) noexcept -> graphics_fault {
-    NSDictionary<NSErrorUserInfoKey, id>* const details = ((__bridge NSError*)error).userInfo;
-    const auto number = [details](NSString* key) { return static_cast<NSNumber*>(details[key]); };
-    const auto place = [number](NSString* key) {
-        NSNumber* const held = number(key);
-        return held != nil ? held.unsignedIntValue + 1U : 0U;
-    };
-    NSNumber* const value = number(@SCHEDULING_ERROR_VALUE_KEY);
-    return {
-        .operation = place(@SCHEDULING_ERROR_OPERATION_KEY), .role = place(@SCHEDULING_ERROR_ROLE_KEY), .row = place(@SCHEDULING_ERROR_ROW_KEY), .limited = value != nil ? 1U : 0U,
-        .value = value.doubleValue, .least = number(@SCHEDULING_ERROR_LEAST_KEY).doubleValue, .most = number(@SCHEDULING_ERROR_MOST_KEY).doubleValue
-    };
-}
-
-// --- [SESSION]
 
 auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {

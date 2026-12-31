@@ -103,6 +103,8 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_composite {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Tow_section {
     Dual<2> area;
     float3 axis;
@@ -282,8 +284,6 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
     const float torn = molded ? 0.0F : layup.adhesive.roughness;
     const auto matrix = layup.adhesive.surface();
 
-    // --- [FIBERS]
-
     const auto soaked = [&](const shading_surface_properties& dry, const material_fiber fiber, const float load, const float polish) __attribute__((always_inline)) {
         const auto filled = [&]() __attribute__((always_inline)) {
             const auto turned = [&](const float outside) {
@@ -319,8 +319,6 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
             return {layer, crown - (sheet ? mix(Dual<2>(-crown), rise, layer.opacity, 1.0F) : rise)};
         });
     };
-
-    // --- [PLIES]
 
     const bool exposed = aired && !molded && !clear;
     const Packed pore = exposed ? air.pores(at) : Packed{};
@@ -385,8 +383,6 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
             return pitted(substances.count > 0U ? poured() : body);
         }
     };
-
-    // --- [MOLDED_FACE]
 
     const bool woven = first.ply.body == material_ply_body_sheet && spun;
     const bool cured = molded && glazed;

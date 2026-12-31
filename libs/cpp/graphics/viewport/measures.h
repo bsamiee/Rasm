@@ -1,19 +1,16 @@
 #pragma once
 
-#include "data/parameters/parameter.h"
-#include "data/parameters/vectors.h"
-#include "graphics/shading/camera.h"
-#include "graphics/shading/light/sources.h"
-#include "view.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
 #include <stdint.h>
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum : uint32_t { viewport_normal_most_samples = 256U };
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/sources.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +45,16 @@ typedef struct viewport_measure {
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, shading_most_lamps, "Lamps bound");
 } viewport_measure;
 
+#ifndef __METAL_VERSION__
+typedef struct viewport_measuring {
+    viewport_measure measure;
+    const shading_light* _Nullable lamps;
+} viewport_measuring;
+#endif
+
 typedef enum __attribute__((enum_extensibility(closed))) viewport_normal_role : uint32_t { viewport_normal_role_picture = viewport_surface_roles } viewport_normal_role;
+
+enum : uint32_t { viewport_normal_most_samples = 256U };
 
 typedef struct viewport_normal_fit {
     shading_camera_view camera;
@@ -58,29 +64,24 @@ typedef struct viewport_normal_fit {
     uint32_t samples PARAMETER(parameter_unit_one, 1U, viewport_normal_most_samples, "Positions read around the point") USUAL(16U, 64U);
 } viewport_normal_fit;
 
-#ifndef __METAL_VERSION__
-typedef struct viewport_measuring {
-    viewport_measure measure;
-    const shading_light* _Nullable lamps;
-} viewport_measuring;
-#endif
+static_assert(sizeof(viewport_measure) == 220U && alignof(viewport_measure) == 4U);
+static_assert(__builtin_offsetof(viewport_measure, axis) == 164U && __builtin_offsetof(viewport_measure, tolerance) == 200U);
+static_assert(sizeof(viewport_normal_fit) == 168U && alignof(viewport_normal_fit) == 4U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(viewport_measure, standard) = {.reading = viewport_reading_angle, .axis = {0.0F, 0.0F, 1.0F}, .north = {0.0F, 1.0F, 0.0F}, .tolerance = 0.005F, .reach = 0.01F, .aspect = 1.0F};
 
 PRESET(viewport_normal_fit, scan) = {.reach = 0.05F, .samples = 32U};
 
-static_assert(sizeof(viewport_measure) == 220U && alignof(viewport_measure) == 4U);
-static_assert(__builtin_offsetof(viewport_measure, axis) == 164U && __builtin_offsetof(viewport_measure, tolerance) == 200U);
-static_assert(sizeof(viewport_normal_fit) == 168U && alignof(viewport_normal_fit) == 4U);
+#ifdef __METAL_VERSION__
+
+namespace graphics::viewport {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-namespace graphics::viewport {
 
 static inline auto angle_between(const float3 direction, const float3 axis) -> float { return metal::precise::atan2(metal::length(metal::cross(direction, axis)), metal::dot(direction, axis)); }
 
 }
+
 #endif

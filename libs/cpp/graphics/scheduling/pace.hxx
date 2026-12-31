@@ -36,7 +36,6 @@ public:
         : clock_{std::move(clock)}, pace_{scheduling_pace_resolve(pace)}, cancelled_{cancelled}, now_{&now} {}
 
     Turn(Turn&&) = delete;
-
     ~Turn();
 
     auto enter() -> std::expected<void, Failure> {

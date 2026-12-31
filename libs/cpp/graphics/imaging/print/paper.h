@@ -69,7 +69,7 @@ typedef struct SUBJECT(color) imaging_paper_stock {
     imaging_paper_marks flecks MEANING("Dark fibers and shives of the pulp");
 } imaging_paper_stock;
 
-// --- [ROWS]
+// --- [BENDING]
 
 typedef struct SUBJECT(form) imaging_paper_curl {
     packed_float2 from PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Line the sheet bends at, from the sheet's center. What lies to its left turns up") LANES("across", "down");

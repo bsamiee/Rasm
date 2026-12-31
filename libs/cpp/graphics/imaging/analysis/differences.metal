@@ -7,7 +7,11 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool difference_down [[function_constant(imaging_difference_constant_down)]];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Response {
     float4 color;
@@ -15,6 +19,8 @@ struct Response {
 };
 
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto opponent(const float4 light) -> float4 {
     const metal::float3x3 basis = transform(shading_color_gamut_rec709.to_xyz);

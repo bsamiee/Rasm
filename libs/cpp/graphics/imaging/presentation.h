@@ -56,7 +56,7 @@ typedef struct imaging_present_projected_uniforms {
 } imaging_present_projected_uniforms;
 
 static_assert(sizeof(imaging_present_half_plane) == 16U && alignof(imaging_present_half_plane) == 4U);
-static_assert(sizeof(imaging_present_uniforms) == 80U && alignof(imaging_present_uniforms) == 4U);
 static_assert(sizeof(imaging_present_color) == 32U && alignof(imaging_present_color) == 4U);
+static_assert(sizeof(imaging_present_uniforms) == 80U && alignof(imaging_present_uniforms) == 4U);
 static_assert(sizeof(imaging_present_projected_uniforms) == 300U && alignof(imaging_present_projected_uniforms) == 4U);
 static_assert(__builtin_offsetof(imaging_present_projected_uniforms, presentation) == sizeof(imaging_present_projected_uniforms) - sizeof(imaging_present_uniforms));

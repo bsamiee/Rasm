@@ -23,7 +23,6 @@ namespace {
 
 template <typename Read>
 [[gnu::always_inline]] inline auto limited(const Grid grid, const float3 place, const Read read) {
-
     struct Range {
         decltype(read(int3(0))) low;
         decltype(read(int3(0))) high;
@@ -72,9 +71,21 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     return speed > 0.0F && mouth.rim > 0.0F ? risen() * swung : swung;
 }
 
+static inline auto capillary(const Grid grid, const metal::texture3d<float, metal::access::read> skin, const metal::texture3d<float, metal::access::read> loads, const int3 cell) -> float4 {
+    const float4 own = skin.read(uint3(cell));
+    const auto near = [&](const int3 offset) { return grid.beside(cell, offset, own, [&](const int3 at) { return skin.read(uint3(at)); }); };
+    const float3 divergence = along_axes([&](const uint axis) { return near(axis_unit(axis))[axis] - near(-axis_unit(axis))[axis]; }) / (2.0F * grid.spacing);
+    const float3 slope = volume_slope(grid.spacing, [&](const int3 offset) { return near(offset).w; });
+    const float3 change = volume_slope(grid.spacing, [&](const int3 offset) { return grid.beside(cell, offset, loads.read(uint3(cell)).w, [&](const int3 at) { return loads.read(uint3(at)).w; }); });
+    const float3 shear = metal::length(change) * (slope - metal::dot(slope, own.xyz) * own.xyz);
+    return float4(shear, -own.w * metal::dot(divergence, 1.0F));
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [STATE]
 
 [[kernel]] void simulation_fill(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant packed_float4& value [[buffer(0)]]) { output.write(float4(value), grid_index()); }
 
@@ -202,16 +213,6 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const Flow transport{flow.grid, velocity, faces, flow.column};
     const auto carried = [&](const uint axis) { return transport.component(flow.departed(float3(index) + 0.5F - 0.5F * float3(axis_unit(axis)), step.interval), axis); };
     predicted.write(float4(along_axes(carried), 0.0F), index);
-}
-
-static inline auto capillary(const Grid grid, const metal::texture3d<float, metal::access::read> skin, const metal::texture3d<float, metal::access::read> loads, const int3 cell) -> float4 {
-    const float4 own = skin.read(uint3(cell));
-    const auto near = [&](const int3 offset) { return grid.beside(cell, offset, own, [&](const int3 at) { return skin.read(uint3(at)); }); };
-    const float3 divergence = along_axes([&](const uint axis) { return near(axis_unit(axis))[axis] - near(-axis_unit(axis))[axis]; }) / (2.0F * grid.spacing);
-    const float3 slope = volume_slope(grid.spacing, [&](const int3 offset) { return near(offset).w; });
-    const float3 change = volume_slope(grid.spacing, [&](const int3 offset) { return grid.beside(cell, offset, loads.read(uint3(cell)).w, [&](const int3 at) { return loads.read(uint3(at)).w; }); });
-    const float3 shear = metal::length(change) * (slope - metal::dot(slope, own.xyz) * own.xyz);
-    return float4(shear, -own.w * metal::dot(divergence, 1.0F));
 }
 
 [[kernel]] void simulation_velocity(metal::texture3d<float, metal::access::write> output [[texture(0)]],

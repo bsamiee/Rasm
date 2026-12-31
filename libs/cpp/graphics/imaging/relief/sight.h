@@ -1,17 +1,39 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "sky_view.h"
 
-// --- [INTERSECTION] --------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Relief_read {
     float gap;
     float at;
     uint level;
 };
+
+struct Relief_profile {
+    metal::float2x3 axes MEANING("Texels crossed by one meter in the tangent plane, as two covectors");
+    float3 normal;
+    float pixel MEANING("Width of the footprint in texels");
+    float height;
+    float highest;
+
+    template <typename Sample>
+    auto horizon(float3 along, float reach, const Sample& sample) const -> float;
+
+    template <typename Sample>
+    auto passed(const graphics::shading::Light& light, float3 point, const Sample& sample) const -> float;
+
+    template <uint Most, typename Source, typename Height>
+    auto transmission(Steps<Most> lamps, float3 point, const Source& source, const Height& sample) const -> metal::array<float, Most>;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [INTERSECTION]
 
 static inline auto gap_left(const Relief_read read) -> float { return read.gap; }
 
@@ -44,61 +66,53 @@ static inline auto relief_offset(const float2 drift, const float2 heights, const
     return drift * (heights.y - found.at);
 }
 
-// --- [LIGHT] ---------------------------------------------------------------------------
+// --- [LIGHT]
 
-struct Relief_profile {
-    metal::float2x3 axes MEANING("Texels crossed by one meter in the tangent plane, as two covectors");
-    float3 normal;
-    float pixel MEANING("Width of the footprint in texels");
-    float height;
-    float highest;
+template <typename Sample>
+inline auto Relief_profile::horizon(const float3 along, const float reach, const Sample& sample) const -> float {
+    const float2 direction = along * axes;
+    const float density = metal::length(direction);
+    const float first = metal::max(1.0F, pixel);
+    const float span = metal::min(float(imaging_relief_side), reach * density) / first;
+    const float octaves = metal::log2(metal::max(span, 1.0F));
+    const Steps<imaging_relief_steps> steps(span > 0.0F ? metal::ceil(octaves) + 1.0F : 0.0F);
+    const float pace = octaves / float(metal::max(steps.count, 2U) - 1U);
+    const auto way = [&](const float step) { return float2(first * metal::saturate(span) * metal::exp2(step * pace), step * pace - 1.0F); };
+    const auto rise = [&](const float distance, const float level) {
+        const float meters = safe_div(distance, density);
+        const float above = relief_mean(sample, direction * meters, first * metal::exp2(level)) - height;
+        return safe_div(above, meters) * metal::saturate(span);
+    };
+    return steepest_rise(steps, 0.0F, way, rise);
+}
 
-    template <typename Sample>
-    auto horizon(const float3 along, const float reach, const Sample& sample) const -> float {
-        const float2 direction = along * axes;
-        const float density = metal::length(direction);
-        const float first = metal::max(1.0F, pixel);
-        const float span = metal::min(float(imaging_relief_side), reach * density) / first;
-        const float octaves = metal::log2(metal::max(span, 1.0F));
-        const Steps<imaging_relief_steps> steps(span > 0.0F ? metal::ceil(octaves) + 1.0F : 0.0F);
-        const float pace = octaves / float(metal::max(steps.count, 2U) - 1U);
-        const auto way = [&](const float step) { return float2(first * metal::saturate(span) * metal::exp2(step * pace), step * pace - 1.0F); };
-        const auto rise = [&](const float distance, const float level) {
-            const float meters = safe_div(distance, density);
-            const float above = relief_mean(sample, direction * meters, first * metal::exp2(level)) - height;
-            return safe_div(above, meters) * metal::saturate(span);
-        };
-        return steepest_rise(steps, 0.0F, way, rise);
-    }
+template <typename Sample>
+inline auto Relief_profile::passed(const graphics::shading::Light& light, const float3 point, const Sample& sample) const -> float {
+    const auto face = light.seen_from(point);
+    const float up = metal::dot(normal, face.middle);
+    const float3 side = face.middle - up * normal;
+    const float run = metal::length(side);
+    const auto shadow = [&] {
+        const float3 along = side / run;
+        const float3 across = safe_normalize(run * normal - up * along);
+        const float2 projected(metal::dot(across, face.across), metal::dot(across, face.up));
+        const float radius = light.round() ? metal::length(projected) : metal::dot(metal::abs(projected), float2(1.0F));
+        const float bottom = up - radius;
+        const float reach = bottom > 0.0F ? (highest - height) * (run + radius) / bottom : INFINITY;
+        const float slope = horizon(along, light.distant() ? reach : metal::min(reach, run), sample);
+        const float distance = (up - slope * run) * metal::rsqrt(1.0F + slope * slope);
+        const float footprint = safe_div(pixel, metal::length(along * axes));
+        const float blur = metal::max(radius, metal::max(FLT_EPSILON, 0.5F * footprint * safe_div(up, reach)));
+        return safe_div(metal::smoothstep(-blur, blur, distance), metal::smoothstep(-blur, blur, up), 1.0F);
+    };
+    return highest > height && run > 0.0F && up > 0.0F ? shadow() : 1.0F;
+}
 
-    template <typename Sample>
-    auto passed(const graphics::shading::Light& light, const float3 point, const Sample& sample) const -> float {
-        const auto face = light.seen_from(point);
-        const float up = metal::dot(normal, face.middle);
-        const float3 side = face.middle - up * normal;
-        const float run = metal::length(side);
-        const auto shadow = [&] {
-            const float3 along = side / run;
-            const float3 across = safe_normalize(run * normal - up * along);
-            const float2 projected(metal::dot(across, face.across), metal::dot(across, face.up));
-            const float radius = light.round() ? metal::length(projected) : metal::dot(metal::abs(projected), float2(1.0F));
-            const float bottom = up - radius;
-            const float reach = bottom > 0.0F ? (highest - height) * (run + radius) / bottom : INFINITY;
-            const float slope = horizon(along, light.distant() ? reach : metal::min(reach, run), sample);
-            const float distance = (up - slope * run) * metal::rsqrt(1.0F + slope * slope);
-            const float footprint = safe_div(pixel, metal::length(along * axes));
-            const float blur = metal::max(radius, metal::max(FLT_EPSILON, 0.5F * footprint * safe_div(up, reach)));
-            return safe_div(metal::smoothstep(-blur, blur, distance), metal::smoothstep(-blur, blur, up), 1.0F);
-        };
-        return highest > height && run > 0.0F && up > 0.0F ? shadow() : 1.0F;
-    }
-
-    template <uint Most, typename Source, typename Height>
-    auto transmission(const Steps<Most> lamps, const float3 point, const Source& source, const Height& sample) const -> metal::array<float, Most> {
-        metal::array<float, Most> shares{};
-        each(lamps, [&](const uint index) { shares[index] = passed(source(index), point, sample); });
-        return shares;
-    }
-};
+template <uint Most, typename Source, typename Height>
+inline auto Relief_profile::transmission(const Steps<Most> lamps, const float3 point, const Source& source, const Height& sample) const -> metal::array<float, Most> {
+    metal::array<float, Most> shares{};
+    each(lamps, [&](const uint index) { shares[index] = passed(source(index), point, sample); });
+    return shares;
+}
 
 #endif

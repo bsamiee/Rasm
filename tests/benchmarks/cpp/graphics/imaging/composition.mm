@@ -38,21 +38,6 @@ constexpr auto both(std::uint32_t first, std::uint32_t second) -> field_combinat
     return {.operation = field_operation_product, .first = first, .second = second, .first_lane = field_lane_x, .second_lane = field_lane_x, .mask_lane = field_lane_x, .share = 1.0F};
 }
 
-constexpr auto layer(shading_blend_mode mode, float opacity) -> imaging_layer {
-    return {
-        .picture = {.handle = 1U},
-        .blending = {.mode = mode, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
-        .opacity = opacity,
-        .alpha = shading_blend_operator_source_over,
-        .crop_middle = {0.5F, 0.5F},
-        .crop_size = {1.0F, 1.0F}
-    };
-}
-
-auto laid_plan(std::vector<imaging_layer> layers) -> Plan {
-    return {imaging_layers_plan, std::move(layers), [](const std::vector<imaging_layer>& held) static { return imaging_layers{.layers = held.data(), .layer_count = held.size()}; }};
-}
-
 auto face_nearby() -> std::vector<std::byte> {
     constexpr field_picture canvas{
         .picture = {.content = field_picture_content_data, .form = field_picture_form_single},
@@ -85,6 +70,21 @@ auto face_nearby() -> std::vector<std::byte> {
     std::vector<std::byte> chain(lower({}));
     chain.resize(lower(chain));
     return chain;
+}
+
+constexpr auto layer(shading_blend_mode mode, float opacity) -> imaging_layer {
+    return {
+        .picture = {.handle = 1U},
+        .blending = {.mode = mode, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+        .opacity = opacity,
+        .alpha = shading_blend_operator_source_over,
+        .crop_middle = {0.5F, 0.5F},
+        .crop_size = {1.0F, 1.0F}
+    };
+}
+
+auto laid_plan(std::vector<imaging_layer> layers) -> Plan {
+    return {imaging_layers_plan, std::move(layers), [](const std::vector<imaging_layer>& held) static { return imaging_layers{.layers = held.data(), .layer_count = held.size()}; }};
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

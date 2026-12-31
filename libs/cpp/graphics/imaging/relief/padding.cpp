@@ -33,8 +33,6 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REFUSALS]
-
 auto accepted(const imaging_padding& asked, const scheduling_request& request, const scheduling_resource& whole) -> std::expected<void, scheduling_refusal> {
     constexpr double longest = imaging_relief_side - 1U;
     const auto scaled = [](const imaging_carried_lane& lane, std::uint32_t row) static {
@@ -48,8 +46,6 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request, c
         within("numbers", asked.numbers, imaging_padding_numbers_real, imaging_padding_numbers_unsigned),
         each_row(asked.lanes, scaled));
 }
-
-// --- [PASSES]
 
 auto planned(const imaging_padding& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto whole = plane(scheduling_format_any, asked.width > 0U ? asked.width : request.width, asked.height > 0U ? asked.height : request.height);

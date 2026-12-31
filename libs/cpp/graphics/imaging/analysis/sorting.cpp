@@ -26,8 +26,6 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ROWS]
-
 auto row_of(const imaging_row_sort& sort) -> Reach { return sort.channel == 0 ? Reach{} : Reach{.across = everywhere.across}; }
 
 auto sorted_within_groups(Plan& plan, Resource table, Resource keys, const imaging_row_sort& sort, const scheduling_resource& content) -> Resource {
@@ -62,8 +60,6 @@ auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imagi
     const auto by_run = scheduling::sorted(plan, by_key, {.capacity = count, .first = 0U, .last = static_cast<std::uint32_t>(std::bit_width(4U * count - 1U)), .descending = 0U});
     return plan.run({.function = "imaging_row_texels"}, content, {.resources = {table, by_run}, .reach = {row_of(sort)}});
 }
-
-// --- [PLANS]
 
 auto planned(const imaging_row_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return scheduling::every(scheduling::sized(request), scheduling::supplies(request, imaging_row_sort_role_table, "table"), within_limits(sort)).transform([&] {

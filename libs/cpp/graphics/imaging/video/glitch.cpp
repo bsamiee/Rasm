@@ -59,8 +59,6 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
 
 }
 
-// --- [PLANS]
-
 SCHEDULING_PLAN(imaging_glitch, imaging_glitch, glitch)
 
 extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {

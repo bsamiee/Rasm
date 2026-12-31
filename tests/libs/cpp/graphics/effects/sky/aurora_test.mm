@@ -21,14 +21,16 @@
 
 namespace effects {
 
+namespace {
+
 using Catch::Matchers::WithinRel;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 9U;
 constexpr test::metal::Extent table{.width = 64U, .height = 256U};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto curtain_path(float depth, float end = 1.0e+6F) -> std::array<field_waypoint, 2> {
     return {{{.position = {.x = -1.0e+6F, .y = 0, .z = depth}, .pressure = 1, .from = field_none}, {.position = {.x = end, .y = 0, .z = depth}, .pressure = 1, .from = 0U}}};

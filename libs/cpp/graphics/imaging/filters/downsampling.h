@@ -34,6 +34,9 @@ static inline float imaging_downsample_level(const float deviation) {
 }
 
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 template <typename Map = Sample_identity>
 [[gnu::always_inline]] static inline auto downsampled(
     const metal::texture2d<float, metal::access::sample> finer, const uint2 position, const uint2 extent, const imaging_downsample settings, const Map map = {}) -> float4 {
@@ -66,4 +69,5 @@ template <typename Map = Sample_identity>
     });
     return sum[0] / sum[1];
 }
+
 #endif

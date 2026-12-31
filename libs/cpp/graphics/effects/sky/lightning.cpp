@@ -40,9 +40,9 @@ using scheduling::within_limits;
 constexpr auto channel_forks = 7U;
 constexpr auto faintest = 0x1p-10;
 
-enum class Use : std::uint8_t { width, chance, place, side, length, pause, current };
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Use : std::uint8_t { width, chance, place, side, length, pause, current };
 
 struct Draws {
     field_branch_bends held;
@@ -91,6 +91,12 @@ auto mixed(const packed_float3& first, float one, const packed_float3& second, f
 }
 
 auto greatest(const packed_float3& color) -> float { return std::max({color.x, color.y, color.z}); }
+
+template <typename Item>
+auto written(const std::vector<Item>& items, std::span<Item> room) -> std::size_t {
+    std::ranges::copy(std::span{items}.first(items.size() <= room.size() ? items.size() : 0UZ), room.begin());
+    return items.size();
+}
 
 // --- [GROWTH]
 
@@ -313,12 +319,6 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
             {.resources = {plan.supplied(effect_lightning_role_scene), plan.supplied(effect_lightning_role_depth)}, .records = {block_of(seen)}, .reach = {scheduling::Reach{}}});
         return plan;
     });
-}
-
-template <typename Item>
-auto written(const std::vector<Item>& items, std::span<Item> room) -> std::size_t {
-    std::ranges::copy(std::span{items}.first(items.size() <= room.size() ? items.size() : 0UZ), room.begin());
-    return items.size();
 }
 
 }

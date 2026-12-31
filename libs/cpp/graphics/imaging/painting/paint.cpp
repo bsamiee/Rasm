@@ -30,11 +30,6 @@ namespace graphics::imaging {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto brush_cells = std::uint32_t{shading_grid_longest_side} - 2U * imaging_paint_limit_margin;
-constexpr imaging_pyramid averages{.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture};
-
 using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
@@ -53,6 +48,11 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto brush_cells = std::uint32_t{shading_grid_longest_side} - 2U * imaging_paint_limit_margin;
+constexpr imaging_pyramid averages{.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -450,8 +450,6 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
 }
 
 }
-
-// --- [INTERFACE]
 
 SCHEDULING_PLAN(imaging_paint, imaging_paint_work, work)
 

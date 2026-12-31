@@ -22,12 +22,14 @@ namespace {
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto frame = static_cast<float>(frame_step);
-constexpr auto forever = 100.0F;
 constexpr auto at_once = 1e6F;
+constexpr auto forever = 100.0F;
+constexpr auto frame = static_cast<float>(frame_step);
 constexpr simulation_fuel gas{.heat = 5e7F, .heat_capacity = 1200.0F, .oxygen = 4.0F, .ignition = 700.0F, .activation = 9000.0F, .rate = 200.0F};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto fastest(const std::vector<std::array<float, 4>>& velocity) -> float {
     return std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
@@ -235,6 +237,8 @@ TEST_CASE_METHOD(Library, "a burner gives the heat of its fuel on coarse and fin
     CHECK_THAT(fine_heat, WithinRel(stated, 0.15));
     CHECK_THAT(coarse_height, WithinRel(fine_height, 0.3));
 }
+
+// --- [STROKES]
 
 TEST_CASE_METHOD(Library, "a fluid keeps the stroke it was given after its caller moves the places it was drawn through", "[native][gpu][simulation]") {
     constexpr auto cells = 16U;

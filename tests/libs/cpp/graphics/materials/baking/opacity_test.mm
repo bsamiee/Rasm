@@ -21,12 +21,6 @@ using test::metal::checked;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Mill_sheet {
-    std::string_view paper;
-    double opacity;
-    double tolerance;
-};
-
 struct Light {
     double returned;
     double passed;
@@ -35,6 +29,12 @@ struct Light {
         const double between = passed / (1.0 - returned * below.returned);
         return {.returned = returned + passed * between * below.returned, .passed = between * below.passed};
     }
+};
+
+struct Mill_sheet {
+    std::string_view paper;
+    double opacity;
+    double tolerance;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

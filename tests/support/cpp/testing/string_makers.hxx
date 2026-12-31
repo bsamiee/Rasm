@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <utility>
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Enum>
     requires std::is_enum_v<Enum>

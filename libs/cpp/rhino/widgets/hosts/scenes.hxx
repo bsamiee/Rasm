@@ -107,9 +107,9 @@ struct List_access {
     auto draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void;
 };
 
-struct Widgets;
 struct Grips;
 struct Overlays;
+struct Widgets;
 
 struct State {
     static constexpr std::uint32_t pool_count{3U};

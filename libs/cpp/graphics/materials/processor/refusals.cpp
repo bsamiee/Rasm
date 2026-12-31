@@ -25,8 +25,6 @@ auto unsupported(std::string_view operation [[clang::lifetimebound]]) {
 
 }
 
-// --- [SCENES]
-
 auto material_scene_supported(const material_library*) noexcept -> bool { return false; }
 
 auto material_lighting_create(material_library*, const material_light_sources* _Nullable, material_lighting* _Nullable* _Nonnull, void* _Nullable* _Nullable error) noexcept -> scheduling_status {

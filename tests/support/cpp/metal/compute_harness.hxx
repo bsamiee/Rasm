@@ -60,8 +60,6 @@ inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vect
         });
 }
 
-// --- [RECORDING] -----------------------------------------------------------------------
-
 class Submission {
 public:
     explicit Submission(id<MTL4CommandQueue> _Nonnull queue)

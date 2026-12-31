@@ -10,6 +10,7 @@
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/joints.h"
@@ -64,6 +65,8 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
 } material_terrazzo;
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Terrazzo_floor {
     Surface_state face;

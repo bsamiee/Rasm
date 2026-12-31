@@ -24,6 +24,7 @@
 #include "testing/tolerance.hxx"
 
 namespace imaging {
+
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -69,6 +69,7 @@ typedef struct SUBJECT(motion) imaging_motion_layer {
 } imaging_motion_layer;
 
 #ifndef __METAL_VERSION__
+
 typedef enum __attribute__((enum_extensibility(open))) imaging_motion_role : uint32_t {
     imaging_motion_role_joined MEANING("One motion of the whole frame, which shading_motion_field_displacement reads over the seconds of the stack"),
     imaging_motion_role_layer MEANING("Picture of motion of the lowest layer, of any size. The others take the roles after it, in their order")

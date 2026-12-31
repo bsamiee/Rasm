@@ -5,7 +5,7 @@
 #include "displays.h"
 #include "graphics/shading/primitives.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum {
     imaging_video_lanes = 128,
@@ -20,6 +20,8 @@ enum {
 
 CONSTANT float imaging_video_pull_in = 0.85F;
 CONSTANT float imaging_video_settling = 4.15888308F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_video_color_system : uint32_t {
     imaging_video_color_system_ntsc,

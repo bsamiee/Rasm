@@ -9,6 +9,17 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_foxing {
@@ -38,15 +49,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
 } material_cockling;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/surfaces/location.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

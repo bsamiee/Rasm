@@ -23,6 +23,8 @@ static_assert(sizeof(shading_kernel_origin) == 8U && alignof(shading_kernel_orig
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 uint3 grid_thread [[thread_position_in_grid]];
 constant metal::packed_uint3* constant grid_origin [[buffer(shading_grid_origin_slot)]];
 

@@ -22,9 +22,9 @@
 #include "background.h"
 #include "data/outcomes/traversal.hxx"
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto outlast(std::string_view executable) -> bool {
     const pid_t self = getpid();
@@ -55,8 +55,6 @@ auto contain(auto operation) noexcept -> bool try { return operation(); } catch 
 }
 
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto background_claim(const char* executable) noexcept -> bool {
     return contain([name = std::string_view{executable}] {

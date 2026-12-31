@@ -40,9 +40,9 @@ static_assert(sizeof(effect_film_strip) == 328U && alignof(effect_film_strip) ==
 static_assert(sizeof(effect_worn_film) == 868U && alignof(effect_worn_film) == 4U);
 static_assert(__builtin_offsetof(effect_worn_film, print) == 328U && __builtin_offsetof(effect_worn_film, gate) == 660U && __builtin_offsetof(effect_worn_film, corner) == 844U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Farthest a pixel reads the layer from its own place, in points across and down. Infinite once the frame leaves for the next") static inline packed_float2 effect_worn_film_reach(
     const effect_worn_film film) {
@@ -52,9 +52,11 @@ MEANING("Farthest a pixel reads the layer from its own place, in points across a
     return film.gated != 0U ? reach : none;
 }
 
-#else
+#endif
 
-// --- [STRIP]
+#ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Film_run {
     const thread effect_worn_film& film;
@@ -111,7 +113,7 @@ struct Film_run {
     }
 };
 
-// --- [PROJECTION]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Layer, typename Read, typename Element>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_worn_film& record, const Layer_site<Layer> at, const Effect_mask<Read> mask, const Element elements) -> float4 {

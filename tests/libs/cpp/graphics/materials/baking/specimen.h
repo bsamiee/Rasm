@@ -20,9 +20,9 @@ typedef struct ROLE(substance, 0.25F) specimen_ground {
     STAGE
 } specimen_ground;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto specimen_ground::operator()(const Surface_state held) const -> Surface_state {
     const float rate = 2.0F * M_PI_F / pitch;
@@ -33,11 +33,13 @@ typedef struct ROLE(substance, 0.25F) specimen_ground {
     };
     const Dual<2> swell = wave(float3(1.0F, 0.0F, 0.0F), 0.3F) * wave(float3(0.0F, 1.0F, 0.0F), 0.9F);
     const Dual<2> share = swell * 0.5F + 0.5F;
+
     const float2 cell = held.site.point.xy / pitch;
     const float2 centered = metal::fract(cell) - 0.5F;
     const float2 inside = metal::abs(centered);
     const float2 side = inside.x > inside.y ? float2(metal::sign(centered.x), 0.0F) : float2(0.0F, metal::sign(centered.y));
     const int2 unit = int2(metal::floor(cell));
+
     Surface_state next = held.raised(swell * relief);
     next.edge = {(metal::max(inside.x, inside.y) - 0.5F) * pitch, held.site.differential(float3(side, 0.0F))};
     next.surface.base = float4(float3(color), 1.0F);

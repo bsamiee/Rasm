@@ -62,7 +62,6 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 } material_frost_damage;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"

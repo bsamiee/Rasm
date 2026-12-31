@@ -18,6 +18,10 @@
 
 #include "graphics/scheduling/plan.h"
 #include "strokes.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -32,6 +36,8 @@ enum {
     imaging_warp_constant_sequence MEANING("True where a delay may lead to another frame"),
     imaging_warp_constant_softened MEANING("True where a softened picture accompanies the first plane")
 };
+
+CONSTANT packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -133,9 +139,9 @@ static_assert(sizeof(imaging_warp_sampling) == 144U && alignof(imaging_warp_samp
               && __builtin_offsetof(imaging_warp_sampling, origin) == 112U);
 static_assert(sizeof(imaging_warp_placement) == 12U && sizeof(imaging_warp_regions) == 8U && sizeof(imaging_warp_bounds) == 32U);
 
-// --- [PLAN]
-
 #ifndef __METAL_VERSION__
+
+// --- [PLAN]
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_warp_role : uint32_t {
     imaging_warp_role_plane MEANING("The first plane, moved. Those of the others take the roles after it, in their order") = 0U,
@@ -159,10 +165,6 @@ typedef struct imaging_warp {
 
 #endif
 
-// --- [PRESETS]
-
-CONSTANT packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time") METAL_INLINE float
@@ -181,10 +183,6 @@ MEANING("Pixels around a place that its filter reads") METAL_INLINE float imagin
 }
 
 #ifndef __METAL_VERSION__
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 [[gnu::nothrow]]
 MEANING("Passes that move every plane of a picture through a chain in one reading, and write its places and the regions it reads. The reach of the plan is what imaging_warp_reach answers")
@@ -269,6 +267,8 @@ struct Warp_path {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SAMPLING]
 
 inline auto imaging_warp_sampling::filter(const bool colored) const -> Texture_filter {
     return {sampling, reach, across, down, colored, colored ? float2(softness, overshoot) : float2(catmull_rom_bend)};

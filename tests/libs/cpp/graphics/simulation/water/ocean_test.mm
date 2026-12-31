@@ -20,9 +20,11 @@ namespace {
 using Catch::Matchers::WithinRel;
 using test::metal::done;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto side = 32U;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto blown(float speed, float fetch = 2e5F, std::uint32_t seed = 1U) -> simulation_ocean_sea {
     return {

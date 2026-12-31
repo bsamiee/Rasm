@@ -42,11 +42,11 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::uint32_t deformation_seed = 0x517CC1B7U;
-constexpr double half_extent = 10.0;
 constexpr int cage_order = 4;
-constexpr std::size_t piece_count = 64U;
+constexpr std::uint32_t deformation_seed = 0x517CC1B7U;
 constexpr unsigned faces_per_side = 16U;
+constexpr double half_extent = 10.0;
+constexpr std::size_t piece_count = 64U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,6 +77,12 @@ auto across_pieces(benchmark::State& state, const std::invocable<std::size_t> au
         spread();
         return std::ranges::max(statuses);
     });
+}
+
+auto measured(benchmark::State& state, std::invocable auto apply, std::invocable auto refill) -> std::expected<void, std::string> {
+    const auto status = measure(state, apply, refill);
+    verify(state, rhino_status_done, status);
+    return state.skipped() ? std::unexpected{std::string{"Rhino refused the measured morph"}} : std::expected<void, std::string>{};
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -110,12 +116,6 @@ auto caged_morph(std::mt19937& engine) -> std::expected<Caged_morph, std::string
 auto sampled_point(std::mt19937& engine) -> ON_3dPoint {
     const auto along = [&engine](double reach) { return std::uniform_real_distribution<>{-reach, reach}(engine); };
     return ON_3dPoint{along(half_extent), along(0.25 * half_extent), along(0.25 * half_extent)};
-}
-
-auto measured(benchmark::State& state, std::invocable auto apply, std::invocable auto refill) -> std::expected<void, std::string> {
-    const auto status = measure(state, apply, refill);
-    verify(state, rhino_status_done, status);
-    return state.skipped() ? std::unexpected{std::string{"Rhino refused the measured morph"}} : std::expected<void, std::string>{};
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -221,11 +221,9 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
 
 }
 
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto bench::register_benchmarks() -> void {
+auto register_benchmarks() -> void {
     ON::Begin();
     constexpr auto run = [](benchmark::State& state, auto operation, auto... arguments) static {
         @autoreleasepool {
@@ -236,4 +234,6 @@ auto bench::register_benchmarks() -> void {
     benchmark::RegisterBenchmark("modeling/morph_mesh", run, morph_mesh)->ArgName("side")->Arg(256);
     benchmark::RegisterBenchmark("modeling/mesh_difference", run, mesh_difference)->ArgName("workers")->Arg(1)->Arg(4)->UseRealTime();
     benchmark::RegisterBenchmark("modeling/subd_copies", run, subd_copies)->ArgName("workers")->Arg(1)->Arg(4)->UseRealTime();
+}
+
 }

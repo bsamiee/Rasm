@@ -73,8 +73,6 @@ private:
     const material_lifts layers = with<&material_lifts::height>(lifts, pitch);
     const bool layered = pitch > 0.0F;
 
-    // --- [MIXES]
-
     const auto before = [&](const uint row) { return (row > 0U ? row : mixes.count) - 1U; };
     const auto color_of = [&](const uint row) {
         const material_constituent body = mixes.first[row].soil.body;
@@ -109,8 +107,6 @@ private:
         const material_earth_mix earth = mixes.first[line > 0.0F && within.value < 0.5F ? before(row) : row];
         const float3 dyed = line > 0.0F ? metal::mix(color_of(before(row)), color_of(row), within.value) : color_of(row);
         const float3 color = layered && mixes.count > 1U ? metal::mix(mean(), dyed, seen.value) : dyed;
-
-        // --- [PACKING]
 
         const auto pressure = [&](const Dual<2> below, const Dual<2> above) {
             const auto reached = [&](const Dual<2> depth) {

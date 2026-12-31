@@ -95,6 +95,8 @@ static_assert(sizeof(material_crossing) == 24U && sizeof(material_interlaced_way
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Stacked {
     Dual<2> height MEANING("Mean height of what the pixel sees");
     Dual<2> area MEANING("Share of the pixel under any of them") = 0.0F;

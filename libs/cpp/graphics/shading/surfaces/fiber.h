@@ -25,12 +25,15 @@ typedef struct SUBJECT(light) shading_surface_fiber {
 
 static_assert(sizeof(shading_surface_fiber) == 16U && alignof(shading_surface_fiber) == 4U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(shading_surface_fiber, hair) = {.roughness = 0.3F, .spread = 0.3F, .ior = 1.55F, .tilt = 0.035F};
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::shading {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fiber {
     shading_surface_fiber optics;
@@ -102,6 +105,10 @@ struct Fiber {
 
 private:
     static constexpr constant float4 orders = float4(0.0F, 1.0F, 2.0F, 2.0F);
+    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
+    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
+    static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
+    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
 
     struct Scattering {
         metal::float4x3 shares;
@@ -271,11 +278,6 @@ private:
             return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
         }
     };
-
-    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
-    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
-    static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
-    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
 };
 
 }

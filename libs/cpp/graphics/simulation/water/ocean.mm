@@ -134,6 +134,7 @@ struct Shallows : Grid_problem<> {
 };
 
 }
+
 }
 
 SIMULATION_GRID(liquid, liquid, Liquid, simulation_liquid_scene, simulation_liquid_quantity)
@@ -145,6 +146,7 @@ extern "C" struct simulation_ocean {
 };
 
 namespace graphics::simulation {
+
 namespace {
 
 struct Foam {
@@ -196,18 +198,21 @@ struct Foam {
 };
 
 }
+
 }
 
 extern "C" struct simulation_foams {
     graphics::simulation::Handle<graphics::simulation::Foam> held;
 };
 
-// --- [INTERFACE]
-
 using graphics::scheduling::reported;
 using graphics::simulation::created;
 using graphics::simulation::Foam;
 using graphics::simulation::Ocean;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [OCEAN]
 
 auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
     return created(*world, *sea, ocean, error, side);
@@ -226,6 +231,8 @@ auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulatio
 }
 
 auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
+
+// --- [FOAM]
 
 auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
     return created(*world, *scene, foams, error, side);

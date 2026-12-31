@@ -56,8 +56,6 @@ struct Scene : test::metal::Operation_stage {
         };
     }
 
-    // --- [SURFACES]
-
     auto plane(std::uint32_t role, std::regular_invocable<float, float> auto field) const -> test::metal::Supplied {
         return {.role = role, .object = Operation_stage::plane([&](std::uint32_t column, std::uint32_t row) { return std::invoke(field, x(column), -x(row)); })};
     }
@@ -74,19 +72,6 @@ struct Scene : test::metal::Operation_stage {
             return std::array{name.x, name.y};
         });
     }
-
-    auto each_pixel(auto visit, const auto&... pictures) const -> void {
-        const bool matched = ((std::ranges::size(pictures) == size.pixels()) && ...);
-        REQUIRE(matched);
-        std::ranges::for_each(std::views::indices(size.width * size.height), [&](std::uint32_t at) {
-            const auto column = at % size.width;
-            const auto row = at / size.width;
-            CAPTURE(column, row);
-            std::invoke(visit, x(column), -x(row), pictures[at]...);
-        });
-    }
-
-    // --- [BODIES]
 
     auto body(const test::meshes::Solid& mesh, viewport_fill fill = viewport_fill_solid) const -> Placed_body {
         const auto positions = buffer(mesh.positions);
@@ -105,6 +90,17 @@ struct Scene : test::metal::Operation_stage {
             .count = count
         };
         return {.table = buffer(std::array{row}), .triangles = count, .reached = {positions, triangles}};
+    }
+
+    auto each_pixel(auto visit, const auto&... pictures) const -> void {
+        const bool matched = ((std::ranges::size(pictures) == size.pixels()) && ...);
+        REQUIRE(matched);
+        std::ranges::for_each(std::views::indices(size.width * size.height), [&](std::uint32_t at) {
+            const auto column = at % size.width;
+            const auto row = at / size.width;
+            CAPTURE(column, row);
+            std::invoke(visit, x(column), -x(row), pictures[at]...);
+        });
     }
 };
 

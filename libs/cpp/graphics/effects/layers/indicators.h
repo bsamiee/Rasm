@@ -17,10 +17,6 @@
 #include "graphics/shading/random/hash.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { effect_loupe_most_lenses = 16, effect_orb_steps = 12 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [LEGIBILITY]
@@ -47,6 +43,8 @@ typedef struct SUBJECT(form) effect_scrim {
 } effect_scrim;
 
 // --- [MAGNIFICATION]
+
+enum { effect_loupe_most_lenses = 16 };
 
 typedef struct SUBJECT(form) effect_loupe {
     simd_float4 grid MEANING("Color of the lines between pixels, its opacity in the last lane");
@@ -169,7 +167,9 @@ static_assert(__builtin_offsetof(effect_scrim, softening) == 32U && __builtin_of
 static_assert(__builtin_offsetof(effect_loupe, onset) == 48U && __builtin_offsetof(effect_loupe_lens, zoom) == 24U);
 static_assert(__builtin_offsetof(effect_level, lengths) == 44U && __builtin_offsetof(effect_level, colors) == 96U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { effect_orb_steps = 12 };
 
 PRESET(effect_orb, voice) = {
     .opacity = {0.68F, 0.96F},
@@ -186,11 +186,9 @@ PRESET(effect_orb, voice) = {
     .seed = 71U
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
-// --- [LEGIBILITY]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Luminance to hold the content under for light text that is partly clear, from the last such luminance found") static inline float effect_scrim_under(
     const float ink, const float opacity, const float ratio, const float behind) {
@@ -233,7 +231,12 @@ effect_scrim_legible(const effect_scrim style, const simd_float4 text, const flo
     scrim.tint.z = kept * style.tint.z + added;
     return scrim;
 }
-#else
+
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto overlaid(const Site at, const float4 overlay) -> float4 { return at.shown(source_over(at.linear(at.color), overlay)); }
 

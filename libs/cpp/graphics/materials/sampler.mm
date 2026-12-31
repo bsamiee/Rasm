@@ -115,69 +115,6 @@ struct Found_values {
     material_texel mean{};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto sampled_owner(const material_sampled_object& row) -> Host_object { return {.object = row.object, .instance = row.instance, .face = row.face}; }
-
-auto points_of(const material_points& stated, Host_object owner, id<MTLTexture> _Nullable depths = nil) -> Points {
-    const auto count = stated.slots == nullptr ? std::min(stated.object_count, 1UZ) : stated.object_count;
-    auto objects = data::outcomes::borrowed(stated.objects, count) | std::ranges::to<std::vector>();
-    const bool named = !objects.empty() && stated.slots != nullptr;
-    objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
-    std::ranges::sort(objects, {}, &material_sampled_object::slot);
-    return {
-        .textures = {id<MTLTexture>{stated.places}, id<MTLTexture>{stated.steps}, named ? id<MTLTexture>{stated.slots} : nil},
-        .objects = std::move(objects),
-        .spacing = std::is_eq(stated.spacing <=> 0.0F) ? 1.0F : stated.spacing,
-        .contents = stated.contents,
-        .depths = depths
-    };
-}
-
-auto pieces(std::size_t count, std::size_t each) -> std::size_t { return count / each + static_cast<std::size_t>(count % each != 0U); }
-
-auto after(const std::vector<Run>& runs) -> std::uint32_t { return runs.empty() ? 0U : runs.back().end(); }
-
-auto batches_of(std::ranges::bidirectional_range auto&& runs, std::uint32_t side, bool crosses) -> std::vector<Batch> {
-    const auto together = [=](const Run& left, const Run& right) { return left.closing == right.closing && (left.object == right.object || (left.closing == 0U && !crosses)); };
-    std::vector<Batch> made{};
-    std::ranges::for_each(runs | std::views::chunk_by(together), [&](const auto& group) {
-        const auto run = group.front();
-        const auto count = group.back().end() - run.first;
-        const auto rows = run.closing != 0U ? side / closing_runs : side;
-        const auto complete = count / side;
-        const auto parts = (complete + rows - 1U) / rows + static_cast<std::uint32_t>(count % side != 0U);
-        std::ranges::for_each(std::views::indices(parts), [&](std::uint32_t part) {
-            const auto offset = std::min(part * rows, complete) * side;
-            const auto width = std::min(count - offset, side);
-            const auto height = std::clamp((count - offset) / side, 1U, rows);
-            const auto index = static_cast<std::uint32_t>(made.size());
-            made.push_back(
-                {.run = {.object = run.object, .closing = run.closing, .first = run.first + offset, .count = width * height},
-                    .tile = {.first = {.x = index % tile_columns * side, .y = index / tile_columns * side}, .width = width, .height = height}});
-        });
-    });
-    return made;
-}
-
-auto validate_sampling(const Program& program, const material_domain& domain, const material_environment& around) -> std::expected<void, Failure> {
-    constexpr auto shown = 1024U;
-    const auto& library = *program.library;
-    auto over = domain;
-    over.width = std::min(domain.width, shown);
-    over.height = std::min(domain.height, shown);
-    const auto closes = [](shading_texture_wrap wrap) static { return wrap == shading_texture_wrap_clamp || wrap == shading_texture_wrap_periodic; };
-    return validate_program(program, over).and_then([&] { return validate_domain(library, over, around, true); }).and_then([&] {
-        return scheduling::valid(
-            {{.holds = domain.positions == nullptr && domain.charts == nullptr && domain.slots == nullptr, .reason = "each call of a sampler supplies its points and slots"},
-                {.holds = closes(domain.across) && closes(domain.down), .reason = "the domain of a sampler repeats or ends at its edges"},
-                {.holds = Page_levels{domain}.closes(), .reason = "the domain of a sampler is longer than its relief can be prepared at this pitch"},
-                {.holds = around.passes.outline == nullptr, .reason = "a sampler takes no outline"}});
-    });
-}
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
 class Sampler : public Formation {
 public:
     Sampler(Recorder& into [[clang::lifetimebound]], const Sampled_surface& surface, double bytes)
@@ -195,6 +132,22 @@ public:
     auto stages_read() const [[clang::lifetimebound]] -> std::span<const material_sampled_stage> { return shown_; }
 
 private:
+    Relief_pages relief_;
+    double budget_;
+    std::map<Host_object, std::uint32_t> known_{};
+    std::map<std::uint32_t, std::uint32_t> positions_{};
+    std::vector<std::uint32_t> entries_{};
+    std::map<std::uint32_t, Overview_maps> overviews_{};
+    std::map<std::uint32_t, float> stood_ MEANING("Pitch of the look the pages of an object stand on"){};
+    std::optional<std::uint32_t> looking_ MEANING("Object looked at now"){};
+    float coarsest_{};
+    std::vector<material_sampled_stage> shown_{};
+    std::uint64_t turn_{};
+    std::size_t largest_{};
+    std::optional<Gathered_points> gathered_{};
+    Request request_{};
+    material_texel mean_{};
+
     auto library() const -> const Library& { return *stages.program->library; }
 
     auto crosses() const -> bool {
@@ -261,22 +214,6 @@ private:
     }
 
     auto retain_points(bool compatible) -> void { gathered_ = compatible ? std::exchange(gathered_, std::nullopt) : std::nullopt; }
-
-    Relief_pages relief_;
-    double budget_;
-    std::map<Host_object, std::uint32_t> known_{};
-    std::map<std::uint32_t, std::uint32_t> positions_{};
-    std::vector<std::uint32_t> entries_{};
-    std::map<std::uint32_t, Overview_maps> overviews_{};
-    std::map<std::uint32_t, float> stood_ MEANING("Pitch of the look the pages of an object stand on"){};
-    std::optional<std::uint32_t> looking_ MEANING("Object looked at now"){};
-    float coarsest_{};
-    std::vector<material_sampled_stage> shown_{};
-    std::uint64_t turn_{};
-    std::size_t largest_{};
-    std::optional<Gathered_points> gathered_{};
-    Request request_{};
-    material_texel mean_{};
 };
 
 }
@@ -291,6 +228,71 @@ struct material_sampler {
 };
 
 namespace graphics::materials {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto sampled_owner(const material_sampled_object& row) -> Host_object { return {.object = row.object, .instance = row.instance, .face = row.face}; }
+
+auto points_of(const material_points& stated, Host_object owner, id<MTLTexture> _Nullable depths = nil) -> Points {
+    const auto count = stated.slots == nullptr ? std::min(stated.object_count, 1UZ) : stated.object_count;
+    auto objects = data::outcomes::borrowed(stated.objects, count) | std::ranges::to<std::vector>();
+    const bool named = !objects.empty() && stated.slots != nullptr;
+    objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
+    std::ranges::sort(objects, {}, &material_sampled_object::slot);
+    return {
+        .textures = {id<MTLTexture>{stated.places}, id<MTLTexture>{stated.steps}, named ? id<MTLTexture>{stated.slots} : nil},
+        .objects = std::move(objects),
+        .spacing = std::is_eq(stated.spacing <=> 0.0F) ? 1.0F : stated.spacing,
+        .contents = stated.contents,
+        .depths = depths
+    };
+}
+
+auto pieces(std::size_t count, std::size_t each) -> std::size_t { return count / each + static_cast<std::size_t>(count % each != 0U); }
+
+auto after(const std::vector<Run>& runs) -> std::uint32_t { return runs.empty() ? 0U : runs.back().end(); }
+
+auto batches_of(std::ranges::bidirectional_range auto&& runs, std::uint32_t side, bool crosses) -> std::vector<Batch> {
+    const auto together = [=](const Run& left, const Run& right) { return left.closing == right.closing && (left.object == right.object || (left.closing == 0U && !crosses)); };
+    std::vector<Batch> made{};
+    std::ranges::for_each(runs | std::views::chunk_by(together), [&](const auto& group) {
+        const auto run = group.front();
+        const auto count = group.back().end() - run.first;
+        const auto rows = run.closing != 0U ? side / closing_runs : side;
+        const auto complete = count / side;
+        const auto parts = (complete + rows - 1U) / rows + static_cast<std::uint32_t>(count % side != 0U);
+        std::ranges::for_each(std::views::indices(parts), [&](std::uint32_t part) {
+            const auto offset = std::min(part * rows, complete) * side;
+            const auto width = std::min(count - offset, side);
+            const auto height = std::clamp((count - offset) / side, 1U, rows);
+            const auto index = static_cast<std::uint32_t>(made.size());
+            made.push_back(
+                {.run = {.object = run.object, .closing = run.closing, .first = run.first + offset, .count = width * height},
+                    .tile = {.first = {.x = index % tile_columns * side, .y = index / tile_columns * side}, .width = width, .height = height}});
+        });
+    });
+    return made;
+}
+
+auto validate_sampling(const Program& program, const material_domain& domain, const material_environment& around) -> std::expected<void, Failure> {
+    constexpr auto shown = 1024U;
+    const auto& library = *program.library;
+    auto over = domain;
+    over.width = std::min(domain.width, shown);
+    over.height = std::min(domain.height, shown);
+    const auto closes = [](shading_texture_wrap wrap) static { return wrap == shading_texture_wrap_clamp || wrap == shading_texture_wrap_periodic; };
+    return validate_program(program, over).and_then([&] { return validate_domain(library, over, around, true); }).and_then([&] {
+        return scheduling::valid(
+            {{.holds = domain.positions == nullptr && domain.charts == nullptr && domain.slots == nullptr, .reason = "each call of a sampler supplies its points and slots"},
+                {.holds = closes(domain.across) && closes(domain.down), .reason = "the domain of a sampler repeats or ends at its edges"},
+                {.holds = Page_levels{domain}.closes(), .reason = "the domain of a sampler is longer than its relief can be prepared at this pitch"},
+                {.holds = around.passes.outline == nullptr, .reason = "a sampler takes no outline"}});
+    });
+}
+
+}
 
 // --- [EDITING]
 

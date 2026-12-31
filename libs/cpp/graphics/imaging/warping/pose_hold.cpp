@@ -90,8 +90,6 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_pose_hold, imaging_pose_hold, hold)
 
 }

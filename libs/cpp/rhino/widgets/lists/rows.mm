@@ -61,14 +61,17 @@ namespace {
 
 constexpr std::uint32_t hsva = 4U;
 
-constexpr auto where = [](auto test) static { return std::views::filter(std::move(test)) | std::ranges::to<std::vector>(); };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Part_reads {
     Program_reads frame;
     Program_reads presence;
     Program_reads lettering;
+};
+
+struct Pool_column {
+    auto (*copy)(const rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal>;
+    auto (*prepare)(Rows& rows, const decltype(viewport::Displays::drawings)& drawings) -> std::expected<void, Refusal>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -115,11 +118,6 @@ auto geometries_of(const rhino_display_list& list, std::span<const Geometry> pri
 }
 
 static_assert(std::extent_v<decltype(rhino_style::states)> == magic_enum::enum_count<rhino_style_state>());
-
-struct Pool_column {
-    auto (*copy)(const rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal>;
-    auto (*prepare)(Rows& rows, const decltype(viewport::Displays::drawings)& drawings) -> std::expected<void, Refusal>;
-};
 
 // --- [CHECKS]
 
@@ -755,6 +753,8 @@ auto reads_of(const Rows& rows, std::span<const Part_reads> parts, std::span<con
 
 // --- [REFRESHES]
 
+constexpr auto where = [](auto test) static { return std::views::filter(std::move(test)) | std::ranges::to<std::vector>(); };
+
 auto prepare_refreshes(Rows& rows, const Programs& programs, std::span<const Part_reads> parts, std::span<const Program_reads> primitives, std::vector<std::uint32_t> order) -> void {
     rows.defined = {.frames = std::move(order), .presences = indices_of(rows.parts) | std::ranges::to<std::vector>()};
     const auto& every = rows.defined.presences;
@@ -963,7 +963,7 @@ auto facts_of(const Rows& rows, const Programs& programs, std::uint32_t index, s
     return facts;
 }
 
-// --- [PREPARATION]
+// --- [ASSEMBLY]
 
 auto own_primitives(Rows& rows) -> std::expected<void, Refusal> {
     const auto unowned = static_cast<std::uint32_t>(rows.parts.size());

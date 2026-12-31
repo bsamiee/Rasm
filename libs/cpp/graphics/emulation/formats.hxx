@@ -19,7 +19,6 @@ struct Texel_layout {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto layout_of(std::uint32_t format) -> std::optional<Texel_layout>;
-
 auto format_of(const Texel_layout& layout) -> std::uint32_t;
 
 }

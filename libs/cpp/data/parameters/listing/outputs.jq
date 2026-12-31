@@ -110,7 +110,7 @@ def ranged: . as $book | ([$book.kinds[] | keys[] | select($book.homes[.].path |
                 | table("limits_in<&\($record)::\($name)>"; {type: $entry, notes} | limited($entry; $name; "")))),
       "\n}";
 
-# --- [SWIFT_MODULES] --------------------------------------------------------------------
+# --- [SWIFT_MODULES]
 
 def modules($given): [$given.sources[0] | to_entries[] | select(.key | endswith("/module.modulemap")) | (.key | rtrimstr("/module.modulemap")) as $folder
     | (.value | join("\n")) as $map | {$folder, name: ($map | capture("\\bmodule\\s+(?<name>\\w+)").name), hidden: [$map | scan("\\bexclude\\s+header\\s+\"([^\"]+)\"") | "\($folder)/\(.[0])"]}] | sort_by(-(.folder | length));
@@ -327,13 +327,13 @@ def swift: . as $book | .protocols as [$stored, $listed, $chosen]
               "    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }"), "}"),
       ($book.looks | presets);
 
-# --- [MEASURED]
+# --- [MEASURED_OUTPUTS]
 
 def filled: if type == "object" and (.measured | type) == "string" then .scalar as $scalar | input | if $scalar == null then . elif type == "array" then (.. | numbers | select(floor != .)) |= shortest($scalar) else shortest($scalar) end elif type == "object" or type == "array" then .[] |= filled else . end;
 
 def dense: .values |= with_entries(if .value | type == "object" then .value |= .counted[:.count * .lanes] else select(any(.value[]; . != 0)) end) | (.rows | values) |= map_values(map(dense)) | (.follows | values) |= map_values(.field |= dense);
 
-# --- [ENTRY_POINTS] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 $ARGS.named as $given
 | if $given.output == "measured.swift" then resolved | controls | swift

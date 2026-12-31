@@ -117,9 +117,12 @@ static inline shading_surface_properties effect_layer_material(const shading_sur
 MEANING("Whether what lies under a body is seen through it") static inline bool effect_layer_passes(const shading_surface_properties material, const effect_layer_content content) {
     return content == effect_layer_content_beneath && material.transmission.w * (1.0F - material.conductor.w) + material.subsurface.w > 0.0F;
 }
-#else
 
-// --- [PATHS]
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer_crossing {
     struct Exit {
@@ -183,6 +186,22 @@ struct Layer_passage {
         return metal::mix(passed * through.rgb, scattered.rgb, wide);
     }
 };
+
+struct Layer_edge {
+    Shape_contour contour;
+    float corner;
+    Layer_plate plate;
+};
+
+struct Unfinished {
+    auto shows() const -> bool { return false; }
+
+    auto operator()(const float2, const device shading_light*, const float3) const -> Light_layer { return packed_layer(float4(0.0F)); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PATHS]
 
 template <typename Content>
 static inline auto seen_behind(const thread shading_surface_properties& material,
@@ -294,12 +313,6 @@ static inline auto lit_body(const thread effect_layer_body& body,
 
 // --- [OUTLINES]
 
-struct Layer_edge {
-    Shape_contour contour;
-    float corner;
-    Layer_plate plate;
-};
-
 template <bool Bodied>
 static inline auto edge_of(const Layer_outline outline, const thread Site& at) -> Layer_edge {
     constexpr float far_inside = 0x1p20F;
@@ -320,12 +333,6 @@ static inline auto edge_of(const Layer_outline outline, const thread Site& at) -
 }
 
 // --- [BODIES]
-
-struct Unfinished {
-    auto shows() const -> bool { return false; }
-
-    auto operator()(const float2, const device shading_light*, const float3) const -> Light_layer { return packed_layer(float4(0.0F)); }
-};
 
 template <bool Bodied, bool Clipped = false, typename Layer, typename Finish = Unfinished>
 static inline auto laid_out(const thread effect_layer_body& body, const thread Layer_site<Layer>& source, const Finish& finish = {}) -> Lit_layer {

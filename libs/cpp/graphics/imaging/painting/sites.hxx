@@ -74,80 +74,7 @@ struct Numbered_sum {
 
 static_assert(sizeof(Site_ground) == 68U && alignof(Site_ground) == 4U && sizeof(Numbered_sum) == 32U);
 
-#ifdef __METAL_VERSION__
-
-struct Laid_site {
-    float2 middle;
-    float2 half_extent;
-    float2 along;
-    uint key;
-
-    auto laid() const -> bool { return metal::all(half_extent > 0.0F); }
-
-    auto framed(const float2 offset) const -> float2 { return offset * rotation(along); }
-
-    auto turned(const float2 local) const -> float2 { return rotation(along) * local; }
-
-    auto apart(const float2 offset) const -> float {
-        const float2 shares = metal::abs(framed(offset)) / half_extent;
-        return metal::max(shares.x, shares.y);
-    }
-
-    auto side_facing(const float2 offset) const -> float2 {
-        const float2 local = framed(offset);
-        const float2 shares = metal::abs(local) / half_extent;
-        return turned(shares.x > shares.y ? float2(metal::copysign(1.0F, local.x), 0.0F) : float2(0.0F, metal::copysign(1.0F, local.y)));
-    }
-};
-
-struct Site_table {
-    uint2 texels;
-    float2 whole;
-
-    auto side() const -> float { return metal::min(whole.x, whole.y); }
-
-    auto index(const uint2 at) const -> uint { return at.y * texels.x + at.x; }
-
-    auto number(const uint2 at) const -> uint { return index(at) + 1U; }
-
-    auto texel(const uint number) const -> uint2 { return uint2((number - 1U) % texels.x, (number - 1U) / texels.x); }
-
-    auto stored(const Laid_site site) const -> uint4 {
-        const float turn = metal::fract(metal::precise::atan2(site.along.y, site.along.x) / math_tau);
-        return uint4(as_type<uint2>(site.middle / whole), as_type<uint>(half2(site.half_extent / side())), site.key << 16U | (uint(metal::rint(0x1p16F * turn)) & 0xFFFFU));
-    }
-
-    auto read(const metal::texture2d<uint, metal::access::read> sites, const uint2 at) const -> Laid_site {
-        const uint4 held = sites.read(at);
-        return {as_type<float2>(held.xy) * whole, float2(as_type<half2>(held.z)) * side(), bearing(0x1p-16F * math_tau * float(held.w & 0xFFFFU)), held.w >> 16U};
-    }
-
-    auto read(const metal::texture2d<uint, metal::access::read> sites, const uint number) const -> Laid_site { return read(sites, texel(number)); }
-
-    template <typename Owner>
-    auto nearest(const metal::texture2d<uint, metal::access::read> sites, const Contours contours, const Site_ground ground, const float2 point, const Owner owner) const -> uint {
-        struct Nearest {
-            float distance;
-            uint number;
-        };
-
-        constexpr float hidden = 0x1p10F;
-        const int2 center = ground.cell(point);
-        return fold(Steps<9U>(), Nearest{INFINITY, 0U}, [&](const uint step, const Nearest held) {
-            const int2 at = center + int(ground.stride) * (int2(uint2(step % 3U, step / 3U)) - 1);
-            const uint number = ground.holds(at) ? owner(uint2(at)) : 0U;
-            const auto measured = [&] {
-                const Laid_site site = read(sites, number);
-                const float apart = site.apart(point - site.middle);
-                const float seen = apart < held.distance && contours.part(point, site.middle) ? apart + hidden : apart;
-                return seen < held.distance ? Nearest{seen, number} : held;
-            };
-            return number != 0U && number != held.number ? measured() : held;
-        }).number;
-    }
-};
-
-#else
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -309,5 +236,80 @@ inline auto numbered_sums(scheduling::Plan& plan, scheduling::Resource values, s
 }
 
 #pragma clang assume_nonnull end
+
+#else
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Laid_site {
+    float2 middle;
+    float2 half_extent;
+    float2 along;
+    uint key;
+
+    auto laid() const -> bool { return metal::all(half_extent > 0.0F); }
+
+    auto framed(const float2 offset) const -> float2 { return offset * rotation(along); }
+
+    auto turned(const float2 local) const -> float2 { return rotation(along) * local; }
+
+    auto apart(const float2 offset) const -> float {
+        const float2 shares = metal::abs(framed(offset)) / half_extent;
+        return metal::max(shares.x, shares.y);
+    }
+
+    auto side_facing(const float2 offset) const -> float2 {
+        const float2 local = framed(offset);
+        const float2 shares = metal::abs(local) / half_extent;
+        return turned(shares.x > shares.y ? float2(metal::copysign(1.0F, local.x), 0.0F) : float2(0.0F, metal::copysign(1.0F, local.y)));
+    }
+};
+
+struct Site_table {
+    uint2 texels;
+    float2 whole;
+
+    auto side() const -> float { return metal::min(whole.x, whole.y); }
+
+    auto index(const uint2 at) const -> uint { return at.y * texels.x + at.x; }
+
+    auto number(const uint2 at) const -> uint { return index(at) + 1U; }
+
+    auto texel(const uint number) const -> uint2 { return uint2((number - 1U) % texels.x, (number - 1U) / texels.x); }
+
+    auto stored(const Laid_site site) const -> uint4 {
+        const float turn = metal::fract(metal::precise::atan2(site.along.y, site.along.x) / math_tau);
+        return uint4(as_type<uint2>(site.middle / whole), as_type<uint>(half2(site.half_extent / side())), site.key << 16U | (uint(metal::rint(0x1p16F * turn)) & 0xFFFFU));
+    }
+
+    auto read(const metal::texture2d<uint, metal::access::read> sites, const uint2 at) const -> Laid_site {
+        const uint4 held = sites.read(at);
+        return {as_type<float2>(held.xy) * whole, float2(as_type<half2>(held.z)) * side(), bearing(0x1p-16F * math_tau * float(held.w & 0xFFFFU)), held.w >> 16U};
+    }
+
+    auto read(const metal::texture2d<uint, metal::access::read> sites, const uint number) const -> Laid_site { return read(sites, texel(number)); }
+
+    template <typename Owner>
+    auto nearest(const metal::texture2d<uint, metal::access::read> sites, const Contours contours, const Site_ground ground, const float2 point, const Owner owner) const -> uint {
+        struct Nearest {
+            float distance;
+            uint number;
+        };
+
+        constexpr float hidden = 0x1p10F;
+        const int2 center = ground.cell(point);
+        return fold(Steps<9U>(), Nearest{INFINITY, 0U}, [&](const uint step, const Nearest held) {
+            const int2 at = center + int(ground.stride) * (int2(uint2(step % 3U, step / 3U)) - 1);
+            const uint number = ground.holds(at) ? owner(uint2(at)) : 0U;
+            const auto measured = [&] {
+                const Laid_site site = read(sites, number);
+                const float apart = site.apart(point - site.middle);
+                const float seen = apart < held.distance && contours.part(point, site.middle) ? apart + hidden : apart;
+                return seen < held.distance ? Nearest{seen, number} : held;
+            };
+            return number != 0U && number != held.number ? measured() : held;
+        }).number;
+    }
+};
 
 #endif

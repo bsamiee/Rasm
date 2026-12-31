@@ -228,7 +228,7 @@ private:
     std::array<std::uint32_t, 3> cells_;
 };
 
-// --- [ENTRY_POINTS]
+// --- [INTERFACE]
 
 #define SIMULATION_GRID(name, solver, problem, scene_type, quantity_type) \
     extern "C" struct simulation_##name { \

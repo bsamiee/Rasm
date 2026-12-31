@@ -17,10 +17,12 @@ namespace imaging {
 
 namespace {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 256;
 constexpr float gray = 0.18F;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto toned(const test::metal::Operation_stage& stage, id<MTLTexture> scene, float reach, packed_float2 lift) -> std::vector<std::array<float, 4>> {
     const imaging_tone_by_area settings{

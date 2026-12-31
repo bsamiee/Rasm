@@ -70,6 +70,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Wood_cut {
     Dual_vector<3, 2> point MEANING("Place in the log: along the stem, then two axes across it");
     uint log MEANING("Which log, the same for every board of one flitch");
@@ -96,8 +98,6 @@ struct Wood_cut {
         const bool whole = match == material_match_continuous;
         const bool round = radius > 0.0F;
 
-        // --- [ROUND_PIECES]
-
         const Surface_location within = held.unit.within;
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const bool pieced = present(half_extent) && metal::all(half_extent > 0.0F);
@@ -110,8 +110,6 @@ struct Wood_cut {
             return own[1] - (0.5F * bow * radius) * bearing_pi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x))[1];
         };
 
-        // --- [PLACE_IN_THE_ROW]
-
         const float2 run = float3(held.unit.along).xy;
         const float2 middle = float3(held.unit.center).xy;
         const Dual_vector<2, 2> face{{{own[0], round && bow != 0.0F ? bowed() : own[1]}}};
@@ -123,8 +121,6 @@ struct Wood_cut {
         const float2 cell = leaves.wrapped(index);
         const Matched_piece piece = Matched_piece::of(match, cell, flitch);
         const float2 seat = (index - cell + piece.seat + 0.5F) * leaves.pitch;
-
-        // --- [PLACE_IN_THE_LOG]
 
         const int panel = as_type<int>(held.element);
         const uint yard = branch(seed, held.object.object ^ shading_mixed_word(held.object.instance));
@@ -162,8 +158,6 @@ struct Wood_cut {
             return pieced && lying > 0.0F && slant > 0.0F && from_end.value < 2.0F * radius * slant ? sheared() : Section{lying > 0.0F ? crown : bottom, edge, 1.0F};
         };
         const Section extent = round ? arched() : Section{};
-
-        // --- [PATH_OF_THE_KNIFE]
 
         const Lattice_repeat turns = arc != 0.0F ? Lattice_repeat::fitted(tile, girth()) : Lattice_repeat{};
         const bool closed = metal::any(turns.count > 0.0F);

@@ -8,6 +8,8 @@
 
 #include "scene.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 template <typename Geometry>
 static inline auto transition_visits(const effect_transition_scene& scene, bool depth) -> uint32_t {
     const effect_transition_camera& camera = scene.camera;
@@ -68,6 +70,42 @@ struct Transition_location {
     auto excursion() const -> float { return 4.0F * progress * (1.0F - progress); }
 
     auto exposed() const -> float2 { return progress + 0.5F * span * float2(-1.0F, 1.0F); }
+};
+
+struct Exposures {
+    enum : uint { most_channels = 3U, most_samples = most_channels * effect_transition_limit_taps };
+
+    const effect_transition_scene& scene;
+    Transition_location at;
+    Sample_sequence draws;
+    float3 times;
+    uint channels;
+    uint taps;
+
+    template <typename Geometry>
+    static auto of(const effect_transition_scene& scene, const Transition_location at, const uint visits) -> Exposures;
+
+    auto moments(const float time, const float2 light) const -> float2;
+
+    auto operator()(const uint index) const -> Transition_location {
+        const uint tap = index / channels;
+        const auto drawn = [&](const uint place, const uint dimension, const float2 still) { return taps > 1U ? draws(place, dimension).square : still; };
+        const float2 light = metal::saturate((float(tap) + drawn(0U, 1U, float2(0.5F)).x + float2(-0.5F, 0.5F)) / float(taps));
+        const float2 open = moments(times[index % channels], light);
+        return with<&Transition_location::lens, &Transition_location::jitter, &Transition_location::progress, &Transition_location::spread, &Transition_location::span>(
+            at, drawn(tap, 0U, float2(0.5F, 0.0F)), drawn(tap, 2U, float2(0.5F)) - 0.5F, 0.5F * (open.x + open.y), metal::rsqrt(float(taps)), open.y - open.x);
+    }
+
+    template <typename Shown>
+    [[gnu::always_inline]] auto gathered(const Shown shown) const -> float4 {
+        const metal::float2x4 light = fold(Steps<most_samples>(channels * taps), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
+            const float4 color = shown((*this)(index));
+            const float4 seen = channels == 1U ? float4(1.0F) : float4(float3(uint3(0U, 1U, 2U) == index % channels), 1.0F);
+            const float4 weight = seen * (1.0F + scene.frame.highlights * metal::max(luminance(color.rgb), 0.0F));
+            return sum + metal::float2x4(color * weight, weight);
+        });
+        return light[0] / light[1];
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -148,55 +186,24 @@ static inline auto lit(const effect_transition_scene& scene, const float4 color,
 
 // --- [EXPOSURE]
 
-struct Exposures {
-    enum : uint { most_channels = 3U, most_samples = most_channels * effect_transition_limit_taps };
+template <typename Geometry>
+inline auto Exposures::of(const effect_transition_scene& scene, const Transition_location at, const uint visits) -> Exposures {
+    const float3 times = channel_times(scene.timing);
+    const uint channels = metal::any(times != times.x) ? uint(most_channels) : 1U;
+    const uint taps = transition_taps<Geometry>(scene.frame.taps, channels, visits);
+    return {scene, at, sample_sequence(uint2(at.uv * at.extent / at.pixel), scene.frame.index, scene.frame.seed, taps), times, channels, taps};
+}
 
-    const effect_transition_scene& scene;
-    Transition_location at;
-    Sample_sequence draws;
-    float3 times;
-    uint channels;
-    uint taps;
-
-    template <typename Geometry>
-    static auto of(const effect_transition_scene& scene, const Transition_location at, const uint visits) -> Exposures {
-        const float3 times = channel_times(scene.timing);
-        const uint channels = metal::any(times != times.x) ? uint(most_channels) : 1U;
-        const uint taps = transition_taps<Geometry>(scene.frame.taps, channels, visits);
-        return {scene, at, sample_sequence(uint2(at.uv * at.extent / at.pixel), scene.frame.index, scene.frame.seed, taps), times, channels, taps};
-    }
-
-    auto moments(const float time, const float2 light) const -> float2 {
-        const effect_transition_timing& timing = scene.timing;
-        const float reach = exposed_reach(timing);
-        const auto opened = [&] {
-            const float2 ends = float2(imaging_shutter_moment(timing.shutter, light.x, packed_float2(at.uv)), imaging_shutter_moment(timing.shutter, light.y, packed_float2(at.uv)))
-                                * (timing.rate * metal::min(1.0F, metal::min(time, 1.0F - time) / reach));
-            return float2(metal::min(ends.x, ends.y), metal::max(ends.x, ends.y));
-        };
-        return time + (reach > 0.0F ? opened() : float2(0.0F));
-    }
-
-    auto operator()(const uint index) const -> Transition_location {
-        const uint tap = index / channels;
-        const auto drawn = [&](const uint place, const uint dimension, const float2 still) { return taps > 1U ? draws(place, dimension).square : still; };
-        const float2 light = metal::saturate((float(tap) + drawn(0U, 1U, float2(0.5F)).x + float2(-0.5F, 0.5F)) / float(taps));
-        const float2 open = moments(times[index % channels], light);
-        return with<&Transition_location::lens, &Transition_location::jitter, &Transition_location::progress, &Transition_location::spread, &Transition_location::span>(
-            at, drawn(tap, 0U, float2(0.5F, 0.0F)), drawn(tap, 2U, float2(0.5F)) - 0.5F, 0.5F * (open.x + open.y), metal::rsqrt(float(taps)), open.y - open.x);
-    }
-
-    template <typename Shown>
-    [[gnu::always_inline]] auto gathered(const Shown shown) const -> float4 {
-        const metal::float2x4 light = fold(Steps<most_samples>(channels * taps), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-            const float4 color = shown((*this)(index));
-            const float4 seen = channels == 1U ? float4(1.0F) : float4(float3(uint3(0U, 1U, 2U) == index % channels), 1.0F);
-            const float4 weight = seen * (1.0F + scene.frame.highlights * metal::max(luminance(color.rgb), 0.0F));
-            return sum + metal::float2x4(color * weight, weight);
-        });
-        return light[0] / light[1];
-    }
-};
+inline auto Exposures::moments(const float time, const float2 light) const -> float2 {
+    const effect_transition_timing& timing = scene.timing;
+    const float reach = exposed_reach(timing);
+    const auto opened = [&] {
+        const float2 ends = float2(imaging_shutter_moment(timing.shutter, light.x, packed_float2(at.uv)), imaging_shutter_moment(timing.shutter, light.y, packed_float2(at.uv)))
+                            * (timing.rate * metal::min(1.0F, metal::min(time, 1.0F - time) / reach));
+        return float2(metal::min(ends.x, ends.y), metal::max(ends.x, ends.y));
+    };
+    return time + (reach > 0.0F ? opened() : float2(0.0F));
+}
 
 template <typename Geometry, typename Pictures>
 [[gnu::always_inline]] static inline auto transition_drawn(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Pictures pictures) -> float4 {

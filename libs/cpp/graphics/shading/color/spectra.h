@@ -8,16 +8,17 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "spaces.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum { shading_spectral_bands = 8, shading_spectral_visible_wavelengths = 16, shading_spectral_most_wavelengths = 256 };
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "spaces.h"
-
 #define SPECTRUM \
     auto spectral_values(const Wavelengths at) const -> float4; \
     auto operator()(const Wavelengths at) const->float4 { return spectral_values(at); } \
@@ -28,8 +29,6 @@ enum { shading_spectral_bands = 8, shading_spectral_visible_wavelengths = 16, sh
 #else
 #define SPECTRUM
 #endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 
@@ -118,7 +117,6 @@ struct Band_spectrum {
     auto operator[](const int index) const -> float { return index < 4 ? shorter[index] : longer[index - 4]; }
 
     auto operator()(const Wavelengths at) const -> float4;
-
     auto color() const -> float3;
 
     auto color(const Band_spectrum light) const -> float3 { return safe_div((*this * light).color(), light.color()); }
@@ -247,7 +245,6 @@ typedef struct SUBJECT(light) shading_lamp {
     shading_spectrum_table sampled MEANING("Power of a measured lamp in any unit, none outside its steps");
 #ifdef __METAL_VERSION__
     auto visible() const -> shading_spectrum_samples;
-
     auto fluoresced(const shading_fluorescence body, const float3 radiance) const -> float3;
 #endif
     SPECTRUM
@@ -363,6 +360,8 @@ static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) ==
 static_assert(sizeof(shading_thin_film) == 16U && sizeof(shading_optical_grating) == 12U);
 static_assert(sizeof(shading_fluorescence) == 24U && sizeof(shading_lamp) == 80U && alignof(shading_lamp) == 4U);
 static_assert(sizeof(shading_lamp_colors) == 84U && sizeof(shading_lamp_source) == 164U && sizeof(shading_viewing_lamp) == 84U && alignof(shading_lamp_source) == 4U);
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 // --- [PAPER_SPECTRA]
 
@@ -580,6 +579,7 @@ CONSTANT packed_float4 shading_band_blacks[shading_spectral_bands] = {
     {-0.386912F, 0.588031F, 0.116862F, 0.03049F},
     {-0.480445F, -0.784142F, 0.051106F, 0.018849F}
 };
+
 PRESET(shading_air_light, daylit) = {
     .wavelengths = {0.45F, 0.51F, 0.57F, 0.63F},
     .irradiance = {2034.7F, 1829.8F, 1834.5F, 1646.5F},
@@ -587,9 +587,12 @@ PRESET(shading_air_light, daylit) = {
     .colors = {{6.45872F, -7.51652F, 68.7095F}, {-36.8681F, 42.0228F, -5.09041F}, {42.7799F, 42.0859F, 0.447858F}, {72.7841F, -5.28439F, -2.25486F}},
     .shares = {{0.00805814F, -0.204971F, 0.305504F, 0.885273F}, {0.0628991F, 0.981047F, 0.728258F, 0.068445F}, {0.929043F, 0.223924F, -0.033762F, 0.0462823F}}
 };
+
 PRESET(shading_spectrum_samples, visible) = {.shortest = 0.4F, .longest = 0.7F, .count = shading_spectral_visible_wavelengths, .offset = 0.5F, .averaging = 1.0F};
 PRESET(shading_spectrum_samples, glowing) = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
+
 PRESET(shading_spectrum_daylight, d65) = {.temperature = 6504.0F, .luminance = 1.0F};
+
 PRESET(shading_lamp, incandescent) SOURCE("Blackbody at the color temperature lamps of 60 W are sold by") = {.spectrum = shading_lamp_spectrum_thermal, .temperature = 2700.0F};
 PRESET(shading_lamp, daylight) SOURCE("CIE D65") = {.spectrum = shading_lamp_spectrum_daylight, .temperature = 6504.0F};
 PRESET(shading_lamp, led_warm) SOURCE("CIE 15:2018 LED-B1, blue diode under phosphor, 2733 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
@@ -796,7 +799,124 @@ static inline packed_float3 shading_air_seen(const packed_float4 light) {
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant float photopic_wavelength = 0.55F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Tristimulus {
+    float3 received;
+    float3 emitted;
+
+    auto light(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * (shading_luminous_efficacy * received); }
+
+    auto color(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * safe_div(received, float3(received.y)); }
+
+    auto reflectance(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 {
+        return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted));
+    }
+};
+
+struct Seen_bundle {
+    Wavelengths at;
+    metal::float4x3 colors;
+
+    auto operator()(const float4 reflectance) const -> float3 { return colors * reflectance; }
+};
+
+struct Repeated_layers {
+    struct Plate {
+        float index;
+        float thickness;
+    };
+
+    Plate plate;
+    Plate gap;
+    float disorder;
+    float spread;
+    float count;
+
+    auto operator()(const float cosine, const Wavelengths at) const -> float4 {
+        const float lateral = 1.0F - cosine * cosine;
+        const float inside = metal::sqrt(plate.index * plate.index - lateral);
+        const float between = metal::sqrt(gap.index * gap.index - lateral);
+        const float4 turns = 2.0F * inside / at.length;
+        const float4 order = 2.0F * (inside * plate.thickness + between * gap.thickness) / at.length;
+        const float4 sampled = order * at.spacing / at.length;
+        const float4 width = metal::max(metal::sqrt(sampled * sampled + 12.0F * spread * spread * turns * turns), 0x1p-10F);
+        const float4 wander = M_PI_F * disorder * turns;
+        const float4 kept = (count - 1.0F) / (count + 1.0F) * metal::exp(-2.0F * wander * wander);
+        const auto gathered = [&](const float4 place, const float4 climb) {
+            const float4 whole = metal::rint(place);
+            return whole + M_1_PI_F * metal::precise::atan2(climb * metal::sinpi(place - whole), metal::cospi(place - whole));
+        };
+        const auto polarized = [&](const float ratio) {
+            const float4 returned = 0.5F * (ratio - 1.0F / ratio) * metal::sinpi(2.0F * between * gap.thickness / at.length);
+            const float4 strength = count * returned * returned * (1.0F - kept * kept);
+            const float4 least = strength + (1.0F - kept) * (1.0F - kept);
+            const float4 climb = metal::sqrt(1.0F + 4.0F * kept / least);
+            return strength / (least * climb * width) * (gathered(order + 0.5F * width, climb) - gathered(order - 0.5F * width, climb));
+        };
+        const float bend = plate.index / gap.index;
+        return 0.5F * (polarized(inside / between) + polarized(bend * bend * between / inside));
+    }
+};
+
+struct Diffraction {
+    shading_optical_grating grating;
+    shading_spectrum_samples range;
+    float sine;
+    float spread;
+    float cosines;
+    uint limit;
+
+    static constexpr constant float reach MEANING("Deviations of the lobe that are followed") = 3.0F;
+
+    struct Orders {
+        float2 first;
+        float2 end;
+        uint2 groups;
+        uint parts;
+    };
+
+    auto orders() const -> Orders {
+        const float2 facing = float2(1.0F, -1.0F) * sine;
+        const float aside = reach * spread;
+        const float2 first = metal::max(metal::ceil(grating.period * (facing - aside) / range.longest), 1.0F);
+        const float2 end = metal::max(metal::floor(grating.period * (facing + aside) / range.shortest) + 1.0F, first);
+        const float lowest = metal::min(end.x > first.x ? first.x : INFINITY, end.y > first.y ? first.y : INFINITY);
+        const float span = range.longest - range.shortest;
+        const float swept = metal::min(2.0F * aside * grating.period / lowest, span);
+        return {first, end, uint2(metal::min(end - first, float(limit))), uint(metal::max(metal::ceil(swept * float(range.count) / (4.0F * span)), 1.0F))};
+    }
+
+    auto bundles() const -> uint {
+        const Orders held = orders();
+        return (held.groups.x + held.groups.y) * held.parts;
+    }
+
+    auto operator()(const uint bundle) const -> Spectral_sample {
+        const Orders held = orders();
+        const uint group = bundle / held.parts;
+        const uint side = uint(group >= held.groups.x);
+        const uint within = group - side * held.groups.x;
+        const float first = held.first[side];
+        const float end = held.end[side];
+        const float2 rank = float2(within) + float2(0.0F, 1.0F);
+        const float2 span = metal::min(metal::max(first + rank, metal::round(first * metal::powr(end / first, rank / float(held.groups[side])))), end);
+        const float grouped = span.y - span.x;
+        const float order = metal::sqrt(span.x * metal::max(span.y - 1.0F, span.x));
+        const float facing = side == 0U ? sine : -sine;
+        const float width = metal::max(spread, FLT_EPSILON);
+        const float2 edges = metal::clamp((order * float2(range.shortest, range.longest) / grating.period - facing) / width, -reach, reach);
+        const float step = (edges.y - edges.x) / float(4U * held.parts);
+        const float4 place = edges.x + step * (float4(4U * (bundle % held.parts) + uint4(0U, 1U, 2U, 3U)) + 0.5F);
+        const Wavelengths at{metal::clamp(grating.period * (facing + width * place) / order, range.shortest, range.longest), 0.0F};
+        const float4 share = step * normal_density(place);
+        return {at, share * grating.efficiency(order, cosines, at, metal::max(grouped, 1.0F)) * (grouped * grating.period / order)};
+    }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -839,19 +959,6 @@ inline auto shading_spectrum_observer::operator()(const Wavelengths at) const co
 
 // --- [COLOR_CONVERSION]
 
-struct Tristimulus {
-    float3 received;
-    float3 emitted;
-
-    auto light(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * (shading_luminous_efficacy * received); }
-
-    auto color(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * safe_div(received, float3(received.y)); }
-
-    auto reflectance(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 {
-        return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted));
-    }
-};
-
 template <typename Samples, typename Emitter, typename Response>
 static inline auto observed(const Samples& range, const Emitter& emitter, const Response& response, constant shading_spectrum_observer& observer = shading_spectrum_observer_cie_1931) -> Tristimulus {
     const auto samples = range;
@@ -867,13 +974,6 @@ template <typename Samples, typename Emitter>
 static inline auto observed(const Samples& samples, const Emitter& emitter) -> Tristimulus {
     return observed(samples, emitter, [](const Wavelengths) { return float4(1.0F); });
 }
-
-struct Seen_bundle {
-    Wavelengths at;
-    metal::float4x3 colors;
-
-    auto operator()(const float4 reflectance) const -> float3 { return colors * reflectance; }
-};
 
 static inline auto seen_bundle(const Spectral_sample sample, const shading_color_gamut gamut = shading_color_gamut_rec709) -> Seen_bundle {
     const metal::float4x3 matching = shading_spectrum_observer_cie_1931(sample.at);
@@ -1118,100 +1218,5 @@ template <typename Layer>
 static inline auto film_light(const float cosine, const Wavelengths at, const Layer& film, const Phasor substrate, const float ambient = 1.0F) {
     return film_light(cosine, at, [&](const uint) -> const Layer& { return film; }, 1U, substrate, ambient);
 }
-
-struct Repeated_layers {
-    struct Plate {
-        float index;
-        float thickness;
-    };
-
-    Plate plate;
-    Plate gap;
-    float disorder;
-    float spread;
-    float count;
-
-    auto operator()(const float cosine, const Wavelengths at) const -> float4 {
-        const float lateral = 1.0F - cosine * cosine;
-        const float inside = metal::sqrt(plate.index * plate.index - lateral);
-        const float between = metal::sqrt(gap.index * gap.index - lateral);
-        const float4 turns = 2.0F * inside / at.length;
-        const float4 order = 2.0F * (inside * plate.thickness + between * gap.thickness) / at.length;
-        const float4 sampled = order * at.spacing / at.length;
-        const float4 width = metal::max(metal::sqrt(sampled * sampled + 12.0F * spread * spread * turns * turns), 0x1p-10F);
-        const float4 wander = M_PI_F * disorder * turns;
-        const float4 kept = (count - 1.0F) / (count + 1.0F) * metal::exp(-2.0F * wander * wander);
-        const auto gathered = [&](const float4 place, const float4 climb) {
-            const float4 whole = metal::rint(place);
-            return whole + M_1_PI_F * metal::precise::atan2(climb * metal::sinpi(place - whole), metal::cospi(place - whole));
-        };
-        const auto polarized = [&](const float ratio) {
-            const float4 returned = 0.5F * (ratio - 1.0F / ratio) * metal::sinpi(2.0F * between * gap.thickness / at.length);
-            const float4 strength = count * returned * returned * (1.0F - kept * kept);
-            const float4 least = strength + (1.0F - kept) * (1.0F - kept);
-            const float4 climb = metal::sqrt(1.0F + 4.0F * kept / least);
-            return strength / (least * climb * width) * (gathered(order + 0.5F * width, climb) - gathered(order - 0.5F * width, climb));
-        };
-        const float bend = plate.index / gap.index;
-        return 0.5F * (polarized(inside / between) + polarized(bend * bend * between / inside));
-    }
-};
-
-// --- [DIFFRACTION]
-
-struct Diffraction {
-    shading_optical_grating grating;
-    shading_spectrum_samples range;
-    float sine;
-    float spread;
-    float cosines;
-    uint limit;
-
-    static constexpr constant float reach MEANING("Deviations of the lobe that are followed") = 3.0F;
-
-    struct Orders {
-        float2 first;
-        float2 end;
-        uint2 groups;
-        uint parts;
-    };
-
-    auto orders() const -> Orders {
-        const float2 facing = float2(1.0F, -1.0F) * sine;
-        const float aside = reach * spread;
-        const float2 first = metal::max(metal::ceil(grating.period * (facing - aside) / range.longest), 1.0F);
-        const float2 end = metal::max(metal::floor(grating.period * (facing + aside) / range.shortest) + 1.0F, first);
-        const float lowest = metal::min(end.x > first.x ? first.x : INFINITY, end.y > first.y ? first.y : INFINITY);
-        const float span = range.longest - range.shortest;
-        const float swept = metal::min(2.0F * aside * grating.period / lowest, span);
-        return {first, end, uint2(metal::min(end - first, float(limit))), uint(metal::max(metal::ceil(swept * float(range.count) / (4.0F * span)), 1.0F))};
-    }
-
-    auto bundles() const -> uint {
-        const Orders held = orders();
-        return (held.groups.x + held.groups.y) * held.parts;
-    }
-
-    auto operator()(const uint bundle) const -> Spectral_sample {
-        const Orders held = orders();
-        const uint group = bundle / held.parts;
-        const uint side = uint(group >= held.groups.x);
-        const uint within = group - side * held.groups.x;
-        const float first = held.first[side];
-        const float end = held.end[side];
-        const float2 rank = float2(within) + float2(0.0F, 1.0F);
-        const float2 span = metal::min(metal::max(first + rank, metal::round(first * metal::powr(end / first, rank / float(held.groups[side])))), end);
-        const float grouped = span.y - span.x;
-        const float order = metal::sqrt(span.x * metal::max(span.y - 1.0F, span.x));
-        const float facing = side == 0U ? sine : -sine;
-        const float width = metal::max(spread, FLT_EPSILON);
-        const float2 edges = metal::clamp((order * float2(range.shortest, range.longest) / grating.period - facing) / width, -reach, reach);
-        const float step = (edges.y - edges.x) / float(4U * held.parts);
-        const float4 place = edges.x + step * (float4(4U * (bundle % held.parts) + uint4(0U, 1U, 2U, 3U)) + 0.5F);
-        const Wavelengths at{metal::clamp(grating.period * (facing + width * place) / order, range.shortest, range.longest), 0.0F};
-        const float4 share = step * normal_density(place);
-        return {at, share * grating.efficiency(order, cosines, at, metal::max(grouped, 1.0F)) * (grouped * grating.period / order)};
-    }
-};
 
 #endif

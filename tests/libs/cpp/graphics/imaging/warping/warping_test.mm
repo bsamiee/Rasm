@@ -27,14 +27,28 @@
 #include "testing/tolerance.hxx"
 
 namespace imaging {
+
 namespace {
 
 using test::metal::Extent;
 using test::metal::Operation_stage;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [RECORDS]
+constexpr imaging_warp_sampling clamped{
+    .sampling = shading_texture_filter_linear,
+    .reach = 1,
+    .across = shading_texture_wrap_clamp,
+    .down = shading_texture_wrap_clamp,
+    .share = 1.0F,
+    .axis = {0.5F, 0.5F},
+    .taps = 256U,
+    .moments = 1U,
+    .frames = 1U,
+    .interval = 0.5F
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename... Maps>
 auto chained(const Maps&... maps) -> std::vector<std::byte> {
@@ -67,20 +81,7 @@ constexpr auto shifted(float right, float down = 0.0F, imaging_warp_edge edge = 
     return homography({.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge);
 }
 
-constexpr imaging_warp_sampling clamped{
-    .sampling = shading_texture_filter_linear,
-    .reach = 1,
-    .across = shading_texture_wrap_clamp,
-    .down = shading_texture_wrap_clamp,
-    .share = 1.0F,
-    .axis = {0.5F, 0.5F},
-    .taps = 256U,
-    .moments = 1U,
-    .frames = 1U,
-    .interval = 0.5F
-};
-
-// --- [PASSES]
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto chain_over(const Operation_stage& stage, const std::vector<std::byte>& moment [[clang::lifetimebound]]) -> imaging_warp {
     auto sampling = clamped;
@@ -102,6 +103,8 @@ auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, 
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [RESAMPLING]
 
 TEST_CASE("A picture one map pushes past its edge comes back whole, unless that map ends at its edge", "[native][gpu][warp]") {
     const auto edge = GENERATE(imaging_warp_edge_open, imaging_warp_edge_black);

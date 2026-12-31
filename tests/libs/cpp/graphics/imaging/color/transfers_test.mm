@@ -18,11 +18,13 @@
 #include "testing/tolerance.hxx"
 
 namespace imaging {
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double endless = std::numeric_limits<double>::infinity();
+
 constexpr test::Tolerance pq_tolerance{.absolute = 1e-9, .relative = 2e-4};
 constexpr test::Tolerance hlg_tolerance{.absolute = 2e-6, .relative = 2e-5};
 

@@ -107,6 +107,8 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(relief) material_application {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Application_sample {
     Dual<2> rise MEANING("Meters the tool raised or cut, over the mean of the layer") = 0.0F;
     Dual<2> load MEANING("Matter laid over the mean") = 1.0F;

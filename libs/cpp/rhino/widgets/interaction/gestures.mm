@@ -66,25 +66,6 @@ namespace rhino::widgets {
 
 namespace {
 
-auto fallback_of(const List& list) -> std::optional<std::uint32_t> {
-    auto holds = indices_of(list.rows->parts) | std::views::filter([&list](std::uint32_t part) { return list.rows->parts[part].input.kind == rhino_input_kind_hold; });
-    return list.interaction.focused.part.or_else([&holds] -> std::optional<std::uint32_t> {
-        const auto first = std::ranges::begin(holds);
-        return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
-    });
-}
-
-auto tooltip_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::optional<const ON_wString&> {
-    const rhino_range tooltip = rows.parts[part].tooltip;
-    return tooltip.count == 0U ? std::nullopt : std::optional<const ON_wString&>{text_of(rows, tooltip)};
-}
-
-auto draw_tracking_line(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dPoint& to, const ON_Color& color) -> void {
-    const ON_Color prior = pipeline.SetObjectColor(color);
-    const boost::scope::scope_exit restored{[&] noexcept { pipeline.SetObjectColor(prior); }};
-    pipeline.DrawDottedLine(from, to);
-}
-
 class Drag_subject final : public Subject {
 public:
     Drag_subject(std::shared_ptr<List> list, std::optional<Scene&> drawing, std::uint32_t document, Clock::time_point now)
@@ -182,21 +163,7 @@ public:
 
     // --- [SHOWING]
 
-    auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, Clock::time_point now) -> void override {
-        const bool drawn = owns() && drawing_.transform([&](Scene& drawing) { return draw(*list_, drawing, pipeline, Selection{.preview = true}, now).has_value(); }).value_or(true);
-        const auto shown = viewport::active_viewport_of(pipeline);
-        const bool sampled = drawn && state_ && shown && shown->ViewportId() == state_->viewport;
-        const auto active = sampled ? state_->part() : std::nullopt;
-        std::ranges::for_each(active, [&](std::uint32_t part) {
-            const Drag& held = *state_->drag;
-            Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
-            const Reader reader{*list_, evaluation, part};
-            auto visible = std::ranges::ref_view{held.snap} | std::views::filter([](const Held_snap& snap) { return !snap.magnet || !snap.magnet->detent; });
-            std::ranges::for_each(visible, [&](const Held_snap& snap) { show(pipeline, reader, held.sampled, snap, now); });
-            const auto fault = held.clamped ? std::optional{resolved_style_of(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
-            std::ranges::for_each(fault, [&](const ON_Color& color) { draw_tracking_line(pipeline, reader.placement().frame.origin, held.sampled, color); });
-        });
-    }
+    auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, Clock::time_point now) -> void override;
 
     auto pane() const -> std::optional<Pane> override {
         const auto part = state_ && owns() ? state_->part() : std::nullopt;
@@ -207,34 +174,10 @@ public:
         });
     }
 
-    auto prompt() const -> ON_wString override {
-        const auto part = state_ && owns() ? state_->part() : std::nullopt;
-        return part.or_else([this] { return fallback_of(*list_); }).and_then([this](std::uint32_t active) { return tooltip_of(*list_->rows, active); }).value_or(ON_wString::EmptyString);
-    }
+    auto prompt() const -> ON_wString override;
 
 private:
-    auto show(CRhinoDisplayPipeline& pipeline, const Reader& reader, const ON_3dPoint& sampled, const Held_snap& snap, Clock::time_point now) -> void {
-        draw_tracking_line(pipeline, sampled, snap.at, RhinoApp().AppSettings().TrackingColor());
-        pipeline.DrawActivePoint(snap.at);
-        const auto named = [&] {
-            ON_Xform screen;
-            return !snap.name.IsEmpty() && pipeline.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * snap.at} : std::nullopt;
-        };
-        std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
-            const Resolved_style style = resolved_style_of(reader, now);
-            const double dpi = dpi_of(pipeline);
-            Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
-            const auto scene = lock_scene(list_->state);
-            std::ranges::for_each(borrowed(scene.get()), [&](Scene& active_scene) {
-                label({.scene = active_scene, .view = reader.evaluation().view, .pipeline = pipeline},
-                    run,
-                    anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi),
-                    style,
-                    false,
-                    *list_->rows);
-            });
-        });
-    }
+    auto show(CRhinoDisplayPipeline& pipeline, const Reader& reader, const ON_3dPoint& sampled, const Held_snap& snap, Clock::time_point now) -> void;
 
     auto drag() const [[clang::lifetimebound]] -> std::optional<const Drag&> { return state_ ? std::optional<const Drag&>{state_->drag} : std::nullopt; }
 
@@ -252,31 +195,6 @@ private:
     Clock::time_point last_at_;
     std::uint32_t document_;
 };
-
-auto input_at(const List& list [[clang::lifetimebound]], std::uint32_t part, rhino_input_kind kind) -> std::optional<const rhino_input&> {
-    const std::vector<rhino_part>& parts = list.rows->parts;
-    return borrowed(part < parts.size() && parts[part].input.kind == kind ? &parts[part].input : nullptr);
-}
-
-auto picks_of(const CRhinoDoc& document, const CRhinoViewport& viewport, ON_2dPoint screen) -> CRhinoObjRefArray {
-    CRhinoObjRefArray picked;
-    std::ranges::for_each(context_at(viewport, screen), [&](CRhinoPickContext& context) {
-        context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
-        context.m_bSkipSelected = false;
-        viewport::set_clipping(context, viewport);
-        document.PickObjects(context, picked, true);
-    });
-    return picked;
-}
-
-auto receiver_of(const CRhinoObjRefArray& picked, rhino_object_type onto) -> std::optional<CRhinoObjRef> {
-    auto suitable = picked | std::views::filter([onto](const CRhinoObjRef& reference) {
-        const CRhinoObject* const object = reference.Object();
-        return object != nullptr && (static_cast<std::uint32_t>(object->ObjectType()) & onto) != 0U;
-    });
-    const auto taken = std::ranges::min_element(suitable, {}, [](const CRhinoObjRef& reference) static { return std::pair{reference.SelectionDistance(), -reference.SelectionDepth()}; });
-    return taken == suitable.end() ? std::nullopt : std::optional{*taken};
-}
 
 class Carry_getter final : public CRhinoGetPoint {
 public:
@@ -303,24 +221,7 @@ public:
         });
     }
 
-    auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override {
-        const Clock::time_point now = Clock::now();
-        values::contain([&] {
-            const auto shown = viewport::active_viewport_of(pipeline);
-            const auto drawn = authority_.active() && shown && shown->RuntimeSerialNumber() == viewport_ ? part() : std::nullopt;
-            std::ranges::for_each(drawn, [&](std::uint32_t active) {
-                std::ranges::for_each(input_at(*list_, active, rhino_input_kind_carry), [&](const rhino_input& held) {
-                    Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
-                    std::ranges::for_each(receiver_.and_then([](const CRhinoObjRef& reference) { return borrowed(reference.Object()); }),
-                        [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, resolved_style_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
-                    pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[active].frame.origin));
-                    const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
-                    return draw(*list_, state_, pipeline, Selection{.parts = rhino_range{.first = active, .count = 1U}}, now);
-                });
-            });
-            CRhinoGetPoint::DynamicDraw(pipeline, point);
-        });
-    }
+    auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
 
     auto received(Clock::time_point at) -> std::optional<CRhinoObjRef> {
         const ON_2iPoint window = Point2d();
@@ -328,22 +229,7 @@ public:
     }
 
 private:
-    auto receiver(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) -> std::optional<CRhinoObjRef> {
-        const bool admitted = authority_.active() && viewport.DocumentRuntimeSerialNumber() == authority_.document && hosted(state_, list_->handle, viewport, &Host::shows);
-        const auto grabbed = admitted ? part() : std::nullopt;
-        return grabbed.and_then([&](std::uint32_t active) {
-            return input_at(*list_, active, rhino_input_kind_carry).and_then([&](const rhino_input& input) {
-                const auto pointer = pointer_at(viewport, point, *this, now, window);
-                const auto valid = authority_.active() ? borrowed(pointer ? &*pointer : nullptr) : std::nullopt;
-                return valid.and_then([&](const Pointer& sampled) {
-                    authority_.at = now;
-                    authority_.retarget(active);
-                    authority_.contact.sampled = pointer_contact(viewport, sampled);
-                    return receiver_of(picks_of(document_, viewport, sampled.screen), input.onto);
-                });
-            });
-        });
-    }
+    auto receiver(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) -> std::optional<CRhinoObjRef>;
 
     Scene& state_;
     std::shared_ptr<List> list_;
@@ -378,6 +264,130 @@ struct Trackpad {
 // --- [RUNS]
 
 namespace {
+
+auto fallback_of(const List& list) -> std::optional<std::uint32_t> {
+    auto holds = indices_of(list.rows->parts) | std::views::filter([&list](std::uint32_t part) { return list.rows->parts[part].input.kind == rhino_input_kind_hold; });
+    return list.interaction.focused.part.or_else([&holds] -> std::optional<std::uint32_t> {
+        const auto first = std::ranges::begin(holds);
+        return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
+    });
+}
+
+auto tooltip_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::optional<const ON_wString&> {
+    const rhino_range tooltip = rows.parts[part].tooltip;
+    return tooltip.count == 0U ? std::nullopt : std::optional<const ON_wString&>{text_of(rows, tooltip)};
+}
+
+auto draw_tracking_line(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dPoint& to, const ON_Color& color) -> void {
+    const ON_Color prior = pipeline.SetObjectColor(color);
+    const boost::scope::scope_exit restored{[&] noexcept { pipeline.SetObjectColor(prior); }};
+    pipeline.DrawDottedLine(from, to);
+}
+
+auto input_at(const List& list [[clang::lifetimebound]], std::uint32_t part, rhino_input_kind kind) -> std::optional<const rhino_input&> {
+    const std::vector<rhino_part>& parts = list.rows->parts;
+    return borrowed(part < parts.size() && parts[part].input.kind == kind ? &parts[part].input : nullptr);
+}
+
+auto picks_of(const CRhinoDoc& document, const CRhinoViewport& viewport, ON_2dPoint screen) -> CRhinoObjRefArray {
+    CRhinoObjRefArray picked;
+    std::ranges::for_each(context_at(viewport, screen), [&](CRhinoPickContext& context) {
+        context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
+        context.m_bSkipSelected = false;
+        viewport::set_clipping(context, viewport);
+        document.PickObjects(context, picked, true);
+    });
+    return picked;
+}
+
+auto receiver_of(const CRhinoObjRefArray& picked, rhino_object_type onto) -> std::optional<CRhinoObjRef> {
+    auto suitable = picked | std::views::filter([onto](const CRhinoObjRef& reference) {
+        const CRhinoObject* const object = reference.Object();
+        return object != nullptr && (static_cast<std::uint32_t>(object->ObjectType()) & onto) != 0U;
+    });
+    const auto taken = std::ranges::min_element(suitable, {}, [](const CRhinoObjRef& reference) static { return std::pair{reference.SelectionDistance(), -reference.SelectionDepth()}; });
+    return taken == suitable.end() ? std::nullopt : std::optional{*taken};
+}
+
+auto Drag_subject::on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, Clock::time_point now) -> void {
+    const bool drawn = owns() && drawing_.transform([&](Scene& drawing) { return draw(*list_, drawing, pipeline, Selection{.preview = true}, now).has_value(); }).value_or(true);
+    const auto shown = viewport::active_viewport_of(pipeline);
+    const bool sampled = drawn && state_ && shown && shown->ViewportId() == state_->viewport;
+    const auto active = sampled ? state_->part() : std::nullopt;
+    std::ranges::for_each(active, [&](std::uint32_t part) {
+        const Drag& held = *state_->drag;
+        Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
+        const Reader reader{*list_, evaluation, part};
+        auto visible = std::ranges::ref_view{held.snap} | std::views::filter([](const Held_snap& snap) { return !snap.magnet || !snap.magnet->detent; });
+        std::ranges::for_each(visible, [&](const Held_snap& snap) { show(pipeline, reader, held.sampled, snap, now); });
+        const auto fault = held.clamped ? std::optional{resolved_style_of(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
+        std::ranges::for_each(fault, [&](const ON_Color& color) { draw_tracking_line(pipeline, reader.placement().frame.origin, held.sampled, color); });
+    });
+}
+
+auto Drag_subject::prompt() const -> ON_wString {
+    const auto part = state_ && owns() ? state_->part() : std::nullopt;
+    return part.or_else([this] { return fallback_of(*list_); }).and_then([this](std::uint32_t active) { return tooltip_of(*list_->rows, active); }).value_or(ON_wString::EmptyString);
+}
+
+auto Drag_subject::show(CRhinoDisplayPipeline& pipeline, const Reader& reader, const ON_3dPoint& sampled, const Held_snap& snap, Clock::time_point now) -> void {
+    draw_tracking_line(pipeline, sampled, snap.at, RhinoApp().AppSettings().TrackingColor());
+    pipeline.DrawActivePoint(snap.at);
+    const auto named = [&] {
+        ON_Xform screen;
+        return !snap.name.IsEmpty() && pipeline.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * snap.at} : std::nullopt;
+    };
+    std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
+        const Resolved_style style = resolved_style_of(reader, now);
+        const double dpi = dpi_of(pipeline);
+        Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
+        const auto scene = lock_scene(list_->state);
+        std::ranges::for_each(borrowed(scene.get()), [&](Scene& active_scene) {
+            label({.scene = active_scene, .view = reader.evaluation().view, .pipeline = pipeline},
+                run,
+                anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi),
+                style,
+                false,
+                *list_->rows);
+        });
+    });
+}
+
+auto Carry_getter::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void {
+    const Clock::time_point now = Clock::now();
+    values::contain([&] {
+        const auto shown = viewport::active_viewport_of(pipeline);
+        const auto drawn = authority_.active() && shown && shown->RuntimeSerialNumber() == viewport_ ? part() : std::nullopt;
+        std::ranges::for_each(drawn, [&](std::uint32_t active) {
+            std::ranges::for_each(input_at(*list_, active, rhino_input_kind_carry), [&](const rhino_input& held) {
+                Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
+                std::ranges::for_each(receiver_.and_then([](const CRhinoObjRef& reference) { return borrowed(reference.Object()); }),
+                    [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, resolved_style_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
+                pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[active].frame.origin));
+                const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
+                return draw(*list_, state_, pipeline, Selection{.parts = rhino_range{.first = active, .count = 1U}}, now);
+            });
+        });
+        CRhinoGetPoint::DynamicDraw(pipeline, point);
+    });
+}
+
+auto Carry_getter::receiver(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) -> std::optional<CRhinoObjRef> {
+    const bool admitted = authority_.active() && viewport.DocumentRuntimeSerialNumber() == authority_.document && hosted(state_, list_->handle, viewport, &Host::shows);
+    const auto grabbed = admitted ? part() : std::nullopt;
+    return grabbed.and_then([&](std::uint32_t active) {
+        return input_at(*list_, active, rhino_input_kind_carry).and_then([&](const rhino_input& input) {
+            const auto pointer = pointer_at(viewport, point, *this, now, window);
+            const auto valid = authority_.active() ? borrowed(pointer ? &*pointer : nullptr) : std::nullopt;
+            return valid.and_then([&](const Pointer& sampled) {
+                authority_.at = now;
+                authority_.retarget(active);
+                authority_.contact.sampled = pointer_contact(viewport, sampled);
+                return receiver_of(picks_of(document_, viewport, sampled.screen), input.onto);
+            });
+        });
+    });
+}
 
 auto accepts(CRhinoGet::result result) noexcept -> bool { return std::ranges::contains(std::array{CRhinoGet::point, CRhinoGet::number, CRhinoGet::nothing}, result); }
 

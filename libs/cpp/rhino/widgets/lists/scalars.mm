@@ -58,14 +58,14 @@ struct Measurement {
     Observation observation{};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 struct Step {
     rhino_operation_kind kind;
     Operand operand;
     auto (*run)(const Reader& reader, std::span<double> stack, std::size_t top, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> std::size_t;
     Observation observation{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COORDINATES]
 

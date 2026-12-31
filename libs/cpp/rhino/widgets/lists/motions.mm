@@ -78,16 +78,6 @@ auto Track::station_at(double fraction) const -> std::optional<double> {
     });
 }
 
-namespace {
-
-auto station_maps(const Reader& reader, const rhino_track& track) -> std::vector<Track_map> {
-    return slice(reader.rows().track_maps, track.mappings) | std::views::transform([&](const rhino_track_map& map) {
-        return Track_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
-    }) | std::ranges::to<std::vector>();
-}
-
-}
-
 // --- [CURVES]
 
 auto curve_of(const Reader& reader, const rhino_track& track) -> std::shared_ptr<const ON_Curve> {
@@ -122,6 +112,12 @@ auto parameter_of(const Track& track, double value) -> double {
 
 auto point_at(const ON_Curve& curve, double parameter) -> ON_3dPoint { return ON_IsValid(parameter) ? curve.PointAt(parameter) : ON_3dPoint::UnsetPoint; }
 
+auto station_maps(const Reader& reader, const rhino_track& track) -> std::vector<Track_map> {
+    return slice(reader.rows().track_maps, track.mappings) | std::views::transform([&](const rhino_track_map& map) {
+        return Track_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
+    }) | std::ranges::to<std::vector>();
+}
+
 }
 
 auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index) -> std::optional<const Track&> {
@@ -155,6 +151,8 @@ auto sample(const Reader& reader, std::uint32_t row, std::span<const double> val
 }
 
 auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> { return valid(point_at(*track.curve, parameter_of(track, value))); }
+
+// --- [FRAMES]
 
 namespace {
 
@@ -196,8 +194,6 @@ auto motion_at(const Reader& reader, const rhino_motion& motion, std::invocable<
 }
 
 }
-
-// --- [FRAMES]
 
 auto frame_at(const Reader& reader, const rhino_place& origin, const rhino_vector& xaxis, const rhino_vector& yaxis) -> ON_Plane {
     return ON_Plane{place_of(reader, origin), std::bit_cast<ON_3dVector>(xaxis), std::bit_cast<ON_3dVector>(yaxis)};

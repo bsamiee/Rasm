@@ -12,6 +12,8 @@
 
 namespace mpp::tensor_ops {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 template <typename Index>
 inline constexpr Index dynamic_length_v = static_cast<Index>(metal::dynamic_extent);
 
@@ -79,11 +81,6 @@ public:
     // --- [OPERANDS]
 
     template <typename Left, typename Right, typename Element, typename Index = int>
-    auto get_destination_cooperative_tensor() const -> cooperative_tensor_destination_t<Element, Index> {
-        return {};
-    }
-
-    template <typename Left, typename Right, typename Element, typename Index = int>
     auto get_left_input_cooperative_tensor() const -> cooperative_tensor_left_input_t<Left, Index> {
         return {};
     }
@@ -104,6 +101,11 @@ public:
 
     template <typename Left, typename Right, typename Element, typename Index = int>
     auto get_right_input_cooperative_tensor() const -> cooperative_tensor_right_input_t<Right, Index> {
+        return {};
+    }
+
+    template <typename Left, typename Right, typename Element, typename Index = int>
+    auto get_destination_cooperative_tensor() const -> cooperative_tensor_destination_t<Element, Index> {
         return {};
     }
 };

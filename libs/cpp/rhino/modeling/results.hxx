@@ -41,8 +41,6 @@ struct Geometry_output {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PIECES]
-
 template <std::derived_from<ON_Geometry> Piece>
 auto piece_of(const ON_Geometry* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Piece>, values::Rhino_error> {
     return values::as<Piece>(lent).and_then([](const Piece& piece) static {

@@ -5,6 +5,10 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : int32_t {
@@ -87,7 +91,6 @@ static_assert(sizeof(imaging_appearance_difference) == 308U && alignof(imaging_a
 static_assert(imaging_appearance_echo_side * imaging_appearance_echo_side <= imaging_appearance_bins);
 
 #ifndef __METAL_VERSION__
-#include <stddef.h>
 #pragma clang unsafe_buffer_usage begin
 #ifdef __cplusplus
 extern "C" {
@@ -475,7 +478,7 @@ static inline imaging_appearance_measurement imaging_appearance_measured(
     return measured;
 }
 
-// --- [COMPARING_COLORS]
+// --- [COLOR_COMPARISON]
 
 static inline float imaging_appearance_moved(const imaging_appearance_color* _Nonnull const lit,
     const imaging_appearance_measurement* _Nonnull const first,
@@ -649,7 +652,7 @@ static inline imaging_appearance_color_difference imaging_appearance_recolored(c
     return found;
 }
 
-// --- [COMPARING_TEXTURE]
+// --- [TEXTURE_COMPARISON]
 
 static inline packed_float2 imaging_appearance_against(const packed_float2 one, const packed_float2 other) {
     const packed_float2 joined = {one.x * other.x + one.y * other.y, one.y * other.x - one.x * other.y};

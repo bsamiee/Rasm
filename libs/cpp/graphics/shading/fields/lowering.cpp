@@ -53,6 +53,10 @@ using data::outcomes::present;
 using data::outcomes::require;
 using data::outcomes::traverse;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr std::array reaches{field_reach_texel, field_reach_piece, field_reach_surface};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct List {
@@ -489,6 +493,7 @@ auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vecto
                 bool pieces{};
                 bool moving{};
             };
+
             const auto dependencies = std::ranges::fold_left(reads, Dependencies{}, [&](const Dependencies& held, std::size_t field) {
                 const auto& input = before[field];
                 const bool shared = type.derived != 0U && held.source.value_or(input.source) == input.source;
@@ -529,8 +534,6 @@ auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vecto
 }
 
 // --- [READINGS]
-
-constexpr std::array reaches{field_reach_texel, field_reach_piece, field_reach_surface};
 
 struct Readings {
     std::span<const Planned> plans;
@@ -605,8 +608,6 @@ auto allocate_places(const Readings& readings, std::span<const std::size_t> orde
         });
     }).transform([&] { return std::move(of); });
 }
-
-// --- [LIMITS]
 
 auto within_limits(const Readings& readings, std::size_t reading) -> std::expected<void, field_lowered> {
     const Planned& plan = readings.plans[readings.field(reading)];
@@ -905,7 +906,7 @@ auto lowered(const field_graph& graph, std::optional<const field_storage&> state
 
 }
 
-// --- [EXPORTED]
+// --- [INTERFACE]
 
 auto field_response_at(field_response response, packed_float4 level) noexcept -> packed_float4 {
     const auto knots = borrowed(response.knots);

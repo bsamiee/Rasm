@@ -19,6 +19,10 @@
 extern "C" {
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_tone_table_width = 8, imaging_tone_table_rows = 24 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_grading_style : uint32_t {
@@ -166,8 +170,6 @@ typedef struct SUBJECT(color) imaging_tone_zones {
     float contrast PARAMETER(parameter_unit_one, 0.01F, 1.99F, "Steepness of the scale about middle gray, eased off toward both ends") USUAL(0.5F, 1.5F);
 } imaging_tone_zones;
 
-enum { imaging_tone_table_width = 8, imaging_tone_table_rows = 24 };
-
 typedef struct imaging_tone {
     shading_texture_table zones MEANING("Curves of the zones, as imaging_tone_zones_table writes them");
     imaging_grading_settings style;
@@ -311,6 +313,10 @@ imaging_tone_zones_table(imaging_tone_zones zones, imaging_grading_style style, 
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_tone_table_width = 8, imaging_tone_table_rows = 24 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Curve_table {
@@ -384,11 +390,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename T>
-inline auto smooth_edge(const T low, const T high, const T x) -> T {
-    const auto ramp = high > low;
-    return metal::select(T(x > low), metal::smoothstep(low, metal::select(low + 1.0F, high, ramp), x), ramp);
-}
+// --- [CURVES]
 
 [[gnu::always_inline]] inline auto tone_applied(const float3 color, const imaging_tone parameters, const Step_payload payload) -> float3 {
     const auto graded = [&] {
@@ -451,6 +453,8 @@ inline auto selective_color_applied(const float3 color, const imaging_selective_
     return parameters.monochrome == 0.0F ? printed : metal::mix(printed, float3(metal::dot(printed, float3(parameters.response))), parameters.monochrome);
 }
 
+// --- [TRANSFORMS]
+
 inline auto affine_applied(const float3 color, const imaging_affine parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
 
 inline auto range_applied(const float3 color, const imaging_range parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
@@ -491,6 +495,12 @@ inline auto primary_applied(const float3 color, const imaging_primary parameters
     return metal::clamp(metal::mix(float3(metal::dot(float3(parameters.luminance), rgb)), rgb, chroma), parameters.clamp_black, parameters.clamp_white);
 }
 
+template <typename T>
+inline auto smooth_edge(const T low, const T high, const T x) -> T {
+    const auto ramp = high > low;
+    return metal::select(T(x > low), metal::smoothstep(low, metal::select(low + 1.0F, high, ramp), x), ramp);
+}
+
 inline auto wheels_applied(const float3 color, const imaging_wheels parameters) -> float3 {
     const float3 luminance = float3(parameters.luminance);
     const float luma = metal::dot(luminance, color);
@@ -510,7 +520,7 @@ inline auto ramp_applied(const float3 color, const imaging_ramp parameters, cons
     return metal::mix(color, mapped(payload.texels(parameters.colors)).rgb, mapped(payload.texels(parameters.opacity, 1)).x);
 }
 
-// --- [SELECTIVE]
+// --- [SELECTIVE_GRADES]
 
 inline auto dyed(const float3 rgb, const float density) -> float3 {
     const float3 light = metal::max(rgb, 0.0F);
@@ -590,4 +600,5 @@ inline auto color_moves_applied(const float3 color, const imaging_color_moves mo
     const float3 goal = color_carried(start, moves, reinterpret_cast<const device imaging_color_move*>(payload.first));
     return metal::all(goal == start) ? color : oklab_to_rgb(goal);
 }
+
 #endif

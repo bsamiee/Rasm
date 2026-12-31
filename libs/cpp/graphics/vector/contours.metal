@@ -304,6 +304,8 @@ struct Field_reader {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [CELLS]
+
 [[kernel]] void vector_contour_sizes(const metal::texture2d<float, metal::access::read> field [[texture(0)]],
     const metal::texture2d<float, metal::access::read> slopes [[texture(1)]],
     device uint* const sizes [[buffer(0)]],

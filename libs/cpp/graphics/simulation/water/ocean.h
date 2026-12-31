@@ -21,27 +21,15 @@
 
 enum { simulation_ocean_radix = shading_fourier_radix, simulation_ocean_longest_side = shading_fourier_longest, simulation_ocean_most_swells = 4, simulation_ocean_most_gains = 8 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [OCEAN]
+
 typedef enum __attribute__((enum_extensibility(closed))) simulation_ocean_role : uint32_t {
     simulation_ocean_role_waves MEANING("Two planes for each band. Displacement in meters and the stretch x and z share, then slope along x and z and stretch along x and z"),
     simulation_ocean_role_motion MEANING("A plane for each band. Velocity of the surface in m/s, then its upward acceleration in m/s2"),
     simulation_ocean_role_spectrum MEANING("A plane for each band. Amplitude of every wave as a complex number in meters, its frequency in rad/s and how far it moves water aside over how far up")
 } simulation_ocean_role;
-
-typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : uint32_t {
-    simulation_foam_role_age MEANING("A plane for each ring of the window. Age of the foam where each place of the water rests, which effect_water_foam_share turns into the share it covers"),
-    simulation_foam_role_waves MEANING("Planes of simulation_ocean_role_waves at the end of the frame"),
-    simulation_foam_role_motion,
-    simulation_foam_role_shallow,
-    simulation_foam_role_liquid,
-    simulation_foam_role_current,
-    simulation_foam_role_release,
-    simulation_foam_role_particles,
-    simulation_foam_role_contacts
-} simulation_foam_role;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [SEA]
 
 typedef struct SUBJECT(motion) simulation_ocean_swell {
     float height PARAMETER(parameter_unit_meter, 0.0F, 30.0F, "Mean height of the highest third of its waves") USUAL(0.2F, 5.0F);
@@ -75,6 +63,14 @@ typedef struct SUBJECT(motion) simulation_ocean_sea {
     simulation_ocean_gain gains MEANING("Points by growing wavelength, straight between them over its logarithm and level past the ends")[simulation_ocean_most_gains];
 } simulation_ocean_sea;
 
+typedef struct simulation_ocean_pulse {
+    float omega MEANING("Angular frequency of a wave, in rad/s");
+    float group MEANING("Speed at which its energy travels, in m/s");
+    float shallow MEANING("Hyperbolic tangent of depth over wavelength, 1 in deep water");
+} simulation_ocean_pulse;
+
+static_assert(sizeof(simulation_ocean_sea) == 228U && alignof(simulation_ocean_sea) == 4U && __builtin_offsetof(simulation_ocean_sea, swells) == 84U);
+
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(motion) simulation_ocean_frame {
@@ -83,9 +79,34 @@ typedef struct SUBJECT(motion) simulation_ocean_frame {
     double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment of the waves. Any one is as exact as any other");
 } simulation_ocean_frame;
 
+#pragma clang assume_nonnull begin
+
+typedef struct REFERENCE simulation_ocean simulation_ocean;
+
+typedef struct SUBJECT(motion) simulation_ocean_planes {
+    METAL_OBJECT(MTLTexture) waves MEANING("Planes of simulation_ocean_role_waves, two for each band");
+    METAL_OBJECT(MTLTexture) motion MEANING("Planes of simulation_ocean_role_motion, one for each band");
+    effect_water_bands bands MEANING("Side and slopes of each band, longest first, and the slopes of ripples too short for them");
+    double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Moment the waves belong to");
+} simulation_ocean_planes;
+
+#pragma clang assume_nonnull end
+
 #endif
 
 // --- [FOAM]
+
+typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : uint32_t {
+    simulation_foam_role_age MEANING("A plane for each ring of the window. Age of the foam where each place of the water rests, which effect_water_foam_share turns into the share it covers"),
+    simulation_foam_role_waves MEANING("Planes of simulation_ocean_role_waves at the end of the frame"),
+    simulation_foam_role_motion,
+    simulation_foam_role_shallow,
+    simulation_foam_role_liquid,
+    simulation_foam_role_current,
+    simulation_foam_role_release,
+    simulation_foam_role_particles,
+    simulation_foam_role_contacts
+} simulation_foam_role;
 
 typedef struct SUBJECT(light) simulation_foam {
     effect_water_window window MEANING("Region it is kept on, which can follow an eye. Waves shorter than a cell of a ring whiten nothing there. A sea that repeats keeps it on its tile");
@@ -106,6 +127,8 @@ typedef struct SUBJECT(light) simulation_foam {
     uint32_t capacity PARAMETER(parameter_unit_one, 0, INT32_MAX, "Most drops and bubbles over the innermost window");
 } simulation_foam;
 
+static_assert(sizeof(simulation_foam) == 104U);
+
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(motion) simulation_foam_frame {
@@ -118,32 +141,7 @@ typedef struct SUBJECT(motion) simulation_foam_frame {
     simulation_domain domain MEANING("Extent of the supplied shallow water or liquid grid");
 } simulation_foam_frame;
 
-#endif
-
-static_assert(sizeof(simulation_foam) == 104U);
-
-// --- [SPECTRUM]
-
-typedef struct simulation_ocean_pulse {
-    float omega MEANING("Angular frequency of a wave, in rad/s");
-    float group MEANING("Speed at which its energy travels, in m/s");
-    float shallow MEANING("Hyperbolic tangent of depth over wavelength, 1 in deep water");
-} simulation_ocean_pulse;
-
-static_assert(sizeof(simulation_ocean_sea) == 228U && alignof(simulation_ocean_sea) == 4U && __builtin_offsetof(simulation_ocean_sea, swells) == 84U);
-
-#ifndef __METAL_VERSION__
-
 #pragma clang assume_nonnull begin
-
-typedef struct REFERENCE simulation_ocean simulation_ocean;
-
-typedef struct SUBJECT(motion) simulation_ocean_planes {
-    METAL_OBJECT(MTLTexture) waves MEANING("Planes of simulation_ocean_role_waves, two for each band");
-    METAL_OBJECT(MTLTexture) motion MEANING("Planes of simulation_ocean_role_motion, one for each band");
-    effect_water_bands bands MEANING("Side and slopes of each band, longest first, and the slopes of ripples too short for them");
-    double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Moment the waves belong to");
-} simulation_ocean_planes;
 
 typedef struct REFERENCE simulation_foams simulation_foams;
 
@@ -169,6 +167,8 @@ typedef struct simulation_foam_planes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [OCEAN]
+
 static inline simulation_ocean_pulse simulation_ocean_pulse_of(const float wave, const float depth, const float tension) {
     const float twice = 2.0F * wave * depth;
     const float shallow = PRECISE(tanh)(wave * depth);
@@ -178,8 +178,6 @@ static inline simulation_ocean_pulse simulation_ocean_pulse_of(const float wave,
     const simulation_ocean_pulse pulse = {omega, 0.5F * omega / wave * ((shading_standard_gravity + 3.0F * stiff) / (shading_standard_gravity + stiff) + bottomed), shallow};
     return pulse;
 }
-
-// --- [INTERFACE]
 
 #ifndef __METAL_VERSION__
 
@@ -208,6 +206,8 @@ extern "C" {
     const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_ocean_destroy(simulation_ocean* _Nullable ocean);
+
+// --- [FOAM]
 
 [[gnu::nothrow]]
 MEANING("Region the foam of a moment lies on: the one asked for, moved by up to half a cell of its widest ring so that drifting foam stays whole in its cells, or the tile of a sea that "

@@ -41,81 +41,9 @@ constexpr auto depth_size = sizeof(packed_float3);
 constexpr auto worn_size = sizeof(material_worn_depth);
 constexpr Texels sample_size{.x = 64, .y = 64};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto common_steps(std::span<const Forming_step> first, std::span<const Forming_step> second) -> std::size_t {
-    const auto same = [](const Forming_step& one, const Forming_step& other) static { return std::is_eq(one <=> other); };
-    return static_cast<std::size_t>(std::ranges::mismatch(first, second, same).in1 - first.begin());
 }
 
-auto rounded(double value) -> double {
-    int octave{};
-    const auto share = std::frexp(value, &octave);
-    return std::ldexp(std::rint(share * 8.0), octave);
-}
-
-auto workload_of(const Node& node, float texel) -> std::uint64_t {
-    const auto add = [](Digest held, double value) static { return held.add(std::bit_cast<std::uint64_t>(value)); };
-    const auto answered_by = [&](Digest held, const field_response& response) {
-        return std::ranges::fold_left(data::outcomes::borrowed(response.knots), add(held, response.knots.count), [&](Digest sum, const field_knot& knot) {
-            return std::ranges::fold_left(
-                std::array{knot.value.x, knot.value.y, knot.value.z, knot.value.w}, sum, [&](Digest total, float lane) { return add(total, rounded(static_cast<double>(lane))); });
-        });
-    };
-    const auto stated = [&](this const auto& self, Digest held, const Definition& of, std::span<const std::byte> record) -> Digest {
-        return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), held, [&](Digest sum, const auto& row) -> Digest {
-            const auto& [parameter, part] = row;
-            const auto own = record.subspan(parameter.offset);
-            const auto entries = [&](Digest begun, std::span<const std::byte> rows, std::size_t count) {
-                return std::ranges::fold_left(std::views::indices(count), begun, [&](Digest total, std::size_t index) { return self(total, *part, rows.subspan(index * part->size, part->size)); });
-            };
-            const auto numbers = [&] {
-                const bool draws = (parameter.flags & material_parameter_flags_seed) != 0U;
-                const auto words = draws ? 0UZ : std::size_t{std::max(1U, parameter.count)} * parameter.lanes;
-                return with_scalar(parameter.scalar, [&]<typename Number> {
-                    return std::ranges::fold_left(std::views::indices(words), sum, [&](Digest total, std::size_t index) {
-                        const auto value = static_cast<double>(got<Number>(own.subspan(index * sizeof(Number))));
-                        return add(total, std::integral<Number> ? value : rounded(value));
-                    });
-                });
-            };
-            const auto rows = [&] {
-                const auto list = got<field_knot_rows>(own);
-                const void* const first = list.first;
-                return entries(add(sum, list.count), data::outcomes::borrowed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
-            };
-            switch (parameter.kind) {
-            case material_parameter_kind_number:
-            case material_parameter_kind_color:
-            case material_parameter_kind_choice:
-            case material_parameter_kind_entry:
-            case material_parameter_kind_surface:
-            case material_parameter_kind_field:
-                return numbers();
-            case material_parameter_kind_word:
-            case material_parameter_kind_picture:
-                return sum;
-            case material_parameter_kind_part:
-                return entries(sum, own, std::max(1U, parameter.count));
-            case material_parameter_kind_rows:
-                return rows();
-            case material_parameter_kind_guide:
-                return answered_by(sum, got<material_guide>(own).response);
-            case material_parameter_kind_response:
-                return answered_by(sum, got<field_response>(own));
-            }
-            __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
-        });
-    };
-    const auto begun = stated(add(Digest{}, std::ilogb(texel)), node.stage(), node.made.record);
-    return std::ranges::fold_left(node.made.executing(), begun, [&](Digest held, const field_control& control) {
-        return answered_by(std::ranges::fold_left(std::array<std::uint32_t, 5U>{control.offset, control.lanes, control.mask, control.rows, control.row}, held, add), control.response);
-    }).value();
-}
-
-}
-
-// --- [TILES]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stages::Tile_run {
     Tile_run(Stages& formed [[clang::lifetimebound]], const Tile& over [[clang::lifetimebound]], shading_kernel_origin copy, std::optional<std::size_t> surface)
@@ -137,8 +65,6 @@ struct Stages::Tile_run {
     id<MTLBuffer> _Nullable risen{};
     std::array<std::size_t, 3U> scoped{};
     std::map<std::size_t, std::vector<std::size_t>> evaluated{};
-
-    // --- [STORAGE]
 
     auto enqueue(Pass pass) const -> void { prices ? void(prices->emplace_back(std::move(pass))) : stages.recorder.enqueue(std::move(pass)); }
 
@@ -185,8 +111,6 @@ struct Stages::Tile_run {
         return settings;
     }
 
-    // --- [HISTORY]
-
     auto remember(Pass& pass, const material_history& history) const -> void {
         const auto read = stages.program->losing ? history : material_history{.inactive = 1U};
         pass.arguments.push_back({.slot = material_history_slot, .value = bytes(read)});
@@ -209,8 +133,6 @@ struct Stages::Tile_run {
         history.sunk = sunk(step);
         return history;
     }
-
-    // --- [SURROUNDINGS]
 
     auto surveyed(std::optional<std::size_t> Stage_surveys::* part, std::size_t surface) const -> std::optional<const Relief_survey&> {
         const auto& found = stages.surveys;
@@ -245,8 +167,6 @@ struct Stages::Tile_run {
         return survey ? exposed() : state(step.before);
     }
 
-    // --- [FIELDS]
-
     auto evaluate(const Forming_step& step, id<MTLBuffer> _Nullable ground, std::size_t evaluation) -> void {
         auto& fields = stages.evaluations;
         const auto& stated = fields.plan().evaluations[evaluation];
@@ -273,8 +193,6 @@ struct Stages::Tile_run {
         auto changed = cached != wanted ? std::optional{prepare()} : std::nullopt;
         std::ranges::for_each(changed, [this](Pass& pass) { enqueue(std::move(pass)); });
     }
-
-    // --- [STEPS]
 
     static auto work_of(const Forming_step& step, std::uint64_t workload) -> std::uint64_t { return step.worn != 0U ? ~workload : workload; }
 
@@ -388,6 +306,82 @@ struct Stages::Tile_run {
         std::ranges::for_each(plan.steps | std::views::drop(begun), [&](const Forming_step& step) { std::invoke(operation(step.work), *this, step); });
     }
 };
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto common_steps(std::span<const Forming_step> first, std::span<const Forming_step> second) -> std::size_t {
+    const auto same = [](const Forming_step& one, const Forming_step& other) static { return std::is_eq(one <=> other); };
+    return static_cast<std::size_t>(std::ranges::mismatch(first, second, same).in1 - first.begin());
+}
+
+auto rounded(double value) -> double {
+    int octave{};
+    const auto share = std::frexp(value, &octave);
+    return std::ldexp(std::rint(share * 8.0), octave);
+}
+
+auto workload_of(const Node& node, float texel) -> std::uint64_t {
+    const auto add = [](Digest held, double value) static { return held.add(std::bit_cast<std::uint64_t>(value)); };
+    const auto answered_by = [&](Digest held, const field_response& response) {
+        return std::ranges::fold_left(data::outcomes::borrowed(response.knots), add(held, response.knots.count), [&](Digest sum, const field_knot& knot) {
+            return std::ranges::fold_left(
+                std::array{knot.value.x, knot.value.y, knot.value.z, knot.value.w}, sum, [&](Digest total, float lane) { return add(total, rounded(static_cast<double>(lane))); });
+        });
+    };
+    const auto stated = [&](this const auto& self, Digest held, const Definition& of, std::span<const std::byte> record) -> Digest {
+        return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), held, [&](Digest sum, const auto& row) -> Digest {
+            const auto& [parameter, part] = row;
+            const auto own = record.subspan(parameter.offset);
+            const auto entries = [&](Digest begun, std::span<const std::byte> rows, std::size_t count) {
+                return std::ranges::fold_left(std::views::indices(count), begun, [&](Digest total, std::size_t index) { return self(total, *part, rows.subspan(index * part->size, part->size)); });
+            };
+            const auto numbers = [&] {
+                const bool draws = (parameter.flags & material_parameter_flags_seed) != 0U;
+                const auto words = draws ? 0UZ : std::size_t{std::max(1U, parameter.count)} * parameter.lanes;
+                return with_scalar(parameter.scalar, [&]<typename Number> {
+                    return std::ranges::fold_left(std::views::indices(words), sum, [&](Digest total, std::size_t index) {
+                        const auto value = static_cast<double>(got<Number>(own.subspan(index * sizeof(Number))));
+                        return add(total, std::integral<Number> ? value : rounded(value));
+                    });
+                });
+            };
+            const auto rows = [&] {
+                const auto list = got<field_knot_rows>(own);
+                const void* const first = list.first;
+                return entries(add(sum, list.count), data::outcomes::borrowed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
+            };
+            switch (parameter.kind) {
+            case material_parameter_kind_number:
+            case material_parameter_kind_color:
+            case material_parameter_kind_choice:
+            case material_parameter_kind_entry:
+            case material_parameter_kind_surface:
+            case material_parameter_kind_field:
+                return numbers();
+            case material_parameter_kind_word:
+            case material_parameter_kind_picture:
+                return sum;
+            case material_parameter_kind_part:
+                return entries(sum, own, std::max(1U, parameter.count));
+            case material_parameter_kind_rows:
+                return rows();
+            case material_parameter_kind_guide:
+                return answered_by(sum, got<material_guide>(own).response);
+            case material_parameter_kind_response:
+                return answered_by(sum, got<field_response>(own));
+            }
+            __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
+        });
+    };
+    const auto begun = stated(add(Digest{}, std::ilogb(texel)), node.stage(), node.made.record);
+    return std::ranges::fold_left(node.made.executing(), begun, [&](Digest held, const field_control& control) {
+        return answered_by(std::ranges::fold_left(std::array<std::uint32_t, 5U>{control.offset, control.lanes, control.mask, control.rows, control.row}, held, add), control.response);
+    }).value();
+}
+
+}
 
 // --- [STORAGE]
 

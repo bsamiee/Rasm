@@ -10,10 +10,6 @@
 #include "graphics/shading/fields/strokes.h"
 #include "view.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum : uint32_t { viewport_most_marks = 64U };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_mark_role : uint32_t {
@@ -41,6 +37,8 @@ typedef struct viewport_mark {
     uint32_t sheet MEANING("Plane to project this mark onto, counted from 1 after the shared sheet. 0 follows the paper");
 } viewport_mark;
 
+enum : uint32_t { viewport_most_marks = 64U };
+
 typedef struct SUBJECT(form) viewport_marks {
     shading_camera_view camera;
     viewport_plane frame MEANING("Plane the marks lie on. A plan works it out from the first sheet");
@@ -66,7 +64,36 @@ typedef struct SUBJECT(form) viewport_marks {
     float neighborhood PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Radius over which to fit the bend. Zero uses one pixel");
 } viewport_marks;
 
-// --- [PRESETS]
+#ifndef __METAL_VERSION__
+typedef struct viewport_sheet {
+    double origin MEANING("Place in the world the patterns on it start at, however far that lies from the view")[3];
+    double across MEANING("Unit direction to the right on the sheet")[3];
+    double up MEANING("Unit direction up the sheet, square to the one across")[3];
+} viewport_sheet;
+
+typedef struct SUBJECT(form) viewport_marking {
+    viewport_marks marks;
+    const viewport_mark* _Nonnull rows;
+    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut, then any other planes the marks name. Marks on the picture read none");
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A lens without pixels for a picture by itself");
+    double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
+    double visible PARAMETER(parameter_unit_meter,
+        0.0,
+        INFINITY,
+        "Height of the view at what it looks at, which bounds how far a pattern grows. 0 takes it from the lens, as far from the eye as the scene is measured from");
+    uint32_t sheet_count;
+    uint32_t reserved;
+} viewport_marking;
+
+static_assert(sizeof(viewport_sheet) == 72U && alignof(viewport_sheet) == 8U);
+#endif
+
+static_assert(sizeof(viewport_mark) == 148U && alignof(viewport_mark) == 4U);
+static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
+static_assert(sizeof(viewport_marks) == 320U && alignof(viewport_marks) == 4U);
+static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 232U && __builtin_offsetof(viewport_marks, ground) == 256U);
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(viewport_marks, drawn) = {
     .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
@@ -113,32 +140,3 @@ PRESET(viewport_marks, grid) = {
     .gamma = 1.0F,
     .reach = 100.0F
 };
-
-#ifndef __METAL_VERSION__
-typedef struct viewport_sheet {
-    double origin MEANING("Place in the world the patterns on it start at, however far that lies from the view")[3];
-    double across MEANING("Unit direction to the right on the sheet")[3];
-    double up MEANING("Unit direction up the sheet, square to the one across")[3];
-} viewport_sheet;
-
-typedef struct SUBJECT(form) viewport_marking {
-    viewport_marks marks;
-    const viewport_mark* _Nonnull rows;
-    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut, then any other planes the marks name. Marks on the picture read none");
-    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A lens without pixels for a picture by itself");
-    double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
-    double visible PARAMETER(parameter_unit_meter,
-        0.0,
-        INFINITY,
-        "Height of the view at what it looks at, which bounds how far a pattern grows. 0 takes it from the lens, as far from the eye as the scene is measured from");
-    uint32_t sheet_count;
-    uint32_t reserved;
-} viewport_marking;
-
-static_assert(sizeof(viewport_sheet) == 72U && alignof(viewport_sheet) == 8U);
-#endif
-
-static_assert(sizeof(viewport_mark) == 148U && alignof(viewport_mark) == 4U);
-static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
-static_assert(sizeof(viewport_marks) == 320U && alignof(viewport_marks) == 4U);
-static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 232U && __builtin_offsetof(viewport_marks, ground) == 256U);

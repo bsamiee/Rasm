@@ -6,6 +6,7 @@ add_library(${PROJECT_NAME} STATIC history.cpp)
 target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-parameters rasm-scheduling-abi rasm-shading)
+
 if(TARGET rasm-scheduling)
     add_library(rasm-reconstruction-frames STATIC frames.mm)
     target_sources(rasm-reconstruction-frames PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES frames.h)

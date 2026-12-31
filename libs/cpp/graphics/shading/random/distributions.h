@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -39,6 +40,8 @@ typedef struct shading_random_distribution {
 
 static_assert(sizeof(shading_random_distribution) == 32U && alignof(shading_random_distribution) == 8U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 MEANING("Scale of the sizes of raindrops after Marshall and Palmer, in the units of a draw") static inline float shading_distribution_drop_scale(const shading_random_distribution law) {
     return law.spread * PRECISE(pow)(law.location, 0.21F) / 4.1e3F;
 }
@@ -62,19 +65,6 @@ struct Unevenness {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [LAWS]
-
-template <typename Value>
-static inline auto tail_mean(const float2 band, const Value& value) {
-    constexpr metal::array<float2, 5> rule{{{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}};
-    return fold(Steps<5>(), decltype(value(0.0F))(0.0F), [&](const uint index, const auto held) {
-        const float at = rule[index].x;
-        return held + value(metal::mix(band.x, band.y, at * at * at)) * (3.0F * at * at * rule[index].y);
-    });
-}
-
 struct Distribution {
     shading_random_distribution law;
     float2 tails;
@@ -85,9 +75,7 @@ struct Distribution {
     auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
 
     template <typename Value>
-    auto mean(const Value& value) const {
-        return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return value((*this)(rank)); });
-    }
+    auto mean(const Value& value) const -> decltype(value(0.0F));
 
 private:
     [[gnu::noinline]] static auto interpolated(const shading_texture_table table, const float at, const bool swapped) -> float {
@@ -149,23 +137,6 @@ private:
     }
 };
 
-template <typename T>
-static inline auto correlated(const float tail, const T own, const T correlation) -> T {
-    const auto blended = [&] {
-        const T between = metal::sqrt(metal::max(metal::fma(-correlation, correlation, T(1.0F)), 0.0F));
-        return normal_survival(-metal::fma(correlation, T(normal_quantile(tail)), between * normal_quantile(own)));
-    };
-    const T kept = metal::select(own, metal::select(T(1.0F - tail), T(tail), correlation > 0.0F), metal::abs(correlation) >= 1.0F);
-    const auto partial = correlation != 0.0F && metal::abs(correlation) < 1.0F;
-    return metal::any(partial) ? metal::select(kept, blended(), partial) : kept;
-}
-
-static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness<float>{standard}(deviation); }
-
-static inline auto lognormal_deviation(const float spread) -> float { return metal::sqrt(metal::log(1.0F + spread * spread)); }
-
-// --- [NORMAL_SCORES]
-
 struct Normal_scores {
     static constexpr constant float reach = 4.0F;
     shading_texture_table table MEANING("Values at even steps of the score. Row n holds the values that scores averaged to level n stand for, row 0 those of the picture itself");
@@ -212,5 +183,36 @@ struct Normal_scores {
         return metal::any(hidden > 0.0F) ? (4.0F * restored(score) + restored(score - apart) + restored(score + apart)) / 6.0F : restored(score);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Value>
+static inline auto tail_mean(const float2 band, const Value& value) {
+    constexpr metal::array<float2, 5> rule{{{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}};
+    return fold(Steps<5>(), decltype(value(0.0F))(0.0F), [&](const uint index, const auto held) {
+        const float at = rule[index].x;
+        return held + value(metal::mix(band.x, band.y, at * at * at)) * (3.0F * at * at * rule[index].y);
+    });
+}
+
+template <typename Value>
+inline auto Distribution::mean(const Value& value) const -> decltype(value(0.0F)) {
+    return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return value((*this)(rank)); });
+}
+
+template <typename T>
+static inline auto correlated(const float tail, const T own, const T correlation) -> T {
+    const auto blended = [&] {
+        const T between = metal::sqrt(metal::max(metal::fma(-correlation, correlation, T(1.0F)), 0.0F));
+        return normal_survival(-metal::fma(correlation, T(normal_quantile(tail)), between * normal_quantile(own)));
+    };
+    const T kept = metal::select(own, metal::select(T(1.0F - tail), T(tail), correlation > 0.0F), metal::abs(correlation) >= 1.0F);
+    const auto partial = correlation != 0.0F && metal::abs(correlation) < 1.0F;
+    return metal::any(partial) ? metal::select(kept, blended(), partial) : kept;
+}
+
+static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness<float>{standard}(deviation); }
+
+static inline auto lognormal_deviation(const float spread) -> float { return metal::sqrt(metal::log(1.0F + spread * spread)); }
 
 #endif

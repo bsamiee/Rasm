@@ -213,9 +213,9 @@ auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int fl
     };
 }
 
-namespace {
-
 // --- [POINTERS]
+
+namespace {
 
 auto sliding(const ON_2dVector& along) -> NSCursor* _Nullable {
     constexpr std::array positions{NSCursorFrameResizePositionRight, NSCursorFrameResizePositionTopRight, NSCursorFrameResizePositionTop, NSCursorFrameResizePositionTopLeft};
@@ -1413,7 +1413,7 @@ auto Canvas::CameraDepth(const ON_Plane& camera) const -> double {
     });
 }
 
-// --- [POINTERS]
+// --- [POINTER_EVENTS]
 
 namespace {
 

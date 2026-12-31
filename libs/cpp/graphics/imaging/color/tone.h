@@ -111,8 +111,6 @@ static_assert(sizeof(imaging_night_sight) == 96U && alignof(imaging_night_sight)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CURVES]
-
 static inline imaging_tone_curve_rational imaging_tone_curve_hable(
     const imaging_tone_curve tone_curve, const float shoulder, const float linear, const float angle, const float toe, const float toe_rise, const float toe_run, const float white) {
     const imaging_tone_curve_rational curve = {
@@ -164,8 +162,6 @@ imaging_tone_curve_segmented_of(
 #else
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [HUE]
 
 struct Hue_preservation {
     static auto applied(const float3 input, const float3 mapped, const float preserve) -> float3 {
@@ -238,15 +234,6 @@ private:
         return 2.0F * ratio / (1.0F + ratio);
     }
 };
-
-// --- [WHITE]
-
-static inline auto observed_statistic(const shading_texture_table statistic) -> float4 {
-    const float4 sample = metal::is_null_texture(statistic) ? float4(0.0F) : statistic.read(uint2(0U));
-    return sample.a > 0.0F && present(sample) ? sample : float4(0.0F);
-}
-
-// --- [CURVES]
 
 struct Tone_curve {
     template <typename Parameters>
@@ -423,11 +410,7 @@ private:
         }
     };
 
-    static auto white_of(const shading_texture_table statistic, const float value) -> float {
-        const float measured = observed_statistic(statistic).r;
-        const float white = measured > 0.0F ? measured : value;
-        return white > 0.0F ? white : 1.0F;
-    }
+    static auto white_of(shading_texture_table statistic, float value) -> float;
 
     template <typename Curve>
     static auto shown_by(const imaging_tone_curve display, const Curve paper) -> Display_curve<Curve> {
@@ -482,6 +465,17 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto observed_statistic(const shading_texture_table statistic) -> float4 {
+    const float4 sample = metal::is_null_texture(statistic) ? float4(0.0F) : statistic.read(uint2(0U));
+    return sample.a > 0.0F && present(sample) ? sample : float4(0.0F);
+}
+
+inline auto Tone_curve::white_of(const shading_texture_table statistic, const float value) -> float {
+    const float measured = observed_statistic(statistic).r;
+    const float white = measured > 0.0F ? measured : value;
+    return white > 0.0F ? white : 1.0F;
+}
 
 // --- [DISPLAY]
 
@@ -540,4 +534,5 @@ inline auto night_sight_applied(const float3 color, const imaging_night_sight si
     const float3 seen = transform(sight.working.from_xyz) * (float3(shading_tristimulus(sight.cast)) * rods);
     return metal::mix(color, seen, sight.share * dark);
 }
+
 #endif

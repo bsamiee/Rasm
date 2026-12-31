@@ -57,6 +57,8 @@ static inline float simulation_matter_volume(const simulation_air air, const flo
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Matter {
     float excess;
     float fuel;

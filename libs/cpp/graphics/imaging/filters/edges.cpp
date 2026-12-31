@@ -268,13 +268,9 @@ auto planned(const imaging_contours& contours, const scheduling_request& request
 // --- [INTERFACE]
 
 SCHEDULING_PLAN(imaging_edge_trace, imaging_edge_trace, trace)
-
 SCHEDULING_PLAN(imaging_coherent_lines, imaging_coherent_lines, lines)
-
 SCHEDULING_PLAN(imaging_edge_matte, imaging_edge_matte, edge)
-
 SCHEDULING_PLAN(imaging_sharpening, imaging_adaptive_sharpen, sharpening)
-
 SCHEDULING_PLAN(imaging_contours, imaging_contours, contours)
 
 }

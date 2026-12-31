@@ -24,7 +24,7 @@ namespace {
 
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto evaluated(const imaging_neural_pass& pass, std::span<const float> weights, std::vector<float> features) -> std::vector<float> {
     const auto columns = std::size_t{imaging_neural_columns(pass)};
@@ -39,6 +39,8 @@ auto evaluated(const imaging_neural_pass& pass, std::span<const float> weights, 
         }) | std::ranges::to<std::vector>();
     });
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto passed(const Operation_stage& stage, const imaging_neural_layer& layer, std::span<const float> weights, id<MTLTexture> _Nonnull source) -> std::vector<std::array<float, 4>> {
     const imaging_neural_network network{.layers = &layer, .layer_count = 1U, .weights = weights.data(), .weight_count = weights.size()};

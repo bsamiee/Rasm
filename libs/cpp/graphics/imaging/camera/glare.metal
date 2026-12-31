@@ -5,9 +5,9 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto distance_at(const metal::texture2d<float, metal::access::read> distances, const uint2 position) -> float {
     return metal::is_null_texture(distances) ? -1.0F : metal::max(distances.read(position).r, 0.0F);

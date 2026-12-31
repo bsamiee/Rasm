@@ -55,6 +55,7 @@ namespace {
 
 constexpr auto mebibyte = std::uint64_t{1} << 20U;
 constexpr MTLResourceOptions stage_options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked;
+
 constexpr std::array slot_names{"albedo", "normal", "color", "output"};
 constexpr std::array guide_kinds{denoising_kind_albedo, denoising_kind_normal};
 constexpr std::array converted_formats{
@@ -87,6 +88,7 @@ __attribute__((objc_subclassing_restricted, visibility("hidden")))
 @interface DNOWatchedQueue : NSObject
 @property (nonatomic, readonly) id<MTLCommandQueue> queue;
 @property (nonatomic) std::shared_ptr<Run> run;
+
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue;
 - (id<MTLCommandBuffer> _Nullable)commandBuffer;
 @end
@@ -146,10 +148,6 @@ namespace {
 
 // --- [IMAGES]
 
-constexpr auto plain(MTLPixelFormat format) -> bool { return format == MTLPixelFormatRGBA16Float || format == MTLPixelFormatRGBA32Float; }
-
-constexpr auto pixel_bytes(MTLPixelFormat format) -> std::size_t { return format == MTLPixelFormatRGBA16Float ? 4U * sizeof(_Float16) : 4U * sizeof(float); }
-
 struct Copy {
     id<MTLTexture> from;
     id<MTLTexture> into;
@@ -206,6 +204,10 @@ struct Progress {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [IMAGES]
+
+constexpr auto plain(MTLPixelFormat format) -> bool { return format == MTLPixelFormatRGBA16Float || format == MTLPixelFormatRGBA32Float; }
+
+constexpr auto pixel_bytes(MTLPixelFormat format) -> std::size_t { return format == MTLPixelFormatRGBA16Float ? 4U * sizeof(_Float16) : 4U * sizeof(float); }
 
 auto tracked(id<MTLResource> resource) -> bool {
     return resource.hazardTrackingMode == MTLHazardTrackingModeTracked
@@ -341,6 +343,8 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
 
 }
 
+// --- [FILTERS]
+
 struct denoising_filter {
     denoising_filter(DNOWatchedQueue* queue, oidn::DeviceRef device)
         : queue_{queue},
@@ -394,6 +398,14 @@ struct denoising_filter {
     }
 
 private:
+    DNOWatchedQueue* queue_;
+    oidn::DeviceRef device_;
+    MPSImageConversion* conversion_;
+    dispatch_queue_t reports_{dispatch_queue_create("denoising.reports", DISPATCH_QUEUE_SERIAL)};
+    std::mutex lock_{};
+    std::array<std::optional<Network>, denoising_kind_normal + 1U> networks_{};
+    std::array<Plane, guide_kinds.size() + 1U> stages_{};
+
     auto record(const denoising_request& request, const std::shared_ptr<Run>& run) -> std::expected<void, Failure> {
         const std::scoped_lock held{lock_};
         const auto when = [this](bool needed) { return needed ? std::optional<denoising_filter&>{*this} : std::nullopt; };
@@ -421,13 +433,6 @@ private:
     auto settle() -> void {
         device_.sync();
         std::ignore = device_.getError();
-    }
-
-    // --- [ARRANGEMENT]
-
-    auto wrap(id<MTLBuffer> metal) -> std::expected<oidn::BufferRef, Failure> {
-        auto buffer = device_.newBuffer(metal);
-        return answered(device_).transform([&] { return std::move(buffer); });
     }
 
     auto arrange(const denoising_request& request, bool narrow) -> std::expected<Layout, Failure> {
@@ -489,45 +494,9 @@ private:
         return fits && Extent::of(held.texture) == extent && held.texture.pixelFormat == format ? std::expected<Plane, Failure>{held} : fits ? lay(held.texture.buffer, held.buffer) : fresh();
     }
 
-    // --- [ENCODING]
-
-    auto copy(std::ranges::forward_range auto&& pairs) -> std::expected<void, Failure> {
-        const auto encoded = [&](id<MTLCommandBuffer> commands) {
-            const auto run = [&](auto group) -> std::expected<void, Failure> {
-                const auto blit = [&] {
-                    return required([commands blitCommandEncoder], "Metal gave the denoiser no blit encoder").transform([&](id<MTLBlitCommandEncoder> encoder) {
-                        std::ranges::for_each(group, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; });
-                        [encoder endEncoding];
-                    });
-                };
-                const auto convert = [&] -> std::expected<void, Failure> {
-                    std::ranges::for_each(group, [&](const Copy& pair) { [conversion_ encodeToCommandBuffer:commands sourceTexture:pair.from destinationTexture:pair.into]; });
-                    return {};
-                };
-                return group.front().exact() ? blit() : convert();
-            };
-            return each(pairs | std::views::chunk_by([](const Copy& left, const Copy& right) static { return left.exact() == right.exact(); }), run).transform([&] { [commands commit]; });
-        };
-        return std::ranges::empty(pairs) ? std::expected<void, Failure>{} : required([queue_ commandBuffer], "Metal gave the denoiser no command buffer").and_then(encoded);
-    }
-
-    auto encode(const denoising_request& request, Layout& layout) -> std::expected<void, Failure> {
-        const auto ready = layout.passes | std::views::join;
-        const auto span = 1.0 / static_cast<double>(std::ranges::distance(ready));
-        const auto perform = [&](const auto& entry) {
-            const auto& [index, filter] = entry;
-            const auto follow = [&] {
-                Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
-                filter.setProgressMonitorFunction(advanced, &progress);
-                filter.execute();
-                filter.setProgressMonitorFunction(nullptr, nullptr);
-            };
-            followed(request) ? follow() : filter.executeAsync();
-            return answered(device_);
-        };
-        return copy(layout.entering | std::views::join).and_then([&] { return each(std::views::enumerate(ready), perform); }).and_then([&] {
-            return copy(Copy::between(layout.cleaned.back().texture, request.output));
-        });
+    auto wrap(id<MTLBuffer> metal) -> std::expected<oidn::BufferRef, Failure> {
+        auto buffer = device_.newBuffer(metal);
+        return answered(device_).transform([&] { return std::move(buffer); });
     }
 
     auto committed(const denoising_request& request, const Layout& layout, std::size_t at) -> std::expected<oidn::FilterRef, Failure> {
@@ -571,16 +540,6 @@ private:
         });
     }
 
-    auto least(oidn::FilterRef& filter) -> std::uint64_t {
-        const auto exceeds = [&](int mebibytes) {
-            filter.set("maxMemoryMB", mebibytes + 1);
-            filter.commit();
-            return device_.getError() != oidn::Error::None;
-        };
-        const auto sizes = std::views::indices(std::saturating_cast<int>(queue_.queue.device.recommendedMaxWorkingSetSize / mebibyte));
-        return (static_cast<std::uint64_t>(std::ranges::distance(sizes.begin(), std::ranges::partition_point(sizes, exceeds))) + 1U) * mebibyte;
-    }
-
     auto network(const Setup& setup) -> std::expected<oidn::FilterRef, Failure> {
         auto& held = networks_[std::to_underlying(setup.kind)];
         const auto make = [&] {
@@ -601,16 +560,55 @@ private:
         return held && held->setup == setup ? std::expected<oidn::FilterRef, Failure>{held->filter} : make();
     }
 
-    DNOWatchedQueue* queue_;
-    oidn::DeviceRef device_;
-    MPSImageConversion* conversion_;
-    dispatch_queue_t reports_{dispatch_queue_create("denoising.reports", DISPATCH_QUEUE_SERIAL)};
-    std::mutex lock_{};
-    std::array<std::optional<Network>, denoising_kind_normal + 1U> networks_{};
-    std::array<Plane, guide_kinds.size() + 1U> stages_{};
-};
+    auto least(oidn::FilterRef& filter) -> std::uint64_t {
+        const auto exceeds = [&](int mebibytes) {
+            filter.set("maxMemoryMB", mebibytes + 1);
+            filter.commit();
+            return device_.getError() != oidn::Error::None;
+        };
+        const auto sizes = std::views::indices(std::saturating_cast<int>(queue_.queue.device.recommendedMaxWorkingSetSize / mebibyte));
+        return (static_cast<std::uint64_t>(std::ranges::distance(sizes.begin(), std::ranges::partition_point(sizes, exceeds))) + 1U) * mebibyte;
+    }
 
-// --- [FILTERS]
+    auto encode(const denoising_request& request, Layout& layout) -> std::expected<void, Failure> {
+        const auto ready = layout.passes | std::views::join;
+        const auto span = 1.0 / static_cast<double>(std::ranges::distance(ready));
+        const auto perform = [&](const auto& entry) {
+            const auto& [index, filter] = entry;
+            const auto follow = [&] {
+                Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
+                filter.setProgressMonitorFunction(advanced, &progress);
+                filter.execute();
+                filter.setProgressMonitorFunction(nullptr, nullptr);
+            };
+            followed(request) ? follow() : filter.executeAsync();
+            return answered(device_);
+        };
+        return copy(layout.entering | std::views::join).and_then([&] { return each(std::views::enumerate(ready), perform); }).and_then([&] {
+            return copy(Copy::between(layout.cleaned.back().texture, request.output));
+        });
+    }
+
+    auto copy(std::ranges::forward_range auto&& pairs) -> std::expected<void, Failure> {
+        const auto encoded = [&](id<MTLCommandBuffer> commands) {
+            const auto run = [&](auto group) -> std::expected<void, Failure> {
+                const auto blit = [&] {
+                    return required([commands blitCommandEncoder], "Metal gave the denoiser no blit encoder").transform([&](id<MTLBlitCommandEncoder> encoder) {
+                        std::ranges::for_each(group, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; });
+                        [encoder endEncoding];
+                    });
+                };
+                const auto convert = [&] -> std::expected<void, Failure> {
+                    std::ranges::for_each(group, [&](const Copy& pair) { [conversion_ encodeToCommandBuffer:commands sourceTexture:pair.from destinationTexture:pair.into]; });
+                    return {};
+                };
+                return group.front().exact() ? blit() : convert();
+            };
+            return each(pairs | std::views::chunk_by([](const Copy& left, const Copy& right) static { return left.exact() == right.exact(); }), run).transform([&] { [commands commit]; });
+        };
+        return std::ranges::empty(pairs) ? std::expected<void, Failure>{} : required([queue_ commandBuffer], "Metal gave the denoiser no command buffer").and_then(encoded);
+    }
+};
 
 auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
@@ -641,6 +639,8 @@ auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> vo
     constexpr auto release = [](void* _Nullable held) static { const std::unique_ptr<denoising_filter> owned{static_cast<denoising_filter*>(held)}; };
     dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0U), filter, release);
 }
+
+// --- [INTERFACE]
 
 auto denoising_interface_verify(std::uint64_t digest) noexcept -> scheduling_status { return digest == denoising_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
 

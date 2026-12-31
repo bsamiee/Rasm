@@ -105,8 +105,6 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
         const bool parts = reflected != Resource::none;
         const auto between = plan.picture(scheduling_format_rgba16_float);
 
-        // --- [MOTION]
-
         const auto moved = [&](bool reflects, const Albedos& compared, Resource output, Resource reactive) {
             const bool stated = objects != Resource::none && identifiers != Resource::none;
             std::vector arguments{
@@ -135,8 +133,6 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
         const auto found = computes ? moved(reflects, albedos, plan.result(reconstruction_history_role_motion, between), reactive) : Moved{};
         const auto motion = supplied_motion != Resource::none ? Moved{.picture = supplied_motion, .field = history.motion} : still ? Moved{} : found;
 
-        // --- [GATHERING]
-
         const auto accumulation = weighed(history.accumulation, history.accumulation.half_life, history.frames);
         const auto gathered = [&](const reconstruction_accumulation& settings, const Drawn& drawn, const Kept& mean, const Kept& state, Resource outline) {
             const bool carries = settings.half_life > 0.0F && mean.previous != Resource::none && surface.previous != Resource::none;
@@ -158,8 +154,6 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
             return Gathered{.light = mean.next, .state = state.next};
         };
 
-        // --- [FILTERING]
-
         const auto smoothed = [&](const Gathered& first, const scheduling_resource& finished) {
             return std::ranges::fold_left(std::views::indices(rounds), first, [&](const Gathered& held, std::uint32_t round) {
                 const bool last = round + 1U == rounds;
@@ -172,8 +166,6 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
         const auto cleaned = [&](const Drawn& drawn, std::array<reconstruction_history_role, 2> pairs, Resource outline, const scheduling_resource& finished) {
             return smoothed(gathered(accumulation, drawn, kept(pairs[0]), kept(pairs[1]), outline), finished);
         };
-
-        // --- [PICTURE]
 
         const auto averages = history.antialiasing > 0.0F ? std::optional{weighed(accumulation, history.antialiasing, history.frames)} : std::nullopt;
         const bool composes = parts || albedos.diffuse != Resource::none || albedos.specular != Resource::none || (rounds == 0U && !averages);

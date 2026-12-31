@@ -65,8 +65,6 @@ auto planned(const effect_star_field_scene& scene, const scheduling_request& req
 
 }
 
-// --- [INTERFACE]
-
 extern "C" auto effect_star_field_fits(const effect_star_field* field, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
     return scheduling::answered(extent, texel, refusal, [&] { return drawable(*field, extent, texel, {.elements = "stars.spacing", .clusters = "clusters.spacing", .members = "clusters.gain"}); });
 }

@@ -7,6 +7,10 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -59,10 +63,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_poisson_role : 
 } imaging_poisson_role;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 #pragma clang assume_nonnull begin
 

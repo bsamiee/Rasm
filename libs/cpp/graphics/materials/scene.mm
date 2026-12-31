@@ -317,9 +317,18 @@ struct Surface_rows {
 
     auto varies(material_property property) const -> bool { return (row_mask >> material_row(property) & 1U) != 0U; }
 
-    auto scatters() const -> bool;
-    auto is_pane(bool sheet) const -> bool;
-    auto is_opaque(bool sheet) const -> bool;
+    auto scatters() const -> bool {
+        const auto& surface = texel.surface;
+        return surface.subsurface.w > 0.0F || simd_reduce_max(surface.scattering.xyz) > 0.0F || varies(material_property_subsurface) || varies(material_property_scattering);
+    }
+
+    auto is_pane(bool sheet) const -> bool {
+        const auto& surface = texel.surface;
+        const bool walled = surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled) || (sheet && (surface.thickness > 0.0F || varies(material_property_thickness)));
+        return walled && (surface.transmission.w >= 1.0F || varies(material_property_transmission));
+    }
+
+    auto is_opaque(bool sheet) const -> bool { return texel.surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !is_pane(sheet); }
 };
 
 struct Bake_place {
@@ -1197,8 +1206,6 @@ auto rims_of(std::span<const Body_corner> corners) -> std::vector<material_rim> 
     auto order = numbers | std::ranges::to<std::vector>();
     std::ranges::sort(order, {}, place);
 
-    // --- [CORNERS]
-
     std::ranges::for_each(order | std::views::chunk_by([&](std::uint32_t one, std::uint32_t other) { return place(one) == place(other); }), [&](const auto& joined) -> void {
         std::vector<std::uint32_t> faces{};
         std::ranges::for_each(joined, [&](std::uint32_t at) {
@@ -1218,8 +1225,6 @@ auto rims_of(std::span<const Body_corner> corners) -> std::vector<material_rim> 
             std::span{rims[at / triangle_corners].lean}[at % triangle_corners] = meets && corners[at].raised ? leaning(corners, at, way - corners[at].outward) : packed_float2{};
         });
     });
-
-    // --- [EDGES]
 
     auto edges = numbers | std::views::transform([&](std::uint32_t corner) {
         const auto first = corner / 3U * 3U;
@@ -1649,7 +1654,7 @@ auto make_tables(const Library& library, std::span<const Placed_shape> placed, s
         .and_then(stored);
 }
 
-// --- [REQUIREMENTS]
+// --- [SHAPE_REQUIREMENTS]
 
 auto accepted(const Library& library, const material_shape& shape, const Affine& frame, const std::string& place) -> std::expected<void, Failure> {
     const auto ruled = [&](bool holds, std::string_view reason) { return Rule{.holds = holds, .reason = reason, .control = place}; };
@@ -1710,21 +1715,6 @@ auto accepted(const Library& library, const material_shape& shape, const Affine&
         })
         .and_then([&] { return by_form(shape.form, relieved, triangulated, grown); });
 }
-
-// --- [SURFACES]
-
-auto Surface_rows::scatters() const -> bool {
-    const auto& surface = texel.surface;
-    return surface.subsurface.w > 0.0F || simd_reduce_max(surface.scattering.xyz) > 0.0F || varies(material_property_subsurface) || varies(material_property_scattering);
-}
-
-auto Surface_rows::is_pane(bool sheet) const -> bool {
-    const auto& surface = texel.surface;
-    const bool walled = surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled) || (sheet && (surface.thickness > 0.0F || varies(material_property_thickness)));
-    return walled && (surface.transmission.w >= 1.0F || varies(material_property_transmission));
-}
-
-auto Surface_rows::is_opaque(bool sheet) const -> bool { return texel.surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !is_pane(sheet); }
 
 // --- [SHAPES]
 
@@ -2574,8 +2564,6 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
         return drawing.shapes->library->queue->steps(std::span{&operation, 1UZ}).and_then([&](const auto& steps) { return schedule.run(steps); });
     };
 
-    // --- [LIGHT]
-
     const auto lit = [&] {
         auto guides = inside;
         guides.shading = material_shading_guides;
@@ -2591,8 +2579,6 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
         history.view = {.current = inside.view, .previous = inside.previous, .objects = 0U};
         return planned(planner_of<&reconstruction_history_plan>, history, denoiser.traced, planes);
     };
-
-    // --- [ENLARGING]
 
     const auto enlarged = [&] {
         const reconstruction_guides guides{
@@ -2626,8 +2612,6 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
         return schedule.run(scaling);
     };
 
-    // --- [FINISHING]
-
     const auto led = [&] {
         const reconstruction_refinement refinement{
             .part = {.x = frame.view.corner.x, .y = frame.view.corner.y, .width = static_cast<std::uint32_t>(drawing.size.width), .height = static_cast<std::uint32_t>(drawing.size.height)},
@@ -2648,7 +2632,7 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
         .and_then(led);
 }
 
-// --- [REQUIREMENTS]
+// --- [SHOT_REQUIREMENTS]
 
 auto takes(std::span<const material_shot> shots, material_method method) -> bool {
     return std::ranges::contains(shots, method, [](const material_shot& shot) static { return shot.sampling.method; });
@@ -2764,8 +2748,6 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
         };
     };
 
-    // --- [GUIDES]
-
     const bool guided = std::ranges::any_of(drawing.guides(), [](id<MTLTexture> plane) static { return plane != nil; });
     const auto shows = [](const material_scene::Seen_plane& seen, id<MTLTexture> plane) static { return seen.shows(plane); };
     const bool stays = stands && std::ranges::equal(known->guides, drawing.guides(), shows) && (!denoised || known->rested > 0U);
@@ -2776,16 +2758,12 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
         return shade(drawing, schedule, view, sampling.method, targets(view.shading));
     };
 
-    // --- [GATHERED]
-
     const auto added = [&] {
         const auto view = view_at(size);
         return (sampling.method == material_method_traced ? trace(drawing, schedule, view, sampling.samples, {planes[material_plane_radiance], planes[material_plane_reflected]}, drawing.progress)
                                                           : shade(drawing, schedule, view, sampling.method, targets(view.shading), sampling.samples, drawing.progress))
             .transform([&](std::uint32_t done) { return Drawn_part{.shown = drawn(std::saturating_add(start, done)), .whole = done == sampling.samples}; });
     };
-
-    // --- [DENOISED]
 
     const auto cleaned = [&] {
         const auto device = library.device();

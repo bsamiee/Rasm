@@ -11,7 +11,7 @@
 
 namespace test::vector {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Canvas : metal::Operation_stage {
     using Operation_stage::Operation_stage;

@@ -2,7 +2,7 @@ include "declarations";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [VALUES]
+# --- [DECODING]
 
 def number($member; $place):
     def value: if $member.scalar | IN("float16", "float32") then stored($member.scalar) else . end;
@@ -36,12 +36,6 @@ def changed($value; $size; $at; read): reduce ($value | to_entries[]) as $entry 
 def choice($member; $place): ($member.cases | map(.name)) as $known
     | def named($at): if IN($known[]) then . else refused($at; "is \(tojson), none of \($known | join(", "))") end;
       if $member.flags and type == "array" then to_entries | map(.key as $index | .value | named("\($place)[\($index)]")) else named($place) end;
-
-def bytes: explode[] | if . < 128 then . elif . < 2048 then 192 + (. / 64 | floor), 128 + . % 64
-    elif . < 65536 then 224 + (. / 4096 | floor), 128 + (. / 64 | floor) % 64, 128 + . % 64
-    else 240 + (. / 262144 | floor), 128 + (. / 4096 | floor) % 64, 128 + (. / 64 | floor) % 64, 128 + . % 64 end;
-
-def word: reduce bytes as $byte (0; (. * 31 + $byte) % 4294967296) | if . == 0 then 1 else . end;
 
 # --- [LOOKS]
 
@@ -130,6 +124,12 @@ def constant_lanes($book; $type; $place; $path): ($book.scalars[$type] // $book.
 def pairs: reduce .[] as $pair ({values: {}}; .[$pair.group][$pair.key] = $pair.value);
 
 def told: {name, title, family, source, synonyms, appearance} | present;
+
+def bytes: explode[] | if . < 128 then . elif . < 2048 then 192 + (. / 64 | floor), 128 + . % 64
+    elif . < 65536 then 224 + (. / 4096 | floor), 128 + (. / 64 | floor) % 64, 128 + . % 64
+    else 240 + (. / 262144 | floor), 128 + (. / 4096 | floor) % 64, 128 + (. / 64 | floor) % 64, 128 + . % 64 end;
+
+def word: reduce bytes as $byte (0; (. * 31 + $byte) % 4294967296) | if . == 0 then 1 else . end;
 
 def written($book; $record; $path; $around): . as $look | ($around + [.held]) as $around
     | def fielded: {stage} + (.stage as $stage | .look | [written($book; $stage; ""; $around)] | pairs);

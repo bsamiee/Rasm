@@ -249,6 +249,7 @@ static inline float imaging_glare_distance(const imaging_glare_lobe lobe, const 
 // --- [CAUSES]
 
 #ifndef __METAL_VERSION__
+
 static inline imaging_glare_spread imaging_glare_by_color(const packed_float3 share, const packed_float3 core, const packed_float3 reach, const float slope, const float scale) {
     const imaging_glare_spread even = {{{share, scale * core.x, slope, 0.0F, scale * reach.x}}, 1U};
     const imaging_glare_spread colored = {
@@ -312,9 +313,10 @@ imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added);
 #ifdef __cplusplus
 }
 #endif
+
 #else
 
-// --- [SPREADING]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto lane_share(const float3 shares) -> float4 { return float4(shares, luminance(shares)); }
 
@@ -340,4 +342,5 @@ template <typename Tap>
         });
     });
 }
+
 #endif

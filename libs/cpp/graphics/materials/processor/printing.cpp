@@ -47,12 +47,20 @@ using graphics::scheduling::Supplied;
 
 namespace {
 
-// --- [PRESETS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Press {
     std::string_view name;
     std::optional<const imaging_print_proof&> proof;
 };
+
+struct Plane {
+    imaging_print_role role;
+    Image_level level;
+    Image image{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto proof_of(const imaging_print_proof& proof [[clang::lifetimebound]]) -> std::optional<const imaging_print_proof&> { return proof; }
 
@@ -67,16 +75,6 @@ constexpr auto presses = [] static {
     return named;
 }();
 #undef PRESS
-
-// --- [PLANES]
-
-struct Plane {
-    imaging_print_role role;
-    Image_level level;
-    Image image{};
-};
-
-// --- [SHEETS]
 
 template <auto... Fields>
 auto scaled_rows(const auto& rows, auto scale) {

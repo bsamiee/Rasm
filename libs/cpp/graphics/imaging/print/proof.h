@@ -23,8 +23,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PRINT]
-
 typedef enum __attribute__((enum_extensibility(open))) imaging_print_role : uint32_t {
     imaging_print_role_picture MEANING("Linear Rec.709 color to print, premultiplied with coverage in alpha, over the whole printed size") = 0U,
     imaging_print_role_artwork MEANING("Channels drawn for plates of their own, four to a plane, over the same size") = 1U,

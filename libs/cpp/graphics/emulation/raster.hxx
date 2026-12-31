@@ -22,8 +22,8 @@ struct Raster_shape {
     std::uint32_t height{1U};
     std::uint32_t depth{1U};
     std::uint32_t levels{1U};
-    auto level(std::uint32_t at) const -> Image_level;
 
+    auto level(std::uint32_t at) const -> Image_level;
     auto bytes() const -> std::size_t;
 };
 
@@ -46,7 +46,6 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto selected_levels(const Image& image, std::size_t first, std::size_t count, std::optional<std::size_t> plane) -> std::vector<Image_level>;
-
 auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const Raster>;
 
 }

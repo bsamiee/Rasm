@@ -10,8 +10,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MEASURES]
-
 template <typename Value>
 auto relative(const Value a, const Value b) -> Value {
     return safe_div(metal::abs(a - b), metal::max(metal::abs(a), metal::abs(b)));
@@ -30,8 +28,6 @@ auto depth_steps(const thread shading_surface_properties& a, const thread shadin
 }
 
 auto lobe_step(const float weight, const float2 roughness, const float2 a, const float2 b) -> float { return weight * (metal::abs(roughness.x - roughness.y) + metal::distance(a, b)); }
-
-// --- [APPEARANCE]
 
 auto body_color(const thread shading_surface_properties& held) -> float3 { return held.opacity * shading_surface_color(held) * metal::mix(float3(1.0F), held.coat.rgb, held.coat.a); }
 

@@ -1,9 +1,9 @@
 # --- [MODULES] --------------------------------------------------------------------------
 
-include(support/cpp/sources.cmake)
 include(support/cpp/package/package.cmake)
+include(support/cpp/sources.cmake)
 
-# --- [SUPPORT] --------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 add_subdirectory(support/cpp/testing)
 add_subdirectory(support/cpp/bench)
@@ -15,7 +15,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(support/cpp/rhino_host)
 endif()
 
-# --- [SUITES] ---------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_subdirectory(libs/cpp/graphics/materials/limits)
 add_subdirectory(libs/cpp/graphics/materials/listing)

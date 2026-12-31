@@ -67,6 +67,20 @@ struct Settings {
         values::contain([this] { return restore(); });
     }
 
+    auto remember(rhino_viewport_flags field, auto& target, auto revert) -> void {
+        const auto serial = target.RuntimeSerialNumber();
+        changes.emplace_back(field, serial, [serial, undo = std::move(revert)] {
+            return borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
+                .transform([&](auto& host) { return build_from<values::Rhino_error>([&] { return std::invoke(undo, host); }); })
+                .value_or(all<values::Rhino_error>());
+        });
+    }
+
+    auto apply(rhino_viewport_flags field, auto& target, auto saved, auto write, const auto& value) -> std::expected<void, values::Rhino_error> {
+        remember(field, target, std::bind_back(write, std::move(saved)));
+        return build_from<values::Rhino_error>([&] { return std::invoke(write, target, value); });
+    }
+
     auto restore() noexcept -> std::expected<void, values::Rhino_error> {
         const auto revert = [this](std::expected<void, values::Rhino_error> result, Change& current) {
             const auto following = std::ranges::next(std::ranges::find(active, this), 1, active.end());
@@ -80,20 +94,6 @@ struct Settings {
         changes.clear();
         std::erase(active, this);
         return outcome;
-    }
-
-    auto remember(rhino_viewport_flags field, auto& target, auto revert) -> void {
-        const auto serial = target.RuntimeSerialNumber();
-        changes.emplace_back(field, serial, [serial, undo = std::move(revert)] {
-            return borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
-                .transform([&](auto& host) { return build_from<values::Rhino_error>([&] { return std::invoke(undo, host); }); })
-                .value_or(all<values::Rhino_error>());
-        });
-    }
-
-    auto apply(rhino_viewport_flags field, auto& target, auto saved, auto write, const auto& value) -> std::expected<void, values::Rhino_error> {
-        remember(field, target, std::bind_back(write, std::move(saved)));
-        return build_from<values::Rhino_error>([&] { return std::invoke(write, target, value); });
     }
 };
 

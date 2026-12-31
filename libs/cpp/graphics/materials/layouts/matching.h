@@ -22,6 +22,8 @@ typedef enum __attribute__((enum_extensibility(closed))) material_match : uint32
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Matched_piece {
     float2 block MEANING("Block it came from");
     float order MEANING("Place in the order the pieces left that block");

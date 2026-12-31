@@ -148,8 +148,6 @@ auto threads(MTLSize size) -> NSUInteger { return size.width * size.height * siz
 
 auto nonempty(MTLSize size) -> bool { return threads(size) != 0U; }
 
-// --- [SUBMISSION]
-
 auto resident_for(id<MTLDevice> _Nonnull device, std::span<const Command> commands, std::initializer_list<id<MTLAllocation>> allocations = {}) -> std::expected<Residency, Compute_error> {
     return residency(device, Compute_failure::buffer).transform([&](id<MTLResidencySet> _Nonnull set) {
         NSMutableArray<id>* const retained = [NSMutableArray arrayWithObject:set];
@@ -202,6 +200,17 @@ auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool
     return require(holds, Compute_failure::feature, std::format("{} lacks {}", device.name.UTF8String, capability));
 }
 
+auto companion_library() -> std::filesystem::path { return std::filesystem::path{NSBundle.mainBundle.executablePath.fileSystemRepresentation} += ".metallib"; }
+
+auto companion_layout() -> std::string {
+    constexpr std::size_t digits = 16U;
+    unsigned long size = 0U;
+    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
+    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
+           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
+           | std::ranges::to<std::string>();
+}
+
 namespace {
 
 auto alike(id<MTLLibrary> _Nonnull library, const std::filesystem::path& path) -> std::expected<id<MTLLibrary>, Compute_error> {
@@ -221,17 +230,6 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& pa
     });
 }
 
-}
-
-auto companion_library() -> std::filesystem::path { return std::filesystem::path{NSBundle.mainBundle.executablePath.fileSystemRepresentation} += ".metallib"; }
-
-auto companion_layout() -> std::string {
-    constexpr std::size_t digits = 16U;
-    unsigned long size = 0U;
-    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
-    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
-           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
-           | std::ranges::to<std::string>();
 }
 
 auto Compute_harness::open(const std::filesystem::path& library_path) -> std::expected<Compute_harness, Compute_error> {
@@ -260,9 +258,9 @@ auto Compute_harness::open(const std::filesystem::path& library_path) -> std::ex
     }
 }
 
-auto Compute_harness::queue() const noexcept -> id<MTL4CommandQueue> _Nonnull { return state_->queue; }
-
 auto Compute_harness::device() const noexcept -> id<MTLDevice> _Nonnull { return queue().device; }
+
+auto Compute_harness::queue() const noexcept -> id<MTL4CommandQueue> _Nonnull { return state_->queue; }
 
 // --- [RESOURCES]
 
@@ -308,9 +306,9 @@ auto Compute_harness::depth_state(MTLCompareFunction comparison, BOOL writes) co
     return present([device() newDepthStencilStateWithDescriptor:descriptor], Compute_failure::pipeline, "Cannot create depth stencil state");
 }
 
-// --- [BINDINGS]
-
 namespace {
+
+// --- [BINDINGS]
 
 auto resolve_group(const Dispatch& dispatch, id<MTLComputePipelineState> _Nonnull pipeline) -> std::expected<MTLSize, Compute_error> {
     const MTLSize limit = pipeline.device.maxThreadsPerThreadgroup;
@@ -361,6 +359,18 @@ auto table_of(id<MTLDevice> _Nonnull device, const auto& buffers, std::span<cons
 
 // --- [PIPELINES]
 
+auto program_of(const Dispatch& dispatch) -> Compute_program {
+    return {.entry = dispatch.entry, .constants = dispatch.constants, .stitched = dispatch.stitched.transform([](const Stitched_graph& graph) static {
+                return Stitched_graph{.function_name = graph.function_name, .steps = graph.steps, .next_step = graph.steps.size() > 1U ? graph.next_step : std::string{}};
+            })};
+}
+
+auto program_of(const Render_draw& draw, std::span<const Render_attachment> colors) -> Render_program {
+    const auto target = [](const Render_attachment& color, const Color_target& settings) static { return Render_program::Attachment{.format = color.texture.pixelFormat, .settings = settings}; };
+    auto targets = std::views::zip_transform(target, colors, std::views::concat(draw.targets, std::views::repeat(Color_target{}, colors.size())));
+    return {.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .constants = draw.constants, .targets = targets | std::ranges::to<std::vector>()};
+}
+
 auto specialized(MTL4LibraryFunctionDescriptor* _Nonnull base, std::span<const Function_constant> constants) -> MTL4FunctionDescriptor* _Nonnull {
     MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
     std::ranges::for_each(constants, [values](const Function_constant& constant) { [values setConstantValue:constant.value.bytes.data() type:constant.value.type atIndex:constant.index]; });
@@ -378,18 +388,6 @@ auto library_function(id<MTLLibrary> _Nonnull library, std::string_view entry, s
         function.library = library;
         return constants.empty() && found.functionConstantsDictionary.count == 0U ? static_cast<MTL4FunctionDescriptor* _Nonnull>(function) : specialized(function, constants);
     });
-}
-
-auto program_of(const Dispatch& dispatch) -> Compute_program {
-    return {.entry = dispatch.entry, .constants = dispatch.constants, .stitched = dispatch.stitched.transform([](const Stitched_graph& graph) static {
-                return Stitched_graph{.function_name = graph.function_name, .steps = graph.steps, .next_step = graph.steps.size() > 1U ? graph.next_step : std::string{}};
-            })};
-}
-
-auto program_of(const Render_draw& draw, std::span<const Render_attachment> colors) -> Render_program {
-    const auto target = [](const Render_attachment& color, const Color_target& settings) static { return Render_program::Attachment{.format = color.texture.pixelFormat, .settings = settings}; };
-    auto targets = std::views::zip_transform(target, colors, std::views::concat(draw.targets, std::views::repeat(Color_target{}, colors.size())));
-    return {.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .constants = draw.constants, .targets = targets | std::ranges::to<std::vector>()};
 }
 
 auto stitching_graph(const Stitched_graph& stitched) -> MTLFunctionStitchingGraph* _Nonnull {

@@ -6,6 +6,7 @@
 #include "frame.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
@@ -45,6 +46,9 @@ typedef struct SUBJECT(form) chart_marks {
     uint32_t shapes PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Shapes bound");
 } chart_marks;
 
+static_assert(sizeof(chart_shape) == 44U && alignof(chart_shape) == 4U);
+static_assert(sizeof(chart_marks) == 1648U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1504U);
+
 // --- [BARS]
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_follow : uint32_t {
@@ -80,25 +84,10 @@ typedef struct SUBJECT(form) chart_bars {
     chart_glow glow MEANING("Light around each bar in its own color");
 } chart_bars;
 
-static_assert(sizeof(chart_shape) == 44U && alignof(chart_shape) == 4U);
-static_assert(sizeof(chart_marks) == 1648U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1504U);
 static_assert(sizeof(chart_cushion) == 16U && sizeof(chart_glow) == 12U);
 static_assert(sizeof(chart_bars) == 1592U && __builtin_offsetof(chart_bars, rows) == 176U && __builtin_offsetof(chart_bars, edge) == 1504U && __builtin_offsetof(chart_bars, follow) == 1576U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers") MEMBER(chart_cushion, raised(self:over:by:)) static inline chart_cushion chart_cushion_within(
-    const chart_cushion parent, const chart_interval tile, const float height) {
-    const float across = tile.high.x - tile.low.x;
-    const float up = tile.high.y - tile.low.y;
-    const float bend_across = -8.0F * height / (across * across);
-    const float bend_up = -8.0F * height / (up * up);
-    const chart_cushion cushion = {
-        {parent.slope.x - bend_across * 0.5F * (tile.low.x + tile.high.x), parent.slope.y - bend_up * 0.5F * (tile.low.y + tile.high.y)},
-        {parent.curvature.x + bend_across, parent.curvature.y + bend_up}
-    };
-    return cushion;
-}
 
 // --- [SHAPES]
 
@@ -179,6 +168,21 @@ chart_shape_distance(const chart_shape shape, const packed_float2 offset, const 
     const packed_float2 extent = {drawn.x, drawn.y};
     const packed_float2 at = {cosine * offset.x + sine * offset.y, sine * offset.x - cosine * offset.y};
     return chart_shape_edge(shape, extent, at).distance;
+}
+
+// --- [CUSHIONS]
+
+MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers") MEMBER(chart_cushion, raised(self:over:by:)) static inline chart_cushion chart_cushion_within(
+    const chart_cushion parent, const chart_interval tile, const float height) {
+    const float across = tile.high.x - tile.low.x;
+    const float up = tile.high.y - tile.low.y;
+    const float bend_across = -8.0F * height / (across * across);
+    const float bend_up = -8.0F * height / (up * up);
+    const chart_cushion cushion = {
+        {parent.slope.x - bend_across * 0.5F * (tile.low.x + tile.high.x), parent.slope.y - bend_up * 0.5F * (tile.low.y + tile.high.y)},
+        {parent.curvature.x + bend_across, parent.curvature.y + bend_up}
+    };
+    return cushion;
 }
 
 #ifndef __METAL_VERSION__

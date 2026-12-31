@@ -6,9 +6,9 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Block_rise {
     float2 within;
@@ -114,8 +114,6 @@ struct Masked {
     const auto begun = [&](const int2 place) { return read_or(start, uint2(place), float4(0.0F)).r; };
     const auto joint = [&](const int2 place, const uint axis) { return read_or(joints, uint2(place), float4(1.0F))[axis]; };
 
-    // --- [BORDERS]
-
     const auto prepared = [&] {
         const float2 own_slope = read_or(slopes, at, float4(0.0F)).xy;
         const float2 own_joint = read_or(joints, at, float4(1.0F)).xy;
@@ -144,8 +142,6 @@ struct Masked {
         const float asked = problem.load[step.channel] + pixels.channel(source, cell) - drain * (own_held - own_start);
         return float4(asked + left.asked + right.asked + above.asked + below.asked, drain + left.drain + right.drain + above.drain + below.drain, left.share, above.share);
     };
-
-    // --- [FILLER]
 
     const int2 size = pixels.size();
     const bool2 beyond = cell >= size;

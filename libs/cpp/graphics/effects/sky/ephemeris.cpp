@@ -19,16 +19,6 @@ namespace {
 
 using graphics::shading::Vector3;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Orbit {
-    double longitude;
-    double latitude;
-    double distance;
-
-    auto ecliptic() const -> Vector3 { return distance * Vector3{.x = std::cos(latitude) * std::cos(longitude), .y = std::cos(latitude) * std::sin(longitude), .z = std::sin(latitude)}; }
-};
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto degree = std::numbers::pi / 180.0;
@@ -97,6 +87,31 @@ constexpr std::array<std::array<double, 6>, 20> lunar_latitude{
         {0.0, 1.0, 0.0, 1.0, -1794.0, 0.0}}
 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Orbit {
+    double longitude;
+    double latitude;
+    double distance;
+
+    auto ecliptic() const -> Vector3 { return distance * Vector3{.x = std::cos(latitude) * std::cos(longitude), .y = std::cos(latitude) * std::sin(longitude), .z = std::sin(latitude)}; }
+};
+
+struct Site {
+    effect_sky_place place;
+    double centuries;
+    double nutation;
+    double obliquity;
+    double sidereal;
+
+    static auto of(const effect_sky_place& place) -> Site;
+    auto equatorial(Vector3 ecliptic) const -> Vector3;
+    auto eye() const -> Vector3;
+    auto placed(Vector3 equatorial) const -> Vector3;
+    auto seen(const Orbit& orbit) const -> Vector3;
+    auto refracted(Vector3 direction) const -> Vector3;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [VECTORS]
@@ -162,56 +177,48 @@ auto precessed(Vector3 given, double centuries) -> Vector3 {
     return rotated<&Vector3::x, &Vector3::y>(tilted, by({0.0, 2306.2181, 1.09468, 0.018203}));
 }
 
-struct Site {
-    effect_sky_place place;
-    double centuries;
-    double nutation;
-    double obliquity;
-    double sidereal;
+auto Site::of(const effect_sky_place& place) -> Site {
+    const auto universal = (place.time - epoch) / day;
+    const auto centuries = (universal + double{place.delay} / day) / century;
+    const auto node = degree * powers(centuries, {125.04452, -1934.136261});
+    const auto nutation = -0.004778 * degree * std::sin(node);
+    const auto obliquity = degree * (powers(centuries, {23.4392911, -0.0130042}) + 0.002558 * std::cos(node));
+    const auto turned = degree * (280.46061837 + std::fmod(360.98564736629 * universal, 360.0) + 0.000387933 * centuries * centuries);
+    return {.place = place, .centuries = centuries, .nutation = nutation, .obliquity = obliquity, .sidereal = turned + nutation * std::cos(obliquity) + double{place.longitude}};
+}
 
-    static auto of(const effect_sky_place& place) -> Site {
-        const auto universal = (place.time - epoch) / day;
-        const auto centuries = (universal + double{place.delay} / day) / century;
-        const auto node = degree * powers(centuries, {125.04452, -1934.136261});
-        const auto nutation = -0.004778 * degree * std::sin(node);
-        const auto obliquity = degree * (powers(centuries, {23.4392911, -0.0130042}) + 0.002558 * std::cos(node));
-        const auto turned = degree * (280.46061837 + std::fmod(360.98564736629 * universal, 360.0) + 0.000387933 * centuries * centuries);
-        return {.place = place, .centuries = centuries, .nutation = nutation, .obliquity = obliquity, .sidereal = turned + nutation * std::cos(obliquity) + double{place.longitude}};
-    }
+auto Site::equatorial(Vector3 ecliptic) const -> Vector3 { return rotated<&Vector3::y, &Vector3::z>(rotated<&Vector3::x, &Vector3::y>(ecliptic, nutation), obliquity); }
 
-    auto equatorial(Vector3 ecliptic) const -> Vector3 { return rotated<&Vector3::y, &Vector3::z>(rotated<&Vector3::x, &Vector3::y>(ecliptic, nutation), obliquity); }
+auto Site::eye() const -> Vector3 {
+    constexpr auto equator = 6378.137;
+    constexpr auto flattened = 1.0 - 1.0 / 298.257223563;
+    const auto latitude = double{place.latitude};
+    const auto height = 1.0e-3 * double{place.elevation};
+    const auto widened = equator / std::hypot(std::cos(latitude), flattened * std::sin(latitude));
+    return rotated<&Vector3::x, &Vector3::y>(Vector3{.x = (widened + height) * std::cos(latitude), .y = 0.0, .z = (flattened * flattened * widened + height) * std::sin(latitude)}, sidereal);
+}
 
-    auto eye() const -> Vector3 {
-        constexpr auto equator = 6378.137;
-        constexpr auto flattened = 1.0 - 1.0 / 298.257223563;
-        const auto latitude = double{place.latitude};
-        const auto height = 1.0e-3 * double{place.elevation};
-        const auto widened = equator / std::hypot(std::cos(latitude), flattened * std::sin(latitude));
-        return rotated<&Vector3::x, &Vector3::y>(Vector3{.x = (widened + height) * std::cos(latitude), .y = 0.0, .z = (flattened * flattened * widened + height) * std::sin(latitude)}, sidereal);
-    }
+auto Site::placed(Vector3 equatorial) const -> Vector3 {
+    const auto risen = rotated<&Vector3::x, &Vector3::z>(rotated<&Vector3::x, &Vector3::y>(equatorial, -sidereal), -double{place.latitude});
+    const auto level = rotated<&Vector3::y, &Vector3::z>(risen, -double{place.north});
+    return Vector3{.x = level.y, .y = level.x, .z = -level.z};
+}
 
-    auto placed(Vector3 equatorial) const -> Vector3 {
-        const auto risen = rotated<&Vector3::x, &Vector3::z>(rotated<&Vector3::x, &Vector3::y>(equatorial, -sidereal), -double{place.latitude});
-        const auto level = rotated<&Vector3::y, &Vector3::z>(risen, -double{place.north});
-        return Vector3{.x = level.y, .y = level.x, .z = -level.z};
-    }
+auto Site::seen(const Orbit& orbit) const -> Vector3 { return placed(equatorial(orbit.ecliptic()) - eye()); }
 
-    auto seen(const Orbit& orbit) const -> Vector3 { return placed(equatorial(orbit.ecliptic()) - eye()); }
-
-    auto refracted(Vector3 direction) const -> Vector3 {
-        constexpr auto lowest = -1.0;
-        constexpr auto pressure = 101'000.0;
-        constexpr auto temperature = 283.0;
-        const auto level = std::hypot(direction.x, direction.z);
-        const auto altitude = std::atan2(direction.y, level) / degree;
-        const auto held = std::max(altitude, lowest);
-        const auto share = std::min((altitude + 90.0) / (lowest + 90.0), 1.0);
-        const auto bent = share * 1.02 / 60.0 / std::tan(degree * (held + 10.3 / (held + 5.11))) * (double{place.pressure} / pressure) * (temperature / double{place.temperature});
-        const auto raised = degree * (altitude + bent);
-        const auto drawn = std::cos(raised) / std::max(level, std::numeric_limits<double>::min());
-        return place.pressure > 0.0F ? Vector3{.x = drawn * direction.x, .y = std::sin(raised), .z = drawn * direction.z} : direction;
-    }
-};
+auto Site::refracted(Vector3 direction) const -> Vector3 {
+    constexpr auto lowest = -1.0;
+    constexpr auto pressure = 101'000.0;
+    constexpr auto temperature = 283.0;
+    const auto level = std::hypot(direction.x, direction.z);
+    const auto altitude = std::atan2(direction.y, level) / degree;
+    const auto held = std::max(altitude, lowest);
+    const auto share = std::min((altitude + 90.0) / (lowest + 90.0), 1.0);
+    const auto bent = share * 1.02 / 60.0 / std::tan(degree * (held + 10.3 / (held + 5.11))) * (double{place.pressure} / pressure) * (temperature / double{place.temperature});
+    const auto raised = degree * (altitude + bent);
+    const auto drawn = std::cos(raised) / std::max(level, std::numeric_limits<double>::min());
+    return place.pressure > 0.0F ? Vector3{.x = drawn * direction.x, .y = std::sin(raised), .z = drawn * direction.z} : direction;
+}
 
 // --- [BODIES]
 

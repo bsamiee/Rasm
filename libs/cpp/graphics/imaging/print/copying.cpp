@@ -149,8 +149,6 @@ auto planned(imaging_page_photograph photograph, const scheduling_request& reque
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_scan, imaging_scanned_picture, scanned)
 
 SCHEDULING_PLAN(imaging_page_photograph, imaging_page_photograph, photograph)

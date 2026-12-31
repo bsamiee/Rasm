@@ -62,7 +62,11 @@ struct Pattern_record {
 
     auto variants() const -> std::size_t { return numbers.size() + 1U; }
 
-    auto written(Record_bytes made, std::size_t variant) const -> Record_bytes;
+    auto written(Record_bytes made, std::size_t variant) const -> Record_bytes {
+        const auto taken = std::min(variant, 1UZ);
+        std::ranges::for_each(numbers | std::views::drop(variant - taken) | std::views::take(taken), [&](const Nudged_number& number) { put(made.at(number.at), number.nudged); });
+        return made;
+    }
 };
 
 struct Spacing_rows {
@@ -260,14 +264,6 @@ auto rate_of(const shading_pattern_steps& stated, const shading_pattern_steps& m
     return {.along = {at(stated.along.x, moved.along.x), at(stated.along.y, moved.along.y)}, .up = {at(stated.up.x, moved.up.x), at(stated.up.y, moved.up.y)}, .angle = at(stated.angle, moved.angle)};
 }
 
-// --- [RECORDS]
-
-auto Pattern_record::written(Record_bytes made, std::size_t variant) const -> Record_bytes {
-    const auto taken = std::min(variant, 1UZ);
-    std::ranges::for_each(numbers | std::views::drop(variant - taken) | std::views::take(taken), [&](const Nudged_number& number) { put(made.at(number.at), number.nudged); });
-    return made;
-}
-
 auto pattern_records(const Program& program) -> std::vector<Pattern_record> {
     std::vector<Pattern_record> records{};
     std::ranges::for_each(std::views::enumerate(program.surfaces.nodes), [&](const auto& entry) {
@@ -339,16 +335,10 @@ auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
 }
 }
 
-using graphics::materials::Side;
-using graphics::materials::sizes_near;
-using graphics::materials::solved;
-using graphics::materials::Spacing_rows;
-using graphics::materials::turned;
-
 // --- [INTERFACE]
 
 auto material_spacing_fit_read(shading_pattern_steps steps, material_tile tile) noexcept -> material_spacing_fit {
-    const auto lines = turned(steps);
+    const auto lines = graphics::materials::turned(steps);
     const auto needed = shading_pattern_fitted(lines, tile.width, tile.height, 1.0F);
 
     struct Line {
@@ -373,22 +363,24 @@ auto material_spacing_fit_read(shading_pattern_steps steps, material_tile tile) 
 }
 
 auto material_spacings_across_read(const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
-    return sizes_near(data::outcomes::borrowed(patterns, count), Side::across, tile.width, tile.stretch);
+    return graphics::materials::sizes_near(data::outcomes::borrowed(patterns, count), graphics::materials::Side::across, tile.width, tile.stretch);
 }
 
 auto material_spacings_down_read(const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
-    return sizes_near(data::outcomes::borrowed(patterns, count), Side::down, tile.height, tile.stretch);
+    return graphics::materials::sizes_near(data::outcomes::borrowed(patterns, count), graphics::materials::Side::down, tile.height, tile.stretch);
 }
 
-auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value { return solved(steps, number, tile); }
+auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value {
+    return graphics::materials::solved(steps, number, tile);
+}
 
 auto material_program_spacings_read(material_program* program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return graphics::materials::answer(error, [&] {
         const auto& state = *program->state;
         const std::scoped_lock held{state.spacings_guard};
         const auto keep = [&] {
-            return graphics::materials::measured(state).transform([&](Spacing_rows rows) {
-                const auto kept = std::make_shared<const Spacing_rows>(std::move(rows));
+            return graphics::materials::measured(state).transform([&](graphics::materials::Spacing_rows rows) {
+                const auto kept = std::make_shared<const graphics::materials::Spacing_rows>(std::move(rows));
                 state.spacings = {kept, &kept->rows};
             });
         };

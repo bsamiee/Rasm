@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 4.5)
+project(consumer LANGUAGES C CXX)
+enable_testing()
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+    add_compile_options("$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
+endif()
+include("${dialects}")
 
-# --- [INSTALLATION] ---------------------------------------------------------------------
+# --- [INSTALL] --------------------------------------------------------------------------
 
 set(staged "${CMAKE_BINARY_DIR}/staged")
 set(prefix "${CMAKE_BINARY_DIR}/package prefix")
@@ -14,23 +21,13 @@ foreach(tree IN LISTS trees)
 endforeach()
 file(RENAME "${staged}" "${prefix}")
 
-# --- [PROJECT] --------------------------------------------------------------------------
-
-project(consumer LANGUAGES C CXX)
-enable_testing()
-if(APPLE)
-    enable_language(OBJC OBJCXX)
-    add_compile_options("$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
-endif()
-include("${dialects}")
-
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 list(PREPEND CMAKE_PREFIX_PATH "${prefix}")
 find_package(${package} CONFIG REQUIRED)
 get_property(type TARGET ${imported} PROPERTY TYPE)
 
-# --- [HEADERS] --------------------------------------------------------------------------
+# --- [TARGETS] --------------------------------------------------------------------------
 
 set(headers "")
 get_property(linked TARGET ${imported} PROPERTY HEADER_SET_linked_headers)

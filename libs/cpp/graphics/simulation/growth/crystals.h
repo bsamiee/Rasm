@@ -51,13 +51,6 @@ typedef struct simulation_crystal_growth {
 
 static_assert(sizeof(simulation_crystal_growth) == 108U);
 
-// --- [PRESETS]
-
-PRESET(simulation_crystal_parameters, plate) = {.temperature = 258.15F, .vapor = 0.005F, .drive = 0.55F, .noise = 0.0F, .pace = 100.0F, .seed = 3U};
-PRESET(simulation_crystal_parameters, star) = {.temperature = 258.15F, .vapor = 0.03F, .drive = 0.55F, .noise = 0.0F, .pace = 100.0F, .seed = 3U};
-PRESET(simulation_crystal_parameters, fern) = {.temperature = 258.15F, .vapor = 0.14F, .drive = 0.65F, .noise = 0.035F, .pace = 100.0F, .seed = 3U};
-PRESET(simulation_crystal_parameters, column) = {.temperature = 268.15F, .vapor = 0.005F, .drive = 0.55F, .noise = 0.0F, .pace = 100.0F, .seed = 3U};
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -73,11 +66,28 @@ typedef struct SUBJECT(pattern) simulation_crystal_scene {
 
 typedef struct REFERENCE simulation_crystal simulation_crystal;
 
+#pragma clang assume_nonnull end
+
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET(simulation_crystal_parameters, plate) = {.temperature = 258.15F, .vapor = 0.005F, .drive = 0.55F, .noise = 0.0F, .pace = 100.0F, .seed = 3U};
+PRESET(simulation_crystal_parameters, star) = {.temperature = 258.15F, .vapor = 0.03F, .drive = 0.55F, .noise = 0.0F, .pace = 100.0F, .seed = 3U};
+PRESET(simulation_crystal_parameters, fern) = {.temperature = 258.15F, .vapor = 0.14F, .drive = 0.65F, .noise = 0.035F, .pace = 100.0F, .seed = 3U};
+PRESET(simulation_crystal_parameters, column) = {.temperature = 268.15F, .vapor = 0.005F, .drive = 0.55F, .noise = 0.0F, .pace = 100.0F, .seed = 3U};
+
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#pragma clang assume_nonnull begin
+
+// --- [PASS_ORDER]
 
 [[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same crystal at any frame rate") size_t simulation_crystal_plan(
     const simulation_crystal_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -99,10 +109,10 @@ extern "C" {
 
 [[gnu::nothrow]] void simulation_crystal_destroy(simulation_crystal* _Nullable crystal);
 
+#pragma clang assume_nonnull end
+
 #ifdef __cplusplus
 }
 #endif
-
-#pragma clang assume_nonnull end
 
 #endif

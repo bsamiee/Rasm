@@ -64,8 +64,6 @@ auto form(Plan& plan, Resource picture, const scheduling_resource& content, cons
     });
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_structure, imaging_structure, structure)
 
 }

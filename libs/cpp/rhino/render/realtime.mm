@@ -277,9 +277,10 @@ private:
         explicit Hud(const Realtime_engine& engine [[clang::lifetimebound]]) noexcept
             : engine_{engine} {}
 
-        ~Hud() override;
         Hud(Hud&&) = delete("the engine hands Rhino this HUD's address");
         auto operator=(Hud&&) -> Hud& = delete("the engine hands Rhino this HUD's address");
+
+        ~Hud() override;
 
         auto ProductName() const -> ON_wString override { return engine_.name_; }
 

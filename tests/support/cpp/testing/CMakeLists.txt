@@ -5,6 +5,7 @@ project(rasm-test-catch2 LANGUAGES CXX)
 find_package(Catch2 3 CONFIG REQUIRED GLOBAL)
 find_package(compiler-rt REQUIRED GLOBAL COMPONENTS fuzzer)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
+
 include(Catch)
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -15,7 +16,15 @@ target_link_libraries(rasm-test-catch2 INTERFACE Catch2::Catch2 compiler-rt::fuz
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [CATCH2]
+function(add_suite target)
+    add_folder_executable(${target} ${ARGN})
+    discover_cases(${target})
+    file(GLOB_RECURSE fuzzers CONFIGURE_DEPENDS "*_fuzzer.cpp")
+    foreach(fuzzer IN LISTS fuzzers)
+        cmake_path(GET fuzzer STEM name)
+        fuzz_suite(${target}-${name} "${fuzzer}" ${ARGN})
+    endforeach()
+endfunction()
 
 function(discover_cases target)
     cmake_parse_arguments(PARSE_ARGN cases "" "SPEC" "")
@@ -35,18 +44,6 @@ function(discover_cases target)
         PROPERTIES TIMEOUT 60 ${cases_UNPARSED_ARGUMENTS}
     )
 endfunction()
-
-function(add_suite target)
-    add_folder_executable(${target} ${ARGN})
-    discover_cases(${target})
-    file(GLOB_RECURSE fuzzers CONFIGURE_DEPENDS "*_fuzzer.cpp")
-    foreach(fuzzer IN LISTS fuzzers)
-        cmake_path(GET fuzzer STEM name)
-        fuzz_suite(${target}-${name} "${fuzzer}" ${ARGN})
-    endforeach()
-endfunction()
-
-# --- [FUZZING]
 
 function(fuzz_suite target source)
     cmake_parse_arguments(PARSE_ARGN fuzz "" "" "LIBRARIES;OPTIONS")

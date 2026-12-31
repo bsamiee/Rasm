@@ -541,8 +541,6 @@ public:
     Application_watcher()
         : Sdk_watcher{true, true} {}
 
-    // --- [SHAPES]
-
     auto OnAddObject(CRhinoDoc&, CRhinoObject&) -> void override { advance(shapes); }
 
     auto OnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { advance(shapes); }
@@ -557,8 +555,6 @@ public:
 
     auto InstanceDefinitionTableEvent(idef_event, const CRhinoInstanceDefinitionTable&, int, const ON_InstanceDefinition*) -> void override { advance(shapes); }
 
-    // --- [LOOKS]
-
     auto OnAppSettingsChanged(const CRhinoAppSettings&) -> void override { advance(looks); }
 
     auto LinetypeTableEvent(linetype_event, const CRhinoLinetypeTable&, int, const ON_Linetype*) -> void override { advance(looks); }
@@ -572,8 +568,6 @@ public:
     auto DimStyleTableEvent(dimstyle_event, const CRhinoDimStyleTable&, int, const ON_DimStyle*) -> void override { advance(looks); }
 
     auto HatchPatternTableEvent(hatchpattern_event, const CRhinoHatchPatternTable&, int, const ON_HatchPattern*) -> void override { advance(looks); }
-
-    // --- [NOTIFICATIONS]
 
     auto OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) -> void override {
         advance(shapes);
@@ -709,8 +703,6 @@ public:
 
     using CRhRdkEventWatcher::OnContentListClearing;
 
-    // --- [DOCUMENTS]
-
     auto OnLazyTimer() -> void override {
         deliver(rhino_event_flags_lazy_timer, [] { return Event{}; });
     }
@@ -743,8 +735,6 @@ public:
     auto OnDisplayUpdateEnded() -> void override {
         deliver(rhino_event_flags_display_update_ended, [] { return Event{}; });
     }
-
-    // --- [CONTENTS]
 
     auto OnContentRenaming(const CRhRdkContent& content) -> void override { remember_text<rhino_content_text_name>(content); }
 
@@ -799,8 +789,6 @@ public:
         deliver(rhino_event_flags_content_group_id_changed, [&] { return content_event(content, {.group = std::bit_cast<rhino_uuid>(group), .previous_group = std::bit_cast<rhino_uuid>(previous)}); });
     }
 
-    // --- [FACTORIES]
-
     auto OnFactoryAdded(const CRhRdkContentFactory& factory) -> void override {
         deliver(rhino_event_flags_factory_added, [&] { return factory_event(factory); });
     }
@@ -818,8 +806,6 @@ public:
             [&] { return render::content_kinds.encode(deleted).transform([](rhino_content_kind kind) static { return event_of(rhino_content_event{.kind = kind}); }); });
     }
 
-    // --- [RENDERING]
-
     auto OnRenderingFinished(const IRhRdkRenderSession& session, bool success) -> void override {
         deliver(rhino_event_flags_rendering_finished,
             [&] { return event_of(rhino_render_event{.session = std::bit_cast<rhino_uuid>(session.RenderSessionId()), .succeeded = success}, origin_of(session.RhinoDocSerialNumber())); });
@@ -835,8 +821,6 @@ public:
                                                                        : std::nullopt;
         std::ranges::for_each(kind, [this](rhino_event_flags event) { deliver(event, [] static { return Event{}; }); });
     }
-
-    // --- [OBJECTS]
 
     auto TextureMappingTableEvent(const CRhRdkDocument& rdk_document, const ON_TextureMapping& mapping) -> void override {
         deliver(rhino_event_flags_texture_mapping_table_changed, [&] { return event_of(std::bit_cast<rhino_uuid>(mapping.Id()), origin_of(rdk_document)); });
@@ -1009,7 +993,7 @@ private:
     std::atomic<Document_origin> document_{};
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [WATCHES]
 
 struct Watch_source {
     std::uint64_t kinds;
@@ -1043,8 +1027,6 @@ constexpr auto shared_kinds = std::ranges::fold_left(sources | std::views::trans
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 struct Watchers::Watch {
     std::shared_ptr<values::Registration<rhino_watch_callbacks>> registration;
     std::vector<std::shared_ptr<Watcher>> sources{};
@@ -1074,6 +1056,8 @@ struct Watchers::Watch {
         return window ? open() : shared();
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto Watchers::application() -> std::shared_ptr<CRhinoEventWatcher> { return Watcher::shared<Application_watcher>(); }
 

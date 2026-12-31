@@ -203,6 +203,8 @@ typedef struct SUBJECT(pattern) material_yarn_order {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Order_extent {
     float yarns;
     float length;
@@ -325,6 +327,12 @@ struct Strand_state {
         const material_yarn& yarn, const Yarn_path& path, const float thickness, const metal::float2x2 footprint, const float strip = 0.0F) const -> Yarn_section;
 };
 
+struct Yarn_slub {
+    Dual<2> swell;
+    float share MEANING("Share of its fibers in a yarn there");
+    float3 color;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SEQUENCES]
@@ -445,12 +453,6 @@ inline auto material_yarn::swayed(const uint key, const float length, const floa
 }
 
 // --- [SECTIONS]
-
-struct Yarn_slub {
-    Dual<2> swell;
-    float share MEANING("Share of its fibers in a yarn there");
-    float3 color;
-};
 
 static inline auto yarn_slub(const material_yarn& yarn, const uint key, const Dual<2> along, const float round = 0.0F) -> Yarn_slub {
     return fold(Steps<field_rows_limit>(yarn.slubs.count), Yarn_slub{}, [&](const uint row, const Yarn_slub before) {

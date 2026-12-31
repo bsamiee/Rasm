@@ -5,7 +5,11 @@
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant float density = 1000.0F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sheet {
     Grid grid;
@@ -28,6 +32,8 @@ struct Sheet {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 static inline auto discharge(const float speed, const float4 lo, const float4 hi, const float pitch, const float dt) -> float {
     const float4 donor = speed >= 0.0F ? lo : hi;
     const float bottom = metal::max(lo.x - lo.w, hi.x - hi.w);
@@ -36,6 +42,8 @@ static inline auto discharge(const float speed, const float4 lo, const float4 hi
 }
 
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [DISPERSION]
 

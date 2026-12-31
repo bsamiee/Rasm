@@ -65,6 +65,8 @@ static_assert(sizeof(shading_paper_tooth) == 48U && alignof(shading_paper_tooth)
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Paper_relief {
     Dual<2> seen MEANING("Height within the pixel in meters, with its slope and what of both the pixel hides");
     Dual<2> whole MEANING("Variance of the height and of the slope over the whole sheet");

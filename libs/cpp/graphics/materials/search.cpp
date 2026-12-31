@@ -48,10 +48,40 @@ using data::outcomes::iterate;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace graphics::materials {
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto whole_text = 0.7F;
+constexpr auto one_control = 1.3F;
+constexpr auto one_level = 0.95F;
+constexpr auto found_well = 0.5F;
+constexpr auto names_it = 0.85F;
+constexpr auto another_ending = 0.9F;
+constexpr auto thing_as_layer = 0.9F;
+constexpr auto turned_unit = 2.0;
+constexpr auto close_proportion = 0.05;
+
+constexpr std::array<std::u32string_view, 10U> endings{U"s", U"es", U"d", U"ed", U"r", U"er", U"n", U"en", U"y", U"ing"};
+constexpr std::array<std::u32string_view, 8U> exchanged_endings{U"e", U"s", U"es", U"ed", U"er", U"en", U"y", U"ing"};
+constexpr std::array<std::u32string_view, 10U> joining_words{U"a", U"an", U"and", U"for", U"in", U"of", U"on", U"the", U"to", U"with"};
+constexpr std::array spellings{
+    std::pair{U'\'', U'\u200C'},
+    std::pair{U'`', U'\u200C'},
+    std::pair{U'\u02BC', U'\u200C'},
+    std::pair{U'\u02BE', U'\u200C'},
+    std::pair{U'\u02BF', U'\u200C'},
+    std::pair{U'\u2018', U'\u200C'},
+    std::pair{U'\u2019', U'\u200C'},
+    std::pair{U'\u0640', U'\u200C'},
+    std::pair{U'\u0629', U'\u0647'},
+    std::pair{U'\u0643', U'\u06A9'},
+    std::pair{U'\u0649', U'\u06CC'},
+    std::pair{U'\u064A', U'\u06CC'}
+};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Search_index {
     struct Text {
@@ -218,55 +248,6 @@ struct Offered {
     bool answered;
 };
 
-class Lexicon {
-public:
-    auto numbers(std::string_view text) -> std::vector<std::uint32_t>;
-
-    auto text(material_answer_kind kind, std::string shown, std::string place = {}, std::optional<const material_preset&> preset = {}) -> Search_index::Text {
-        auto words = numbers(shown);
-        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words), .preset = preset ? preset->name : nullptr};
-    }
-
-    auto words() const -> std::vector<std::u32string> {
-        std::vector<std::u32string> held(known_.size());
-        std::ranges::for_each(known_, [&](const auto& row) { held[row.second] = row.first; });
-        return held;
-    }
-
-private:
-    std::map<std::u32string, std::uint32_t> known_{};
-};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto whole_text = 0.7F;
-constexpr auto one_control = 1.3F;
-constexpr auto one_level = 0.95F;
-constexpr auto found_well = 0.5F;
-constexpr auto names_it = 0.85F;
-constexpr auto another_ending = 0.9F;
-constexpr auto thing_as_layer = 0.9F;
-constexpr auto turned_unit = 2.0;
-constexpr auto close_proportion = 0.05;
-
-constexpr std::array<std::u32string_view, 10U> endings{U"s", U"es", U"d", U"ed", U"r", U"er", U"n", U"en", U"y", U"ing"};
-constexpr std::array<std::u32string_view, 8U> exchanged_endings{U"e", U"s", U"es", U"ed", U"er", U"en", U"y", U"ing"};
-constexpr std::array<std::u32string_view, 10U> joining_words{U"a", U"an", U"and", U"for", U"in", U"of", U"on", U"the", U"to", U"with"};
-constexpr std::array spellings{
-    std::pair{U'\'', U'\u200C'},
-    std::pair{U'`', U'\u200C'},
-    std::pair{U'\u02BC', U'\u200C'},
-    std::pair{U'\u02BE', U'\u200C'},
-    std::pair{U'\u02BF', U'\u200C'},
-    std::pair{U'\u2018', U'\u200C'},
-    std::pair{U'\u2019', U'\u200C'},
-    std::pair{U'\u0640', U'\u200C'},
-    std::pair{U'\u0629', U'\u0647'},
-    std::pair{U'\u0643', U'\u06A9'},
-    std::pair{U'\u0649', U'\u06CC'},
-    std::pair{U'\u064A', U'\u06CC'}
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WORDS]
@@ -313,13 +294,6 @@ auto written(std::u32string_view word) -> std::string {
         held.append_range(bytes | std::views::take(size));
         return held;
     });
-}
-
-auto Lexicon::numbers(std::string_view text) -> std::vector<std::uint32_t> {
-    std::vector<std::uint32_t> made{};
-    std::ranges::for_each(runs_of(letters_of(text).value_or(std::vector<utf8proc_int32_t>{}), spells),
-        [&](const std::u32string& word) { made.push_back(known_.try_emplace(word, static_cast<std::uint32_t>(known_.size())).first->second); });
-    return made;
 }
 
 // --- [CLOSENESS]
@@ -380,6 +354,30 @@ auto weight_of(material_answer_kind kind) -> float {
 }
 
 // --- [INDEX]
+
+class Lexicon {
+public:
+    auto numbers(std::string_view text) -> std::vector<std::uint32_t> {
+        std::vector<std::uint32_t> made{};
+        std::ranges::for_each(runs_of(letters_of(text).value_or(std::vector<utf8proc_int32_t>{}), spells),
+            [&](const std::u32string& word) { made.push_back(known_.try_emplace(word, static_cast<std::uint32_t>(known_.size())).first->second); });
+        return made;
+    }
+
+    auto text(material_answer_kind kind, std::string shown, std::string place = {}, std::optional<const material_preset&> preset = {}) -> Search_index::Text {
+        auto words = numbers(shown);
+        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words), .preset = preset ? preset->name : nullptr};
+    }
+
+    auto words() const -> std::vector<std::u32string> {
+        std::vector<std::u32string> held(known_.size());
+        std::ranges::for_each(known_, [&](const auto& row) { held[row.second] = row.first; });
+        return held;
+    }
+
+private:
+    std::map<std::u32string, std::uint32_t> known_{};
+};
 
 auto part_at(const Definition& stage [[clang::lifetimebound]], std::string_view place) -> std::optional<const Definition&> {
     return std::ranges::fold_left(place | std::views::split('.'), std::optional<const Definition&>{stage}, [](std::optional<const Definition&> held, const auto& step) static {

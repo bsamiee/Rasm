@@ -2,20 +2,22 @@
 set -Eeuo pipefail
 shopt -s extglob inherit_errexit
 
-# --- [INPUTS] ---------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 output=${1:?output}
 shift
 folder=$(cd "${0%/*}" && pwd)
 placed=(-fPIC)
 [[ ${OSTYPE} != @(msys|cygwin)* ]] || { folder=${ cygpath -m "${folder}";} && placed=(); }
+
 work=$(mktemp -d)
 trap 'rm -r -- "${work}"' EXIT
+
 compiler=${SHADER_COMPILER:-clang++}
 metal=("@${folder}/language.rsp")
 host=(-std=c++2d -fexperimental-library)
 
-# --- [OUTPUT] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 case ${output} in
     *.ii)

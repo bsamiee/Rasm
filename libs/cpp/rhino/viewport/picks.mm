@@ -68,8 +68,6 @@ struct Pick_rule {
     ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
 };
 
-constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return style <= std::uint32_t{CRhinoPickContext::crossing_pick} ? 1U << style : 0U; }
-
 }
 
 class Registered_pick_filter final : public values::Protected_region::Retire_node {
@@ -87,20 +85,7 @@ public:
         std::ranges::for_each(registration_, &values::Registration<rhino_pick_filter_callbacks>::retire);
     }
 
-    auto allows(const CRhinoObject& object, const rhino_pick_filter_event& event) const -> bool {
-        const auto attributes_match = [&] {
-            const auto* const geometry = object.Geometry();
-            return geometry && rule_.attributes->PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
-        };
-        const auto accepted = [&] {
-            *event.accepted = 0U;
-            const auto response = registration_->ask(event);
-            return !enabled() || (response && *event.accepted != 0U);
-        };
-        return !enabled()
-               || ((rule_.styles == 0U || (rule_.styles & style_bit(event.style)) != 0U) && (rule_.types == 0U || (rule_.types & event.object_type) != 0U)
-                   && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!rule_.attributes || attributes_match()) && (!registration_ || accepted()));
-    }
+    auto allows(const CRhinoObject& object, const rhino_pick_filter_event& event) const -> bool;
 
     auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && !closing_.stop_requested(); }
 
@@ -183,6 +168,8 @@ private:
 
 // --- [FILTERS]
 
+constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return style <= std::uint32_t{CRhinoPickContext::crossing_pick} ? 1U << style : 0U; }
+
 auto decode_styles(std::span<const rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
     return require(std::ranges::all_of(styles, style_bit), values::Rhino_error::invalid).transform([&] {
         return std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
@@ -226,6 +213,21 @@ auto dispatcher() -> Pick_dispatcher& {
     return installed;
 }
 
+}
+
+auto Registered_pick_filter::allows(const CRhinoObject& object, const rhino_pick_filter_event& event) const -> bool {
+    const auto attributes_match = [&] {
+        const auto* const geometry = object.Geometry();
+        return geometry && rule_.attributes->PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
+    };
+    const auto accepted = [&] {
+        *event.accepted = 0U;
+        const auto response = registration_->ask(event);
+        return !enabled() || (response && *event.accepted != 0U);
+    };
+    return !enabled()
+           || ((rule_.styles == 0U || (rule_.styles & style_bit(event.style)) != 0U) && (rule_.types == 0U || (rule_.types & event.object_type) != 0U)
+               && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!rule_.attributes || attributes_match()) && (!registration_ || accepted()));
 }
 
 Pick_filters::Pick_filters(std::uint32_t serial, std::stop_token closing)

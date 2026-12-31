@@ -66,6 +66,8 @@ private:
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Dressed_face {
     Dual<2> loss MEANING("Meters the tools took from the face they met, below 0 where a break stands over its line");
     Dual<2> reached MEANING("Share of the face a tool touched");

@@ -97,13 +97,14 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_displacement {
 static_assert(sizeof(material_contribution) == 12U && sizeof(material_adjustment) == 28U && sizeof(material_mixture) == 32U && sizeof(material_layer) == 48U);
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/fields/reading.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/properties.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Departure {
     float rate MEANING("Step of a texel over that of the surfaces formed wide");
@@ -481,6 +482,8 @@ struct Surface_blend {
         return clearance > 0.0F ? suspended() : bonded();
     });
 }
+
+// --- [STAGES]
 
 [[gnu::always_inline]] inline auto material_texture::operator()(const Surface_state held) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {

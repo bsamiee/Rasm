@@ -79,8 +79,6 @@ auto planned(const imaging_field_picture& picture, const scheduling_request& req
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_field, imaging_field_picture, picture)
 
 }

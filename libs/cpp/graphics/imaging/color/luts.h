@@ -61,9 +61,10 @@ static_assert(__builtin_offsetof(imaging_cube, lattice) == 32U && __builtin_offs
 static_assert(sizeof(imaging_monotonic_span) == 12U && alignof(imaging_monotonic_span) == 4U);
 static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_curve) == 8U);
 
+#ifdef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
 [[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const imaging_cube parameters, const Step_payload payload) -> float3 {
     const Step_texels lattice = payload.texels(parameters.lattice);
     const bool solid = !metal::is_null_texture(parameters.volume);
@@ -156,4 +157,5 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
     };
     return parameters.length == 0U ? color : mapped();
 }
+
 #endif

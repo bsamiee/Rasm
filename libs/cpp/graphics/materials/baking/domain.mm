@@ -37,7 +37,7 @@ constexpr auto usual_cycles = 2U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [WINDOWS]
+// --- [SEGMENTS]
 
 auto segments_of(std::int64_t first, std::int64_t last, std::int64_t length, std::int64_t step) {
     struct Segment {
@@ -55,7 +55,7 @@ auto segments_of(std::int64_t first, std::int64_t last, std::int64_t length, std
     return std::views::iota(floor_of(first, length), last) | std::views::stride(length) | std::views::transform(within) | std::views::join | std::ranges::to<std::vector>();
 }
 
-// --- [START]
+// --- [PREPARATION]
 
 auto units_of(const Domain& domain, const material_outline& outline) -> imaging_region_search {
     return region_search(domain, {.low = outline.level > 0.0F ? outline.level : 0.5F, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});

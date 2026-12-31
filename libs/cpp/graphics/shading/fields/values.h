@@ -116,19 +116,6 @@ typedef struct field_combination {
 
 static_assert(sizeof(field_combination) == 52U && alignof(field_combination) == 4U && __builtin_offsetof(field_combination, share) == 44U);
 
-#ifdef __METAL_VERSION__
-
-struct Joined_rates {
-    float4 level;
-    float4 first;
-    float4 second;
-    float4 mixed = 0.0F;
-    float2 bend = 0.0F;
-    float4 hidden = 0.0F;
-};
-
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CLOCKS]
@@ -193,12 +180,27 @@ MEANING("What two numbers make, a comparison turning and a least or a greatest r
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Joined_rates {
+    float4 level;
+    float4 first;
+    float4 second;
+    float4 mixed = 0.0F;
+    float2 bend = 0.0F;
+    float4 hidden = 0.0F;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [NUMBERS]
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_value::operator()(const Field_site, const Read) const -> Field_sample {
     return Field_sample(float4(value));
 }
+
+// --- [CLOCKS]
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_time::operator()(const Field_site at, const Read read) const -> Field_sample {

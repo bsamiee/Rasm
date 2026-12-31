@@ -125,8 +125,6 @@ struct Drawing {
 
     auto solid(packed_float4 tint = packed_float4{1, 1, 1, 1}) -> std::uint32_t { return append(paints, {.frame = unmoved, .tint = tint, .kind = vector_paint_kind_solid}); }
 
-    // --- [NODES]
-
     auto node(vector_node_kind kind, std::size_t item) -> vector_node& {
         const auto key = numbered ? static_cast<std::uint32_t>(nodes.size() + 1U) : 0U;
         return nodes.emplace_back(vector_node{.transform = unmoved, .opacity = 1, .kind = kind, .blend_mode = shading_blend_mode_normal, .item = static_cast<std::uint32_t>(item), .id = key});

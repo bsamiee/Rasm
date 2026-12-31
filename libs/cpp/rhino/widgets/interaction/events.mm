@@ -36,15 +36,6 @@ using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
-namespace {
-
-auto held_component(const List& list, std::optional<std::uint32_t> part, std::span<const std::uint32_t> columns) -> std::uint32_t {
-    const auto step = part.and_then([&list](std::uint32_t index) { return index < list.rows->parts.size() ? stepped_component(list, index) : std::nullopt; });
-    return step.value_or(columns.size() == 1U ? columns.front() : no_part);
-}
-
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lowering::Loop final {
@@ -59,32 +50,19 @@ struct Lowering::Loop final {
 
     std::optional<Feedback> pending{};
 
-    auto lower() -> void {
-        const auto marked = std::exchange(pending, std::nullopt);
-        std::ranges::for_each(marked, [](const Feedback& feedback) static {
-            const auto& capture = feedback.capture;
-            const auto source = feedback.target();
-            const auto delivery = source && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? borrowed(source.get()) : std::nullopt;
-            std::ranges::for_each(delivery, [&](List& held) {
-                const auto& contact = feedback.sample->contact;
-                const auto part = [&] { return held.current(contact.definition) ? std::optional{contact.part} : held.rows->part_index(capture->editing); };
-                const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved, .held = held_component(held, part(), feedback.sample->components)};
-                const auto outcome = raise(held, event, *feedback.sample);
-                const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
-                const auto settled = disposition.and_then([&](bool faulted) -> std::optional<Press> {
-                    const auto current = feedback.target() && !capture->superseded_press ? held.interaction.held(contact.hold) : std::nullopt;
-                    const bool same = current && current == part();
-                    return same ? held.interaction.pressed.transform([faulted](const Press& pressed) { return Press{.part = pressed.part, .faulted = faulted, .hold = pressed.hold}; }) : std::nullopt;
-                });
-                std::ranges::for_each(settled, [&](const Press& pressed) { interact(held, feedback.at, [&pressed](Interaction& next) { next.pressed = pressed; }); });
-                const auto shown = feedback.target();
-                std::ranges::for_each(borrowed(shown.get()), [](const List& live) static { redraw(live); });
-            });
-        });
-    }
+    auto lower() -> void;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto held_component(const List& list, std::optional<std::uint32_t> part, std::span<const std::uint32_t> columns) -> std::uint32_t {
+    const auto step = part.and_then([&list](std::uint32_t index) { return index < list.rows->parts.size() ? stepped_component(list, index) : std::nullopt; });
+    return step.value_or(columns.size() == 1U ? columns.front() : no_part);
+}
+
+}
 
 auto Edit_sample::capture(const List& list, std::vector<std::uint32_t> columns, rhino_display_contact pointer) -> std::shared_ptr<const Edit_sample> {
     const auto read = [&](double Value::* member) { return columns | std::views::transform([&](std::uint32_t column) { return list.values[column].*member; }) | std::ranges::to<std::vector>(); };
@@ -153,6 +131,30 @@ auto scrub(const List& list, std::uint32_t part, double initial, const ON_2dVect
 }
 
 // --- [LOWERING]
+
+auto Lowering::Loop::lower() -> void {
+    const auto marked = std::exchange(pending, std::nullopt);
+    std::ranges::for_each(marked, [](const Feedback& feedback) static {
+        const auto& capture = feedback.capture;
+        const auto source = feedback.target();
+        const auto delivery = source && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? borrowed(source.get()) : std::nullopt;
+        std::ranges::for_each(delivery, [&](List& held) {
+            const auto& contact = feedback.sample->contact;
+            const auto part = [&] { return held.current(contact.definition) ? std::optional{contact.part} : held.rows->part_index(capture->editing); };
+            const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved, .held = held_component(held, part(), feedback.sample->components)};
+            const auto outcome = raise(held, event, *feedback.sample);
+            const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
+            const auto settled = disposition.and_then([&](bool faulted) -> std::optional<Press> {
+                const auto current = feedback.target() && !capture->superseded_press ? held.interaction.held(contact.hold) : std::nullopt;
+                const bool same = current && current == part();
+                return same ? held.interaction.pressed.transform([faulted](const Press& pressed) { return Press{.part = pressed.part, .faulted = faulted, .hold = pressed.hold}; }) : std::nullopt;
+            });
+            std::ranges::for_each(settled, [&](const Press& pressed) { interact(held, feedback.at, [&pressed](Interaction& next) { next.pressed = pressed; }); });
+            const auto shown = feedback.target();
+            std::ranges::for_each(borrowed(shown.get()), [](const List& live) static { redraw(live); });
+        });
+    });
+}
 
 Lowering::Lowering(List& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part)
     : components_{components},

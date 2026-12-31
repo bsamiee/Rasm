@@ -54,22 +54,6 @@ constexpr constant uchar quantization[2][block_side][block_side] = {
         {99, 99, 99, 99, 99, 99, 99, 99}}
 };
 
-constexpr auto cosine(const uint sixteenths) -> float {
-    constexpr float first = 0.98078528F;
-    return sixteenths > 16U  ? cosine(sixteenths % 32U > 16U ? 32U - sixteenths % 32U : sixteenths % 32U)
-           : sixteenths > 8U ? -cosine(16U - sixteenths)
-           : sixteenths > 1U ? 2.0F * first * cosine(sixteenths - 1U) - cosine(sixteenths - 2U)
-           : sixteenths > 0U ? first
-                             : 1.0F;
-}
-
-template <uint... Index>
-constexpr auto waves_of(const metal::integer_sequence<uint, Index...>) -> metal::array<float, block_samples> {
-    return {{(Index < block_side ? 0.5F * M_SQRT1_2_F : 0.5F * cosine((2U * (Index % block_side) + 1U) * (Index / block_side)))...}};
-}
-
-constexpr constant metal::array<float, block_samples> waves = waves_of(metal::make_integer_sequence<uint, block_samples>{});
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Coding {
@@ -198,6 +182,22 @@ struct Carried_block {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto cosine(const uint sixteenths) -> float {
+    constexpr float first = 0.98078528F;
+    return sixteenths > 16U  ? cosine(sixteenths % 32U > 16U ? 32U - sixteenths % 32U : sixteenths % 32U)
+           : sixteenths > 8U ? -cosine(16U - sixteenths)
+           : sixteenths > 1U ? 2.0F * first * cosine(sixteenths - 1U) - cosine(sixteenths - 2U)
+           : sixteenths > 0U ? first
+                             : 1.0F;
+}
+
+template <uint... Index>
+constexpr auto waves_of(const metal::integer_sequence<uint, Index...>) -> metal::array<float, block_samples> {
+    return {{(Index < block_side ? 0.5F * M_SQRT1_2_F : 0.5F * cosine((2U * (Index % block_side) + 1U) * (Index / block_side)))...}};
+}
+
+constexpr constant metal::array<float, block_samples> waves = waves_of(metal::make_integer_sequence<uint, block_samples>{});
 
 static inline auto recoded(const Coding& coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
     texels[tile_thread] = codes;
@@ -491,8 +491,6 @@ template <typename Read>
     shown.write(smoothed(shown_blocks), position);
     clean.write(smoothed(clean_blocks), position);
 }
-
-// --- [JPEG]
 
 [[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output
     [[texture(0)]],

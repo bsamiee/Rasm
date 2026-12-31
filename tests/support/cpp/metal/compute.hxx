@@ -65,8 +65,6 @@ struct Compute_error {
     std::string detail;
 };
 
-// --- [DISPATCHES]
-
 struct Buffer_binding {
     NSUInteger index{};
     id<MTLBuffer> _Nullable buffer;
@@ -76,16 +74,6 @@ struct Buffer_binding {
 struct Texture_binding {
     NSUInteger index{};
     id<MTLTexture> _Nullable texture;
-};
-
-struct Threadgroup_memory {
-    NSUInteger index{};
-    NSUInteger length{};
-
-    constexpr auto bytes() const noexcept -> NSUInteger {
-        constexpr NSUInteger alignment = 16U;
-        return (length + alignment - 1U) / alignment * alignment;
-    }
 };
 
 struct Texture_layout {
@@ -112,6 +100,18 @@ struct Function_constant {
     Value value{false};
 
     auto operator<=>(const Function_constant&) const = default;
+};
+
+// --- [DISPATCHES]
+
+struct Threadgroup_memory {
+    NSUInteger index{};
+    NSUInteger length{};
+
+    constexpr auto bytes() const noexcept -> NSUInteger {
+        constexpr NSUInteger alignment = 16U;
+        return (length + alignment - 1U) / alignment * alignment;
+    }
 };
 
 struct Stitched_graph {
@@ -195,6 +195,8 @@ struct Render_pass {
     std::optional<Depth_attachment> depth{};
 };
 
+// --- [SUBMISSION]
+
 struct Step : std::variant<Dispatch, Render_pass> {
     using variant::variant;
 };
@@ -204,11 +206,9 @@ struct Step : std::variant<Dispatch, Render_pass> {
 inline auto pipeline_script(NSString* _Nullable folder) -> NSString* _Nullable { return [[folder stringByAppendingPathComponent:NSUUID.UUID.UUIDString] stringByAppendingPathExtension:@"mtl4-json"]; }
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
-
 auto report(std::string_view text) -> void;
 
 auto failure(Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::unexpected<Compute_error>;
-
 auto require(bool holds, Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::expected<void, Compute_error>;
 
 template <typename Handle>
@@ -217,9 +217,7 @@ auto present(Handle value, Compute_failure kind, std::string_view detail, NSErro
 }
 
 auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
-
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
-
 auto residency(id<MTLDevice> _Nonnull device, Compute_failure kind) -> std::expected<id<MTLResidencySet>, Compute_error>;
 
 auto record_commands(id<MTL4CommandBuffer> _Nonnull commands, id<MTL4CommandAllocator> _Nonnull allocator, id<MTLResidencySet> _Nonnull resident, std::invocable<id<MTL4CommandBuffer>> auto encode) {
@@ -255,7 +253,6 @@ auto contain(std::invocable auto work, std::string_view context) noexcept -> std
 }
 
 auto companion_library() -> std::filesystem::path;
-
 auto companion_layout() -> std::string;
 
 class Compute_harness {
@@ -326,6 +323,11 @@ public:
 private:
     struct State;
 
+    std::shared_ptr<State> state_;
+
+    explicit Compute_harness(std::shared_ptr<State> state) noexcept
+        : state_{std::move(state)} {}
+
     template <typename Element>
     auto shared_buffer(std::size_t count, std::invocable<id<MTLDevice>, NSUInteger> auto allocate) const -> std::expected<id<MTLBuffer>, Compute_error> {
         @autoreleasepool {
@@ -357,13 +359,8 @@ private:
         return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == N && layout.block.bytes == sizeof(std::array<T, N>);
     }
 
-    explicit Compute_harness(std::shared_ptr<State> state) noexcept
-        : state_{std::move(state)} {}
-
     auto texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice, imaging_pixel_block block) const
         -> std::expected<imaging_pixel_transfer, Compute_error>;
-
-    std::shared_ptr<State> state_;
 };
 
 }

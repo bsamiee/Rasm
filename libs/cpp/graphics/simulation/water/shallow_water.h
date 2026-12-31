@@ -48,10 +48,6 @@ typedef struct SUBJECT(motion) simulation_shallow_step {
 
 static_assert(sizeof(simulation_shallow_water) == 40U && sizeof(simulation_shallow_step) == 104U);
 
-// --- [PRESETS]
-
-PRESET(simulation_shallow_water, clean) = {.depth = 1.0F, .friction = 0.025F, .tension = 0.073F, .viscosity = 1.0e-6F, .dispersion = 1.0F, .cycles = 2U};
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -80,6 +76,10 @@ typedef struct REFERENCE simulation_shallow simulation_shallow;
 #pragma clang assume_nonnull end
 
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET(simulation_shallow_water, clean) = {.depth = 1.0F, .friction = 0.025F, .tension = 0.073F, .viscosity = 1.0e-6F, .dispersion = 1.0F, .cycles = 2U};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

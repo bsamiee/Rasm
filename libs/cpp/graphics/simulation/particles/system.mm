@@ -65,8 +65,6 @@ public:
         });
     }
 
-    // --- [STEPS]
-
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> {
         constexpr auto wanted = scheduling::role_mask(simulation_particles_role_particles, simulation_particles_role_homes, simulation_particles_role_order, simulation_particles_role_store);
         const auto record = step_of(scene, step.moment.start(), step.moment.interval);
@@ -105,11 +103,11 @@ struct simulation_particles {
     graphics::simulation::Handle<graphics::simulation::Particles> held;
 };
 
-// --- [INTERFACE]
-
 using graphics::scheduling::reported;
 using graphics::simulation::created;
 using graphics::simulation::Particles;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto simulation_particles_create(
     simulation_world* world, const simulation_domain* domain, uint32_t capacity, const simulation_particle_design* design, simulation_particles** particles, void** error) noexcept

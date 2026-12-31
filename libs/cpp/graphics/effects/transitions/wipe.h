@@ -37,28 +37,11 @@ struct Even_noise {
 
 // --- [OUTLINES]
 
-template <typename Gauge>
-static inline auto corner_range(const Gauge gauge) -> float2 {
-    const float4 ends(gauge(float2(1.0F, 1.0F)), gauge(float2(-1.0F, 1.0F)), gauge(float2(1.0F, -1.0F)), gauge(float2(-1.0F, -1.0F)));
-    return float2(metal::min(metal::min3(ends.x, ends.y, ends.z), ends.w), metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w));
-}
-
 struct Turn_span {
     float start;
     float reach = math_tau;
 
-    static auto seen(const float2 half_size, const float2 origin, const float angle) -> Turn_span {
-        constexpr float margin = 1e-4F;
-        const auto beside = [&](const float2 corner) {
-            const float2 arm = half_size * corner - origin;
-            return metal::all(arm == 0.0F) ? 0.0F : metal::precise::atan2(origin.y * arm.x - origin.x * arm.y, -metal::dot(origin, arm));
-        };
-        const auto outside = [&] {
-            const float2 ends = corner_range(beside) + float2(-margin, margin);
-            return Turn_span{metal::precise::atan2(-origin.y, -origin.x) + ends.x, ends.y - ends.x};
-        };
-        return metal::all(metal::abs(origin) < half_size) ? Turn_span{angle} : outside();
-    }
+    static auto seen(const float2 half_size, const float2 origin, const float angle) -> Turn_span;
 
     auto operator()(const float2 point) const -> float { return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - start) / math_tau) * (math_tau / reach); }
 };
@@ -79,10 +62,7 @@ struct Outline {
         return metal::length(point) * (corners > 0.0F ? facing() : 1.0F);
     }
 
-    auto range(const float2 half_size, const float2 origin) const -> float2 {
-        const float2 ends = corner_range([&](const float2 corner) { return (*this)(half_size * corner - origin); });
-        return float2(metal::min(ends.x, 0.0F), ends.y);
-    }
+    auto range(const float2 half_size, const float2 origin) const -> float2;
 };
 
 // --- [GROWTH]
@@ -297,5 +277,31 @@ struct Wipe_field {
         return wipe.inverted != 0U ? 1.0F - arrival : arrival;
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Gauge>
+static inline auto corner_range(const Gauge gauge) -> float2 {
+    const float4 ends(gauge(float2(1.0F, 1.0F)), gauge(float2(-1.0F, 1.0F)), gauge(float2(1.0F, -1.0F)), gauge(float2(-1.0F, -1.0F)));
+    return float2(metal::min(metal::min3(ends.x, ends.y, ends.z), ends.w), metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w));
+}
+
+inline auto Turn_span::seen(const float2 half_size, const float2 origin, const float angle) -> Turn_span {
+    constexpr float margin = 1e-4F;
+    const auto beside = [&](const float2 corner) {
+        const float2 arm = half_size * corner - origin;
+        return metal::all(arm == 0.0F) ? 0.0F : metal::precise::atan2(origin.y * arm.x - origin.x * arm.y, -metal::dot(origin, arm));
+    };
+    const auto outside = [&] {
+        const float2 ends = corner_range(beside) + float2(-margin, margin);
+        return Turn_span{metal::precise::atan2(-origin.y, -origin.x) + ends.x, ends.y - ends.x};
+    };
+    return metal::all(metal::abs(origin) < half_size) ? Turn_span{angle} : outside();
+}
+
+inline auto Outline::range(const float2 half_size, const float2 origin) const -> float2 {
+    const float2 ends = corner_range([&](const float2 corner) { return (*this)(half_size * corner - origin); });
+    return float2(metal::min(ends.x, 0.0F), ends.y);
+}
 
 #endif

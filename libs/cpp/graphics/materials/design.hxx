@@ -55,14 +55,6 @@ struct Built {
     static auto of(const Graph& graph) -> Built { return {.nodes = graph.nodes, .fields = graph.fields, .formed = graph.graph.formed, .seed = graph.graph.seed}; }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, scheduling::Failure>;
-
-auto textured(Built made, const material_instance& instance) -> Built;
-
-auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, scheduling::Failure>;
-
 }
 
 struct material_design {
@@ -77,5 +69,17 @@ struct material_design {
     mutable std::once_flag written{};
     mutable std::string text{};
 };
+
+namespace graphics::materials {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, scheduling::Failure>;
+
+auto textured(Built made, const material_instance& instance) -> Built;
+
+auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, scheduling::Failure>;
+
+}
 
 #pragma clang assume_nonnull end

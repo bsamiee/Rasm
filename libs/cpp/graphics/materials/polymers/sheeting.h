@@ -89,6 +89,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Strip_edge {
     Dual<2> distance MEANING("Meters past its border, below 0 on it");
     Dual<2> pulled MEANING("Pull the sheet keeps here over that at its torn end");
@@ -188,8 +190,6 @@ static inline auto stacked_index(const float ior, const float sheets, const floa
         const Dual<2> woven = scrim(own, tile).height;
         const float mass = left.value * layers.value + woven.value;
 
-        // --- [CONTACT]
-
         const bool stuck = loose == 0U;
         const Dual<2> made =
             pulls.relief(straight_guide(own, 0.0F, tile)) + woven * mix(print_through, 1.0F, border.pulled) + left * layers + wound.ridge + (stuck ? positive_part(pulled.rise) : pulled.rise);
@@ -201,8 +201,6 @@ static inline auto stacked_index(const float ior, const float sheets, const floa
         const float between =
             laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.air.first[0], 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
         const float gaps = (layers.value - 1.0F) * between;
-
-        // --- [BODY]
 
         const auto dusted = [&](const shading_surface_properties& faced, const float share)
                                 __attribute__((always_inline)) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
@@ -222,8 +220,6 @@ static inline auto stacked_index(const float ior, const float sheets, const floa
             return phase_mixed(clear, film.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing);
         };
         const auto drawn = phase_mixed(turbid(metallizing > 0.0F ? silvered() : clear, strip.paling * border.pulled.value), tension.eyelet(), pulled.ring.value);
-
-        // --- [FACE]
 
         const Dual<2> rise = made + rest.rise;
         const Dual<2> bed = stuck ? ironed : rise;

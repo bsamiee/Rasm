@@ -77,6 +77,10 @@ PRESET(shading_color_gamut, acescg) = {
     .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
 };
 
+CONSTANT packed_float3x3 shading_cones_to_rgb = {
+    .c0 = {4.0767416621F, -1.2684380046F, -0.0041960863F}, .c1 = {-3.3077115913F, 2.6097574011F, -0.7034186147F}, .c2 = {0.2309699292F, -0.3413193965F, 1.7076147010F}
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WHITES]
@@ -199,10 +203,6 @@ static inline packed_float3 shading_cones_of_oklab(const packed_float3 lab) {
     return shading_transformed(matrix, lab);
 }
 
-CONSTANT packed_float3x3 shading_cones_to_rgb = {
-    .c0 = {4.0767416621F, -1.2684380046F, -0.0041960863F}, .c1 = {-3.3077115913F, 2.6097574011F, -0.7034186147F}, .c2 = {0.2309699292F, -0.3413193965F, 1.7076147010F}
-};
-
 static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
     const packed_float3 cones = shading_cones_of_oklab(lab);
     const packed_float3 light = {cones.x * cones.x * cones.x, cones.y * cones.y * cones.y, cones.z * cones.z * cones.z};
@@ -230,6 +230,12 @@ MEANING("Code of sRGB for the light of one channel, straight on below 0") static
 static inline float shading_srgb_decoded(const float code) { return code > 0.04045F ? __builtin_powf((code + 0.055F) / 1.055F, 2.4F) : code / 12.92F; }
 
 #else
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float3 rec601_luma_weights(0.299F, 0.587F, 0.114F);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ALPHA]
 
@@ -272,8 +278,6 @@ static inline auto straight_color(const float4 texel, const shading_color_alpha 
 }
 
 // --- [LEVELS]
-
-constexpr constant float3 rec601_luma_weights(0.299F, 0.587F, 0.114F);
 
 static inline auto luminance_weights(const shading_color_gamut gamut = shading_color_gamut_rec709) -> float3 { return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y); }
 

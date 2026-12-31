@@ -385,6 +385,31 @@ static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeo
 static_assert(sizeof(vector_found) == 44U && sizeof(vector_query_part) == 28U);
 static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 20U && sizeof(vector_row_shapes) == 8U);
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+
+namespace graphics::vector {
+
+struct Block {
+    std::span<const std::byte> bytes;
+
+    explicit Block(const vector_block& header [[clang::lifetimebound]])
+        : bytes{data::outcomes::borrowed(std::as_bytes(std::span{&header, 1UZ}).data(), std::size_t{header.length} * vector_block_alignment)} {}
+
+    auto header() const -> const vector_block& { return *static_cast<const vector_block*>(__builtin_assume_aligned(bytes.data(), alignof(vector_block))); }
+
+    template <typename Row>
+    auto rows(const vector_rows& held) const -> std::span<const Row> {
+        const auto place = bytes.subspan(std::size_t{held.first} * vector_block_alignment, std::size_t{held.count} * sizeof(Row));
+        return data::outcomes::borrowed(static_cast<const Row*>(__builtin_assume_aligned(place.data(), alignof(Row))), held.count);
+    }
+};
+
+}
+
+extern "C" {
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Whether a mode gives a result linear in the color below it") static inline bool vector_mode_linear_below(const uint32_t mode) {
@@ -438,7 +463,11 @@ static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) {
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant uint simd_lanes = vector_strip_tiles;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Drawing_block {
     const device uchar* bytes;
@@ -462,6 +491,24 @@ struct Drawing_block {
 
     auto values() const -> const device float* { return rows<float>(header().values); }
 };
+
+struct Strip_place {
+    uint strip;
+    uint column;
+
+    auto bit() const -> uint { return 1U << column; }
+
+    auto row_in(const vector_strip held) const -> uint { return held.first_tile + metal::popcount(held.crossed & (bit() - 1U)); }
+};
+
+struct Shape_tile {
+    uint row MEANING("Row of the tile where its outline crosses it, vector_none where it does not");
+    bool covered MEANING("Whether it covers the whole tile");
+
+    auto met() const -> bool { return covered || row != vector_none; }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
     constexpr float grid = float(vector_pixel_steps);
@@ -493,28 +540,12 @@ static inline auto strips_across(const vector_tile_range tiles) -> uint {
     return tiles.extent.x > 0U ? (tiles.first.x + tiles.extent.x - 1U) / vector_strip_tiles - tiles.first.x / vector_strip_tiles + 1U : 0U;
 }
 
-struct Strip_place {
-    uint strip;
-    uint column;
-
-    auto bit() const -> uint { return 1U << column; }
-
-    auto row_in(const vector_strip held) const -> uint { return held.first_tile + metal::popcount(held.crossed & (bit() - 1U)); }
-};
-
 static inline auto strip_at(const device vector_placed& placed, const uint2 tile) -> Strip_place {
     const vector_tile_range tiles = placed.tiles;
     const uint2 at = tile - tiles.first;
     const uint strip = placed.first_strip + at.y * strips_across(tiles) + tile.x / vector_strip_tiles - tiles.first.x / vector_strip_tiles;
     return {metal::all(at < tiles.extent) ? strip : uint(vector_none), tile.x % vector_strip_tiles};
 }
-
-struct Shape_tile {
-    uint row MEANING("Row of the tile where its outline crosses it, vector_none where it does not");
-    bool covered MEANING("Whether it covers the whole tile");
-
-    auto met() const -> bool { return covered || row != vector_none; }
-};
 
 static inline auto shape_tile(const device vector_placed* const placed, const device vector_strip* const strips, const uint shape, const uint2 tile) -> Shape_tile {
     const Strip_place at = shape != vector_none ? strip_at(placed[shape], tile) : Strip_place{vector_none, 0U};
@@ -546,29 +577,6 @@ MEANING("What a mask shows of its group where its own nodes drew a premultiplied
         return metal::mix(own[below], own[metal::min(below + 1U, last)], at - float(below));
     };
     return mask.value_count > 0U ? curved() : value;
-}
-
-#else
-
-namespace graphics::vector {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Block {
-    std::span<const std::byte> bytes;
-
-    explicit Block(const vector_block& header [[clang::lifetimebound]])
-        : bytes{data::outcomes::borrowed(std::as_bytes(std::span{&header, 1UZ}).data(), std::size_t{header.length} * vector_block_alignment)} {}
-
-    auto header() const -> const vector_block& { return *static_cast<const vector_block*>(__builtin_assume_aligned(bytes.data(), alignof(vector_block))); }
-
-    template <typename Row>
-    auto rows(const vector_rows& held) const -> std::span<const Row> {
-        const auto place = bytes.subspan(std::size_t{held.first} * vector_block_alignment, std::size_t{held.count} * sizeof(Row));
-        return data::outcomes::borrowed(static_cast<const Row*>(__builtin_assume_aligned(place.data(), alignof(Row))), held.count);
-    }
-};
-
 }
 
 #endif

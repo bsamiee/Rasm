@@ -71,6 +71,10 @@ typedef struct SUBJECT(quality) imaging_repair {
     imaging_repair_donor donor[imaging_repair_most_donors];
 } imaging_repair;
 
+static_assert(sizeof(imaging_repair_donor) == 48U && alignof(imaging_repair_donor) == 4U);
+static_assert(sizeof(imaging_repair) == 112U && alignof(imaging_repair) == 4U);
+static_assert(__builtin_offsetof(imaging_repair, donor) == 16U && __builtin_offsetof(imaging_repair_donor, seconds) == 32U);
+
 // --- [PATCHES]
 
 typedef struct SUBJECT(quality) imaging_patch_search {
@@ -91,6 +95,9 @@ typedef struct imaging_patch_pass {
     uint32_t draw MEANING("Number of the pass, which draws other places each time");
 } imaging_patch_pass;
 
+static_assert(sizeof(imaging_patch_search) == 32U && alignof(imaging_patch_search) == 4U);
+static_assert(sizeof(imaging_patch_pass) == 52U && alignof(imaging_patch_pass) == 4U);
+
 // --- [GRAIN]
 
 typedef struct SUBJECT(quality) imaging_repair_grain {
@@ -106,6 +113,10 @@ typedef struct imaging_repair_grain_pass {
     shading_kernel_origin origin;
 } imaging_repair_grain_pass;
 
+static_assert(sizeof(imaging_repair_grain) == 16U && sizeof(imaging_repair_grain_pass) == 16U);
+
+// --- [PICTURE]
+
 typedef struct SUBJECT(quality) imaging_picture_repair {
     imaging_repair repair;
     imaging_patch_search search;
@@ -119,17 +130,12 @@ typedef struct SUBJECT(quality) imaging_picture_repair {
     imaging_repair_grain grain;
 } imaging_picture_repair;
 
-static_assert(sizeof(imaging_repair_donor) == 48U && alignof(imaging_repair_donor) == 4U);
-static_assert(sizeof(imaging_repair) == 112U && alignof(imaging_repair) == 4U);
-static_assert(sizeof(imaging_patch_search) == 32U && alignof(imaging_patch_search) == 4U);
-static_assert(sizeof(imaging_patch_pass) == 52U && alignof(imaging_patch_pass) == 4U);
-static_assert(sizeof(imaging_repair_grain) == 16U && sizeof(imaging_repair_grain_pass) == 16U);
 static_assert(sizeof(imaging_picture_repair) == 180U && alignof(imaging_picture_repair) == 4U);
-static_assert(__builtin_offsetof(imaging_repair, donor) == 16U && __builtin_offsetof(imaging_repair_donor, seconds) == 32U);
+
+#ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] size_t imaging_repair_plan(
     const imaging_picture_repair* _Nonnull repair, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

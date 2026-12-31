@@ -55,6 +55,9 @@ typedef struct SUBJECT(pattern) imaging_edge_trace {
     uint32_t rounds PARAMETER(parameter_unit_one, 0U, 64U, "Times faint edges are followed on from those that began one, each time across a tile of 16 pixels. 0 for the latter alone") USUAL(1U, 8U);
 } imaging_edge_trace;
 
+static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
+static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
+
 // --- [CONTOURS]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_contour_kind : uint32_t {
@@ -104,57 +107,11 @@ typedef struct imaging_contour_search {
     uint32_t stroke MEANING("Number of the stroke that searches, counted from 1. It leaves what an earlier one marked");
 } imaging_contour_search;
 
-// --- [LINES]
-
-typedef struct SUBJECT(pattern) imaging_coherent_lines {
-    packed_float4 ink;
-    packed_float4 paper;
-    imaging_light_weights light MEANING("Shares of the channels in the light a line stands out by");
-    float width PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Width of a line in texels") USUAL(0.5F, 16.0F);
-    float threshold PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least difference in light between a line of that width and its surroundings, as a share of white") USUAL(0.0F, 0.1F);
-    float softness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Rise in that difference from paper to full ink") USUAL(0.0F, 0.1F);
-    float coherence PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Reach of the smoothing each way along a line in line widths, 0 to keep every break") USUAL(0.0F, 2.0F);
-    float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
-    imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
-    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the form of the whole, gathered from a copy of any size");
-} imaging_coherent_lines;
-
-typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_matte_role : uint32_t { imaging_edge_matte_role_picture, imaging_edge_matte_role_matte } imaging_edge_matte_role;
-
-typedef struct imaging_edge_matte {
-    imaging_threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
-    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width each way over which the slope is measured, 0 for none") USUAL(0.0F, 8.0F);
-} imaging_edge_matte;
-
-// --- [SHARPNESS]
-
-typedef enum __attribute__((enum_extensibility(closed))) imaging_sharpening_role : uint32_t { imaging_sharpening_role_picture, imaging_sharpening_role_sharp } imaging_sharpening_role;
-
-typedef struct imaging_adaptive_sharpen {
-    imaging_light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
-    float amount PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 2.0F);
-    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
-    float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
-    float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
-} imaging_adaptive_sharpen;
-
-static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
-static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
 static_assert(sizeof(imaging_contour_line) == 44U && alignof(imaging_contour_line) == 4U && __builtin_offsetof(imaging_contour_line, width) == 16U);
 static_assert(sizeof(imaging_contour_sheet) == 128U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
 static_assert(__builtin_offsetof(imaging_contour_sheet, paper) == 88U && sizeof(imaging_contour_search) == 20U && alignof(imaging_contour_search) == 4U);
-static_assert(sizeof(imaging_coherent_lines) == 88U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
-static_assert(sizeof(imaging_edge_matte) == 56U && alignof(imaging_edge_matte) == 4U);
-static_assert(sizeof(imaging_adaptive_sharpen) == 28U && alignof(imaging_adaptive_sharpen) == 4U);
 
 #ifndef __METAL_VERSION__
-
-typedef enum __attribute__((enum_extensibility(closed))) imaging_coherent_lines_role : uint32_t {
-    imaging_coherent_lines_role_picture,
-    imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along, over the whole picture at any size"),
-    imaging_coherent_lines_role_drawing
-} imaging_coherent_lines_role;
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_contour_role : uint32_t {
     imaging_contour_role_drawing MEANING("The lines over what lies under them"),
@@ -176,6 +133,63 @@ typedef struct imaging_contours {
     size_t mark_count;
     imaging_contour_sheet sheet;
 } imaging_contours;
+
+#endif
+
+// --- [LINES]
+
+typedef struct SUBJECT(pattern) imaging_coherent_lines {
+    packed_float4 ink;
+    packed_float4 paper;
+    imaging_light_weights light MEANING("Shares of the channels in the light a line stands out by");
+    float width PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Width of a line in texels") USUAL(0.5F, 16.0F);
+    float threshold PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least difference in light between a line of that width and its surroundings, as a share of white") USUAL(0.0F, 0.1F);
+    float softness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Rise in that difference from paper to full ink") USUAL(0.0F, 0.1F);
+    float coherence PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Reach of the smoothing each way along a line in line widths, 0 to keep every break") USUAL(0.0F, 2.0F);
+    float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
+    imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the form of the whole, gathered from a copy of any size");
+} imaging_coherent_lines;
+
+static_assert(sizeof(imaging_coherent_lines) == 88U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
+
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_coherent_lines_role : uint32_t {
+    imaging_coherent_lines_role_picture,
+    imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along, over the whole picture at any size"),
+    imaging_coherent_lines_role_drawing
+} imaging_coherent_lines_role;
+
+#endif
+
+// --- [MATTES]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_matte_role : uint32_t { imaging_edge_matte_role_picture, imaging_edge_matte_role_matte } imaging_edge_matte_role;
+
+typedef struct imaging_edge_matte {
+    imaging_threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width each way over which the slope is measured, 0 for none") USUAL(0.0F, 8.0F);
+} imaging_edge_matte;
+
+static_assert(sizeof(imaging_edge_matte) == 56U && alignof(imaging_edge_matte) == 4U);
+
+// --- [SHARPNESS]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sharpening_role : uint32_t { imaging_sharpening_role_picture, imaging_sharpening_role_sharp } imaging_sharpening_role;
+
+typedef struct imaging_adaptive_sharpen {
+    imaging_light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
+    float amount PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 2.0F);
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
+    float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
+    float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
+} imaging_adaptive_sharpen;
+
+static_assert(sizeof(imaging_adaptive_sharpen) == 28U && alignof(imaging_adaptive_sharpen) == 4U);
+
+#ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -250,4 +264,5 @@ template <typename Read>
     };
     return center.a > 0.0F && settings.amount != 0.0F && settings.radius > 0.0F ? sharpened() : center;
 }
+
 #endif

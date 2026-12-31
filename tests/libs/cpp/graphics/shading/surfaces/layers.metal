@@ -15,13 +15,9 @@ constexpr constant uint paths_per_thread = 64U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sample_index(const uint columns) -> uint { return grid_thread.y * columns + grid_thread.x; }
-
-[[gnu::always_inline]] static inline auto seen(const shading_surface_properties surface, const float3 view) {
-    return graphics::shading::bsdf(graphics::shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
-}
-
 static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(lane, path, 1U).xyz; }
+
+static inline auto sample_index(const uint columns) -> uint { return grid_thread.y * columns + grid_thread.x; }
 
 template <typename Response>
 [[gnu::always_inline]] static inline auto sampled_light(const Response response, const graphics::shading::Light lamp, const uint key) -> float3 {
@@ -34,6 +30,10 @@ template <typename Response>
         const auto found = lamp.found(float3(0.0F), traced.direction);
         return sum + seen.value * placed.radiance * safe_div(1.0F, placed.density + seen.density) + traced.throughput * found.radiance * safe_div(traced.density, traced.density + found.density);
     }) / float(paths_per_thread);
+}
+
+[[gnu::always_inline]] static inline auto seen(const shading_surface_properties surface, const float3 view) {
+    return graphics::shading::bsdf(graphics::shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -57,6 +57,17 @@ template <typename Response>
         return held + (brute_force ? brute(random) : traced(random));
     });
     output[grid_thread.z * grid.x * grid.y + lane] = packed_float4(sum * (metal::select(1.0F, 4.0F * M_PI_F, brute_force) / float(paths_per_thread)));
+}
+
+[[kernel]] void reciprocity_probe(device packed_float4* output [[buffer(0)]],
+    const device shading_surface_properties* surfaces [[buffer(1)]],
+    const device packed_float4* views [[buffer(2)]],
+    const device packed_float4* lights [[buffer(3)]],
+    uint2 grid [[threads_per_grid]]) {
+    const uint item = grid_thread.y;
+    const float3 ends[] = {float4(views[item]).xyz, float4(lights[item]).xyz};
+    const float3 light = ends[1U - grid_thread.x];
+    output[sample_index(grid.x)] = packed_float4(packed_float3(seen(surfaces[item], ends[grid_thread.x]).evaluate(light).value / light.z), 1.0F);
 }
 
 [[kernel]] void lamp_probe(device packed_float2* output [[buffer(0)]],
@@ -161,17 +172,6 @@ template <typename Response>
         return held + float2(scattered.value.x, scattered.density);
     });
     output[lane] = packed_float2(sum * (4.0F * M_PI_F / float(paths_per_thread)));
-}
-
-[[kernel]] void reciprocity_probe(device packed_float4* output [[buffer(0)]],
-    const device shading_surface_properties* surfaces [[buffer(1)]],
-    const device packed_float4* views [[buffer(2)]],
-    const device packed_float4* lights [[buffer(3)]],
-    uint2 grid [[threads_per_grid]]) {
-    const uint item = grid_thread.y;
-    const float3 ends[] = {float4(views[item]).xyz, float4(lights[item]).xyz};
-    const float3 light = ends[1U - grid_thread.x];
-    output[sample_index(grid.x)] = packed_float4(packed_float3(seen(surfaces[item], ends[grid_thread.x]).evaluate(light).value / light.z), 1.0F);
 }
 
 [[kernel]] void conductor_probe(

@@ -23,8 +23,6 @@ target_link_libraries(
     PRIVATE glaze::glaze rasm-imaging rasm-materials-processor rasm-outcomes rasm-parameters rasm-scheduling-abi rasm-shading WebP::webp
 )
 
-# --- [PICTURES] -------------------------------------------------------------------------
-
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     get_target_property(shaders rasm-materials-processor LOWERED_SHADERS)
     set(looks "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json")

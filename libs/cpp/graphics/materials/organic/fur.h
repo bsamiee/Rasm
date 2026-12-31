@@ -55,6 +55,8 @@ typedef struct ROLE(substance, 0.15F) SUBJECT(form) material_fur {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Coat_frame {
     Dual<2> along;
     Dual<2> across;

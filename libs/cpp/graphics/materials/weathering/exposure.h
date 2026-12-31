@@ -25,7 +25,6 @@ typedef struct ROLE(wear, 3.0F) SUBJECT(age) material_eaves {
 static_assert(sizeof(material_eaves) == 12U);
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/properties.h"
 

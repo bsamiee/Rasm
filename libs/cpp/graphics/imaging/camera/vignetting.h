@@ -27,10 +27,11 @@ typedef struct SUBJECT(tone) imaging_vignette {
 static_assert(sizeof(imaging_vignette) == 448U && alignof(imaging_vignette) == 8U && __builtin_offsetof(imaging_vignette, lens) == 16U && __builtin_offsetof(imaging_vignette, falloff) == 412U
               && __builtin_offsetof(imaging_vignette, window) == 428U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
 #include "graphics/imaging/color/step_arguments.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto vignette_applied(const float4 color, const Step_site site, const imaging_vignette vignette, const Step_payload payload) -> float4 {
     const auto fitted = [&]() __attribute__((always_inline)) {
@@ -53,4 +54,5 @@ static_assert(sizeof(imaging_vignette) == 448U && alignof(imaging_vignette) == 8
     };
     return vignette.opacity > 0.0F ? darkened() : color;
 }
+
 #endif

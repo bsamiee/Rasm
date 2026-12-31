@@ -98,7 +98,15 @@ auto crossing(const effect_transition_scene& scene, float width, float height) -
     return travel > 0.0F && distance > 0.0F ? distance / (wipe.speed * travel) : scene.timing.seconds;
 }
 
+}
+
+extern "C" auto effect_transition_duration(const effect_transition_scene* scene, float width, float height) noexcept -> float {
+    return scene->wipe.speed > 0.0F && scene->wipe.cell <= 0.0F ? crossing(*scene, width, height) : scene->timing.seconds;
+}
+
 // --- [COST]
+
+namespace {
 
 template <typename Geometry>
 auto weight(const effect_transition_scene& scene, const Plan& plan) -> float {
@@ -300,12 +308,6 @@ auto planned(effect_transition transition, const scheduling_request& request) ->
     __builtin_verbose_trap("effect_transition_geometry", "a transition has a geometry no case names");
 }
 
-}
-
-// --- [INTERFACE]
-
-extern "C" auto effect_transition_duration(const effect_transition_scene* scene, float width, float height) noexcept -> float {
-    return scene->wipe.speed > 0.0F && scene->wipe.cell <= 0.0F ? crossing(*scene, width, height) : scene->timing.seconds;
 }
 
 SCHEDULING_PLAN(effect_transition, effect_transition, transition)

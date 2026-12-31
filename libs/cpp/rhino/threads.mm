@@ -77,6 +77,15 @@ struct Protected_region::Queue {
 
 Protected_region::Protected_region() noexcept { pending.active.fetch_add(1UZ, std::memory_order::seq_cst); }
 
+Protected_region::~Protected_region() noexcept {
+    const bool wake = pending.active.fetch_sub(1UZ, std::memory_order::seq_cst) == 1UZ && pending.tail.load(std::memory_order::relaxed) != nullptr;
+    const auto installed = wake ? pending.gate.run([] { return pending.source; }) : std::nullopt;
+    std::ranges::for_each(installed, [](CFRunLoopSourceRef source) static {
+        CFRunLoopSourceSignal(source);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    });
+}
+
 auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
     const auto install = [] {
         CFRunLoopSourceContext context{};
@@ -90,15 +99,6 @@ auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
     };
     const Protected_region region;
     return pending.gate.run([&] { return pending.source ? std::expected<void, Rhino_error>{} : install(); });
-}
-
-Protected_region::~Protected_region() noexcept {
-    const bool wake = pending.active.fetch_sub(1UZ, std::memory_order::seq_cst) == 1UZ && pending.tail.load(std::memory_order::relaxed) != nullptr;
-    const auto installed = wake ? pending.gate.run([] { return pending.source; }) : std::nullopt;
-    std::ranges::for_each(installed, [](CFRunLoopSourceRef source) static {
-        CFRunLoopSourceSignal(source);
-        CFRunLoopWakeUp(CFRunLoopGetMain());
-    });
 }
 
 auto Protected_region::retire(std::shared_ptr<Retire_node> object) noexcept -> void {

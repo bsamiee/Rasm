@@ -22,6 +22,7 @@
 #include "liquid.h"
 
 namespace graphics::simulation {
+
 namespace {
 
 using imaging::Multigrid;
@@ -31,6 +32,8 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Parcels {
     Resource points;
@@ -146,6 +149,8 @@ struct Tank {
         });
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const simulation_liquid_step& step, scheduling_request request) -> std::expected<Plan, scheduling_refusal> {
     auto frame = step.frame;

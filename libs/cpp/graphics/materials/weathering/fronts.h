@@ -93,7 +93,6 @@ static_assert(sizeof(material_nucleation_sites) == 40U && alignof(material_nucle
 static_assert(sizeof(material_preference) == 48U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 328U && alignof(material_fronts) == 8U);
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -103,6 +102,8 @@ static_assert(sizeof(material_preference) == 48U && sizeof(material_line_source)
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ground_frame {
     metal::float3x3 axes MEANING("Right, down and out for someone who faces the surface upright, the same on every chart of an object, and those of the material where it lies in its plane");
@@ -286,7 +287,175 @@ struct Front_ground {
         return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
     }
 
-    auto front(const Dual<2> dose, const Front_entry entry, const Front_border border) const -> Front;
+    [[gnu::always_inline]] auto front(const Dual<2> dose, const Front_entry entry, const Front_border border) const -> Front {
+        return by_reference([&]() __attribute__((always_inline)) -> Front {
+            struct Nearest_arrivals {
+                float2 arrival;
+                int4 winner;
+                int4 second;
+                float depth;
+                int4 deepest;
+            };
+
+            struct Mean_front {
+                Dual<2> age;
+                Dual<2> share;
+
+                auto beside(const Mean_front other) const -> Mean_front {
+                    const Dual<2> both = share + other.share;
+                    return share.value <= 0.0F ? other : other.share.value <= 0.0F ? *this : Mean_front{(age * share + other.age * other.share) / both, both - share * other.share};
+                }
+            };
+
+            const Dual<2> exposure = (dose * rate).without_unresolved_variance();
+            const auto closing = [&]() -> Mean_front {
+                const float sides = border.extent.x + border.extent.y;
+                const Dual<2> ran = max(exposure - border.delay, 0.0F) * sites.speed;
+                const Dual<2> met = min(ran, metal::min(border.extent.x, border.extent.y));
+                const Dual<2> mean = ran - met * (0.5F * sides - 2.0F / 3.0F * met) / (sides - met);
+                return {mean * (1.0F / sites.speed), met * (sides - met) * (border.unseen / (border.extent.x * border.extent.y))};
+            };
+            const Mean_front closed_in = border.unseen > 0.0F ? closing() : Mean_front{};
+            const auto entered = [&]() __attribute__((always_inline)) -> Front {
+                const Dual<2> passed = exposure - entry.arrival;
+                const Dual<2> reached = shape_coverage(-passed);
+                const Dual<2> spotted = (1.0F - reached) * closed_in.share;
+                const Dual<2> covered = reached + spotted;
+                const Dual<2> behind = spotted.value > 0.0F ? (passed * reached + closed_in.age * spotted) / covered : passed;
+                const Dual<2> depth = mix(passed, closed_in.age, spotted) * sites.speed;
+                return {
+                    .age = behind / rate,
+                    .depth = depth,
+                    .seam = depth,
+                    .radius = entry.path,
+                    .covered = covered,
+                    .parent = entry.name,
+                    .since = dose.value - entry.wait / rate.value,
+                    .from_line = true
+                };
+            };
+            const auto spread = [&]() __attribute__((always_inline)) -> Front {
+                const Steps<Boolean_model::most_levels> sizes(sites.sizes.count());
+                const Dual<2> pixel = footprint();
+                const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
+
+                const auto center = [](const int size) { return size == 0 ? 1.25F : 0.75F; };
+                constexpr float band = 0.5F;
+                const auto again = [&](const int4 site) __attribute__((always_inline)) {
+                    const Colony from = colony(site);
+                    const Dual<2> beside = along - from.origin.x;
+                    const Dual<2> y = across - from.origin.y;
+                    const Front_outline rim(away(beside, y, site.w), strayed(site.w));
+                    const Dual<2> closed = 1.0F - shape_coverage(rim.away - center(site.w), band) * (resolved(site.w) * from.near);
+                    return arrived(from, beside, y, rim.offset, closed, exposure);
+                };
+                const metal::float2x2 grid = counted();
+                const metal::float2x2 steps = grid * metal::transpose(metal::float2x2(along.slope, across.slope));
+                const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int4(0), int4(0), -INFINITY, int4(0)}, [&](const uint generation, const Nearest_arrivals before) {
+                    const int size = int(generation);
+                    const int side = size == 0 ? 4 : 3;
+                    const float scale = metal::ldexp(1.0F, size);
+                    const float outline = strayed(size).value;
+                    const float shown = resolved(size).value;
+                    const int3 base = corner(place(size) - 0.5F * float(size == 0) - 1.0F);
+                    return fold(Steps<64U>(uint(side * side * (flat ? 1 : side))), before, [&](const uint index, const Nearest_arrivals best) {
+                        const int4 site(base + int3(int(index) % side, int(index) / side % side, int(index) / (side * side)), size);
+                        const Colony own = colony(site);
+                        const auto ranked = [&] {
+                            const float2 delta = float2(along.value, across.value) - own.origin;
+                            const float2 cells = grid * delta;
+                            const float radius = metal::length(cells);
+                            const float distance = metal::max(radius * scale, FLT_EPSILON);
+                            const float2 slope = (safe_div(1.0F, radius) * cells) * steps * scale;
+                            const float width = metal::length(float3(slope, band));
+                            const float open = metal::smoothstep(-0.5F, 0.5F, (center(size) - distance) / width);
+                            const float offset = outline * metal::powr(distance, 1.0F / 3.0F);
+                            const auto found = arrived(own, delta.x, delta.y, offset, 1.0F - open * (shown * own.near), exposure.value);
+                            const float arrival = found.arrival;
+                            const float depth = found.depth(exposure.value);
+                            const auto raced = arrival < best.arrival.x
+                                                   ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::winner, &Nearest_arrivals::second>(best, float2(arrival, best.arrival.x), site, best.winner)
+                                               : arrival < best.arrival.y ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::second>(best, float2(best.arrival.x, arrival), site)
+                                                                          : best;
+                            return depth > best.depth ? with<&Nearest_arrivals::depth, &Nearest_arrivals::deepest>(raced, depth, site) : raced;
+                        };
+                        return own.near > 0.0F ? ranked() : best;
+                    });
+                });
+                const Arrival<Dual<2>> nearest = again(race.winner);
+                const bool from_entry = entry.open && entry.arrival.value < nearest.arrival.value;
+                const Arrival<Dual<2>> first = from_entry ? Arrival<Dual<2>>{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : nearest;
+                const Arrival<Dual<2>> deepest = metal::all(race.deepest == race.winner) ? nearest : again(race.deepest);
+                const Dual<2> interior = deepest.depth(exposure);
+                const Dual<2> depth = entry.open ? max(interior, (exposure - entry.arrival) * sites.speed) : interior;
+                const Dual<2> following = from_entry ? nearest.arrival : again(race.second).arrival;
+                const Dual<2> second = entry.open && !from_entry ? min(entry.arrival, following) : following;
+
+                const Dual<2> lost = fold(sizes, Dual<2>(), [&](const uint generation, const Dual<2> sum) { return sum + sites.sizes.fraction(generation) * (1.0F - resolved(int(generation))); });
+                const auto averaged = [&]() -> Mean_front {
+                    constexpr metal::array<float2, 4> gauss_legendre{{{0.0694318442F, 0.1739274226F}, {0.3300094782F, 0.3260725774F}, {0.6699905218F, 0.3260725774F}, {0.9305681558F, 0.1739274226F}}};
+                    constexpr float series_reach = 0.5F;
+                    const float passing = exposure.value;
+                    const float wedge = metal::max(carry, 1.0F);
+                    const float swept = M_PI_F - metal::acos(1.0F / wedge) + metal::sqrt((wedge - 1.0F) * (wedge + 1.0F));
+                    const float wait = metal::max(sites.delay, FLT_EPSILON * passing);
+                    const float reach = sites.speed * wait / sites.sizes.most;
+                    const float kept = started();
+                    const float crowding = kept * swept * sites.speed_moment(2.0F) * reach * reach;
+                    const float scored = kept * scoring * (cell.x / sites.sizes.most) * sites.speed_moment(1.0F) * reach;
+                    const auto filled = [&](const float fraction) {
+                        const float waits = fraction * passing / wait;
+                        const float series = waits * waits * waits * (1.0F / 3.0F - waits * (1.0F / 12.0F - waits * (1.0F / 60.0F - waits / 360.0F)));
+                        const float started = -expm1(-waits);
+                        const float area = metal::select(waits * (waits - 2.0F) + 2.0F * started, series, waits < series_reach);
+                        const float initial_distance = waits * waits * (0.5F - waits * (1.0F / 6.0F - waits * (1.0F / 24.0F - waits / 120.0F)));
+                        const float distance = metal::select(waits - started, initial_distance, waits < series_reach);
+                        const float density = crowding * area + scored * distance;
+                        const float load = lost.value * density;
+                        const float open = metal::exp(-load);
+                        const float growing = wait > sites.delay ? (crowding * area + density) / passing : (2.0F * crowding * distance + scored * started) * (fraction / wait);
+                        return float3(-expm1(-load, open), open * lost.value * growing, open * density);
+                    };
+                    const auto moment = [&](const float2 node) {
+                        const float3 share = filled(1.0F - node.x);
+                        return node.y * float4(share, 2.0F * node.x * share.x);
+                    };
+                    const auto moments = [&](const auto... node) { return (... + moment(gauss_legendre[node])); };
+                    const float3 share = filled(1.0F);
+                    const float4 mean = safe_div(moments(0U, 1U, 2U, 3U), float4(share.x));
+                    const float2 change = passing * (mean.yz - mean.x * safe_div(share.yz, float2(share.x)));
+                    const auto adjusted = [&](const float level, const float2 rates) { return exposure.mapped(level, rates.x) + lost.mapped(0.0F, rates.y); };
+                    const float variance = passing * passing * metal::max(mean.w - mean.x * mean.x, 0.0F);
+                    return {with<&Dual<2>::variance>(adjusted(passing * mean.x, change + float2(mean.x, 0.0F)), variance), adjusted(share.x, share.yz)};
+                };
+                const Mean_front mean = (metal::min(lost.value, exposure.value) > FLT_EPSILON ? averaged() : Mean_front{}).beside(closed_in);
+                const Dual<2> passed = exposure - first.arrival;
+                const Dual<2> reached = shape_coverage(-passed);
+                const Dual<2> spotted = (1.0F - reached) * mean.share;
+                const Dual<2> covered = reached + spotted;
+                const Dual<2> smaller = metal::min(reached.value, spotted.value) > 0.0F ? min(reached, spotted) / covered : Dual<2>();
+                const bool nearer = reached.value >= spotted.value;
+                const Dual<2> seen = nearer ? 1.0F - smaller : smaller;
+                const Dual<2> unresolved = nearer ? smaller : 1.0F - smaller;
+                const uint4 words = hashed(named(race.winner), seed + 3U);
+                const float4 draws = unit_draws(words) - 0.5F;
+                return {
+                    (passed * seen + mean.age * unresolved) / rate,
+                    mix(depth, mean.age.without_unresolved_variance() * sites.speed, spotted),
+                    (second - first.arrival) * (0.5F * first.pace * seen) + 0.5F * sites.sizes.most * unresolved,
+                    first.path * seen,
+                    covered,
+                    rotation(axis) * Dual_vector<2, 2>{{{first.along, first.across}}},
+                    {0.5F + draws.x * seen, 0.5F + draws.y * seen, 0.5F + draws.z * seen.value, 0.5F + draws.w * seen.value},
+                    words.x,
+                    metal::ldexp(sites.sizes.most, -race.winner.w),
+                    metal::mix(mean.age.value, exposure.value - first.wait, seen.value) / rate.value,
+                    from_entry
+                };
+            };
+            return metal::min(sites.sizes.most, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
+        });
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -364,169 +533,6 @@ inline auto material_preference::operator()(const Surface_state& held, const Dua
 }
 
 // --- [PROPAGATION]
-
-[[gnu::always_inline]] inline auto Front_ground::front(const Dual<2> dose, const Front_entry entry, const Front_border border) const -> Front {
-    return by_reference([&]() __attribute__((always_inline)) -> Front {
-        struct Nearest_arrivals {
-            float2 arrival;
-            int4 winner;
-            int4 second;
-            float depth;
-            int4 deepest;
-        };
-
-        struct Mean_front {
-            Dual<2> age;
-            Dual<2> share;
-
-            auto beside(const Mean_front other) const -> Mean_front {
-                const Dual<2> both = share + other.share;
-                return share.value <= 0.0F ? other : other.share.value <= 0.0F ? *this : Mean_front{(age * share + other.age * other.share) / both, both - share * other.share};
-            }
-        };
-
-        const Dual<2> exposure = (dose * rate).without_unresolved_variance();
-        const auto closing = [&]() -> Mean_front {
-            const float sides = border.extent.x + border.extent.y;
-            const Dual<2> ran = max(exposure - border.delay, 0.0F) * sites.speed;
-            const Dual<2> met = min(ran, metal::min(border.extent.x, border.extent.y));
-            const Dual<2> mean = ran - met * (0.5F * sides - 2.0F / 3.0F * met) / (sides - met);
-            return {mean * (1.0F / sites.speed), met * (sides - met) * (border.unseen / (border.extent.x * border.extent.y))};
-        };
-        const Mean_front closed_in = border.unseen > 0.0F ? closing() : Mean_front{};
-        const auto entered = [&]() __attribute__((always_inline)) -> Front {
-            const Dual<2> passed = exposure - entry.arrival;
-            const Dual<2> reached = shape_coverage(-passed);
-            const Dual<2> spotted = (1.0F - reached) * closed_in.share;
-            const Dual<2> covered = reached + spotted;
-            const Dual<2> behind = spotted.value > 0.0F ? (passed * reached + closed_in.age * spotted) / covered : passed;
-            const Dual<2> depth = mix(passed, closed_in.age, spotted) * sites.speed;
-            return {
-                .age = behind / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = covered, .parent = entry.name, .since = dose.value - entry.wait / rate.value, .from_line = true
-            };
-        };
-        const auto spread = [&]() __attribute__((always_inline)) -> Front {
-            const Steps<Boolean_model::most_levels> sizes(sites.sizes.count());
-            const Dual<2> pixel = footprint();
-            const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
-
-            const auto center = [](const int size) { return size == 0 ? 1.25F : 0.75F; };
-            constexpr float band = 0.5F;
-            const auto again = [&](const int4 site) __attribute__((always_inline)) {
-                const Colony from = colony(site);
-                const Dual<2> beside = along - from.origin.x;
-                const Dual<2> y = across - from.origin.y;
-                const Front_outline rim(away(beside, y, site.w), strayed(site.w));
-                const Dual<2> closed = 1.0F - shape_coverage(rim.away - center(site.w), band) * (resolved(site.w) * from.near);
-                return arrived(from, beside, y, rim.offset, closed, exposure);
-            };
-            const metal::float2x2 grid = counted();
-            const metal::float2x2 steps = grid * metal::transpose(metal::float2x2(along.slope, across.slope));
-            const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int4(0), int4(0), -INFINITY, int4(0)}, [&](const uint generation, const Nearest_arrivals before) {
-                const int size = int(generation);
-                const int side = size == 0 ? 4 : 3;
-                const float scale = metal::ldexp(1.0F, size);
-                const float outline = strayed(size).value;
-                const float shown = resolved(size).value;
-                const int3 base = corner(place(size) - 0.5F * float(size == 0) - 1.0F);
-                return fold(Steps<64U>(uint(side * side * (flat ? 1 : side))), before, [&](const uint index, const Nearest_arrivals best) {
-                    const int4 site(base + int3(int(index) % side, int(index) / side % side, int(index) / (side * side)), size);
-                    const Colony own = colony(site);
-                    const auto ranked = [&] {
-                        const float2 delta = float2(along.value, across.value) - own.origin;
-                        const float2 cells = grid * delta;
-                        const float radius = metal::length(cells);
-                        const float distance = metal::max(radius * scale, FLT_EPSILON);
-                        const float2 slope = (safe_div(1.0F, radius) * cells) * steps * scale;
-                        const float width = metal::length(float3(slope, band));
-                        const float open = metal::smoothstep(-0.5F, 0.5F, (center(size) - distance) / width);
-                        const float offset = outline * metal::powr(distance, 1.0F / 3.0F);
-                        const auto found = arrived(own, delta.x, delta.y, offset, 1.0F - open * (shown * own.near), exposure.value);
-                        const float arrival = found.arrival;
-                        const float depth = found.depth(exposure.value);
-                        const auto raced = arrival < best.arrival.x
-                                               ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::winner, &Nearest_arrivals::second>(best, float2(arrival, best.arrival.x), site, best.winner)
-                                           : arrival < best.arrival.y ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::second>(best, float2(best.arrival.x, arrival), site)
-                                                                      : best;
-                        return depth > best.depth ? with<&Nearest_arrivals::depth, &Nearest_arrivals::deepest>(raced, depth, site) : raced;
-                    };
-                    return own.near > 0.0F ? ranked() : best;
-                });
-            });
-            const Arrival<Dual<2>> nearest = again(race.winner);
-            const bool from_entry = entry.open && entry.arrival.value < nearest.arrival.value;
-            const Arrival<Dual<2>> first = from_entry ? Arrival<Dual<2>>{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : nearest;
-            const Arrival<Dual<2>> deepest = metal::all(race.deepest == race.winner) ? nearest : again(race.deepest);
-            const Dual<2> interior = deepest.depth(exposure);
-            const Dual<2> depth = entry.open ? max(interior, (exposure - entry.arrival) * sites.speed) : interior;
-            const Dual<2> following = from_entry ? nearest.arrival : again(race.second).arrival;
-            const Dual<2> second = entry.open && !from_entry ? min(entry.arrival, following) : following;
-
-            const Dual<2> lost = fold(sizes, Dual<2>(), [&](const uint generation, const Dual<2> sum) { return sum + sites.sizes.fraction(generation) * (1.0F - resolved(int(generation))); });
-            const auto averaged = [&]() -> Mean_front {
-                constexpr metal::array<float2, 4> gauss_legendre{{{0.0694318442F, 0.1739274226F}, {0.3300094782F, 0.3260725774F}, {0.6699905218F, 0.3260725774F}, {0.9305681558F, 0.1739274226F}}};
-                constexpr float series_reach = 0.5F;
-                const float passing = exposure.value;
-                const float wedge = metal::max(carry, 1.0F);
-                const float swept = M_PI_F - metal::acos(1.0F / wedge) + metal::sqrt((wedge - 1.0F) * (wedge + 1.0F));
-                const float wait = metal::max(sites.delay, FLT_EPSILON * passing);
-                const float reach = sites.speed * wait / sites.sizes.most;
-                const float kept = started();
-                const float crowding = kept * swept * sites.speed_moment(2.0F) * reach * reach;
-                const float scored = kept * scoring * (cell.x / sites.sizes.most) * sites.speed_moment(1.0F) * reach;
-                const auto filled = [&](const float fraction) {
-                    const float waits = fraction * passing / wait;
-                    const float series = waits * waits * waits * (1.0F / 3.0F - waits * (1.0F / 12.0F - waits * (1.0F / 60.0F - waits / 360.0F)));
-                    const float started = -expm1(-waits);
-                    const float area = metal::select(waits * (waits - 2.0F) + 2.0F * started, series, waits < series_reach);
-                    const float initial_distance = waits * waits * (0.5F - waits * (1.0F / 6.0F - waits * (1.0F / 24.0F - waits / 120.0F)));
-                    const float distance = metal::select(waits - started, initial_distance, waits < series_reach);
-                    const float density = crowding * area + scored * distance;
-                    const float load = lost.value * density;
-                    const float open = metal::exp(-load);
-                    const float growing = wait > sites.delay ? (crowding * area + density) / passing : (2.0F * crowding * distance + scored * started) * (fraction / wait);
-                    return float3(-expm1(-load, open), open * lost.value * growing, open * density);
-                };
-                const auto moment = [&](const float2 node) {
-                    const float3 share = filled(1.0F - node.x);
-                    return node.y * float4(share, 2.0F * node.x * share.x);
-                };
-                const auto moments = [&](const auto... node) { return (... + moment(gauss_legendre[node])); };
-                const float3 share = filled(1.0F);
-                const float4 mean = safe_div(moments(0U, 1U, 2U, 3U), float4(share.x));
-                const float2 change = passing * (mean.yz - mean.x * safe_div(share.yz, float2(share.x)));
-                const auto adjusted = [&](const float level, const float2 rates) { return exposure.mapped(level, rates.x) + lost.mapped(0.0F, rates.y); };
-                const float variance = passing * passing * metal::max(mean.w - mean.x * mean.x, 0.0F);
-                return {with<&Dual<2>::variance>(adjusted(passing * mean.x, change + float2(mean.x, 0.0F)), variance), adjusted(share.x, share.yz)};
-            };
-            const Mean_front mean = (metal::min(lost.value, exposure.value) > FLT_EPSILON ? averaged() : Mean_front{}).beside(closed_in);
-            const Dual<2> passed = exposure - first.arrival;
-            const Dual<2> reached = shape_coverage(-passed);
-            const Dual<2> spotted = (1.0F - reached) * mean.share;
-            const Dual<2> covered = reached + spotted;
-            const Dual<2> smaller = metal::min(reached.value, spotted.value) > 0.0F ? min(reached, spotted) / covered : Dual<2>();
-            const bool nearer = reached.value >= spotted.value;
-            const Dual<2> seen = nearer ? 1.0F - smaller : smaller;
-            const Dual<2> unresolved = nearer ? smaller : 1.0F - smaller;
-            const uint4 words = hashed(named(race.winner), seed + 3U);
-            const float4 draws = unit_draws(words) - 0.5F;
-            return {
-                (passed * seen + mean.age * unresolved) / rate,
-                mix(depth, mean.age.without_unresolved_variance() * sites.speed, spotted),
-                (second - first.arrival) * (0.5F * first.pace * seen) + 0.5F * sites.sizes.most * unresolved,
-                first.path * seen,
-                covered,
-                rotation(axis) * Dual_vector<2, 2>{{{first.along, first.across}}},
-                {0.5F + draws.x * seen, 0.5F + draws.y * seen, 0.5F + draws.z * seen.value, 0.5F + draws.w * seen.value},
-                words.x,
-                metal::ldexp(sites.sizes.most, -race.winner.w),
-                metal::mix(mean.age.value, exposure.value - first.wait, seen.value) / rate.value,
-                from_entry
-            };
-        };
-        return metal::min(sites.sizes.most, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
-    });
-}
 
 [[gnu::always_inline]] inline auto material_fronts::within(const material_nucleation_sites others, const uint index) const -> material_fronts {
     return {.sites = others, .grain = grain, .wander = wander, .seed = branch(seed, index)};

@@ -19,6 +19,7 @@ typedef struct SUBJECT(form) imaging_film_gauge {
 } imaging_film_gauge;
 
 #ifdef __METAL_VERSION__
+
 struct Film_place {
     float2 at;
     int turn;
@@ -28,6 +29,7 @@ struct Film_picture {
     float2 texel;
     float share;
 };
+
 #endif
 
 typedef struct imaging_film_motion {
@@ -202,6 +204,8 @@ MEMBER(imaging_film_frame, printed(self:on:enlargement:)) static inline imaging_
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto imaging_film_frame::draws(const uint stream) const -> uint { return imaging_film_draws(*this, stream); }
 

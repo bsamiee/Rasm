@@ -6,6 +6,14 @@
 #include "marks.h"
 #include "series.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace graphics::charts {
+
+constexpr constant float4 nowhere(2.0F, 2.0F, 0.0F, 1.0F);
+
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Mark_vertex {
@@ -26,11 +34,7 @@ struct Bar_vertex {
     uint row [[flat]];
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace graphics::charts {
-
-constexpr constant float4 nowhere(2.0F, 2.0F, 0.0F, 1.0F);
 
 struct Passing {
     float progress;
@@ -46,11 +50,6 @@ struct Passing {
     }
 };
 
-template <auto Member, typename Record>
-static inline auto answered(const constant Record& settings, const device field_knot* const knots, const Passing passing, const uint row) -> float4 {
-    return passing([&](const bool earlier) { return channel_answer((earlier ? settings.earlier : settings.rows).*Member, knots, row); });
-}
-
 struct Placed_mark {
     Passing passing;
     float2 center;
@@ -60,35 +59,7 @@ struct Placed_mark {
     uint shape;
 
     static auto of(const constant chart_marks& settings, const device field_knot* const knots, const device chart_shape* const shapes, const device chart_bin* const bins, const uint row)
-        -> Placed_mark {
-#pragma METAL fp math_mode(safe)
-        const chart_frame frame = settings.frame;
-        const bool crowds = settings.crowding.handover[1] > 0.0F || settings.crowding.thinning > 0.0F;
-        const auto mark = [&](const constant chart_rows& rows) { return row < rows.count ? coordinates(frame, float2(column_value(rows.across, row), column_value(rows.up, row))) : float2(INFINITY); };
-        const float2 now = mark(settings.rows);
-        const float2 before = settings.progress < 1.0F ? mark(settings.earlier) : now;
-        const auto between = Passing::between(present(before), present(now), settings.progress);
-        const float2 shares = between([&](const bool earlier) { return earlier ? before : now; });
-        const float2 place(chart_frame_point(frame, shares.x, shares.y));
-        const auto thinned = [&] {
-            const Lattice lattice(settings.lattice);
-            const uint cell = lattice.index(lattice.place(frame, shares));
-            const float rows = cell != ~0U ? chart_lattice_counted(lattice.held, bins, cell) : 0.0F;
-            return (1.0F - chart_handover_share(settings.crowding, rows)) / (1.0F + settings.crowding.thinning * metal::max(rows - 1.0F, 0.0F));
-        };
-        const auto drawn = [&] {
-            const float size = answered<&chart_rows::radius>(settings, knots, between, row).x;
-            const chart_column figures = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
-            const float name = column_value(figures, row);
-            const uint figure = name > 0.0F && name < 0x1p32F ? uint(name) % settings.shapes : 0U;
-            const packed_float3 spread = chart_shape_extent(shapes[figure], size);
-            const bool boxed = shapes[figure].ink > 0.0F || shapes[figure].arm > 0.0F;
-            const float farthest = (boxed ? metal::length(float2(spread.x, spread.y)) : metal::max(spread.x, spread.y)) + 0.5F * settings.outline_width;
-            const float ink = between.shown * metal::saturate(answered<&chart_rows::opacity>(settings, knots, between, row).x);
-            return Placed_mark{between, place, spread, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
-        };
-        return between.shown > 0.0F ? drawn() : Placed_mark{between, place, {}, 0.0F, 0.0F, 0U};
-    }
+        -> Placed_mark;
 
     auto seen(const Page page) const thread -> bool {
         const float2 around(reach + page.pixel(center));
@@ -97,6 +68,44 @@ struct Placed_mark {
         return strength > 0.0F && middle.w + across.w > 0.0F && metal::all(metal::abs(middle.xy) - across.xy <= middle.w + across.w);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <auto Member, typename Record>
+static inline auto answered(const constant Record& settings, const device field_knot* const knots, const Passing passing, const uint row) -> float4 {
+    return passing([&](const bool earlier) { return channel_answer((earlier ? settings.earlier : settings.rows).*Member, knots, row); });
+}
+
+inline auto Placed_mark::of(const constant chart_marks& settings, const device field_knot* const knots, const device chart_shape* const shapes, const device chart_bin* const bins, const uint row)
+    -> Placed_mark {
+#pragma METAL fp math_mode(safe)
+    const chart_frame frame = settings.frame;
+    const bool crowds = settings.crowding.handover[1] > 0.0F || settings.crowding.thinning > 0.0F;
+    const auto mark = [&](const constant chart_rows& rows) { return row < rows.count ? coordinates(frame, float2(column_value(rows.across, row), column_value(rows.up, row))) : float2(INFINITY); };
+    const float2 now = mark(settings.rows);
+    const float2 before = settings.progress < 1.0F ? mark(settings.earlier) : now;
+    const auto between = Passing::between(present(before), present(now), settings.progress);
+    const float2 shares = between([&](const bool earlier) { return earlier ? before : now; });
+    const float2 place(chart_frame_point(frame, shares.x, shares.y));
+    const auto thinned = [&] {
+        const Lattice lattice(settings.lattice);
+        const uint cell = lattice.index(lattice.place(frame, shares));
+        const float rows = cell != ~0U ? chart_lattice_counted(lattice.held, bins, cell) : 0.0F;
+        return (1.0F - chart_handover_share(settings.crowding, rows)) / (1.0F + settings.crowding.thinning * metal::max(rows - 1.0F, 0.0F));
+    };
+    const auto drawn = [&] {
+        const float size = answered<&chart_rows::radius>(settings, knots, between, row).x;
+        const chart_column figures = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
+        const float name = column_value(figures, row);
+        const uint figure = name > 0.0F && name < 0x1p32F ? uint(name) % settings.shapes : 0U;
+        const packed_float3 spread = chart_shape_extent(shapes[figure], size);
+        const bool boxed = shapes[figure].ink > 0.0F || shapes[figure].arm > 0.0F;
+        const float farthest = (boxed ? metal::length(float2(spread.x, spread.y)) : metal::max(spread.x, spread.y)) + 0.5F * settings.outline_width;
+        const float ink = between.shown * metal::saturate(answered<&chart_rows::opacity>(settings, knots, between, row).x);
+        return Placed_mark{between, place, spread, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
+    };
+    return between.shown > 0.0F ? drawn() : Placed_mark{between, place, {}, 0.0F, 0.0F, 0U};
+}
 
 static inline auto bar_vertex(const device field_knot* const knots, const constant chart_bars& settings, const uint corner, const uint row, const device chart_bucket* const buckets = nullptr)
     -> Bar_vertex {

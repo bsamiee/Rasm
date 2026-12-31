@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/kernel.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
@@ -28,8 +29,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [COMPARISON]
-
 typedef struct material_threshold {
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least distance in Oklab a person sees between two colors, of the body or of any layer by its share, 0 for the usual one")
         USUAL(0.01F, 0.05F);
@@ -51,15 +50,9 @@ typedef struct material_difference {
 
 static_assert(sizeof(material_threshold) == 20U && sizeof(material_difference) == 28U);
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET(material_threshold, seen) = {.color = 0.02F, .gloss = 0.05F, .slope = 0.02F, .share = 0.02F, .gain = 1.0F};
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
-
-// --- [BAKES]
 
 typedef struct REFERENCE SENDABLE material_bake material_bake;
 
@@ -221,6 +214,10 @@ typedef struct material_cost {
     uint32_t parts MEANING("Parts of the domain it writes one after another");
     uint32_t reserved;
 } material_cost;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET(material_threshold, seen) = {.color = 0.02F, .gloss = 0.05F, .slope = 0.02F, .share = 0.02F, .gain = 1.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

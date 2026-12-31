@@ -18,7 +18,6 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct REFERENCE SENDABLE material_search material_search;
-
 typedef struct REFERENCE SENDABLE material_matches material_matches;
 
 // --- [INPUTS]

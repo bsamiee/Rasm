@@ -124,8 +124,6 @@ auto areas_of(const Domain& domain, const material_grouping& rule) -> imaging_re
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto convexity_radii(const Program& program) -> std::vector<float> {
     const auto scales = [](float finest) static {
         return std::views::indices(int{material_shape_scales}) | std::views::transform([=](int scale) { return std::ldexp(finest, material_shape_octaves * scale); });
@@ -426,8 +424,6 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         recorder.run<imaging_relief_plan>(imaging_relief{.domain = measured_over, .complete = domain.covers_all() ? 1U : 0U}, extent, {}, {{imaging_relief_role_levels, levels}});
     });
 
-    // --- [RELIEF]
-
     const auto measured = [&](imaging_relief asked, imaging_relief_role role)->id<MTLTexture> _Nullable {
         asked.domain = measured_over;
         asked.region = domain.inside(over, need);
@@ -463,8 +459,6 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         };
         field.map = field.pieces ? averaged(field) : field.shelters ? opening() : measured({.curvature = {.radius = field.radius}}, imaging_relief_role_curvature);
     });
-
-    // --- [MATTER]
 
     const auto grouped = [&](id<MTLTexture> values) {
         recorder.wait();

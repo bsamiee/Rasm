@@ -187,11 +187,11 @@ typedef struct imaging_color_operation {
     bool runs MEANING("Whether a function that runs any program knows the step. The others run stitched alone");
 } imaging_color_operation;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] imaging_color_operation imaging_color_operation_of(imaging_color_step_code code);
 
@@ -209,9 +209,9 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto film_applied(const float3 color, const imaging_film parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
-
 // --- [STEPS]
+
+inline auto film_applied(const float3 color, const imaging_film parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
 
 template <auto& Applied, shading_color_alpha Alpha, shading_color_alpha Given = Alpha, typename Answers = Step_numbers>
 inline auto color_worked(const float4 given, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
@@ -263,4 +263,5 @@ template <typename Answers = Step_numbers>
     const Worked worked = fold(Steps<imaging_color_program_limit_steps>(count), Worked{unpremultiply(color), {}, steps}, next);
     return associated(float4(display_encoded(worked.color.rgb, worked.encoding), worked.color.a));
 }
+
 #endif

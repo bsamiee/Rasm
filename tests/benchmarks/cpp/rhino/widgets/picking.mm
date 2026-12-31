@@ -32,15 +32,19 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::size_t pick_queries = 64UZ;
+
 constexpr std::uint32_t grid_columns = 32U;
 constexpr double grid_origin_x = -160.0;
 constexpr double grid_origin_y = -90.0;
 constexpr double grid_step_x = 10.32;
 constexpr double grid_step_y = 5.80;
+
 constexpr double sector_inner = 0.35;
 constexpr double sector_outer = 0.70;
+
 constexpr int viewport_width = 1920;
 constexpr int viewport_height = 1080;
+
 constexpr std::uint32_t no_part = std::numeric_limits<std::uint32_t>::max();
 
 // --- [FIXTURES] ------------------------------------------------------------------------

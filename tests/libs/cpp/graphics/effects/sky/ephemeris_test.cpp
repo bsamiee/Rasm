@@ -10,18 +10,22 @@
 
 namespace effects {
 
-using Catch::Matchers::WithinAbs;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
+using Catch::Matchers::WithinAbs;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr double degree = std::numbers::pi / 180;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Seen {
     double altitude;
     double azimuth;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto seen(const packed_float3& direction, double north = 0) -> Seen {
     return {.altitude = std::asin(double{direction.y}) / degree, .azimuth = std::fmod((std::atan2(double{direction.x}, -double{direction.z}) / degree) - north + 360, 360)};

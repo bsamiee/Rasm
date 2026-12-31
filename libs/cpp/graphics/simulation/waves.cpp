@@ -45,12 +45,8 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
         const auto motion = grid_of(scheduling_format_rg32_float, cells);
         const auto state = plan.kept(as_role(simulation_wave_role_state, motion));
 
-        // --- [START]
-
         const bool runs_on = raised == Resource::none && state.previous != Resource::none;
         const auto start = runs_on ? state.previous : plan.run({.function = "simulation_wave_raise"}, motion, {.resources = {raised, openness}, .records = {Record{frame}}});
-
-        // --- [STEPS]
 
         const auto steps = static_cast<std::uint32_t>(std::max(std::ceil(double{frame.interval} * crossed / stable_crossing), 1.0));
         auto divided = frame;

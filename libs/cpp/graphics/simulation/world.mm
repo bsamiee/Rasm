@@ -29,6 +29,7 @@ using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
 using graphics::scheduling::valid;
+using graphics::simulation::World;
 
 namespace graphics::simulation {
 
@@ -142,8 +143,6 @@ auto Step::run(scheduling::Operation operation, scheduling::Stream frames) -> st
 
 Member::~Member() = default;
 
-// --- [SCENES]
-
 auto Member::join(std::int64_t frame, Scene_entry first) -> void {
     made_ = frame;
     spent_ = frame - 1;
@@ -180,8 +179,6 @@ auto Member::forget() -> std::size_t {
     forgotten_ = true;
     return freed;
 }
-
-// --- [STATES]
 
 auto Member::state(std::int64_t frame) const -> std::shared_ptr<const void> { return data::outcomes::find(states_, frame).transform(&State_entry::held).value_or(nullptr); }
 
@@ -241,8 +238,6 @@ auto Member::retire() -> void {
     states_.clear();
     scenes_.clear();
 }
-
-// --- [STEPS]
 
 auto Member::reach(Step& step, std::optional<std::int64_t> opening) -> std::expected<void, Failure> {
     const auto frame = step.moment.frame;
@@ -479,8 +474,6 @@ auto World::frame() const -> std::shared_ptr<const Frame> {
 }
 
 }
-
-using graphics::simulation::World;
 
 // --- [INTERFACE]
 

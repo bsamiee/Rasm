@@ -18,6 +18,8 @@
 #include "graphics/scheduling/plan.hxx"
 #include "padding.h"
 
+namespace {
+
 using graphics::scheduling::buffer;
 using graphics::scheduling::constant;
 using graphics::scheduling::Plan;
@@ -27,8 +29,6 @@ using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
 using graphics::scheduling::storage;
 using graphics::scheduling::texture;
-
-namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -193,7 +193,5 @@ auto planned(const imaging_erosion& erosion, const scheduling_request& request) 
 }
 
 }
-
-// --- [INTERFACE]
 
 SCHEDULING_PLAN(imaging_erosion, imaging_erosion, erosion)

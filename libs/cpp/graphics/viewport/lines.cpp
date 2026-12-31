@@ -77,8 +77,6 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
         return corner(0U) != corner(1U) && corner(1U) != corner(2U) && corner(2U) != corner(0U);
     };
 
-    // --- [SMOOTH]
-
     const auto normal = [&](std::uint32_t corner) {
         const auto vector = [](const packed_float3& held) static { return simd_make_float3(held.x, held.y, held.z); };
         const auto place = [&](std::uint32_t at) { return vector(positions[vertices[at]]); };
@@ -102,8 +100,6 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
         };
         return std::ranges::distance(uses) == 2 && other < corners && joined();
     };
-
-    // --- [NUMBERS]
 
     std::vector<std::uint32_t> starts(positions.size() + 1UZ);
     std::ranges::for_each(std::views::indices(places), [&](std::uint32_t place) { starts[ends(place).first + 1UZ] += 1U; });
@@ -137,8 +133,6 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
 }
 
 }
-
-// --- [INTERFACE]
 
 extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> viewport_edge_counts {
     return scheduling::contain([&] -> std::expected<viewport_edge_counts, scheduling::Failure> {

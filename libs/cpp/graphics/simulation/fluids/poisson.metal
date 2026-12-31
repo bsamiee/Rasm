@@ -14,9 +14,9 @@ constant uint pressure_cells [[function_constant(simulation_pressure_cells)]];
 constant uint pressure_forward [[function_constant(simulation_pressure_forward)]];
 constant uint pressure_inverse [[function_constant(simulation_pressure_inverse)]];
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Spectral_axis {
     uint cells;

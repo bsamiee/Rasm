@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "camera.h"
 #include "graphics/shading/light/transport.h"
@@ -12,15 +13,15 @@
 #include "textures.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_occlusion_most_slices = 32, shading_occlusion_most_steps = 256, shading_shadow_most_steps = 512 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef struct SUBJECT(light) shading_visibility_occlusion {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest surface that hides light") USUAL(0.1F, 3.0F);
@@ -59,7 +60,10 @@ static_assert(sizeof(shading_visibility_contact) == 32U && alignof(shading_visib
 #endif
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::shading {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Occlusion_texel {
     float occlusion;

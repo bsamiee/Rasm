@@ -6,6 +6,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/shapes.h"
 #endif
@@ -64,6 +65,10 @@ typedef struct chart_contour {
     float width MEANING("Page across the figure behind that edge");
 } chart_contour;
 
+static_assert(sizeof(chart_frame) == 100U && alignof(chart_frame) == 4U && __builtin_offsetof(chart_frame, origin) == 72U);
+static_assert(sizeof(chart_page) == 76U && alignof(chart_page) == 4U);
+static_assert(sizeof(chart_interval) == 16U && sizeof(chart_edge) == 32U);
+
 // --- [COLUMNS]
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_scalar : uint32_t {
@@ -117,6 +122,11 @@ typedef struct chart_rows {
     uint32_t anchored PARAMETER(parameter_unit_one, 0U, 1U, "1 measures a line on from the picture before, 0 from where it enters the page, as a taper needs");
 } chart_rows;
 
+static_assert(sizeof(chart_column) == 48U && alignof(chart_column) == 8U);
+static_assert(__builtin_offsetof(chart_column, origin) == 16U && __builtin_offsetof(chart_column, stride) == 28U);
+static_assert(sizeof(chart_channel) == 104U && __builtin_offsetof(chart_channel, scale) == 56U && __builtin_offsetof(chart_channel, first) == 92U);
+static_assert(sizeof(chart_rows) == 664U && alignof(chart_rows) == 8U && __builtin_offsetof(chart_rows, radius) == 240U && __builtin_offsetof(chart_rows, count) == 656U);
+
 // --- [ROLES]
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_ink_role : uint32_t {
@@ -130,14 +140,6 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_ink_role : uint32
     chart_ink_role_paths MEANING("The vector_ribbon_path of each series, through the last one a band names"),
     chart_ink_role_joints MEANING("The vector_joint rows of those paths, whose width lies below 0 where a run ends")
 } chart_ink_role;
-
-static_assert(sizeof(chart_frame) == 100U && alignof(chart_frame) == 4U && __builtin_offsetof(chart_frame, origin) == 72U);
-static_assert(sizeof(chart_page) == 76U && alignof(chart_page) == 4U);
-static_assert(sizeof(chart_interval) == 16U && sizeof(chart_edge) == 32U);
-static_assert(sizeof(chart_column) == 48U && alignof(chart_column) == 8U);
-static_assert(__builtin_offsetof(chart_column, origin) == 16U && __builtin_offsetof(chart_column, stride) == 28U);
-static_assert(sizeof(chart_channel) == 104U && __builtin_offsetof(chart_channel, scale) == 56U && __builtin_offsetof(chart_channel, first) == 92U);
-static_assert(sizeof(chart_rows) == 664U && alignof(chart_rows) == 8U && __builtin_offsetof(chart_rows, radius) == 240U && __builtin_offsetof(chart_rows, count) == 656U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -203,6 +205,24 @@ chart_frame_heights(const chart_frame frame, const float from, const float to) {
     const packed_float2 heights = {met ? chart_value_share(frame.up, start) : INFINITY, met ? chart_value_share(frame.up, end) : INFINITY};
     return heights;
 }
+
+#ifndef __METAL_VERSION__
+
+MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other")
+PROPERTY(chart_frame, lengths) static inline packed_float2 chart_frame_lengths(const chart_frame frame) {
+    const bool turning = frame.layout == chart_layout_round;
+    const float outermost = __builtin_fmaxf(frame.extent.x, frame.extent.y);
+    const packed_float2 lengths = {__builtin_fabsf(turning ? frame.sweep * outermost : frame.extent.x), __builtin_fabsf(turning ? frame.extent.y - frame.extent.x : frame.extent.y)};
+    return lengths;
+}
+
+MEANING("Page whose units are the pixels of a target") MEMBER(chart_page, init(width:height:encoding:)) static inline chart_page chart_page_flat(
+    const float width, const float height, const shading_color_encoding encoding) {
+    const chart_page page = {{{{2.0F / width, 0.0F, 0.0F, 0.0F}, {0.0F, -2.0F / height, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F, 1.0F}}}, {width, height}, encoding};
+    return page;
+}
+
+#endif
 
 // --- [CONTOURS]
 
@@ -282,23 +302,8 @@ chart_interval_distance(const chart_frame frame, const float right, const float 
     return sector.extent.x > 0.0F && sector.extent.y > 0.0F ? chart_sector_edge(sector, right, down).distance : INFINITY;
 }
 
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
 
-MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other")
-PROPERTY(chart_frame, lengths) static inline packed_float2 chart_frame_lengths(const chart_frame frame) {
-    const bool turning = frame.layout == chart_layout_round;
-    const float outermost = __builtin_fmaxf(frame.extent.x, frame.extent.y);
-    const packed_float2 lengths = {__builtin_fabsf(turning ? frame.sweep * outermost : frame.extent.x), __builtin_fabsf(turning ? frame.extent.y - frame.extent.x : frame.extent.y)};
-    return lengths;
-}
-
-MEANING("Page whose units are the pixels of a target") MEMBER(chart_page, init(width:height:encoding:)) static inline chart_page chart_page_flat(
-    const float width, const float height, const shading_color_encoding encoding) {
-    const chart_page page = {{{{2.0F / width, 0.0F, 0.0F, 0.0F}, {0.0F, -2.0F / height, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F, 1.0F}}}, {width, height}, encoding};
-    return page;
-}
-
-#else
 namespace graphics::charts {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -324,6 +329,8 @@ struct Page {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PLACES]
 
 static inline auto shares_at(const chart_frame frame, const float2 point) -> float2 { return float2(chart_frame_shares(frame, point.x, point.y)); }
 
@@ -468,4 +475,5 @@ static inline auto channel_answer(const chart_channel channel, const device fiel
 }
 
 }
+
 #endif

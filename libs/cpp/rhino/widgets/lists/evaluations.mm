@@ -275,8 +275,6 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, Clock::time_point at) -> Fr
 
 auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& { return workspace(list, viewport, complete, false); }
 
-auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool { return now < list.settled || evaluation.fading; }
-
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation& {
     const bool measured = view.serial != 0U;
     Evaluation& evaluation = workspace(list, view.serial, false, measured);
@@ -359,27 +357,6 @@ auto viewless(List& list, Clock::time_point now) -> Evaluation& {
     return prepare(list, View{.projection = {.camera = ON_Xform::IdentityTransformation}, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .dpi = 1.0}, now);
 }
 
-// --- [CHOICES]
-
-auto Evaluation::accepted_choices() const -> std::optional<decltype(chosen)> {
-    const auto accepted = [&] {
-        decltype(chosen) options;
-        std::ranges::for_each(candidates | std::views::filter([](const Candidate& candidate) static { return candidate.verdict == Verdict::accepted; }),
-            [&](const Candidate& candidate) { std::ranges::for_each(candidate.chosen, [&](std::uint32_t option) { options.insert_or_assign(candidate_key_of(candidate), option); }); });
-        return options;
-    };
-    return candidates.empty() ? std::nullopt : std::optional{accepted()};
-}
-
-auto Evaluation::choices() const -> decltype(chosen) { return accepted_choices().value_or(chosen); }
-
-auto Evaluation::remember() -> void {
-    std::ranges::for_each(accepted_choices(), [this](decltype(chosen)& options) { chosen = std::move(options); });
-    candidates.clear();
-}
-
-// --- [LISTS]
-
 auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&> {
     const auto pipeline = screen_pipeline_of(viewport);
     const auto displayed = [&](const View& view) -> std::optional<Evaluation&> {
@@ -402,5 +379,28 @@ auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::t
     };
     return pipeline.and_then(view_of).and_then(displayed).or_else([&] { return source == View_source::sampled && viewport.DisplayPipeline() == nullptr ? measured() : std::nullopt; });
 }
+
+// --- [CHOICES]
+
+auto Evaluation::accepted_choices() const -> std::optional<decltype(chosen)> {
+    const auto accepted = [&] {
+        decltype(chosen) options;
+        std::ranges::for_each(candidates | std::views::filter([](const Candidate& candidate) static { return candidate.verdict == Verdict::accepted; }),
+            [&](const Candidate& candidate) { std::ranges::for_each(candidate.chosen, [&](std::uint32_t option) { options.insert_or_assign(candidate_key_of(candidate), option); }); });
+        return options;
+    };
+    return candidates.empty() ? std::nullopt : std::optional{accepted()};
+}
+
+auto Evaluation::choices() const -> decltype(chosen) { return accepted_choices().value_or(chosen); }
+
+auto Evaluation::remember() -> void {
+    std::ranges::for_each(accepted_choices(), [this](decltype(chosen)& options) { chosen = std::move(options); });
+    candidates.clear();
+}
+
+// --- [STATES]
+
+auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool { return now < list.settled || evaluation.fading; }
 
 }

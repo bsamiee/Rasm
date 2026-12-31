@@ -11,15 +11,15 @@
 #include "sources.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_march_most_samples = 256, shading_march_most_octaves = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef struct SUBJECT(light) shading_medium_march {
     uint32_t samples PARAMETER(parameter_unit_one, 1, shading_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
@@ -46,7 +46,10 @@ static_assert(sizeof(shading_distant_light) == 24U && sizeof(shading_dome_light)
 #endif
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::shading {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ray_interval {
     float first;
@@ -144,6 +147,50 @@ struct Traversal {
     }
 };
 
+template <int N = 3>
+struct Diffusion {
+    metal::vec<float, N> transport;
+    metal::vec<float, N> albedo;
+    metal::vec<float, N> decay;
+    metal::vec<float, N> redirected;
+};
+
+template <int N = 3>
+struct Slab {
+    Diffusion<N> diffusion;
+    metal::vec<float, N> front;
+    metal::vec<float, N> back;
+    metal::vec<float, N> above;
+    metal::vec<float, N> below;
+    float cosine;
+
+    static constexpr constant float extrapolation = 2.0F / 3.0F;
+
+    auto beam() const -> metal::vec<float, N> {
+        const float nudge = metal::sqrt(FLT_EPSILON);
+        const metal::vec<float, N> resonance = metal::fma(diffusion.decay * diffusion.decay, metal::vec<float, N>(cosine * cosine), -1.0F);
+        const metal::vec<float, N> separation = metal::select(resonance, metal::vec<float, N>(nudge), metal::abs(resonance) < nudge);
+        const metal::vec<float, N> leaving = (1.0F + extrapolation / cosine) * above + (1.0F - extrapolation / cosine) * metal::exp(-(front + back) / cosine) * below;
+        return metal::max(3.0F * cosine * cosine * diffusion.albedo / separation * (metal::exp(-front / cosine) - leaving), 0.0F);
+    }
+
+    auto lit(const shading_dome_light dome) const -> metal::vec<float, N> { return float3(dome.above) * above + float3(dome.below) * below; }
+};
+
+struct Closest_approach {
+    float before MEANING("Way from the place on a ray nearest a source to the start of a stretch of it");
+    float squared MEANING("Square of the distance there");
+    float angle MEANING("Angle the stretch spans, seen from the source");
+
+    static auto of(const float3 source, const float spread, const Ray sight, const Segment<> segment) -> Closest_approach {
+        const float3 offset = source - sight.origin;
+        const float nearest = metal::dot(offset, sight.direction);
+        const float squared = metal::length_squared(offset - nearest * sight.direction) + metal::max(spread, FLT_EPSILON);
+        const float before = segment.first - nearest;
+        return {before, squared, metal::precise::atan2(metal::sqrt(squared) * segment.width, metal::fma(before, before + segment.width, squared))};
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [INTERVALS]
@@ -182,36 +229,6 @@ static inline auto step_edge(const float share, const float growth, const float 
 }
 
 // --- [PHASE_SCATTERING]
-
-template <int N = 3>
-struct Diffusion {
-    metal::vec<float, N> transport;
-    metal::vec<float, N> albedo;
-    metal::vec<float, N> decay;
-    metal::vec<float, N> redirected;
-};
-
-template <int N = 3>
-struct Slab {
-    Diffusion<N> diffusion;
-    metal::vec<float, N> front;
-    metal::vec<float, N> back;
-    metal::vec<float, N> above;
-    metal::vec<float, N> below;
-    float cosine;
-
-    static constexpr constant float extrapolation = 2.0F / 3.0F;
-
-    auto beam() const -> metal::vec<float, N> {
-        const float nudge = metal::sqrt(FLT_EPSILON);
-        const metal::vec<float, N> resonance = metal::fma(diffusion.decay * diffusion.decay, metal::vec<float, N>(cosine * cosine), -1.0F);
-        const metal::vec<float, N> separation = metal::select(resonance, metal::vec<float, N>(nudge), metal::abs(resonance) < nudge);
-        const metal::vec<float, N> leaving = (1.0F + extrapolation / cosine) * above + (1.0F - extrapolation / cosine) * metal::exp(-(front + back) / cosine) * below;
-        return metal::max(3.0F * cosine * cosine * diffusion.albedo / separation * (metal::exp(-front / cosine) - leaving), 0.0F);
-    }
-
-    auto lit(const shading_dome_light dome) const -> metal::vec<float, N> { return float3(dome.above) * above + float3(dome.below) * below; }
-};
 
 template <int N, typename Asymmetry>
 static inline auto diffusion_of(const Medium<N> medium, const Asymmetry asymmetry) -> Diffusion<N> {
@@ -279,20 +296,6 @@ static inline auto scattered_toward(
 }
 
 // --- [LIGHTS]
-
-struct Closest_approach {
-    float before MEANING("Way from the place on a ray nearest a source to the start of a stretch of it");
-    float squared MEANING("Square of the distance there");
-    float angle MEANING("Angle the stretch spans, seen from the source");
-
-    static auto of(const float3 source, const float spread, const Ray sight, const Segment<> segment) -> Closest_approach {
-        const float3 offset = source - sight.origin;
-        const float nearest = metal::dot(offset, sight.direction);
-        const float squared = metal::length_squared(offset - nearest * sight.direction) + metal::max(spread, FLT_EPSILON);
-        const float before = segment.first - nearest;
-        return {before, squared, metal::precise::atan2(metal::sqrt(squared) * segment.width, metal::fma(before, before + segment.width, squared))};
-    }
-};
 
 template <typename Phase, typename Shadow>
 [[gnu::always_inline]] static inline auto dome_scattering(const shading_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
@@ -428,4 +431,5 @@ template <uint Most, typename Field>
 }
 
 }
+
 #endif

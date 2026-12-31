@@ -546,7 +546,11 @@ auto snap_near(const Guide& guide, const Snap_exclusions& exclusions, CRhinoView
     return authored().or_else([&] { return objects ? native() : std::nullopt; });
 }
 
+}
+
 // --- [DRAGGING]
+
+namespace {
 
 auto owns_input(const std::shared_ptr<Authority>& authority) -> bool { return authority == nullptr || authority->active(); }
 

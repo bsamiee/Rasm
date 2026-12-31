@@ -31,8 +31,6 @@ struct Weighed {
     float weight;
 };
 
-inline auto level_extent(const uint2 base, const uint level) -> uint2 { return metal::max(base >> level, 1U); }
-
 struct Reduction {
     imaging_pyramid settings;
 
@@ -121,17 +119,7 @@ struct Reduction {
     }
 
     template <typename Row>
-    auto operator()(const uint2 cell, const uint2 finer, const Row row) const -> Weighed {
-        const uint2 coarser = level_extent(finer, 1U);
-        const uint2 odd = metal::select(finer & 1U, uint2(0U), finer == 1U);
-        const uint2 count = metal::min(finer, 2U + odd);
-        const float2 whole = float2(finer);
-        const metal::float3x2 shares(float2(coarser - odd * cell) / whole, float2(coarser) / whole, float2(odd * (cell + 1U)) / whole);
-        return fold(Steps<3U>(count.y), empty(), [&](const uint down, const Weighed held) {
-            const metal::array<Weighed, 3> across = row(2U * cell + uint2(0U, down), count.x);
-            return unrolled<0, 3>(held, [&](const int column, const Weighed sum) { return merged(sum, across[uint(column)], shares[column].x * shares[int(down)].y); });
-        });
-    }
+    auto operator()(const uint2 cell, const uint2 finer, const Row row) const -> Weighed;
 };
 
 struct Tile {
@@ -154,44 +142,64 @@ struct Tile {
     }
 
     template <typename Row>
-    auto operator()(const uint2 base, const uint2 tile, const uint first, const uint depth, const Row source) const -> void {
-        const bool2 last = tile + 1U == level_extent(base, tile_levels);
-        const auto start = [&](const uint level) { return tile << (tile_levels - level); };
-        const auto end = [&](const uint level) { return (tile + 1U) << (tile_levels - level); };
-        const auto owned = [&](const uint level, const uint2 cell) { return metal::all(cell < end(level) || last); };
-        const auto owns_child = [](const uint2 parent, const uint2 extent, const uint2 child) { return metal::all(child < 2U * parent + 2U || parent + 1U == extent); };
-        const auto needed = [&](const uint level, const uint2 cell) {
-            const uint2 beyond = (base & ((1U << depth) - 1U)) >> level;
-            const uint2 extent = level_extent(base, level);
-            return metal::all(cell < metal::select(metal::min(end(level) + beyond, extent), extent, last));
-        };
-        const uint2 halves = level_extent(base, 1U);
-        const uint2 quarters = level_extent(base, 2U);
-        each(Steps<4U>(), [&](const uint copy) {
-            const uint2 at = position + tile_threads * uint2(copy & 1U, copy >> 1U);
-            const uint2 cell = start(2U) + at;
-            const auto halved = [&](const uint2 child) {
-                const bool written = owned(1U, child) && owns_child(cell, quarters, child);
-                const auto writes = [&](const uint2 pixel) { return written && owns_child(child, halves, pixel); };
-                const auto row = [&](const uint2 origin, const uint width) { return source(origin, width, writes); };
-                return stored(first + 1U, child, written, reduction(child, base, row));
-            };
-            const auto across = [&](const uint2 origin, const uint width) { return reduction.row(origin, width, halved); };
-            const auto kept = [&] { slot(2U, at) = reduction.encoded(stored(first + 2U, cell, owned(2U, cell), reduction(cell, halves, across))); };
-            needed(2U, cell) ? kept() : void();
-        });
-        each(Steps<tile_levels - 2U>(metal::subsat(depth, 2U)), [&](const uint step) {
-            const uint level = step + 3U;
-            const uint2 cell = start(level) + position;
-            const auto finer = [&](const uint2 child) { return reduction.decoded(slot(level - 1U, child - start(level - 1U))); };
-            const auto across = [&](const uint2 origin, const uint width) { return reduction.row(origin, width, finer); };
-            const auto kept = [&] { slot(level, position) = reduction.encoded(stored(first + level, cell, owned(level, cell), reduction(cell, level_extent(base, level - 1U), across))); };
-            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-            needed(level, cell) ? kept() : void();
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    }
+    auto operator()(const uint2 base, const uint2 tile, const uint first, const uint depth, const Row source) const -> void;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto level_extent(const uint2 base, const uint level) -> uint2 { return metal::max(base >> level, 1U); }
+
+template <typename Row>
+auto Reduction::operator()(const uint2 cell, const uint2 finer, const Row row) const -> Weighed {
+    const uint2 coarser = level_extent(finer, 1U);
+    const uint2 odd = metal::select(finer & 1U, uint2(0U), finer == 1U);
+    const uint2 count = metal::min(finer, 2U + odd);
+    const float2 whole = float2(finer);
+    const metal::float3x2 shares(float2(coarser - odd * cell) / whole, float2(coarser) / whole, float2(odd * (cell + 1U)) / whole);
+    return fold(Steps<3U>(count.y), empty(), [&](const uint down, const Weighed held) {
+        const metal::array<Weighed, 3> across = row(2U * cell + uint2(0U, down), count.x);
+        return unrolled<0, 3>(held, [&](const int column, const Weighed sum) { return merged(sum, across[uint(column)], shares[column].x * shares[int(down)].y); });
+    });
+}
+
+template <typename Row>
+auto Tile::operator()(const uint2 base, const uint2 tile, const uint first, const uint depth, const Row source) const -> void {
+    const bool2 last = tile + 1U == level_extent(base, tile_levels);
+    const auto start = [&](const uint level) { return tile << (tile_levels - level); };
+    const auto end = [&](const uint level) { return (tile + 1U) << (tile_levels - level); };
+    const auto owned = [&](const uint level, const uint2 cell) { return metal::all(cell < end(level) || last); };
+    const auto owns_child = [](const uint2 parent, const uint2 extent, const uint2 child) { return metal::all(child < 2U * parent + 2U || parent + 1U == extent); };
+    const auto needed = [&](const uint level, const uint2 cell) {
+        const uint2 beyond = (base & ((1U << depth) - 1U)) >> level;
+        const uint2 extent = level_extent(base, level);
+        return metal::all(cell < metal::select(metal::min(end(level) + beyond, extent), extent, last));
+    };
+    const uint2 halves = level_extent(base, 1U);
+    const uint2 quarters = level_extent(base, 2U);
+    each(Steps<4U>(), [&](const uint copy) {
+        const uint2 at = position + tile_threads * uint2(copy & 1U, copy >> 1U);
+        const uint2 cell = start(2U) + at;
+        const auto halved = [&](const uint2 child) {
+            const bool written = owned(1U, child) && owns_child(cell, quarters, child);
+            const auto writes = [&](const uint2 pixel) { return written && owns_child(child, halves, pixel); };
+            const auto row = [&](const uint2 origin, const uint width) { return source(origin, width, writes); };
+            return stored(first + 1U, child, written, reduction(child, base, row));
+        };
+        const auto across = [&](const uint2 origin, const uint width) { return reduction.row(origin, width, halved); };
+        const auto kept = [&] { slot(2U, at) = reduction.encoded(stored(first + 2U, cell, owned(2U, cell), reduction(cell, halves, across))); };
+        needed(2U, cell) ? kept() : void();
+    });
+    each(Steps<tile_levels - 2U>(metal::subsat(depth, 2U)), [&](const uint step) {
+        const uint level = step + 3U;
+        const uint2 cell = start(level) + position;
+        const auto finer = [&](const uint2 child) { return reduction.decoded(slot(level - 1U, child - start(level - 1U))); };
+        const auto across = [&](const uint2 origin, const uint width) { return reduction.row(origin, width, finer); };
+        const auto kept = [&] { slot(level, position) = reduction.encoded(stored(first + level, cell, owned(level, cell), reduction(cell, level_extent(base, level - 1U), across))); };
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        needed(level, cell) ? kept() : void();
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+}
 
 }
 

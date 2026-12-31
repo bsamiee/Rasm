@@ -285,15 +285,6 @@ struct Opening {
     std::optional<std::uint64_t> kept{};
     scheduling_memory memory{};
 
-    auto limit(id<MTLDevice> device) const -> std::uint64_t {
-        constexpr auto kept_share = 8U;
-        const auto shared = [&] {
-            const std::uint64_t recommended = device.recommendedMaxWorkingSetSize;
-            return std::min(memory.room != nullptr ? memory.room(memory.context, 0U) : recommended, recommended) / kept_share;
-        };
-        return kept ? *kept : shared();
-    }
-
     static auto of(std::optional<const scheduling_opening&> stated, std::span<const scheduling_shaders> shaders, std::optional<std::uint64_t> layout = {}) -> Opening {
         const auto given = stated.value_or(scheduling_opening{});
         return {
@@ -305,6 +296,15 @@ struct Opening {
             .kept = given.kept != 0U ? std::optional{given.kept} : std::nullopt,
             .memory = given.memory
         };
+    }
+
+    auto limit(id<MTLDevice> device) const -> std::uint64_t {
+        constexpr auto kept_share = 8U;
+        const auto shared = [&] {
+            const std::uint64_t recommended = device.recommendedMaxWorkingSetSize;
+            return std::min(memory.room != nullptr ? memory.room(memory.context, 0U) : recommended, recommended) / kept_share;
+        };
+        return kept ? *kept : shared();
     }
 };
 
@@ -323,9 +323,7 @@ public:
     virtual ~Schedule();
 
     virtual auto wait() -> std::expected<void, Failure> = 0;
-
     virtual auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> = 0;
-
     virtual auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> = 0;
 
     auto run(const std::ranges::contiguous_range auto& steps) -> std::expected<void, Failure> { return run(steps, {}); }
@@ -358,27 +356,16 @@ public:
     static auto open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure>;
 
     auto device() const -> id<MTLDevice>;
-
     auto memory() const -> Memory;
-
     auto usage() const -> scheduling_usage;
-
     auto library(const std::string& function) const -> id<MTLLibrary> _Nullable;
 
-    // --- [PIPELINES]
-
     auto begin(std::span<const Kernel> kernels) const -> void;
-
     auto built(const Kernel& kernel) const -> std::optional<Built>;
-
     auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<void, Failure>;
-
     auto pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure>;
 
-    // --- [STEPS]
-
     auto demand(std::span<const Step> steps) const -> std::expected<Demand, Failure>;
-
     auto prepare(std::span<const Step> steps, const Submission& submission = {}) const -> std::expected<Demand, Failure>;
 
     template <std::invocable<Schedule&> Record, typename Result = std::invoke_result_t<Record, Schedule&>>
@@ -393,14 +380,9 @@ public:
 
     auto encode(std::span<const Step> steps, scheduling_commands& commands, std::shared_ptr<const void> backing = {}) const -> Lent;
 
-    // --- [PLANS]
-
     auto steps(std::span<const Operation> operations) const -> std::expected<std::vector<Step>, Failure>;
-
     auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
-
     auto run(std::span<const Operation> operations, const Submission& submission = {}) const -> std::expected<void, Failure>;
-
     auto encode(std::span<const Operation> operations, scheduling_commands& commands) const -> Lent;
 
 private:

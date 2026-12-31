@@ -80,7 +80,6 @@ typedef struct field_control {
 #ifdef __METAL_VERSION__
     auto operator()(const Field_sample& followed, float moved = 0.0F) const -> float4;
     auto hidden(const Field_sample& followed) const -> float;
-
     auto bounded(float4 answer) const -> float4;
     auto store(float4 answer, thread uchar* record) const -> void;
 #endif

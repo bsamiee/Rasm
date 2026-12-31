@@ -62,10 +62,8 @@ ROWS(simulation_body);
 
 static_assert(sizeof(simulation_domain) == 48U && alignof(simulation_domain) == 4U);
 static_assert(__builtin_offsetof(simulation_domain, size) == 12U && __builtin_offsetof(simulation_domain, lower) == 24U && __builtin_offsetof(simulation_domain, upper) == 36U);
-
 static_assert(sizeof(simulation_shape) == 56U && alignof(simulation_shape) == 4U);
 static_assert(__builtin_offsetof(simulation_shape, center) == 16U && __builtin_offsetof(simulation_shape, turn) == 40U);
-
 static_assert(sizeof(simulation_body) == 92U && alignof(simulation_body) == 4U && __builtin_offsetof(simulation_body, openness) == 80U);
 
 #ifdef __METAL_VERSION__

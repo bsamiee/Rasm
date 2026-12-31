@@ -22,16 +22,38 @@
 
 namespace imaging {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
 using test::metal::Operation_stage;
 using test::metal::Supplied;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr auto side = 32U;
 constexpr float fine = 0x1p-7F;
 constexpr double wave = 2.0 * std::numbers::pi / side;
+
+constexpr imaging_relief_erosion wall_storm{
+    .storm = {.rain = 0.01F, .film = 0.05F, .storms = 8.0F},
+    .ground = {.travel = 0.25F, .gathering = 1.0F, .soaking = 6.0F, .drying = 0.001F, .repose = 1.4F, .strength = 3.0F, .beating = 0.01F, .capacity = 0.02F, .abrasion = 10.0F, .settling = 40.0F}
+};
+
+constexpr imaging_relief_erosion striking_rain{
+    .storm = {.rain = 0.01F, .storms = 2.0F}, .ground = {.travel = 1.0F, .shedding = 1.0e6F, .repose = 1.0e6F, .strength = 1.0e6F, .selectivity = 4.5F, .beating = 0.014F}
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto average(const auto& values) -> double {
+    return std::ranges::fold_left(values, 0.0, [](double sum, auto value) static { return sum + double{value}; }) / static_cast<double>(std::ranges::size(values));
+}
+
+auto domain_of(float texel, shading_texture_wrap wrap = shading_texture_wrap_periodic) -> imaging_relief_domain { return {.texel_size = {texel, texel}, .across = wrap, .down = wrap}; }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr auto rolling = [](std::uint32_t x, std::uint32_t y) static { return 0.004 * (std::sin(wave * (x + 2U * y)) + 0.5 * std::cos(wave * (3U * x))); };
+constexpr auto flat = [](std::uint32_t, std::uint32_t) static { return 0.0; };
 
 auto lane(const Operation_stage& stage, auto value) -> id<MTLTexture> {
     return stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{static_cast<float>(value(x, y)), 0.0F, 0.0F, 0.0F}; });
@@ -47,24 +69,6 @@ auto worn(const Operation_stage& stage, const imaging_erosion& asked, auto heigh
     given.push_back({.role = imaging_erosion_role_levels, .object = levels(stage, asked.domain, height)});
     return stage.picture(imaging_erosion_plan, asked, imaging_erosion_role_ground, given);
 }
-
-auto average(const auto& values) -> double {
-    return std::ranges::fold_left(values, 0.0, [](double sum, auto value) static { return sum + double{value}; }) / static_cast<double>(std::ranges::size(values));
-}
-
-auto domain_of(float texel, shading_texture_wrap wrap = shading_texture_wrap_periodic) -> imaging_relief_domain { return {.texel_size = {texel, texel}, .across = wrap, .down = wrap}; }
-
-constexpr auto rolling = [](std::uint32_t x, std::uint32_t y) static { return 0.004 * (std::sin(wave * (x + 2U * y)) + 0.5 * std::cos(wave * (3U * x))); };
-constexpr auto flat = [](std::uint32_t, std::uint32_t) static { return 0.0; };
-
-constexpr imaging_relief_erosion wall_storm{
-    .storm = {.rain = 0.01F, .film = 0.05F, .storms = 8.0F},
-    .ground = {.travel = 0.25F, .gathering = 1.0F, .soaking = 6.0F, .drying = 0.001F, .repose = 1.4F, .strength = 3.0F, .beating = 0.01F, .capacity = 0.02F, .abrasion = 10.0F, .settling = 40.0F}
-};
-
-constexpr imaging_relief_erosion striking_rain{
-    .storm = {.rain = 0.01F, .storms = 2.0F}, .ground = {.travel = 1.0F, .shedding = 1.0e6F, .repose = 1.0e6F, .strength = 1.0e6F, .selectivity = 4.5F, .beating = 0.014F}
-};
 
 }
 

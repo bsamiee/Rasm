@@ -9,9 +9,11 @@
 #include <stdint.h>
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_surface_tile_slope = sizeof(shading_surface_properties) / sizeof(float), shading_surface_tile_lanes = shading_surface_tile_slope + 2 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shading_surface_tile {
     packed_float2 origin MEANING("Place of its first corner on the surface it lies on, right and down");
@@ -27,6 +29,8 @@ typedef struct shading_surface_tile {
 static_assert(sizeof(shading_surface_tile) == 32U && alignof(shading_surface_tile) == 4U);
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tiled_surface {
     shading_surface_properties surface;

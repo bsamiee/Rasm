@@ -8,9 +8,13 @@
 #include "graphics/simulation/domain.h"
 #include "transport.hxx"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant uint mixture_followed [[function_constant(simulation_constant_followed)]];
 
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto thickness(const Grid grid) -> float { return 0.35F * grid.narrowest(); }
 
@@ -21,7 +25,9 @@ auto phase(const Grid grid, const float share) -> float4 {
 
 }
 
-// --- [SOURCES] -------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [SOURCES]
 
 [[kernel]] void simulation_mixture_feed(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     const metal::texture3d<float, metal::access::read> mixture [[texture(1)]],
@@ -41,7 +47,7 @@ auto phase(const Grid grid, const float share) -> float4 {
     output.write(phase(grid, given), index);
 }
 
-// --- [TENSION] -------------------------------------------------------------------------
+// --- [TENSION]
 
 [[kernel]] void simulation_mixture_skin(metal::texture3d<float, metal::access::write> skin [[texture(0)]],
     const metal::texture3d<float, metal::access::read> loads [[texture(1)]],
@@ -71,7 +77,7 @@ auto phase(const Grid grid, const float share) -> float4 {
     skin.write(float4(metal::length_squared(wall) > 0.0F && metal::length_squared(tangent) > 0.0F ? tilted : normal, tension), index);
 }
 
-// --- [TRANSPORT] -----------------------------------------------------------------------
+// --- [TRANSPORT]
 
 [[kernel]] void simulation_mixture_flux(metal::texture3d<float, metal::access::write> limits [[texture(0)]],
     metal::texture3d<float, metal::access::write> corrections [[texture(1)]],

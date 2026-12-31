@@ -8,16 +8,22 @@
 
 namespace {
 
-static inline auto strength(const float2 range, const float value) -> float {
-    return range.y > range.x ? metal::smoothstep(range.x, range.y, value) : range.x > range.y ? 1.0F - metal::smoothstep(range.y, range.x, value) : 0.0F;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Crest {
     float4 flow;
     float2 mark;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto strength(const float2 range, const float value) -> float {
+    return range.y > range.x ? metal::smoothstep(range.x, range.y, value) : range.x > range.y ? 1.0F - metal::smoothstep(range.y, range.x, value) : 0.0F;
 }
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [SURFACE]
 

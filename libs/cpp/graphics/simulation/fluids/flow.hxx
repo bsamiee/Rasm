@@ -29,7 +29,7 @@
 
 namespace graphics::simulation {
 
-// --- [LAYERS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fluid_layer {
     simulation_fluid_role role{};
@@ -41,46 +41,14 @@ struct Fluid_layer {
     auto scalars(std::size_t channels) const { return std::views::iota(vector ? 3UZ : 0UZ, channels); }
 };
 
-inline constexpr std::array<Fluid_layer, simulation_fluid_role_measures> fluid_layers{
-    Fluid_layer{.role = simulation_fluid_role_velocity, .names = {"face_velocity", "velocity_weight"}, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_pressure, .names = {"pressure"}, .format = scheduling_format_r32_float},
-    Fluid_layer{.role = simulation_fluid_role_matter, .names = {"temperature", "fuel", "density", "products"}, .refined = true},
-    Fluid_layer{.role = simulation_fluid_role_air, .names = {"reference_temperature"}, .format = scheduling_format_r32_float},
-    Fluid_layer{.role = simulation_fluid_role_color, .names = {"color", "color_weight"}, .refined = true, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_age, .names = {"age", "age_weight"}, .format = scheduling_format_rg16_float, .refined = true},
-    Fluid_layer{.role = simulation_fluid_role_faces, .names = {"open_faces", "openness"}, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_walls, .names = {"wall_velocity", "resistance"}, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_burning, .names = {"expansion", "burning"}, .format = scheduling_format_rg16_float, .refined = true},
-    Fluid_layer{.role = simulation_fluid_role_motion, .names = {"velocity", "divergence"}, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_picture, .names = {"motion_x", "motion_y"}, .format = scheduling_format_rg16_float},
-    Fluid_layer{.role = simulation_fluid_role_vorticity, .names = {"vorticity", "spin"}, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_origin, .names = {"origin", "origin_weight"}, .refined = true, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_alternate, .names = {"alternate", "alternate_weight"}, .refined = true, .vector = true},
-    Fluid_layer{.role = simulation_fluid_role_mixture, .names = {"mixture", "skin"}, .format = scheduling_format_rg32_float, .refined = true}
-};
-
 struct Fluid_inputs {
     simulation_recording record;
     std::vector<field_picture_slot> pictures;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto inputs_of(const simulation_fluid_step& step) -> std::expected<Fluid_inputs, scheduling_refusal>;
-auto quantity_of(const simulation_recording& record, simulation_quantity quantity) noexcept -> Quantity;
-
-inline auto pressure_scale(const simulation_recording& record) -> float {
-    const auto seconds = static_cast<float>(record.step);
-    return seconds > 0.0F ? record.density / seconds : 0.0F;
-}
-
-auto column_of(const simulation_fluid_scene& scene, const simulation_domain& domain) -> simulation_air_column;
-
 #ifdef __OBJC__
 
 #pragma clang assume_nonnull begin
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 class Fluid {
 public:
@@ -144,3 +112,38 @@ struct simulation_fluid {
     graphics::simulation::Handle<graphics::simulation::Fluid> held;
 };
 #endif
+
+namespace graphics::simulation {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr std::array<Fluid_layer, simulation_fluid_role_measures> fluid_layers{
+    Fluid_layer{.role = simulation_fluid_role_velocity, .names = {"face_velocity", "velocity_weight"}, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_pressure, .names = {"pressure"}, .format = scheduling_format_r32_float},
+    Fluid_layer{.role = simulation_fluid_role_matter, .names = {"temperature", "fuel", "density", "products"}, .refined = true},
+    Fluid_layer{.role = simulation_fluid_role_air, .names = {"reference_temperature"}, .format = scheduling_format_r32_float},
+    Fluid_layer{.role = simulation_fluid_role_color, .names = {"color", "color_weight"}, .refined = true, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_age, .names = {"age", "age_weight"}, .format = scheduling_format_rg16_float, .refined = true},
+    Fluid_layer{.role = simulation_fluid_role_faces, .names = {"open_faces", "openness"}, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_walls, .names = {"wall_velocity", "resistance"}, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_burning, .names = {"expansion", "burning"}, .format = scheduling_format_rg16_float, .refined = true},
+    Fluid_layer{.role = simulation_fluid_role_motion, .names = {"velocity", "divergence"}, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_picture, .names = {"motion_x", "motion_y"}, .format = scheduling_format_rg16_float},
+    Fluid_layer{.role = simulation_fluid_role_vorticity, .names = {"vorticity", "spin"}, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_origin, .names = {"origin", "origin_weight"}, .refined = true, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_alternate, .names = {"alternate", "alternate_weight"}, .refined = true, .vector = true},
+    Fluid_layer{.role = simulation_fluid_role_mixture, .names = {"mixture", "skin"}, .format = scheduling_format_rg32_float, .refined = true}
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto column_of(const simulation_fluid_scene& scene, const simulation_domain& domain) -> simulation_air_column;
+auto inputs_of(const simulation_fluid_step& step) -> std::expected<Fluid_inputs, scheduling_refusal>;
+auto quantity_of(const simulation_recording& record, simulation_quantity quantity) noexcept -> Quantity;
+
+inline auto pressure_scale(const simulation_recording& record) -> float {
+    const auto seconds = static_cast<float>(record.step);
+    return seconds > 0.0F ? record.density / seconds : 0.0F;
+}
+
+}

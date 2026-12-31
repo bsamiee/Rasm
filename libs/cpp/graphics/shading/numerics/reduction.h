@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "iteration.h"
@@ -196,4 +197,5 @@ static inline auto histogram_rank(const uint bins, const float share, const Read
     const uint rank = nearest_rank(read(bins - 1U), share);
     return partition_point(0U, bins, [&](const uint at) { return read(at) < rank; });
 }
+
 #endif

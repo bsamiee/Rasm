@@ -21,11 +21,11 @@
 #include "stars.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_t {
     effect_sky_role_picture MEANING("The scene seen through the air, with the sky behind it, or the sky alone where no scene is given") = 0,

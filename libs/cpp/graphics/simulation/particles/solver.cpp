@@ -71,14 +71,7 @@ struct Lowered {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ROWS]
-
-auto instant_of(double time) -> simulation_instant {
-    const auto whole = static_cast<float>(std::floor(time));
-    return {.seconds = whole, .rest = static_cast<float>(time - double{whole})};
-}
-
-// --- [BIRTHS]
+// --- [LOWERING]
 
 auto emit(std::vector<simulation_particle_batch>& batches, const simulation_particle_emission& emission, std::uint32_t source, double time, double interval) -> void {
     const auto start = double{emission.start};
@@ -118,7 +111,10 @@ auto emit(std::vector<simulation_particle_batch>& batches, const simulation_part
     }) | std::views::take(static_cast<std::ptrdiff_t>(room)));
 }
 
-// --- [LOWERING]
+auto instant_of(double time) -> simulation_instant {
+    const auto whole = static_cast<float>(std::floor(time));
+    return {.seconds = whole, .rest = static_cast<float>(time - double{whole})};
+}
 
 auto company_of(const simulation_domain& domain, float reach, std::uint32_t capacity) -> simulation_neighbor_grid {
     constexpr auto cheap = 1U << 18U;
@@ -390,13 +386,11 @@ auto source_layout(const field_node& source) -> Held_lists::Layout {
     return {.size = source.type < sizes.size() ? sizes[source.type] : 0UZ};
 }
 
-// --- [PICTURES]
+// --- [INTERFACE]
 
 auto pictures(const simulation_particle_step& step) -> std::expected<std::vector<field_picture_slot>, scheduling_refusal> {
     return lowered(step).transform([](Lowered&& made) static { return std::move(made).pictures; });
 }
-
-// --- [INTERFACE]
 
 SCHEDULING_PLAN(simulation_particles, simulation_particle_step, step)
 

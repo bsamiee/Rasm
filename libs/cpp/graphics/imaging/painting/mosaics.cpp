@@ -178,8 +178,6 @@ auto planned(const imaging_mosaic& stated, const scheduling_request& request) ->
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_mosaic, imaging_mosaic, mosaic)
 
 }

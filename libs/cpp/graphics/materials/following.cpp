@@ -234,12 +234,6 @@ auto type_of(std::uint32_t type) -> const field_type& { return type < field_kind
 
 auto controls_of(const field_node& node) -> std::span<const field_control> { return borrowed(node.controls, node.control_count); }
 
-// --- [LOWERING]
-
-auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field_lowered> {
-    return answer.refusal == field_refusal_none ? std::expected<field_lowered, field_lowered>{answer} : std::unexpected{answer};
-}
-
 // --- [READING]
 
 auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record) -> bool {
@@ -337,6 +331,12 @@ auto unmeasured(std::span<const Field_share> shares) -> std::vector<field_measur
     return shares
            | std::views::transform([](const Field_share& share) static { return field_measurement{.field = share.field, .measure = share.measure, .distribution = &nothing}; })
            | std::ranges::to<std::vector>();
+}
+
+// --- [LOWERING]
+
+auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field_lowered> {
+    return answer.refusal == field_refusal_none ? std::expected<field_lowered, field_lowered>{answer} : std::unexpected{answer};
 }
 
 auto reason_of(const field_lowered& answer) -> std::string {

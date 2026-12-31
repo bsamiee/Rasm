@@ -26,7 +26,6 @@ typedef struct simulation_clock {
 } simulation_clock;
 
 typedef struct REFERENCE SENDABLE simulation_world simulation_world;
-
 typedef struct REFERENCE simulation_frame simulation_frame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

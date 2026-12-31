@@ -47,7 +47,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
 static inline float material_fading_dose(const float lightfastness, const float filtered) { return __builtin_expf(0.310F * filtered - 1.514F + (0.900F + 0.259F * filtered) * (lightfastness - 1.0F)); }
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"

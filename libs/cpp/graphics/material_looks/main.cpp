@@ -57,6 +57,8 @@ namespace graphics::material_looks {
 
 namespace {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [INTERFACE]
 
 template <typename... Arguments>
@@ -81,7 +83,7 @@ auto listed_by(const material_library& library, std::size_t (*read)(const materi
     return data::outcomes::borrowed(first, count);
 }
 
-// --- [DOMAIN]
+// --- [PICTURE]
 
 auto domain_of(material_program& program) {
     constexpr auto columns = 512U;
@@ -103,8 +105,6 @@ auto domain_of(material_program& program) {
         return material_program_domain_read(&program, width, columns, static_cast<std::uint32_t>(std::lround(height / width * static_cast<float>(columns))));
     });
 }
-
-// --- [PICTURE]
 
 auto stored(std::span<const packed_float4> texels, const material_domain& domain, const std::filesystem::path& file) {
     const auto rgb = [](const packed_float4& texel) static {

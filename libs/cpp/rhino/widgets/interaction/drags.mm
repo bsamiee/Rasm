@@ -770,9 +770,26 @@ auto tick_value_of(const Reader& reader, std::uint32_t component, double value, 
     return std::ranges::fold_left(candidates, std::optional<Tick>{}, closer).transform([](const Tick& nearest) { return nearest.value; });
 }
 
+auto format_of(const List& list, std::uint32_t component) -> const rhino_format& { return list.rows->formats[list.rows->components[component].format]; }
+
+auto stepped_component(const List& list, std::uint32_t part) -> std::optional<std::uint32_t> {
+    const rhino_range step = list.rows->parts[part].step;
+    return step.count == 0U ? std::nullopt : std::optional{step.first};
+}
+
 auto increment_of(const Reader& reader, std::uint32_t component) -> double {
     const rhino_component& row = reader.rows().components[component];
     return magic_enum::enum_flags_test(row.flags, rhino_component_flags_adaptive) ? tick_of(reader, component).value_or(row.increment) : row.increment;
+}
+
+auto increments_across(const List& list, std::uint32_t component) -> double {
+    const rhino_component& row = list.rows->components[component];
+    const auto soft = std::bit_cast<ON_Interval>(row.soft);
+    const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
+    return std::max(steps_of(row, row.increment, shown.Max())
+                        .and_then([&row, &shown](double high) { return steps_of(row, row.increment, shown.Min()).transform([high](double low) { return std::fabs(high - low); }); })
+                        .value_or(0.0),
+        0.0);
 }
 
 auto round_to(const rhino_component& component, double increment, double value, double steps) -> double {
@@ -804,16 +821,6 @@ auto step_value(const List& list, std::uint32_t component, double value, double 
     return Scale{.range = scale.range, .curve = curve, .mirrored = scale.mirrored}.wrapped(round_to(row, row.increment, value, steps));
 }
 
-auto increments_across(const List& list, std::uint32_t component) -> double {
-    const rhino_component& row = list.rows->components[component];
-    const auto soft = std::bit_cast<ON_Interval>(row.soft);
-    const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
-    return std::max(steps_of(row, row.increment, shown.Max())
-                        .and_then([&row, &shown](double high) { return steps_of(row, row.increment, shown.Min()).transform([high](double low) { return std::fabs(high - low); }); })
-                        .value_or(0.0),
-        0.0);
-}
-
 auto rest_of(const List_snapshot& list, std::uint32_t component) -> std::optional<double> {
     const std::span<const rhino_scalar> rest = slice(list.rows->scalars, list.rows->components[component].rest);
     return rest.empty() ? std::nullopt : std::optional{rest.front().constant};
@@ -825,13 +832,6 @@ auto gear_of(std::uint32_t modifiers) -> double {
         return (static_cast<NSEventModifierFlags>(modifiers) & flag) != 0U && std::isnormal(aids.m_nudge_key_step) && std::isnormal(step) ? step / aids.m_nudge_key_step : 1.0;
     };
     return ratio(NSEventModifierFlagShift, aids.m_shift_nudge_key_step) * ratio(NSEventModifierFlagCommand, aids.m_ctrl_nudge_key_step);
-}
-
-auto format_of(const List& list, std::uint32_t component) -> const rhino_format& { return list.rows->formats[list.rows->components[component].format]; }
-
-auto stepped_component(const List& list, std::uint32_t part) -> std::optional<std::uint32_t> {
-    const rhino_range step = list.rows->parts[part].step;
-    return step.count == 0U ? std::nullopt : std::optional{step.first};
 }
 
 // --- [GRIDS]

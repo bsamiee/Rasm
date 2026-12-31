@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 4.5)
 
-# --- [RUN] ------------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [EXECUTION]
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env DYLD_PRINT_LIBRARIES=1 "${client}"
@@ -12,7 +14,7 @@ if(NOT result STREQUAL "0")
     message(FATAL_ERROR "The client of the installed package failed (${result}):\n${output}\n${loaded}")
 endif()
 
-# --- [IMAGES] ---------------------------------------------------------------------------
+# --- [IMAGES]
 
 string(REGEX MATCHALL "> /[^\n]+" images "${loaded}")
 list(TRANSFORM images REPLACE "^> " "")

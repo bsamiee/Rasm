@@ -489,12 +489,6 @@ auto crystals_of(Plan& plan, const effect_cloud_deck& deck, const effect_sky_sou
     });
 }
 
-auto each_deck(std::span<const Cloud_row> rows, auto make) -> std::array<Resource, effect_cloud_most_decks> {
-    std::array<Resource, effect_cloud_most_decks> held{};
-    std::ranges::transform(std::views::indices(static_cast<std::uint32_t>(rows.size())), held.begin(), [&](std::uint32_t index) { return make(index, rows[index]); });
-    return held;
-}
-
 // --- [CLOUDS]
 
 auto timed_deck(const effect_cloud_deck& deck, float time, float paces = 0.0F) -> effect_cloud_deck {
@@ -690,6 +684,12 @@ auto textures_of(Plan& plan, const Seen_sky& sky, std::span<const Cloud_row> row
     return handles;
 }
 
+auto each_deck(std::span<const Cloud_row> rows, auto make) -> std::array<Resource, effect_cloud_most_decks> {
+    std::array<Resource, effect_cloud_most_decks> held{};
+    std::ranges::transform(std::views::indices(static_cast<std::uint32_t>(rows.size())), held.begin(), [&](std::uint32_t index) { return make(index, rows[index]); });
+    return held;
+}
+
 auto shades_of(Plan& plan, const Seen_sky& sky, std::span<const Cloud_row> rows, const Cloud_march& march) -> std::array<Resource, effect_cloud_most_decks> {
     constexpr auto paces = 64.0F;
     const scheduling_resource volume{
@@ -824,7 +824,7 @@ auto stars_of(Plan& plan, const effect_sky_night& night, std::uint32_t count) ->
     });
 }
 
-// --- [LAMPS]
+// --- [PASSES]
 
 auto shade_of(const effect_sky_scene& scene) -> effect_volume_shade {
     auto shade = scene.shade != nullptr ? *scene.shade : effect_volume_shade{};
@@ -832,8 +832,6 @@ auto shade_of(const effect_sky_scene& scene) -> effect_volume_shade {
     corner = {corner.x - eye(scene).x, corner.y, corner.z - eye(scene).z, corner.w};
     return shade;
 }
-
-// --- [PASSES]
 
 auto fogged(Plan& plan, effect_sky_fog fog, float time, Resource before, Resource depth, const effect_sky_lens& lens, const scheduling_resource& target) -> Resource {
     const auto chain = scheduling::fields_of(fog.fields);

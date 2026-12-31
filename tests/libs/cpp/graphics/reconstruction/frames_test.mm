@@ -35,14 +35,17 @@ using test::metal::pixel_format;
 using test::metal::present;
 using test::metal::supporting;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float grey = 0.5F;
 constexpr std::array<float, 4> even{grey, grey, grey, 1.0F};
+
 constexpr shading_camera_view ahead{
     .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = {.kind = shading_camera_projection_rectilinear, .size = {2.0F, 2.0F}}},
     .depth = {.scale = 10.0F, .reciprocal = 1U}
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto metal4_device() -> id<MTLDevice> {
     const auto device = checked(default_device());

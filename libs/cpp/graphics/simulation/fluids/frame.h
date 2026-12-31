@@ -64,6 +64,8 @@ static_assert(sizeof(simulation_fluid_frame) == 828U && alignof(simulation_fluid
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Heaviness {
     Grid grid;
     metal::texture3d<float, metal::access::read> loads;
@@ -80,10 +82,6 @@ struct Heaviness {
 
     auto lift(const simulation_fluid_parameters fluid, const float2 weight) const -> float3 { return fluid.buoyancy * (weight.x - weight.y) * yielding(weight) * float3(fluid.gravity); }
 };
-
-static inline auto gas_of(constant simulation_fluid_frame& step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
-
-static inline auto resting(constant simulation_fluid_frame& step, const float3 point) -> Matter { return Matter::of(float4(float(half(aloft(step.outside, point).w)), 0.0F, 0.0F, 0.0F)); }
 
 struct Fed {
     simulation_fluid_feed feed;
@@ -104,6 +102,10 @@ struct Moment {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto gas_of(constant simulation_fluid_frame& step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
+
+static inline auto resting(constant simulation_fluid_frame& step, const float3 point) -> Matter { return Matter::of(float4(float(half(aloft(step.outside, point).w)), 0.0F, 0.0F, 0.0F)); }
 
 [[gnu::always_inline]] static inline auto feed_at(const device uchar* const row, const Grid grid, const float3 point, const Field_site at, const bool followed) -> Fed {
     const float width = grid.narrowest();

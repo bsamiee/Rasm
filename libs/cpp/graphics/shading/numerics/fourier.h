@@ -9,6 +9,7 @@ CONSTANT uint32_t shading_fourier_longest = 32768U / (2U * sizeof(packed_float4)
 CONSTANT uint32_t shading_fourier_radix = 16U;
 
 #ifdef __METAL_VERSION__
+
 #include "iteration.h"
 #include "reduction.h"
 
@@ -55,7 +56,6 @@ private:
         metal::array<float2, 4U> fours;
 
         static auto of(const float2 step) -> Turns;
-
         auto operator()(const uint power) const -> float2;
     };
 
@@ -150,4 +150,5 @@ inline auto Fourier_line::operator()(const Fourier_waves storage, const float se
     };
     return fold(Steps<most_stages>(), Progress{1U, loaded}, advanced, [&](const Progress done) { return done.span < size; }).waves;
 }
+
 #endif

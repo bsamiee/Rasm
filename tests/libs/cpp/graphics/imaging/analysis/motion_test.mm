@@ -19,9 +19,11 @@ using Catch::Matchers::WithinAbs;
 using test::metal::Extent;
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 96U;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto wall(double x, double y, double light = 1.0) -> std::array<float, 4> {
     return {

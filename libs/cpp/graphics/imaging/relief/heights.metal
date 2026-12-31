@@ -11,6 +11,8 @@
 #include "heights.h"
 #include "padding.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool sites_stated [[function_constant(imaging_relief_constant_sites)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------

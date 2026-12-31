@@ -23,15 +23,17 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/properties.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+using functions::mixed;
 
 namespace {
 
-using functions::mixed;
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float infinity = std::numeric_limits<float>::infinity();
 constexpr float nothing = std::numeric_limits<float>::quiet_NaN();
 constexpr auto last_count = std::numeric_limits<std::uint32_t>::max();
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto surface(const std::uint32_t seed) -> shading_surface_properties {
     std::minstd_rand draws{seed};
@@ -45,6 +47,12 @@ auto surface(const std::uint32_t seed) -> shading_surface_properties {
     held.haze_roughness = std::lerp(held.roughness, 1.0F, drawn(0.1F, 1.0F));
     held.haze.x = 1.0F;
     return held;
+}
+
+auto farthest(const shading_surface_properties& left, const shading_surface_properties& right) -> float {
+    const auto distance = [](float one, float other) static { return std::isfinite(one) && std::isfinite(other) ? std::abs(one - other) / std::max(1.0F, std::abs(other)) : infinity; };
+    const auto lanes = [](const shading_surface_properties& value) static { return std::bit_cast<std::array<float, sizeof(value) / sizeof(float)>>(value); };
+    return std::ranges::max(std::views::zip_transform(distance, lanes(left), lanes(right)));
 }
 
 auto centers(std::size_t side, float width) {
@@ -66,12 +74,6 @@ auto struck(material_marks marks, const float texel) -> functions::Pressed {
     });
     const auto count = static_cast<float>(taken.size());
     return {.depth = sum.depth / count, .steepness = sum.steepness / count};
-}
-
-auto farthest(const shading_surface_properties& left, const shading_surface_properties& right) -> float {
-    const auto distance = [](float one, float other) static { return std::isfinite(one) && std::isfinite(other) ? std::abs(one - other) / std::max(1.0F, std::abs(other)) : infinity; };
-    const auto lanes = [](const shading_surface_properties& value) static { return std::bit_cast<std::array<float, sizeof(value) / sizeof(float)>>(value); };
-    return std::ranges::max(std::views::zip_transform(distance, lanes(left), lanes(right)));
 }
 
 }
@@ -140,15 +142,6 @@ TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits
     CHECK(mixed(one, other, share).roughness >= std::min(one.roughness, other.roughness) - 1e-3F);
 }
 
-TEST_CASE("a ground face shows the same share of stone near and far, however little of the form it took off", "[limits]") {
-    const auto cut = GENERATE(0.2F, 0.45F, 3.0F);
-    const auto shown = centers(256U, 128.0F) | std::views::transform([&](auto at) { return functions::stony(cut, at, 0.02F); });
-    const float near = std::ranges::fold_left(shown, 0.0F, std::plus{}) / static_cast<float>(shown.size());
-    const float far = functions::stony(cut, {0.0F, 0.0F}, 40.0F);
-    CAPTURE(cut, near, far);
-    CHECK(std::abs(far / near - 1.0F) < 0.12F);
-}
-
 TEST_CASE("lays brushed across each other keep their places wherever one is worn a little smoother", "[limits]") {
     const auto [along, across] = GENERATE(table<float, float>({{0.33F, 0.35F}, {0.34F, 0.34F}, {0.35F, 0.33F}}));
     const auto share = GENERATE(0.2F, 0.5F, 0.8F);
@@ -185,6 +178,15 @@ TEST_CASE("a hammered face spreads its shine as wide from across the street as i
     const float far = struck(marks, 48.0F).steepness;
     CAPTURE(evenness, near, far);
     CHECK(std::abs(far / near - 1.0F) < 0.3F);
+}
+
+TEST_CASE("a ground face shows the same share of stone near and far, however little of the form it took off", "[limits]") {
+    const auto cut = GENERATE(0.2F, 0.45F, 3.0F);
+    const auto shown = centers(256U, 128.0F) | std::views::transform([&](auto at) { return functions::stony(cut, at, 0.02F); });
+    const float near = std::ranges::fold_left(shown, 0.0F, std::plus{}) / static_cast<float>(shown.size());
+    const float far = functions::stony(cut, {0.0F, 0.0F}, 40.0F);
+    CAPTURE(cut, near, far);
+    CHECK(std::abs(far / near - 1.0F) < 0.12F);
 }
 
 TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of its edges, whichever hand their frame is", "[limits]") {

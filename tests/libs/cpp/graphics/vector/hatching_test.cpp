@@ -16,11 +16,20 @@
 
 namespace {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double side = 100;
 constexpr double radius = 20;
 constexpr simd_double2 middle{side / 2, side / 2};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto on_outline(simd_double2 at) -> bool {
+    const auto edge = std::min({std::abs(at.x), std::abs(at.y), std::abs(at.x - side), std::abs(at.y - side)});
+    return edge < 1e-3 || std::abs(simd_distance(at, middle) - radius) < 1e-3;
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto hatched(const vector_hatch& hatch, simd_double2 offset = simd_double2{0, 0}) {
     const auto plate = test::vector::Outline::rectangle(-offset.x, -offset.y, side, side) + test::vector::Outline::circle(middle - offset, radius, false);
@@ -32,11 +41,6 @@ auto hatched(const vector_hatch& hatch, simd_double2 offset = simd_double2{0, 0}
                | std::views::transform([](const vector_curve& curve) static { return std::array{simd_double(simd_float2(curve.start)), simd_double(simd_float2(curve.end))}; })
                | std::ranges::to<std::vector>();
     });
-}
-
-auto on_outline(simd_double2 at) -> bool {
-    const auto edge = std::min({std::abs(at.x), std::abs(at.y), std::abs(at.x - side), std::abs(at.y - side)});
-    return edge < 1e-3 || std::abs(simd_distance(at, middle) - radius) < 1e-3;
 }
 
 }

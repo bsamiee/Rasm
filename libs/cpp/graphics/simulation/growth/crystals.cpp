@@ -15,13 +15,14 @@
 #include "graphics/simulation/domain.hxx"
 
 namespace graphics::simulation {
+
 namespace {
 
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 
-// --- [ICE]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto barriers(float temperature) -> packed_float2 {
     struct Face {

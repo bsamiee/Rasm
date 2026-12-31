@@ -516,11 +516,13 @@ auto focused_input(unsigned int document) -> std::optional<Focused_input>;
 
 auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, Clock::time_point now, unsigned int viewport = 0U) -> void;
 
+// --- [BINDINGS]
+
+auto is_in_viewport(const CRhinoViewport& viewport, ON_2fPoint device) -> bool;
+
 auto add_user_interface_object(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObject>& object) -> bool;
 
 auto remove_user_interface_object(CRhinoUserInterfaceObject& object) -> bool;
-
-auto is_in_viewport(const CRhinoViewport& viewport, ON_2fPoint device) -> bool;
 
 auto add_ui_object(Scene& display, Overlays& overlays, rhino_handle list, const rhino_user_interface_object& overlay, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 

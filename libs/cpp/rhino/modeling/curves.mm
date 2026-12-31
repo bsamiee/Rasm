@@ -48,9 +48,9 @@ namespace {
 
 constexpr auto sdk_count_limit = static_cast<std::size_t>(std::numeric_limits<int>::max());
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 static_assert(rhino_hidden_line_perspective_clip_count == ON_HiddenLineDrawing::PerspectiveViewClipCount);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Offset_pass {
     std::unique_ptr<ON_NurbsCurve> curve;

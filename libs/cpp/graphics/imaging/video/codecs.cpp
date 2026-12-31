@@ -68,6 +68,19 @@ auto converted(Plan& plan, Resource picture, const shading_color_pixel& from, co
     return plan.run({.function = "imaging_present_convert"}, output, {.resources = {picture}, .records = {Record{imaging_present_color{.source = from, .destination = to}}}, .reach = {Reach{}}});
 }
 
+auto tiled(std::span<const char> function, const scheduling_resource& image, std::uint32_t left = 0U, std::uint32_t top = 0U) -> scheduling_pass {
+    constexpr std::uint32_t across = imaging_jpeg_limit_tile_width;
+    constexpr std::uint32_t down = imaging_jpeg_limit_tile_height;
+    const auto tiles = [](std::uint32_t pixels, std::uint32_t cut, std::uint32_t tile) static { return (imaging_jpeg_lead(cut, tile) + pixels - 1U) / tile + 1U; };
+    return {
+        .function = function.data(),
+        .grid = {tiles(image.extent[0], left, across), tiles(image.extent[1], top, down), 1U},
+        .unit = scheduling_unit_groups,
+        .group = {across, down, 1U},
+        .cut = scheduling_axis_flags_all
+    };
+}
+
 // --- [REFUSALS]
 
 auto accepted(const imaging_codec& clip, const scheduling_request& request) -> std::expected<scheduling::Field_view, scheduling_refusal> {
@@ -97,19 +110,6 @@ auto until_replaced(const imaging_codec& clip, double blocks) -> double {
 }
 
 // --- [PASSES]
-
-auto tiled(std::span<const char> function, const scheduling_resource& image, std::uint32_t left = 0U, std::uint32_t top = 0U) -> scheduling_pass {
-    constexpr std::uint32_t across = imaging_jpeg_limit_tile_width;
-    constexpr std::uint32_t down = imaging_jpeg_limit_tile_height;
-    const auto tiles = [](std::uint32_t pixels, std::uint32_t cut, std::uint32_t tile) static { return (imaging_jpeg_lead(cut, tile) + pixels - 1U) / tile + 1U; };
-    return {
-        .function = function.data(),
-        .grid = {tiles(image.extent[0], left, across), tiles(image.extent[1], top, down), 1U},
-        .unit = scheduling_unit_groups,
-        .group = {across, down, 1U},
-        .cut = scheduling_axis_flags_all
-    };
-}
 
 auto planned(const imaging_codec& clip, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(clip, request).transform([&](const scheduling::Field_view& fields) {
@@ -203,7 +203,6 @@ auto planned(const imaging_jpeg_history& history, const scheduling_request& requ
 extern "C" auto imaging_codec_measurement_type() noexcept -> const field_type* { return &measurement; }
 
 SCHEDULING_PLAN(imaging_codec, imaging_codec, clip)
-
 SCHEDULING_PLAN(imaging_jpeg, imaging_jpeg_history, history)
 
 }

@@ -4,9 +4,15 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,12 +49,6 @@ typedef struct ROLE(finish, 0.08F) SUBJECT(pattern) material_pattern_weld {
 } material_pattern_weld;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

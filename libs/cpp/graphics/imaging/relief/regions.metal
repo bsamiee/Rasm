@@ -23,8 +23,6 @@ constexpr constant uint region_side = uint(imaging_relief_side);
 
 static_assert(region_side * region_side == region_numbered);
 
-// --- [RESOURCES]
-
 constant bool meshed_stated [[function_constant(imaging_region_constant_meshed)]];
 constant bool repeats_stated [[function_constant(imaging_region_constant_repeats)]];
 constant bool searched_stated [[function_constant(imaging_region_constant_searched)]];

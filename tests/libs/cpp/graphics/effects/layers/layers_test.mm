@@ -27,14 +27,32 @@
 
 namespace effects {
 
+namespace {
+
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 96U;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto middle(std::span<const std::array<float, 4>> picture, std::uint32_t column = side / 2U) -> std::array<double, 4> {
+    const auto& texel = picture[side / 2U * side + column];
+    return {double{texel[0]}, double{texel[1]}, double{texel[2]}, double{texel[3]}};
+}
+
+auto edge_width(std::span<const std::array<float, 4>> picture) -> double {
+    const auto level = [&](std::uint32_t column) {
+        const auto red = picture | std::views::drop(column) | std::views::stride(side) | std::views::elements<0>;
+        return std::ranges::fold_left(red, 0.0, std::plus{}) / double{side};
+    };
+    const double whole = level(side - 1U);
+    return std::ranges::fold_left(std::views::indices(side), 0.0, [&](double sum, std::uint32_t column) { return sum + std::abs(level(column) / whole - (column < side / 2U ? 0.0 : 1.0)); });
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto body_of(const shading_surface_properties& material, float thickness = 0) -> effect_layer_drawing {
     return {
@@ -63,20 +81,6 @@ auto page_edge(std::uint32_t column, std::uint32_t) -> std::array<float, 4> { re
 
 auto drawn(const test::metal::Operation_stage& stage, const effect_layer_drawing& drawing, id<MTLTexture> layer) {
     return stage.picture(effect_layer_plan, drawing, effect_layer_role_picture, {{.role = effect_layer_role_layer, .object = layer}});
-}
-
-auto middle(std::span<const std::array<float, 4>> picture, std::uint32_t column = side / 2U) -> std::array<double, 4> {
-    const auto& texel = picture[side / 2U * side + column];
-    return {double{texel[0]}, double{texel[1]}, double{texel[2]}, double{texel[3]}};
-}
-
-auto edge_width(std::span<const std::array<float, 4>> picture) -> double {
-    const auto level = [&](std::uint32_t column) {
-        const auto red = picture | std::views::drop(column) | std::views::stride(side) | std::views::elements<0>;
-        return std::ranges::fold_left(red, 0.0, std::plus{}) / double{side};
-    };
-    const double whole = level(side - 1U);
-    return std::ranges::fold_left(std::views::indices(side), 0.0, [&](double sum, std::uint32_t column) { return sum + std::abs(level(column) / whole - (column < side / 2U ? 0.0 : 1.0)); });
 }
 
 }

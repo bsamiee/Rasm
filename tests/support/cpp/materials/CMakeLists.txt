@@ -16,8 +16,8 @@ target_sources(
 target_link_libraries(rasm-test-materials PUBLIC rasm-materials rasm-outcomes rasm-test-metal-compute PRIVATE glaze::glaze)
 target_compile_definitions(
     rasm-test-materials
-    PRIVATE "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-materials>/rasm-materials.metallib\""
     PUBLIC "MATERIAL_REFERENCES=\"${CMAKE_CURRENT_SOURCE_DIR}/references.json\""
+    PRIVATE "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-materials>/rasm-materials.metallib\""
 )
 target_frameworks(rasm-test-materials PRIVATE Accelerate ImageIO)
 

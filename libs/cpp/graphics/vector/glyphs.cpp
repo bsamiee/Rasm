@@ -124,8 +124,6 @@ auto tiled(const Outlined_paths& paths, const vector_distance_atlas& atlas, floa
 
 }
 
-// --- [INTERFACE]
-
 extern "C" auto vector_glyph_set_write(const vector_paths* _Nonnull outlines, float flatness, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
     const auto lettered = [&](const Outlined_paths& paths) {

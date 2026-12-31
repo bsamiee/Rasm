@@ -91,6 +91,8 @@ MEANING("Spacings from one loose stroke of a row to the next") static inline flo
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Ruled_place {
     float2 cell;
     float2 along;
@@ -137,6 +139,7 @@ inline auto shading_stroke_marks::coverage(const Ruled_place place, const float 
                 float3 sum_max_shift;
                 int row;
             };
+
             const float marked = safe_div(wedge(place.along, place.across), rows, 1.0F);
             const float skew = safe_div(metal::dot(place.along, place.across), rows * rows);
             const float pen = base_width / rows;

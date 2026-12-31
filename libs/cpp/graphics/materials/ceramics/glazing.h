@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "motif.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
@@ -130,6 +131,8 @@ typedef struct ROLE(finish, 0.6F) SUBJECT(light) material_ceramic_glazing {
 } material_ceramic_glazing;
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Glaze_mixture {
     float reduction = 0.0F;

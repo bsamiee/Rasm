@@ -29,9 +29,11 @@ namespace {
 
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array gray_card{0.18F, 0.18F, 0.18F, 1.0F};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto metered(const imaging_film_gauge& gauge, const imaging_film_stock& stock = imaging_film_stock_ektachrome_100d) -> imaging_film_photograph {
     auto process = imaging_film_process_slide;

@@ -33,9 +33,9 @@
 
 namespace rhino::values {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 enum class Command : std::uint8_t { accept, decline, remove, take, throwing, nested, refused_outer, throwing_outer, release_peer, emplace, accept_zero };
 
@@ -52,13 +52,6 @@ struct Violation {
     Handle key;
 };
 
-template <std::invocable Work>
-auto contain(Work work) -> std::invoke_result_t<Work> try {
-    return std::invoke(std::move(work));
-} catch (const std::bad_alloc&) {
-    return std::unexpected{Rhino_error::out_of_memory};
-}
-
 struct Model;
 
 struct Resource {
@@ -67,9 +60,9 @@ struct Resource {
     std::optional<Handle> key;
 
     explicit Resource(Model& state [[clang::lifetimebound]]);
-    ~Resource();
     Resource(Resource&& source) noexcept;
     auto operator=(Resource&&) -> Resource& = delete;
+    ~Resource();
 
     auto bind(Handle handle) -> void;
 };
@@ -155,6 +148,13 @@ struct Model {
     auto publish(Handle key, const Resource& resource) -> void {
         check(owns(key, resource), key);
         check(live.emplace(key, std::addressof(resource)).second, key);
+    }
+
+    template <std::invocable Work>
+    static auto contain(Work work) -> std::invoke_result_t<Work> try {
+        return std::invoke(std::move(work));
+    } catch (const std::bad_alloc&) {
+        return std::unexpected{Rhino_error::out_of_memory};
     }
 
     auto issue(std::expected<void, Rhino_error> decision = {}, bool nested = false) -> void {

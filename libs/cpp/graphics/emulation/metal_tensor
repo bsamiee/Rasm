@@ -68,8 +68,6 @@ public:
 
     constexpr auto data_handle() const -> Element* { return first; }
 
-    // --- [ELEMENTS]
-
     template <typename Index>
     constexpr auto operator[](const array<Index, get_rank()>& at) const -> Element& {
         return first[offset(at)];
@@ -103,8 +101,6 @@ public:
     constexpr auto set(const value_type value, const At... at) const -> void {
         set(value, strides_type{{static_cast<index_type>(at)...}});
     }
-
-    // --- [SLICES]
 
     template <std::size_t... Sizes, std::convertible_to<index_type>... At>
         requires(sizeof...(At) == Extents::rank())

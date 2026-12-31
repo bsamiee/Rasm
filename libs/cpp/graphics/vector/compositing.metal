@@ -19,8 +19,6 @@ constant bool draws_identity [[function_constant(vector_result_constant_identity
 
 constexpr constant uint composite_rounds MEANING("Dispatches the most steps a pixel can count take") = ~0U / vector_composite_steps + 1U;
 
-// --- [RESOURCES]
-
 const device uchar* constant drawing_bytes [[buffer(0)]];
 const device vector_level* constant levels [[buffer(1)]];
 const device vector_placed* constant placed_shapes [[buffer(2)]];
@@ -348,6 +346,8 @@ template <uint Depth>
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [COMPOSITING]
 
 [[kernel]] void vector_composite(const Picture_results results) {
     constant vector_window& window = *drawn_window;

@@ -125,6 +125,8 @@ struct Chains {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto content_of(const uint plane) -> imaging_warp_content { return static_cast<imaging_warp_content>(warp_contents >> 4U * plane & 0xFU); }
 
 }

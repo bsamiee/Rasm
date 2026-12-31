@@ -47,9 +47,7 @@ namespace rhino::widgets {
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rhino_place) / sizeof(rhino_scalar));
-
 inline constexpr std::uint32_t plane_components = 3U * coordinates;
-
 inline constexpr std::uint32_t pair = 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------

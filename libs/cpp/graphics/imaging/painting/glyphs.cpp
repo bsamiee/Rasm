@@ -150,8 +150,6 @@ auto planned(const imaging_glyph_page& stated, const scheduling_request& request
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_glyph, imaging_glyph_page, page)
 
 }

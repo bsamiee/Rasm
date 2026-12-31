@@ -382,8 +382,8 @@ SCHEDULING_PLAN(chart_scaled, chart_scaled_drawing, drawing)
 SCHEDULING_PLAN(chart_bins, chart_binning, binning)
 SCHEDULING_PLAN(chart_marks, chart_marks, marks)
 SCHEDULING_PLAN(chart_bars, chart_bars, bars)
-SCHEDULING_PLAN(chart_band, chart_band, band)
 SCHEDULING_PLAN(chart_series, chart_series_drawing, drawing)
+SCHEDULING_PLAN(chart_band, chart_band, band)
 SCHEDULING_PLAN(chart_flow, chart_flow_drawing, drawing)
 
 }

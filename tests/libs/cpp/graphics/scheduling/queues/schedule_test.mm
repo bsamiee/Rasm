@@ -30,6 +30,39 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+namespace graphics::scheduling {
+
+namespace {
+
+struct Tile_row {
+    std::size_t x;
+    std::size_t y;
+    std::size_t z;
+    std::size_t width;
+    std::size_t offset;
+
+    friend auto operator==(const Tile_row&, const Tile_row&) -> bool = default;
+};
+
+}
+
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+@interface TSTCyclicError : NSError
+@property (nonatomic, weak, nullable) NSError* cause;
+@end
+
+@implementation TSTCyclicError
+
+- (NSArray<NSError*>*)underlyingErrors {
+    NSError* const cause = self.cause;
+    return @[ cause == nil ? self : cause ];
+}
+
+@end
+
 @interface TSTSilentQueue : NSObject
 @property (nonatomic) NSUInteger committed;
 @property (nonatomic, readonly, nullable) id<MTLDevice> device;
@@ -47,36 +80,11 @@
 
 @end
 
-@interface TSTCyclicError : NSError
-@property (nonatomic, weak, nullable) NSError* cause;
-@end
-
-@implementation TSTCyclicError
-
-- (NSArray<NSError*>*)underlyingErrors {
-    NSError* const cause = self.cause;
-    return @[ cause == nil ? self : cause ];
-}
-
-@end
+// --- [TESTS] ---------------------------------------------------------------------------
 
 namespace graphics::scheduling {
 
-namespace {
-
-struct Tile_row {
-    std::size_t x;
-    std::size_t y;
-    std::size_t z;
-    std::size_t width;
-    std::size_t offset;
-
-    friend auto operator==(const Tile_row&, const Tile_row&) -> bool = default;
-};
-
-}
-
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [ERRORS]
 
 TEST_CASE("the worst report of the GPU decides what a failure was, read in the domain it came from", "[scheduling]") {
     @autoreleasepool {
@@ -179,6 +187,8 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
         CHECK((opened.has_value() || opened.error().cause == Cause::unsupported));
     }
 }
+
+// --- [QUEUES]
 
 TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[native][scheduling]") {
     @autoreleasepool {

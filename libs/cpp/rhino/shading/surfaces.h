@@ -164,4 +164,5 @@ typedef struct rhino_shading_material {
 #ifdef __cplusplus
 }
 #endif
+
 #endif

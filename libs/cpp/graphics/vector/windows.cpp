@@ -115,6 +115,19 @@ struct Shared_buffer {
     auto content() const -> scheduling_resource { return buffer(bytes); }
 };
 
+struct Kept_buffer {
+    vector_picture_role role;
+    std::uint64_t (*bytes)(const Window&);
+};
+
+struct Tree_kind {
+    std::span<const vector_picture_role> results;
+    vector_picture_role rows;
+    const char* function;
+    std::uint32_t vector_room::* count;
+    bool (*grows)(const vector_view&);
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WINDOWS]
@@ -358,11 +371,6 @@ auto resized(const vector_totals& totals) -> vector_room {
 
 // --- [BUFFERS]
 
-struct Kept_buffer {
-    vector_picture_role role;
-    std::uint64_t (*bytes)(const Window&);
-};
-
 template <auto Count, typename Row>
 constexpr auto room_of = [](const Window& window) static { return std::uint64_t{window.record.room.*Count} * sizeof(Row); };
 
@@ -382,14 +390,6 @@ constexpr std::array kept_buffers{
 };
 
 static_assert(std::ranges::all_of(std::views::indices(kept_buffers.size()), [](std::size_t at) static { return kept_buffers[at].role == vector_picture_role_counts + at; }));
-
-struct Tree_kind {
-    std::span<const vector_picture_role> results;
-    vector_picture_role rows;
-    const char* function;
-    std::uint32_t vector_room::* count;
-    bool (*grows)(const vector_view&);
-};
 
 constexpr std::array tree_kinds{
     Tree_kind{
@@ -424,14 +424,10 @@ public:
         std::ranges::transform(kept_buffers, std::back_inserter(kept_), [&](const Kept_buffer& held) { return Shared_buffer{held.role, windows | std::views::transform(held.bytes)}; });
     }
 
-    // --- [COUNTING]
-
     auto count() -> void {
         const auto resources = kept_ | std::views::transform([this](const Shared_buffer& held) { return made(held); }) | std::ranges::to<std::vector>();
         std::ranges::for_each(std::views::indices(windows_.size()), [&](std::size_t at) { count(windows_[at], kept(resources, at)); });
     }
-
-    // --- [RESULTS]
 
     auto draw(std::span<const vector_totals> totals, std::span<const std::uint64_t> leaves, const scheduling_request& request, std::optional<const vector_query&> query) -> void {
         const auto resources = kept_ | std::views::transform([this](const Shared_buffer& held) {
@@ -504,6 +500,13 @@ public:
     }
 
 private:
+    std::reference_wrapper<Plan> plan_;
+    Block block_;
+    vector_viewing viewing_;
+    std::span<const Window> windows_;
+    Slice drawing_;
+    std::vector<Shared_buffer> kept_{};
+
     static auto slice(Resource resource, const Shared_buffer& held, std::size_t at) -> Slice { return {.resource = resource, .offset = held.offsets[at]}; }
 
     auto kept(std::span<const Resource> resources, std::size_t window) const -> std::array<Slice, kept_buffers.size()> {
@@ -551,16 +554,12 @@ private:
         const auto spans = listed(window.spans, vector_span{});
         const Slice deep{.resource = lists.resource, .offset = lists.offset + std::uint64_t{window.tiles} * sizeof(vector_tile_list)};
 
-        // --- [PLACING]
-
         state(over({.function = "vector_place_levels"}, record.level_count), {drawing_, levels.written()}, {stated, batches});
         state(over({.function = "vector_place_counts"}, instances), {drawing_, counted[0].written(), counted[1].written(), counted[2].written()}, {stated, batches});
         const auto before = [&](const Slice& held) -> Slice { return instances > 0U ? Slice{.resource = summed(plan_, held.resource, instances)} : held; };
         const std::array sums{before(counted[0]), before(counted[1]), before(counted[2])};
         state(over({.function = "vector_window_open"}, 1U), {totals.written(), sums[0], sums[1], sums[2]}, {stated});
         state(over({.function = "vector_place"}, instances), {drawing_, sums[0], sums[1], sums[2], placed.written(), strips.written(), levels.updated(), totals}, {stated, batches, measured});
-
-        // --- [OUTLINES]
 
         const auto traced = instances > 0U ? 1U : 0U;
         state(over({.function = "vector_pieces"}, traced * room.curves), {drawing_, placed, pieces.written(), totals.updated()}, {stated, spans});
@@ -569,22 +568,16 @@ private:
             {drawing_, levels, placed, pieces, middles.written(), totals.updated()},
             {stated, Record{window.part}, spans});
 
-        // --- [TILES]
-
         state(over({.function = "vector_crossings"}, traced * room.arcs), {placed, arcs, strips.updated(), totals}, {stated});
         state(over({.function = "vector_tile_rows"}, traced * room.strips), {strips.updated(), tiles.written(), totals.updated()}, {stated});
         state(over({.function = "vector_tile_counts"}, traced * room.arcs), {placed, arcs, strips, tiles.updated(), totals}, {stated});
         state(over({.function = "vector_tile_windings"}, traced * room.strips), {drawing_, placed, strips.updated(), tiles.updated(), crowded.written(), totals.updated()}, {stated});
         state(over({.function = "vector_segments"}, traced * room.arcs), {placed, arcs, strips, tiles.updated(), segments.written(), totals}, {stated});
 
-        // --- [LISTS]
-
         state(over({.function = "vector_row_lists", .unit = scheduling_unit_groups}, grid[1]), {drawing_, placed, row_table.written(), row_shapes.written(), totals.updated()}, {stated});
         state(over({.function = "vector_tile_lists", .unit = scheduling_unit_groups}, vector_steps(grid[0], vector_strip_tiles), grid[1]),
             {drawing_, placed, strips, levels, row_table, row_shapes, lists.written(), deep.written(), references.written(), totals.updated()},
             {stated});
-
-        // --- [EDGES]
 
         state(over({.function = "vector_edges"}, window.reaches() ? traced * room.arcs : 0U),
             {drawing_, levels, placed, strips, tiles, arcs, segments, lists, references, edges.written(), totals.updated()},
@@ -773,13 +766,6 @@ private:
         };
         viewing_.blended != 0U ? blended() : written();
     }
-
-    std::reference_wrapper<Plan> plan_;
-    Block block_;
-    vector_viewing viewing_;
-    std::span<const Window> windows_;
-    Slice drawing_;
-    std::vector<Shared_buffer> kept_{};
 };
 
 auto makeable(const vector_block& block, const vector_viewing& viewing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {

@@ -16,8 +16,8 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Object_binding;
 struct Held_part;
+struct Object_binding;
 struct State;
 
 struct Widgets : std::enable_shared_from_this<Widgets> {

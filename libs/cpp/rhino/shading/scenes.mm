@@ -75,34 +75,9 @@ namespace {
 
 constexpr ON__UINT32 display_flags{RhRdk::CustomRenderMeshes::IManager::Flags::IsDocumentObject | RhRdk::CustomRenderMeshes::IManager::Flags::ReturnNullForStandardMaterial};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [BUFFERS]
-
-template <typename Item, std::invocable<std::span<Item>> Fill>
-auto stored_buffer(graphics::scheduling::Storing& storing, std::size_t count, Fill fill) -> id<MTLBuffer> {
-    const auto made = storing.room<Item>(count, MTLResourceStorageModeShared);
-    std::ignore = storing.outcome.transform([&] { std::invoke(fill, borrowed(static_cast<Item*>(made.contents), count)); });
-    return made;
-}
-
-auto ready(const auto& future) -> bool { return future.wait_for(std::chrono::seconds::zero()) == std::future_status::ready; }
-
-template <std::invocable Make, typename Result = std::invoke_result_t<Make&>>
-auto launch(dispatch_group_t group, Make make) -> std::shared_future<Result> {
-    const std::shared_ptr<std::packaged_task<Result()>> task{new std::packaged_task<Result()>{std::move(make)}, values::Release_on_main_thread<std::packaged_task<Result()>>{}};
-    auto made = task->get_future().share();
-    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), ^{
-        std::invoke(*task);
-    });
-    return made;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [TRIANGLES]
-
-auto fragments_of(const ON_SubDMesh& mesh [[clang::lifetimebound]]) {
-    return values::linked(borrowed(mesh.FirstFragment()), &ON_SubDMeshFragment::m_next_fragment, static_cast<std::size_t>(mesh.FragmentCount()));
-}
 
 struct Subd_fragment {
     unsigned int face;
@@ -158,25 +133,6 @@ struct Triangulation {
     }
 };
 
-auto draws_custom_meshes(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> bool {
-    ON__UINT32 flags = display_flags;
-    const auto* const attributes = pipeline.DisplayAttrs();
-    return attributes != nullptr && object.HasCustomRenderMeshes(ON::render_mesh, &pipeline.VP(), &flags, nullptr, attributes);
-}
-
-auto append_range(std::vector<rhino_range>& ranges, rhino_range next) -> void {
-    const bool overlaps = !ranges.empty() && ranges.back().first + ranges.back().count >= next.first;
-    rhino_range& current = overlaps ? ranges.back() : ranges.emplace_back(next);
-    current.count = std::max(current.first + current.count, next.first + next.count) - current.first;
-}
-
-auto merged(std::vector<rhino_range> ranges) -> std::vector<rhino_range> {
-    std::ranges::sort(ranges, {}, &rhino_range::first);
-    std::vector<rhino_range> joined;
-    std::ranges::for_each(ranges | std::views::filter([](rhino_range range) static { return range.count != 0U; }), [&](rhino_range next) { append_range(joined, next); });
-    return joined;
-}
-
 // --- [EXTRUSIONS]
 
 struct Extruded_side {
@@ -228,29 +184,6 @@ struct Extruded_side {
     }
 };
 
-auto triangles_of(const ON_Extrusion& beam, const ON_Mesh& mesh, std::span<const ON_COMPONENT_INDEX> sides) -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
-    const auto valid = [&beam](ON_COMPONENT_INDEX side) {
-        return side.m_type == ON_COMPONENT_INDEX::extrusion_cap_surface ? side.m_index == 0 || side.m_index == 1
-                                                                        : side.m_type == ON_COMPONENT_INDEX::extrusion_wall_surface && side.m_index >= 0 && side.m_index < beam.ProfileCount();
-    };
-    return require(std::ranges::all_of(sides, valid), values::Rhino_error::mismatched).and_then([&] { return Extruded_side::of(beam, mesh); }).and_then([&](const Extruded_side& profile) {
-        const std::flat_set<ON_COMPONENT_INDEX> requested{sides.begin(), sides.end()};
-        auto missing = requested;
-        std::vector<rhino_range> found;
-        std::uint32_t first{};
-        std::ranges::for_each(mesh.m_F | std::views::filter([&](const ON_MeshFace& face) { return face.IsValid(mesh.VertexCount()); }), [&](const ON_MeshFace& face) {
-            const std::uint32_t count = face.IsTriangle() ? 1U : 2U;
-            const auto side = profile.part(beam, std::array{mesh.Vertex(face.vi[0]), mesh.Vertex(face.vi[1]), mesh.Vertex(face.vi[2]), mesh.Vertex(face.vi[3])});
-            std::ranges::for_each(borrowed(requested.find(side), requested.end()), [&](const ON_COMPONENT_INDEX& selected) {
-                missing.erase(selected);
-                append_range(found, {.first = first, .count = count});
-            });
-            first += count;
-        });
-        return require(missing.empty(), values::Rhino_error::missing).transform([&] { return std::move(found); });
-    });
-}
-
 // --- [MESHES]
 
 struct Render_meshes {
@@ -286,54 +219,7 @@ struct Limit_mesh {
 struct Mesh_source : std::variant<Render_meshes, Custom_meshes, Limit_mesh> {
     using variant::variant;
 
-    static auto of(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<Mesh_source, values::Rhino_error> {
-        const auto* const geometry = object.Geometry();
-        const auto faced = [](const std::shared_ptr<const ON_Mesh>& mesh) static { return mesh != nullptr && mesh->FaceCount() > 0; };
-        const auto meshed = [faced](
-                                Render_meshes held) { return require(std::ranges::any_of(held.meshes, faced), values::Rhino_error::missing).transform([&] { return Mesh_source{std::move(held)}; }); };
-        const auto of_custom = [faced](const RhRdk::CustomRenderMeshes::IRenderMeshes& held, ON__UINT32 flags) {
-            const auto instances = std::views::indices(held.InstanceCount()) | std::views::transform([first = held.cbegin()](std::size_t index) -> const auto& { return first[index]; });
-            const auto part = [](const auto& instance) static -> std::optional<Custom_meshes::Part> {
-                auto mesh = instance->Geometry().Mesh();
-                return mesh ? std::optional{Custom_meshes::Part{.mesh = std::move(mesh), .to_object = instance->Xform()}} : std::nullopt;
-            };
-            auto parts = instances | std::views::transform(part) | std::views::join | std::ranges::to<std::vector>();
-            const auto vertices = std::ranges::fold_left(parts, 0UZ, [](std::size_t sum, const Custom_meshes::Part& row) static { return sum + static_cast<std::size_t>(row.mesh->VertexCount()); });
-            return all(require(std::ranges::none_of(instances, [](const auto& instance) static { return instance->Material() != nullptr; }), values::Rhino_error::unsupported),
-                require(std::ranges::any_of(parts, faced, &Custom_meshes::Part::mesh), values::Rhino_error::missing))
-                .transform([&] {
-                    return Mesh_source{Custom_meshes{
-                        .parts = std::move(parts),
-                        .vertices = vertices,
-                        .hash = held.Hash(),
-                        .incomplete = (flags & RhRdk::CustomRenderMeshes::IManager::Flags::Incomplete) != 0U,
-                        .turns = std::ranges::any_of(instances, [](const auto& instance) static { return instance->IsViewDependent(); })
-                    }};
-                });
-        };
-        const auto of_brep = [&](const ON_Brep& brep) {
-            return meshed(
-                {.meshes = brep.m_F | std::views::transform([](const ON_BrepFace& face) static { return face.SharedMesh(ON::render_mesh); }) | std::ranges::to<std::vector>(),
-                    .face = ON_COMPONENT_INDEX::TYPE::brep_face});
-        };
-        const auto of_subd = [](const CRhinoSubDObject& stated) static {
-            const auto faces = stated.SubDRef();
-            const Limit_mesh held{.mesh = faces.SubD().SubDSurfaceMesh(), .faces = faces};
-            return require(held.mesh.FragmentCount() > 0U, values::Rhino_error::missing).transform([&] { return Mesh_source{held}; });
-        };
-        const auto of_others = [&] {
-            const auto face = ON_Mesh::Cast(geometry) != nullptr        ? ON_COMPONENT_INDEX::TYPE::mesh_face
-                              : ON_Extrusion::Cast(geometry) != nullptr ? ON_COMPONENT_INDEX::TYPE::extrusion_wall_surface
-                                                                        : ON_COMPONENT_INDEX::TYPE::invalid_type;
-            const bool lent = CRhinoMeshObject::Cast(&object) == nullptr && CRhinoExtrusionObject::Cast(&object) == nullptr;
-            return meshed({.meshes = object.GetMeshes(ON::render_mesh), .face = face, .lent = lent});
-        };
-        ON__UINT32 flags = display_flags;
-        const auto custom = draws_custom_meshes(object, pipeline) ? object.RenderMeshes(ON::render_mesh, &pipeline.VP(), nullptr, &flags, nullptr, pipeline.DisplayAttrs()) : nullptr;
-        const auto brep = borrowed(ON_Brep::Cast(geometry));
-        const auto subd = borrowed(CRhinoSubDObject::Cast(&object));
-        return custom ? of_custom(*custom, flags) : brep ? of_brep(*brep) : subd ? of_subd(*subd) : of_others();
-    }
+    static auto of(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<Mesh_source, values::Rhino_error>;
 
     auto lent() const -> bool { return alternative<Render_meshes>(*this).transform(&Render_meshes::lent).value_or(false); }
 
@@ -349,123 +235,280 @@ struct Mesh {
     id<MTLBuffer> _Nonnull vertices;
     id<MTLBuffer> _Nonnull indices;
 
-    static auto of(const graphics::scheduling::Memory& memory, Mesh_source source) -> std::expected<Mesh, values::Rhino_error> {
-        Triangulation made;
-        source.visit(Overloaded{
+    static auto of(const graphics::scheduling::Memory& memory, Mesh_source source) -> std::expected<Mesh, values::Rhino_error>;
+
+    auto triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error>;
+
+    auto coordinates(const graphics::scheduling::Memory& memory, const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error>;
+};
+
+// --- [RECORDS]
+
+struct Standing {
+    Ball ball;
+    Instance row{};
+};
+
+}
+
+// --- [CACHE]
+
+struct Mapping {
+    ON_TextureMapping stated;
+    ON__UINT32 content{};
+};
+
+struct Mapped_coordinates {
+    std::shared_future<std::expected<id<MTLBuffer>, values::Rhino_error>> buffer;
+};
+
+struct Mesh_entry {
+    Mesh_source source;
+    id<MTLDevice> _Nonnull device;
+    std::shared_future<std::expected<Mesh, values::Rhino_error>> mesh;
+    std::flat_map<ON__UINT32, std::weak_ptr<const Mapped_coordinates>> mapped{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+// --- [BUFFERS]
+
+template <typename Item, std::invocable<std::span<Item>> Fill>
+auto stored_buffer(graphics::scheduling::Storing& storing, std::size_t count, Fill fill) -> id<MTLBuffer> {
+    const auto made = storing.room<Item>(count, MTLResourceStorageModeShared);
+    std::ignore = storing.outcome.transform([&] { std::invoke(fill, borrowed(static_cast<Item*>(made.contents), count)); });
+    return made;
+}
+
+auto ready(const auto& future) -> bool { return future.wait_for(std::chrono::seconds::zero()) == std::future_status::ready; }
+
+template <std::invocable Make, typename Result = std::invoke_result_t<Make&>>
+auto launch(dispatch_group_t group, Make make) -> std::shared_future<Result> {
+    const std::shared_ptr<std::packaged_task<Result()>> task{new std::packaged_task<Result()>{std::move(make)}, values::Release_on_main_thread<std::packaged_task<Result()>>{}};
+    auto made = task->get_future().share();
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), ^{
+        std::invoke(*task);
+    });
+    return made;
+}
+
+// --- [TRIANGLES]
+
+auto fragments_of(const ON_SubDMesh& mesh [[clang::lifetimebound]]) {
+    return values::linked(borrowed(mesh.FirstFragment()), &ON_SubDMeshFragment::m_next_fragment, static_cast<std::size_t>(mesh.FragmentCount()));
+}
+
+auto draws_custom_meshes(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> bool {
+    ON__UINT32 flags = display_flags;
+    const auto* const attributes = pipeline.DisplayAttrs();
+    return attributes != nullptr && object.HasCustomRenderMeshes(ON::render_mesh, &pipeline.VP(), &flags, nullptr, attributes);
+}
+
+auto append_range(std::vector<rhino_range>& ranges, rhino_range next) -> void {
+    const bool overlaps = !ranges.empty() && ranges.back().first + ranges.back().count >= next.first;
+    rhino_range& current = overlaps ? ranges.back() : ranges.emplace_back(next);
+    current.count = std::max(current.first + current.count, next.first + next.count) - current.first;
+}
+
+auto merged(std::vector<rhino_range> ranges) -> std::vector<rhino_range> {
+    std::ranges::sort(ranges, {}, &rhino_range::first);
+    std::vector<rhino_range> joined;
+    std::ranges::for_each(ranges | std::views::filter([](rhino_range range) static { return range.count != 0U; }), [&](rhino_range next) { append_range(joined, next); });
+    return joined;
+}
+
+// --- [EXTRUSIONS]
+
+auto triangles_of(const ON_Extrusion& beam, const ON_Mesh& mesh, std::span<const ON_COMPONENT_INDEX> sides) -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
+    const auto valid = [&beam](ON_COMPONENT_INDEX side) {
+        return side.m_type == ON_COMPONENT_INDEX::extrusion_cap_surface ? side.m_index == 0 || side.m_index == 1
+                                                                        : side.m_type == ON_COMPONENT_INDEX::extrusion_wall_surface && side.m_index >= 0 && side.m_index < beam.ProfileCount();
+    };
+    return require(std::ranges::all_of(sides, valid), values::Rhino_error::mismatched).and_then([&] { return Extruded_side::of(beam, mesh); }).and_then([&](const Extruded_side& profile) {
+        const std::flat_set<ON_COMPONENT_INDEX> requested{sides.begin(), sides.end()};
+        auto missing = requested;
+        std::vector<rhino_range> found;
+        std::uint32_t first{};
+        std::ranges::for_each(mesh.m_F | std::views::filter([&](const ON_MeshFace& face) { return face.IsValid(mesh.VertexCount()); }), [&](const ON_MeshFace& face) {
+            const std::uint32_t count = face.IsTriangle() ? 1U : 2U;
+            const auto side = profile.part(beam, std::array{mesh.Vertex(face.vi[0]), mesh.Vertex(face.vi[1]), mesh.Vertex(face.vi[2]), mesh.Vertex(face.vi[3])});
+            std::ranges::for_each(borrowed(requested.find(side), requested.end()), [&](const ON_COMPONENT_INDEX& selected) {
+                missing.erase(selected);
+                append_range(found, {.first = first, .count = count});
+            });
+            first += count;
+        });
+        return require(missing.empty(), values::Rhino_error::missing).transform([&] { return std::move(found); });
+    });
+}
+
+// --- [MESHES]
+
+auto Mesh_source::of(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<Mesh_source, values::Rhino_error> {
+    const auto* const geometry = object.Geometry();
+    const auto faced = [](const std::shared_ptr<const ON_Mesh>& mesh) static { return mesh != nullptr && mesh->FaceCount() > 0; };
+    const auto meshed = [faced](Render_meshes held) { return require(std::ranges::any_of(held.meshes, faced), values::Rhino_error::missing).transform([&] { return Mesh_source{std::move(held)}; }); };
+    const auto of_custom = [faced](const RhRdk::CustomRenderMeshes::IRenderMeshes& held, ON__UINT32 flags) {
+        const auto instances = std::views::indices(held.InstanceCount()) | std::views::transform([first = held.cbegin()](std::size_t index) -> const auto& { return first[index]; });
+        const auto part = [](const auto& instance) static -> std::optional<Custom_meshes::Part> {
+            auto mesh = instance->Geometry().Mesh();
+            return mesh ? std::optional{Custom_meshes::Part{.mesh = std::move(mesh), .to_object = instance->Xform()}} : std::nullopt;
+        };
+        auto parts = instances | std::views::transform(part) | std::views::join | std::ranges::to<std::vector>();
+        const auto vertices = std::ranges::fold_left(parts, 0UZ, [](std::size_t sum, const Custom_meshes::Part& row) static { return sum + static_cast<std::size_t>(row.mesh->VertexCount()); });
+        return all(require(std::ranges::none_of(instances, [](const auto& instance) static { return instance->Material() != nullptr; }), values::Rhino_error::unsupported),
+            require(std::ranges::any_of(parts, faced, &Custom_meshes::Part::mesh), values::Rhino_error::missing))
+            .transform([&] {
+                return Mesh_source{Custom_meshes{
+                    .parts = std::move(parts),
+                    .vertices = vertices,
+                    .hash = held.Hash(),
+                    .incomplete = (flags & RhRdk::CustomRenderMeshes::IManager::Flags::Incomplete) != 0U,
+                    .turns = std::ranges::any_of(instances, [](const auto& instance) static { return instance->IsViewDependent(); })
+                }};
+            });
+    };
+    const auto of_brep = [&](const ON_Brep& brep) {
+        return meshed(
+            {.meshes = brep.m_F | std::views::transform([](const ON_BrepFace& face) static { return face.SharedMesh(ON::render_mesh); }) | std::ranges::to<std::vector>(),
+                .face = ON_COMPONENT_INDEX::TYPE::brep_face});
+    };
+    const auto of_subd = [](const CRhinoSubDObject& stated) static {
+        const auto faces = stated.SubDRef();
+        const Limit_mesh held{.mesh = faces.SubD().SubDSurfaceMesh(), .faces = faces};
+        return require(held.mesh.FragmentCount() > 0U, values::Rhino_error::missing).transform([&] { return Mesh_source{held}; });
+    };
+    const auto of_others = [&] {
+        const auto face = ON_Mesh::Cast(geometry) != nullptr        ? ON_COMPONENT_INDEX::TYPE::mesh_face
+                          : ON_Extrusion::Cast(geometry) != nullptr ? ON_COMPONENT_INDEX::TYPE::extrusion_wall_surface
+                                                                    : ON_COMPONENT_INDEX::TYPE::invalid_type;
+        const bool lent = CRhinoMeshObject::Cast(&object) == nullptr && CRhinoExtrusionObject::Cast(&object) == nullptr;
+        return meshed({.meshes = object.GetMeshes(ON::render_mesh), .face = face, .lent = lent});
+    };
+    ON__UINT32 flags = display_flags;
+    const auto custom = draws_custom_meshes(object, pipeline) ? object.RenderMeshes(ON::render_mesh, &pipeline.VP(), nullptr, &flags, nullptr, pipeline.DisplayAttrs()) : nullptr;
+    const auto brep = borrowed(ON_Brep::Cast(geometry));
+    const auto subd = borrowed(CRhinoSubDObject::Cast(&object));
+    return custom ? of_custom(*custom, flags) : brep ? of_brep(*brep) : subd ? of_subd(*subd) : of_others();
+}
+
+auto Mesh::of(const graphics::scheduling::Memory& memory, Mesh_source source) -> std::expected<Mesh, values::Rhino_error> {
+    Triangulation made;
+    source.visit(Overloaded{
+        [&](const Render_meshes& held) {
+            const bool by_face = held.face == ON_COMPONENT_INDEX::TYPE::mesh_face;
+            std::ranges::for_each(held.meshes, [&](const std::shared_ptr<const ON_Mesh>& mesh) {
+                std::ranges::for_each(borrowed(mesh.get()), [&](const ON_Mesh& drawn) { made.add(drawn, ON_Xform::IdentityTransformation, by_face); });
+                made.end_part(!by_face);
+            });
+        },
+        [&](const Custom_meshes& held) {
+            made.positions.reserve(held.vertices);
+            made.normals.reserve(held.vertices);
+            std::ranges::for_each(held.parts, [&](const Custom_meshes::Part& part) { made.add(*part.mesh, part.to_object, false); });
+            made.end_part();
+        },
+        [&](const Limit_mesh& held) {
+            made.subd_faces.reserve(static_cast<std::size_t>(held.mesh.FragmentCount()));
+            std::ranges::for_each(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { made.add(fragment); });
+            std::ranges::sort(made.subd_faces, {}, &Subd_fragment::face);
+        }
+    });
+    return require(!made.indices.empty(), values::Rhino_error::missing).and_then([&] {
+        ON_BoundingBox box;
+        std::ranges::for_each(made.positions, [&](const ON_3dPoint& position) { box.Set(position, 1); });
+        const ON_3dPoint middle = box.Center();
+        const auto vertex = [&middle](const ON_3dPoint& position, const ON_3fVector& normal) { return Vertex{.position = viewport::packed(position - middle), .normal = viewport::packed(normal)}; };
+        graphics::scheduling::Storing storing{.memory = memory};
+        const auto vertices = stored_buffer<Vertex>(storing, made.positions.size(), [&](std::span<Vertex> out) { std::ranges::transform(made.positions, made.normals, out.begin(), vertex); });
+        const auto indices = storing.copy(made.indices);
+        return std::move(storing.outcome).transform_error(viewport::refusal_of).transform([&] {
+            return Mesh{
+                .source = std::move(source),
+                .middle = middle,
+                .reach = 0.5 * box.Diagonal(),
+                .starts = std::move(made.starts),
+                .subd_faces = std::move(made.subd_faces),
+                .vertices = vertices,
+                .indices = indices
+            };
+        });
+    });
+}
+
+auto Mesh::triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
+    const auto extruded = borrowed(ON_Extrusion::Cast(object.Geometry()));
+    const auto sides = [&](const ON_Extrusion& beam) {
+        const auto mesh = alternative<Render_meshes>(source).and_then([](const Render_meshes& held) static { return borrowed(held.meshes.size() == 1UZ ? held.meshes.front().get() : nullptr); });
+        return present(mesh, values::Rhino_error::unsupported).and_then([&](const ON_Mesh& drawn) { return triangles_of(beam, drawn, faces); });
+    };
+    const auto rows_of = [this](ON_COMPONENT_INDEX face) {
+        return source.visit<std::expected<std::vector<std::uint32_t>, values::Rhino_error>>(Overloaded{
             [&](const Render_meshes& held) {
-                const bool by_face = held.face == ON_COMPONENT_INDEX::TYPE::mesh_face;
-                std::ranges::for_each(held.meshes, [&](const std::shared_ptr<const ON_Mesh>& mesh) {
-                    std::ranges::for_each(borrowed(mesh.get()), [&](const ON_Mesh& drawn) { made.add(drawn, ON_Xform::IdentityTransformation, by_face); });
-                    made.end_part(!by_face);
+                ON_MeshNgonBuffer buffer;
+                const bool by_face = held.face == ON_COMPONENT_INDEX::TYPE::mesh_face && held.meshes.size() == 1UZ;
+                const auto ngon = borrowed(by_face ? held.meshes.front()->NgonFromComponentIndex(buffer, face) : nullptr);
+                const bool named = by_face ? ngon.has_value() : face.m_type == held.face && face.m_index >= 0;
+                return require(named, by_face ? values::Rhino_error::missing : values::Rhino_error::mismatched).transform([&] {
+                    return ngon ? borrowed(ngon->m_fi, ngon->m_Fcount) | std::ranges::to<std::vector<std::uint32_t>>() : std::vector{static_cast<std::uint32_t>(face.m_index)};
                 });
             },
-            [&](const Custom_meshes& held) {
-                made.positions.reserve(held.vertices);
-                made.normals.reserve(held.vertices);
-                std::ranges::for_each(held.parts, [&](const Custom_meshes::Part& part) { made.add(*part.mesh, part.to_object, false); });
-                made.end_part();
-            },
-            [&](const Limit_mesh& held) {
-                made.subd_faces.reserve(static_cast<std::size_t>(held.mesh.FragmentCount()));
-                std::ranges::for_each(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { made.add(fragment); });
-                std::ranges::sort(made.subd_faces, {}, &Subd_fragment::face);
+            [](const Custom_meshes&) static { return std::expected<std::vector<std::uint32_t>, values::Rhino_error>{std::unexpect, values::Rhino_error::unsupported}; },
+            [&](const Limit_mesh&) {
+                const auto found = face.m_index >= 0 ? std::ranges::equal_range(subd_faces, static_cast<unsigned int>(face.m_index), {}, &Subd_fragment::face)
+                                                     : std::ranges::subrange{subd_faces.end(), subd_faces.end()};
+                return all(require(face.m_type == ON_COMPONENT_INDEX::TYPE::subd_face, values::Rhino_error::mismatched), require(!found.empty(), values::Rhino_error::missing)).transform([&found] {
+                    return found | std::views::transform(&Subd_fragment::row) | std::ranges::to<std::vector>();
+                });
             }
         });
-        return require(!made.indices.empty(), values::Rhino_error::missing).and_then([&] {
-            ON_BoundingBox box;
-            std::ranges::for_each(made.positions, [&](const ON_3dPoint& position) { box.Set(position, 1); });
-            const ON_3dPoint middle = box.Center();
-            const auto vertex = [&middle](
-                                    const ON_3dPoint& position, const ON_3fVector& normal) { return Vertex{.position = viewport::packed(position - middle), .normal = viewport::packed(normal)}; };
-            graphics::scheduling::Storing storing{.memory = memory};
-            const auto vertices = stored_buffer<Vertex>(storing, made.positions.size(), [&](std::span<Vertex> out) { std::ranges::transform(made.positions, made.normals, out.begin(), vertex); });
-            const auto indices = storing.copy(made.indices);
-            return std::move(storing.outcome).transform_error(viewport::refusal_of).transform([&] {
-                return Mesh{
-                    .source = std::move(source),
-                    .middle = middle,
-                    .reach = 0.5 * box.Diagonal(),
-                    .starts = std::move(made.starts),
-                    .subd_faces = std::move(made.subd_faces),
-                    .vertices = vertices,
-                    .indices = indices
-                };
-            });
+    };
+    const auto range_of = [this](std::uint32_t row) {
+        return require(row + 1UZ < starts.size(), values::Rhino_error::out_of_range).transform([&] { return rhino_range{.first = starts[row], .count = starts[row + 1UZ] - starts[row]}; });
+    };
+    const auto chosen = [&] {
+        return traverse(faces, rows_of).and_then([&](const std::vector<std::vector<std::uint32_t>>& rows) { return traverse(rows | std::views::join, range_of); }).transform(merged);
+    };
+    return faces.empty() ? std::expected<std::vector<rhino_range>, values::Rhino_error>{std::vector{rhino_range{.first = 0U, .count = starts.back()}}} : extruded ? sides(*extruded) : chosen();
+}
+
+auto Mesh::coordinates(const graphics::scheduling::Memory& memory, const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error> {
+    const auto vertex_count = vertices.length / sizeof(Vertex);
+    return graphics::scheduling::buffer(memory, std::saturating_mul(vertex_count, sizeof(packed_float3)), MTLResourceStorageModeShared)
+        .transform_error(viewport::refusal_of)
+        .and_then([&](id<MTLBuffer> made) {
+            auto into = borrowed(static_cast<packed_float3*>(made.contents), vertex_count);
+            ON_SimpleArray<ON_3fPoint> at;
+            const auto of_mesh = [&](const ON_Mesh& mesh, const ON_Xform& to_object) {
+                at.SetCount(0);
+                const bool ok = mapping.GetTextureCoordinates(mesh, at, to_object.IsIdentity() ? nullptr : &to_object) && at.Count() == mesh.VertexCount();
+                return require(ok, values::Rhino_error::declined).transform([&] {
+                    std::ranges::transform(at, into.begin(), viewport::packed);
+                    into = into.subspan(static_cast<std::size_t>(at.Count()));
+                });
+            };
+            const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
+                return each(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
+                    ON_3dPoint point;
+                    return require(mapping.Evaluate(fragment.VertexPoint(index), fragment.VertexNormal(index), &point) != 0, values::Rhino_error::declined).transform([&] {
+                        into[index] = viewport::packed(point);
+                    });
+                }).transform([&] { into = into.subspan(static_cast<std::size_t>(fragment.PointCount())); });
+            };
+            return source
+                .visit<std::expected<void, values::Rhino_error>>(Overloaded{
+                    [&](const Render_meshes& held) {
+                        return each(held.meshes | std::views::filter([](const std::shared_ptr<const ON_Mesh>& mesh) static { return mesh != nullptr; }),
+                            [&](const std::shared_ptr<const ON_Mesh>& mesh) { return of_mesh(*mesh, ON_Xform::IdentityTransformation); });
+                    },
+                    [&](const Custom_meshes& held) { return each(held.parts, [&](const Custom_meshes::Part& part) { return of_mesh(*part.mesh, part.to_object); }); },
+                    [&](const Limit_mesh& held) { return each(fragments_of(held.mesh), of_fragment); }
+                })
+                .transform([made] { return made; });
         });
-    }
-
-    auto triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
-        const auto extruded = borrowed(ON_Extrusion::Cast(object.Geometry()));
-        const auto sides = [&](const ON_Extrusion& beam) {
-            const auto mesh = alternative<Render_meshes>(source).and_then([](const Render_meshes& held) static { return borrowed(held.meshes.size() == 1UZ ? held.meshes.front().get() : nullptr); });
-            return present(mesh, values::Rhino_error::unsupported).and_then([&](const ON_Mesh& drawn) { return triangles_of(beam, drawn, faces); });
-        };
-        const auto rows_of = [this](ON_COMPONENT_INDEX face) {
-            return source.visit<std::expected<std::vector<std::uint32_t>, values::Rhino_error>>(Overloaded{
-                [&](const Render_meshes& held) {
-                    ON_MeshNgonBuffer buffer;
-                    const bool by_face = held.face == ON_COMPONENT_INDEX::TYPE::mesh_face && held.meshes.size() == 1UZ;
-                    const auto ngon = borrowed(by_face ? held.meshes.front()->NgonFromComponentIndex(buffer, face) : nullptr);
-                    const bool named = by_face ? ngon.has_value() : face.m_type == held.face && face.m_index >= 0;
-                    return require(named, by_face ? values::Rhino_error::missing : values::Rhino_error::mismatched).transform([&] {
-                        return ngon ? borrowed(ngon->m_fi, ngon->m_Fcount) | std::ranges::to<std::vector<std::uint32_t>>() : std::vector{static_cast<std::uint32_t>(face.m_index)};
-                    });
-                },
-                [](const Custom_meshes&) static { return std::expected<std::vector<std::uint32_t>, values::Rhino_error>{std::unexpect, values::Rhino_error::unsupported}; },
-                [&](const Limit_mesh&) {
-                    const auto found = face.m_index >= 0 ? std::ranges::equal_range(subd_faces, static_cast<unsigned int>(face.m_index), {}, &Subd_fragment::face)
-                                                         : std::ranges::subrange{subd_faces.end(), subd_faces.end()};
-                    return all(require(face.m_type == ON_COMPONENT_INDEX::TYPE::subd_face, values::Rhino_error::mismatched), require(!found.empty(), values::Rhino_error::missing)).transform([&found] {
-                        return found | std::views::transform(&Subd_fragment::row) | std::ranges::to<std::vector>();
-                    });
-                }
-            });
-        };
-        const auto range_of = [this](std::uint32_t row) {
-            return require(row + 1UZ < starts.size(), values::Rhino_error::out_of_range).transform([&] { return rhino_range{.first = starts[row], .count = starts[row + 1UZ] - starts[row]}; });
-        };
-        const auto chosen = [&] {
-            return traverse(faces, rows_of).and_then([&](const std::vector<std::vector<std::uint32_t>>& rows) { return traverse(rows | std::views::join, range_of); }).transform(merged);
-        };
-        return faces.empty() ? std::expected<std::vector<rhino_range>, values::Rhino_error>{std::vector{rhino_range{.first = 0U, .count = starts.back()}}} : extruded ? sides(*extruded) : chosen();
-    }
-
-    auto coordinates(const graphics::scheduling::Memory& memory, const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error> {
-        const auto vertex_count = vertices.length / sizeof(Vertex);
-        return graphics::scheduling::buffer(memory, std::saturating_mul(vertex_count, sizeof(packed_float3)), MTLResourceStorageModeShared)
-            .transform_error(viewport::refusal_of)
-            .and_then([&](id<MTLBuffer> made) {
-                auto into = borrowed(static_cast<packed_float3*>(made.contents), vertex_count);
-                ON_SimpleArray<ON_3fPoint> at;
-                const auto of_mesh = [&](const ON_Mesh& mesh, const ON_Xform& to_object) {
-                    at.SetCount(0);
-                    const bool ok = mapping.GetTextureCoordinates(mesh, at, to_object.IsIdentity() ? nullptr : &to_object) && at.Count() == mesh.VertexCount();
-                    return require(ok, values::Rhino_error::declined).transform([&] {
-                        std::ranges::transform(at, into.begin(), viewport::packed);
-                        into = into.subspan(static_cast<std::size_t>(at.Count()));
-                    });
-                };
-                const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
-                    return each(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
-                        ON_3dPoint point;
-                        return require(mapping.Evaluate(fragment.VertexPoint(index), fragment.VertexNormal(index), &point) != 0, values::Rhino_error::declined).transform([&] {
-                            into[index] = viewport::packed(point);
-                        });
-                    }).transform([&] { into = into.subspan(static_cast<std::size_t>(fragment.PointCount())); });
-                };
-                return source
-                    .visit<std::expected<void, values::Rhino_error>>(Overloaded{
-                        [&](const Render_meshes& held) {
-                            return each(held.meshes | std::views::filter([](const std::shared_ptr<const ON_Mesh>& mesh) static { return mesh != nullptr; }),
-                                [&](const std::shared_ptr<const ON_Mesh>& mesh) { return of_mesh(*mesh, ON_Xform::IdentityTransformation); });
-                        },
-                        [&](const Custom_meshes& held) { return each(held.parts, [&](const Custom_meshes::Part& part) { return of_mesh(*part.mesh, part.to_object); }); },
-                        [&](const Limit_mesh& held) { return each(fragments_of(held.mesh), of_fragment); }
-                    })
-                    .transform([made] { return made; });
-            });
-    }
-};
+}
 
 // --- [RECORDS]
 
@@ -484,11 +527,6 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> ON_Xform {
         return pipeline.VP().GetXform(ON::world_cs, ON::clip_cs, to_clip);
     }).value_or(ON_Xform::IdentityTransformation);
 }
-
-struct Standing {
-    Ball ball;
-    Instance row{};
-};
 
 auto placed_in(const Layout& layout, const Layout::Placed& instance, const ON_Xform& to_document) -> Standing {
     const ON_3dPoint middle = to_document * ON_3dPoint::Origin;
@@ -558,22 +596,6 @@ auto shown_instances(const CRhinoDisplayPipeline& pipeline, const Scene& scene, 
 }
 
 // --- [CACHE]
-
-struct Mapping {
-    ON_TextureMapping stated;
-    ON__UINT32 content{};
-};
-
-struct Mapped_coordinates {
-    std::shared_future<std::expected<id<MTLBuffer>, values::Rhino_error>> buffer;
-};
-
-struct Mesh_entry {
-    Mesh_source source;
-    id<MTLDevice> _Nonnull device;
-    std::shared_future<std::expected<Mesh, values::Rhino_error>> mesh;
-    std::flat_map<ON__UINT32, std::weak_ptr<const Mapped_coordinates>> mapped{};
-};
 
 auto Mesh_cache::afterwards(std::function<void()> work) const -> void {
     dispatch_group_notify(group_, dispatch_get_main_queue(), ^{

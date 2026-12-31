@@ -20,13 +20,13 @@ namespace data::outcomes {
 template <typename Value>
 concept Outcome = std::same_as<Value, std::expected<typename Value::value_type, typename Value::error_type>>;
 
-struct Unplaced {
-    static constexpr auto operator()(auto refusal, std::size_t) { return refusal; }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RANGES]
+
+struct Unplaced {
+    static constexpr auto operator()(auto refusal, std::size_t) { return refusal; }
+};
 
 template <std::ranges::input_range Rows,
     std::movable State,

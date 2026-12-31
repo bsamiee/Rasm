@@ -162,7 +162,7 @@ typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
 
 #ifdef __METAL_VERSION__
 
-// --- [STITCH_LATTICE]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Knit_coordinates {
     Dual_vector<2, 2> at;

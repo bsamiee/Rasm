@@ -12,8 +12,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool notched [[function_constant(viewport_section_constant_notched)]];
-constant bool selected [[function_constant(viewport_section_constant_selected)]];
 constant bool colored [[function_constant(viewport_section_constant_colored)]];
+constant bool selected [[function_constant(viewport_section_constant_selected)]];
 
 constexpr constant uint section_ways = viewport_section_curve_vertices / 3U;
 constexpr constant float4 out_of_sight(2.0F, 2.0F, 2.0F, 1.0F);
@@ -87,8 +87,6 @@ struct Filled_planes {
 struct Scene_depth {
     float value [[depth(any)]];
 };
-
-// --- [LAYERS]
 
 struct Layer {
     half4 color;

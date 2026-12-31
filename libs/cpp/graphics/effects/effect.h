@@ -110,6 +110,8 @@ static_assert(sizeof(effect_placement) % field_alignment == 0U && sizeof(effect_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PICTURES]
+
 struct Lit_layer {
     float4 matter;
     float3 light;
@@ -325,6 +327,8 @@ struct Layer_site {
 
     auto soft(float2 at, metal::float2x2 spread) const -> float4;
 };
+
+// --- [PLACEMENT]
 
 struct Placed_rows {
     const device uchar* bytes;
@@ -576,14 +580,14 @@ template <typename Effect, typename Layer>
     }
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 MEANING("What a placement draws, or what stands in its place where its image or its fields lie past the bytes and the pictures bound") template <bool Varied, typename Missing, typename Found>
 [[gnu::always_inline]] static inline auto placed_within(const device void* const placement, const uint size, const uint images, const Missing& missing, const Found& found) {
     const Placed_rows rows(placement, size);
     const auto checked = [&](const effect_placement placed) __attribute__((always_inline)) { return Varied == (placed.chain != 0U) && rows.fits(placed, images) ? found(placed, rows) : missing(); };
     return load_record<effect_placement>(placement, int(size), missing, checked);
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Effect, bool Varied>
 [[kernel]] void effect_drawn(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

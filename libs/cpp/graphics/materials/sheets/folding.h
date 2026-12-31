@@ -129,7 +129,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 } material_tearing;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"

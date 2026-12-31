@@ -9,6 +9,15 @@
 #include "program.h"
 #include "tone.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[visible]] auto imaging_color_steps(float4 color, uint2 position, uint4 part, const device uchar* step) -> float4;
+
+static inline auto worked(const metal::texture2d<float, metal::access::read> input, const uint2 position, const imaging_color_part part, const device uchar* const steps) -> float4 {
+    const uint2 whole(part.whole.x, part.whole.y);
+    return imaging_color_steps(input.read(position), position, uint4(part.origin.x, part.origin.y, metal::select(texture_extent(input), whole, whole > 0U)), steps);
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [STEPS]
@@ -32,13 +41,6 @@ IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 [[stitchable]] auto imaging_unchanged(const float4 color, const uint2, const uint4, const device uchar* const) -> float4 { return color; }
 
 // --- [PROGRAMS]
-
-[[visible]] auto imaging_color_steps(float4 color, uint2 position, uint4 part, const device uchar* step) -> float4;
-
-static inline auto worked(const metal::texture2d<float, metal::access::read> input, const uint2 position, const imaging_color_part part, const device uchar* const steps) -> float4 {
-    const uint2 whole(part.whole.x, part.whole.y);
-    return imaging_color_steps(input.read(position), position, uint4(part.origin.x, part.origin.y, metal::select(texture_extent(input), whole, whole > 0U)), steps);
-}
 
 [[kernel]] void imaging_color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

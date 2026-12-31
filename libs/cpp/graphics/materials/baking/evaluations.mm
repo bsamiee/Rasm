@@ -33,6 +33,7 @@ using graphics::scheduling::filled;
 using graphics::scheduling::Range;
 
 namespace graphics::materials {
+
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

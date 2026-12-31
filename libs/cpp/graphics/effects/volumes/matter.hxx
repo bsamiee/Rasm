@@ -18,19 +18,11 @@
 #include "graphics/shading/textures.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [ROWS]
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
 CONSTANT uint32_t volume_flames_constant = 0U;
@@ -39,6 +31,12 @@ CONSTANT uint32_t volume_levels = 4U;
 CONSTANT uint32_t volume_level_cells = 1U << (volume_levels - 1U);
 CONSTANT uint32_t volume_samples_across = 3U;
 CONSTANT uint32_t volume_samples = volume_samples_across * volume_samples_across * volume_samples_across;
+#ifdef __METAL_VERSION__
+constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
+constant bool volume_flames [[function_constant(volume_flames_constant)]];
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Volume_box {
     packed_float3 corner;
@@ -82,10 +80,6 @@ struct Volume_places {
     auto surface() const -> uint32_t { return noise() + effect_volume_most_filled; }
 #endif
 };
-
-#ifdef __METAL_VERSION__
-constant bool volume_flames [[function_constant(volume_flames_constant)]];
-#endif
 
 struct Volume_matter {
     Volume_box box;
@@ -141,6 +135,8 @@ static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && si
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [SIGHT]
 

@@ -35,16 +35,18 @@ struct Brick {
     simd_double2 low;
     simd_double2 high;
 
-    auto distance(simd_double2 at) const -> double {
-        const auto beyond = simd_max(low - at, at - high);
-        return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
-    }
-
     auto corners() const -> std::array<packed_float2, 4> {
         const auto place = [](double x, double y) static { return packed_float2{static_cast<float>(x), static_cast<float>(y)}; };
         return {place(low.x, low.y), place(high.x, low.y), place(high.x, high.y), place(low.x, high.y)};
     }
+
+    auto distance(simd_double2 at) const -> double {
+        const auto beyond = simd_max(low - at, at - high);
+        return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
+    }
 };
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -107,8 +109,6 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
             CHECK(Tolerance{.absolute = 1e-5}(double{baked.at(material_property_moisture, pixel)}, index % 2U == 0U ? 1.0 - risen : risen));
         });
     });
-}
-
 }
 
 }

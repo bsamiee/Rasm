@@ -101,12 +101,6 @@ struct Tree_writer {
     }
 };
 
-template <typename Value>
-[[gnu::always_inline]] auto place_result(const metal::texture2d<float, metal::access::write> output, constant vector_window& window, const Value value) -> void {
-    const uint2 at = uint2(window.place[0], window.place[1]) + grid_position();
-    metal::all(at < uint2(output.get_width(), output.get_height())) ? output.write(value(), at) : void();
-}
-
 struct Node_reach {
     float squared MEANING("Square of the distance to the edge of what shows of a node");
     float2 offset MEANING("From the point to that edge");
@@ -166,6 +160,14 @@ struct Painted_order {
         return metal::any(apart) ? copy[lane] < other.copy[lane] : item < other.item;
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Value>
+[[gnu::always_inline]] auto place_result(const metal::texture2d<float, metal::access::write> output, constant vector_window& window, const Value value) -> void {
+    const uint2 at = uint2(window.place[0], window.place[1]) + grid_position();
+    metal::all(at < uint2(output.get_width(), output.get_height())) ? output.write(value(), at) : void();
+}
 
 }
 

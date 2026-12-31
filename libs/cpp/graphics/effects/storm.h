@@ -3,17 +3,11 @@
 #include "data/parameters/parameter.h"
 #include "graphics/shading/weather.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float water_index = 1.333F;
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct effect_storm_wind {
     shading_weather_wind before MEANING("Wind of the spell before");
@@ -30,4 +24,12 @@ static_assert(sizeof(effect_storm_wind) == 76U && alignof(effect_storm_wind) == 
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float water_index = 1.333F;
+
 #endif

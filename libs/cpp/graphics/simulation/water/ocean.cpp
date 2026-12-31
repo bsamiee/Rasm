@@ -66,8 +66,6 @@ struct Slopes {
 
 // --- [SEA]
 
-auto sum(const packed_float3& first, const packed_float3& second) -> packed_float3 { return {.x = first.x + second.x, .y = first.y + second.y, .z = first.z + second.z}; }
-
 auto heading_of(float angle) -> packed_float2 { return {std::cos(angle), std::sin(angle)}; }
 
 auto wind_sea(const simulation_ocean_sea& sea) -> simulation_ocean_system {
@@ -151,6 +149,8 @@ auto turned_by(const simulation_ocean_system& system, float omega) -> Slopes {
     });
     return met.scaled(1.0F / (met.along + met.across));
 }
+
+auto sum(const packed_float3& first, const packed_float3& second) -> packed_float3 { return {.x = first.x + second.x, .y = first.y + second.y, .z = first.z + second.z}; }
 
 auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> systems, const simulation_ocean_sea& sea, std::uint32_t side) -> effect_water_bands {
     constexpr auto steps = 160U;
@@ -246,6 +246,24 @@ auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint
     grid.transform(plan, "simulation_ocean_columns", maps, maps, {.constants = constants});
 }
 
+auto planned(const simulation_ocean_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return checked(frame).transform([&] {
+        const auto systems = systems_of(frame.sea);
+        const auto bands = laddered(systems, frame.sea, frame.side);
+        Plan plan{request, simulation_ocean_role_waves};
+        const scheduling_resource amplitudes{.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba32_float, .extent = {frame.side, frame.side, bands.count}};
+        const auto spectrum = plan.prepared(simulation_ocean_role_spectrum, amplitudes, [&](Plan& apart) {
+            return apart.run({.function = "simulation_ocean_spectrum", .grid = {0U, 0U, bands.count}},
+                as_role(simulation_ocean_role_spectrum, amplitudes),
+                {.records = {Record{spectra_of(frame.sea, bands, systems)}}});
+        });
+        const auto moment = moment_of(frame, bands);
+        raise(plan, simulation_ocean_role_waves, frame.side, effect_water_band_planes * bands.count, spectrum, moment);
+        raise(plan, simulation_ocean_role_motion, frame.side, bands.count, spectrum, moment);
+        return plan;
+    });
+}
+
 auto advanced(const simulation_foam_frame& frame) -> simulation_foam_step {
     constexpr auto gone = double{effect_water_foam_gone};
     const auto& foam = frame.foam;
@@ -310,24 +328,6 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
             run(plan, "simulation_foam_advance", all, {age.next, current.next, release.next}, {.resources = {age.previous, relief, marks, landed, current.previous}, .records = {record}});
             return plan;
         });
-}
-
-auto planned(const simulation_ocean_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return checked(frame).transform([&] {
-        const auto systems = systems_of(frame.sea);
-        const auto bands = laddered(systems, frame.sea, frame.side);
-        Plan plan{request, simulation_ocean_role_waves};
-        const scheduling_resource amplitudes{.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba32_float, .extent = {frame.side, frame.side, bands.count}};
-        const auto spectrum = plan.prepared(simulation_ocean_role_spectrum, amplitudes, [&](Plan& apart) {
-            return apart.run({.function = "simulation_ocean_spectrum", .grid = {0U, 0U, bands.count}},
-                as_role(simulation_ocean_role_spectrum, amplitudes),
-                {.records = {Record{spectra_of(frame.sea, bands, systems)}}});
-        });
-        const auto moment = moment_of(frame, bands);
-        raise(plan, simulation_ocean_role_waves, frame.side, effect_water_band_planes * bands.count, spectrum, moment);
-        raise(plan, simulation_ocean_role_motion, frame.side, bands.count, spectrum, moment);
-        return plan;
-    });
 }
 
 }

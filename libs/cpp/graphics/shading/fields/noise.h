@@ -158,6 +158,7 @@ static_assert(sizeof(field_noise) == 196U && alignof(field_noise) == 4U && __bui
 constexpr constant float noise_reach = 1.0F / 0.28F;
 constexpr constant float finest_relief = 1.0e-4F;
 constexpr constant float brownian = 0.5F;
+constexpr constant float facet_steepness = 5.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -174,6 +175,8 @@ struct Lattice_kernel {
     constexpr auto steepness(const int rank) const -> float { return (0.5F + falloff / float(rank)) / width; }
 };
 
+constexpr constant float gradient_steepness = Lattice_kernel::over(3).steepness(3);
+
 struct Impulse_kernel {
     float energy;
     float width;
@@ -183,23 +186,6 @@ struct Impulse_kernel {
         return fitted[rank - 1];
     }
 };
-
-constexpr constant float gradient_steepness = Lattice_kernel::over(3).steepness(3);
-constexpr constant float facet_steepness = 5.0F;
-
-template <int Count, int L>
-static inline auto axis_product(const metal::vec<float, L> values, const float start = 1.0F) -> float {
-    return unrolled<0, Count>(start, [&](const int axis, const float held) { return held * values[axis]; });
-}
-
-template <typename Band>
-[[gnu::always_inline]] static inline auto octave_blend(const float ratio, const Band band) {
-    const float octave = metal::log2(metal::max(ratio, 1.0F));
-    const float first = metal::floor(octave);
-    const float turn = 0.5F * metal::smoothstep(0.0F, 1.0F, octave - first);
-    const auto low = band(first);
-    return turn > 0.0F ? low * metal::cospi(turn) + band(first + 1.0F) * metal::sinpi(turn) : low;
-}
 
 template <typename T>
 static inline auto impulse_window(const T reach) {
@@ -282,7 +268,34 @@ struct Relief_bands {
     Dual<N> support;
 };
 
+struct Tiling_start {
+    float2 ahead = float2(0.0F);
+    int2 cell = int2(0);
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <int Count, int L>
+static inline auto axis_product(const metal::vec<float, L> values, const float start = 1.0F) -> float {
+    return unrolled<0, Count>(start, [&](const int axis, const float held) { return held * values[axis]; });
+}
+
+template <typename Band>
+[[gnu::always_inline]] static inline auto octave_blend(const float ratio, const Band band) {
+    const float octave = metal::log2(metal::max(ratio, 1.0F));
+    const float first = metal::floor(octave);
+    const float turn = 0.5F * metal::smoothstep(0.0F, 1.0F, octave - first);
+    const auto low = band(first);
+    return turn > 0.0F ? low * metal::cospi(turn) + band(first + 1.0F) * metal::sinpi(turn) : low;
+}
+
+static inline auto period_product(const float left, const float right) -> float {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const float product = left * right;
+    const float residual = metal::fma(left, right, -product);
+    return metal::select((product - metal::rint(product)) + (residual - metal::rint(residual)), 0.0F, metal::isinf(product));
+}
 
 // --- [GRADIENT_NOISE]
 
@@ -502,16 +515,6 @@ template <int Rank, uint Most, typename T, typename At, typename Emit>
         };
         return fold(Steps<3U * rows>(), Splat{reached, held}, splat, [](const Splat& sofar) { return metal::any(sofar.left != 0U); }).sum;
     });
-}
-
-// --- [PERIODS]
-
-static inline auto period_product(const float left, const float right) -> float {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    const float product = left * right;
-    const float residual = metal::fma(left, right, -product);
-    return metal::select((product - metal::rint(product)) + (residual - metal::rint(residual)), 0.0F, metal::isinf(product));
 }
 
 // --- [CASCADES]
@@ -780,11 +783,6 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
 }
 
 // --- [LATTICE_TILING]
-
-struct Tiling_start {
-    float2 ahead = float2(0.0F);
-    int2 cell = int2(0);
-};
 
 template <typename Sample, typename Value>
 [[gnu::always_inline]] static inline auto stochastic_tiling(const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {

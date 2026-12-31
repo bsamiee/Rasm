@@ -26,9 +26,10 @@ typedef struct SUBJECT(color) imaging_gamut_fit {
 static_assert(sizeof(imaging_gamut_compression) == 32U && alignof(imaging_gamut_compression) == 4U);
 static_assert(sizeof(imaging_gamut_fit) == 156U && alignof(imaging_gamut_fit) == 4U);
 
+#ifdef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
 inline auto gamut_check_applied(const float3 color) -> float3 {
     const float least = metal::min3(color.r, color.g, color.b);
     const float peak = metal::max(metal::max3(color.r, color.g, color.b), -least);
@@ -87,4 +88,5 @@ inline auto negative_desaturation_applied(const float3 color) -> float3 {
     };
     return least < 0.0F ? neutralized() : color;
 }
+
 #endif

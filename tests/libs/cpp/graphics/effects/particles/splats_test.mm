@@ -14,15 +14,18 @@
 
 namespace {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto side = 64U;
+
 constexpr shading_camera_view view{
     .camera = {
         .view_to_world = {{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 4.0F, 1.0F}}},
         .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {1.0F, 1.0F}}
     }
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto light_of(const test::metal::Operation_stage& stage, std::uint32_t degree) -> double {
     constexpr effect_splat splat{
@@ -47,6 +50,8 @@ auto light_of(const test::metal::Operation_stage& stage, std::uint32_t degree) -
     return std::ranges::fold_left(picture, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); });
 }
 
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("a splat takes its color from the side it is seen from, by the harmonics splats are stored in", "[native][gpu][particles]") {
@@ -55,6 +60,4 @@ TEST_CASE("a splat takes its color from the side it is seen from, by the harmoni
         REQUIRE(even > 0.0);
         CHECK_THAT(light_of(stage, 1U) / even, Catch::Matchers::WithinAbs((0.5 - 0.5 * std::sqrt(0.75 / std::numbers::pi)) / 0.5, 0.01));
     });
-}
-
 }

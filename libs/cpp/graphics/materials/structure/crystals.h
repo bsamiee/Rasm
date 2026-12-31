@@ -100,6 +100,8 @@ typedef struct SUBJECT(pattern) material_dendrite {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Crystal_setting {
     float3 pole;
     Dual<3> enrichment = 0.0F;
@@ -146,9 +148,40 @@ struct Crystallite {
         return float4(-1.0F, 0.0F, 1.0F, 2.0F) - cell.local.x + variation * (unit_draws(cell_word(row, 0)) - 0.5F);
     }
 
-    auto lamella(const float3 axis, const float pitch, const float variation, const Dual<3>& bend, const Surface_location& at) const -> Lamella;
+    auto lamella(const float3 axis, const float pitch, const float variation, const Dual<3>& bend, const Surface_location& at) const -> Lamella {
+        const Dual<3> level = along_axis(axis) * (1.0F / pitch) + bend;
+        const Lattice<1> cell = lattice_at(level.value);
+        const float4 edges = walls(cell, variation);
+        const int offset = int(edges.z <= 0.0F) - int(edges.y > 0.0F);
+        const float2 pair = offset < 0 ? edges.xy : offset > 0 ? edges.zw : edges.yz;
+        const Dual<3> above = level.mapped(-pair.x, 1.0F);
+        const Dual<3> below = level.mapped(pair.y, -1.0F);
+        const auto rate = level.resolved_span();
+        return {
+            cell.neighbor(int2(offset, 0)).x,
+            along(above * (1.0F / metal::max(pair.y - pair.x, FLT_EPSILON)), at),
+            along(safe_div(min(above, below), rate), at),
+            frequency_clamp(at.footprint() * rate.value) / population
+        };
+    }
 
-    auto facet(const float3 axis, const float limit, const Surface_location& at) const -> Facet;
+    auto facet(const float3 axis, const float limit, const Surface_location& at) const -> Facet {
+        const float3 outward = at.normal();
+        const float3 pole = frame * axis;
+        const float rise = metal::dot(pole, outward);
+        const float level = metal::copysign(metal::max(metal::abs(rise), FLT_EPSILON), rise);
+        const float steepness = metal::length(pole - rise * outward) / metal::abs(level);
+        const auto single = [&] {
+            const auto buried = -along(along_axis(axis), at) / level - steepness * reach;
+            return Facet{buried, metal::saturate(1.0F - steepness * steepness / (limit * limit))};
+        };
+        const auto many = [&] {
+            const float secant = metal::sqrt(1.0F + limit * limit);
+            const float excess = limit * limit / (secant + 1.0F);
+            return Facet{at.unresolved_slopes((2.0F / 3.0F) * excess), sampled(excess / (secant + 1.0F), draw.z).value};
+        };
+        return reach > 0.0F ? single() : many();
+    }
 };
 
 struct Grain_sample {
@@ -650,41 +683,6 @@ static inline auto grained(const material_grain grain, const Grain_sample& lump,
 }
 
 // --- [INTERIOR]
-
-inline auto Crystallite::lamella(const float3 axis, const float pitch, const float variation, const Dual<3>& bend, const Surface_location& at) const -> Lamella {
-    const Dual<3> level = along_axis(axis) * (1.0F / pitch) + bend;
-    const Lattice<1> cell = lattice_at(level.value);
-    const float4 edges = walls(cell, variation);
-    const int offset = int(edges.z <= 0.0F) - int(edges.y > 0.0F);
-    const float2 pair = offset < 0 ? edges.xy : offset > 0 ? edges.zw : edges.yz;
-    const Dual<3> above = level.mapped(-pair.x, 1.0F);
-    const Dual<3> below = level.mapped(pair.y, -1.0F);
-    const auto rate = level.resolved_span();
-    return {
-        cell.neighbor(int2(offset, 0)).x,
-        along(above * (1.0F / metal::max(pair.y - pair.x, FLT_EPSILON)), at),
-        along(safe_div(min(above, below), rate), at),
-        frequency_clamp(at.footprint() * rate.value) / population
-    };
-}
-
-inline auto Crystallite::facet(const float3 axis, const float limit, const Surface_location& at) const -> Facet {
-    const float3 outward = at.normal();
-    const float3 pole = frame * axis;
-    const float rise = metal::dot(pole, outward);
-    const float level = metal::copysign(metal::max(metal::abs(rise), FLT_EPSILON), rise);
-    const float steepness = metal::length(pole - rise * outward) / metal::abs(level);
-    const auto single = [&] {
-        const auto buried = -along(along_axis(axis), at) / level - steepness * reach;
-        return Facet{buried, metal::saturate(1.0F - steepness * steepness / (limit * limit))};
-    };
-    const auto many = [&] {
-        const float secant = metal::sqrt(1.0F + limit * limit);
-        const float excess = limit * limit / (secant + 1.0F);
-        return Facet{at.unresolved_slopes((2.0F / 3.0F) * excess), sampled(excess / (secant + 1.0F), draw.z).value};
-    };
-    return reach > 0.0F ? single() : many();
-}
 
 static inline auto ridged(const material_dendrite dendrite, const material_crystal_habit habit, const Crystallite& crystal, const Surface_location& at) -> Dendrite_ridge {
     constexpr float variation = 0.6F;

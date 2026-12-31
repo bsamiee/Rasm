@@ -86,6 +86,7 @@ struct Particle_mineral {
     float wear MEANING("Share of its face worn bare") = 0.0F;
     float lumps MEANING("Share of it that is lumps of its host, which keep the pores and the hardness of that") = 0.0F;
 };
+
 #endif
 
 typedef struct SUBJECT(variation) material_sieve {
@@ -1064,8 +1065,6 @@ template <bool Clear, typename Rich, typename... Around>
                 continuing...);
         };
 
-        // --- [UNSEEN]
-
         struct Sightline {
             metal::array<float3, sight_layers> depths MEANING("Mean depth of the outlines a line of sight ends on in each layer");
             metal::array<float3, sight_layers> ended MEANING("Share of the lines that end there, over the outlines in a meter");
@@ -1224,8 +1223,6 @@ template <bool Clear, typename Rich, typename... Around>
         const Dual<2> binder = grain_height(at, granular, power) + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
         const Dual<2> fines = veiled ? saturate(density * differenced(revealed.area / available)) : Dual<2>();
 
-        // --- [BODIES]
-
         struct Placement {
             Dual<2> plane;
             Dual<2> center;
@@ -1304,8 +1301,6 @@ template <bool Clear, typename Rich, typename... Around>
             return Hit{site, distance, -top, section.seat, top, true, inset > 0.0F};
         };
 
-        // --- [SEARCH]
-
         const auto through = [&](const Grade& grains, const float beside, const auto& initial, const auto sight, const auto visit) __attribute__((always_inline)) {
             const float sunk = sinking(grains.sizes);
             const Window window{grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud};
@@ -1332,8 +1327,6 @@ template <bool Clear, typename Rich, typename... Around>
                 },
                 continuing...);
         };
-
-        // --- [FACES]
 
         struct Drawn {
             Aggregate_sample body;

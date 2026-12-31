@@ -21,31 +21,7 @@ namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EVALUATIONS]
-
-auto View::matches(const View& other) const -> bool {
-    return serial == other.serial && id == other.id && document == other.document && projection == other.projection && device == other.device && local == other.local && port == other.port
-           && drawn == other.drawn && dark == other.dark && viewport.has_value() == other.viewport.has_value() && identical(std::array{dpi, point_size}, std::array{other.dpi, other.point_size});
-}
-
-auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
-
-auto screen_pipeline_of(const CRhinoViewport& viewport) -> std::optional<CRhinoDisplayPipeline&> {
-    return borrowed(viewport.DisplayPipeline()).and_then([&](CRhinoDisplayPipeline& pipeline) {
-        const auto active = rhino::viewport::active_viewport_of(pipeline);
-        return borrowed(active && &*active == &viewport && !viewport::output_pass(pipeline) ? &pipeline : nullptr);
-    });
-}
-
-// --- [READOUTS]
-
-auto room_of(const View& view, double margin) -> ON_BoundingBox {
-    const auto [left, right] = std::ranges::minmax({view.port.left, view.port.right});
-    const auto [top, bottom] = std::ranges::minmax({view.port.top, view.port.bottom});
-    return ON_BoundingBox{ON_3dPoint{left + margin, top + margin, 0.0}, ON_3dPoint{right - margin, bottom - margin, 0.0}};
-}
-
-// --- [VIEWS]
+// --- [PROJECTIONS]
 
 auto sections_of(const Reader& reader, const CRhinoDisplayPipeline& pipeline, const ON_Xform& model) -> ON_SimpleArray<ON_PlaneEquation> {
     const auto passes = passes_of(pipeline.DepthMode() == DM_ALWAYS_IN_FRONT, style_of(reader, reader.row().style));
@@ -76,13 +52,12 @@ auto clip_interval(const ON_Xform& projection, const ON_Line& line, std::span<co
     return std::ranges::fold_left(planes | std::views::transform(section), std::ranges::fold_left(bounds, start, clip), clip);
 }
 
-auto screen_rate(const ON_Xform& device, const ON_3dPoint& point, const ON_3dPoint& screen, const ON_3dVector& direction) -> ON_2dVector {
-    const ON_4dPoint delta = device * ON_4dPoint{direction.x, direction.y, direction.z, 0.0};
-    const ON_4dPoint origin = device * ON_4dPoint{point};
-    return ON_2dVector{delta.x - screen.x * delta.w, delta.y - screen.y * delta.w} / origin.w;
-}
+// --- [EVALUATIONS]
 
-// --- [COORDINATES]
+auto View::matches(const View& other) const -> bool {
+    return serial == other.serial && id == other.id && document == other.document && projection == other.projection && device == other.device && local == other.local && port == other.port
+           && drawn == other.drawn && dark == other.dark && viewport.has_value() == other.viewport.has_value() && identical(std::array{dpi, point_size}, std::array{other.dpi, other.point_size});
+}
 
 namespace {
 
@@ -140,6 +115,17 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     });
 }
 
+auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
+
+auto screen_pipeline_of(const CRhinoViewport& viewport) -> std::optional<CRhinoDisplayPipeline&> {
+    return borrowed(viewport.DisplayPipeline()).and_then([&](CRhinoDisplayPipeline& pipeline) {
+        const auto active = rhino::viewport::active_viewport_of(pipeline);
+        return borrowed(active && &*active == &viewport && !viewport::output_pass(pipeline) ? &pipeline : nullptr);
+    });
+}
+
+// --- [COORDINATES]
+
 auto view_in(const View& view, const ON_Xform& model) -> View {
     View placed = view;
     placed.projection = {.camera = view.projection.camera * model, .clip = view.projection.clip.transform([&](const ON_Xform& clip) { return clip * model; })};
@@ -164,6 +150,18 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     const auto [top, bottom] = std::minmax(rectangle.top, rectangle.bottom);
     const std::array edges{std::floor(double{left}), std::floor(double{top}), std::ceil(double{right}), std::ceil(double{bottom})};
     return left < right && top < bottom ? pixels_of(edges).value_or(ON_4iRect::Zero) : ON_4iRect::Zero;
+}
+
+auto screen_rate(const ON_Xform& device, const ON_3dPoint& point, const ON_3dPoint& screen, const ON_3dVector& direction) -> ON_2dVector {
+    const ON_4dPoint delta = device * ON_4dPoint{direction.x, direction.y, direction.z, 0.0};
+    const ON_4dPoint origin = device * ON_4dPoint{point};
+    return ON_2dVector{delta.x - screen.x * delta.w, delta.y - screen.y * delta.w} / origin.w;
+}
+
+auto room_of(const View& view, double margin) -> ON_BoundingBox {
+    const auto [left, right] = std::ranges::minmax({view.port.left, view.port.right});
+    const auto [top, bottom] = std::ranges::minmax({view.port.top, view.port.bottom});
+    return ON_BoundingBox{ON_3dPoint{left + margin, top + margin, 0.0}, ON_3dPoint{right - margin, bottom - margin, 0.0}};
 }
 
 }

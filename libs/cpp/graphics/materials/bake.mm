@@ -46,21 +46,7 @@ constexpr Window largest_batch{.size = {.x = 2048, .y = 2048}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [VALIDATION]
-
-auto validate_window(const Bake& bake, const Output& output) -> std::expected<void, Failure> {
-    const auto& program = *bake.stages.program;
-    const auto& library = *program.library;
-    const auto target = output.size();
-    const auto fits = [&](int axis) { return std::max(std::int64_t{output.reduction}, output.window.size[axis]) <= bake.domain.extent[axis] - output.window.first[axis]; };
-    return scheduling::valid(
-        {{.holds = fits(0) && fits(1) && (output.rows != nil || !output.planes.empty()), .reason = "the output window and its source blocks must fit inside the domain"},
-            {.holds = output.writable(library, target), .reason = "every plane needs a writable texture on this device at the common output size"},
-            {.holds = accepts_rows(library, output.rows, output.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
-            {.holds = independent(output.textures(), bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
-}
-
-// --- [MEMORY]
+// --- [PLANNING]
 
 auto centered(const Domain& domain, Texels size) -> Window { return {.first = (domain.extent - size) / 2, .size = size}; }
 
@@ -215,6 +201,22 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
             {.holds = readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt), .reason = "the input maps must be readable on this device, with unsigned charts and slots"},
             {.holds = supplies.size() <= std::size_t{material_supplies_most} / material_plane_lanes, .reason = "a surface takes up to 32 supplies"}})
         .and_then([&] { return each(std::views::enumerate(supplies), [&](const auto& entry) { return states_supply(library, static_cast<std::size_t>(std::get<0>(entry)), std::get<1>(entry)); }); });
+}
+
+namespace {
+
+auto validate_window(const Bake& bake, const Output& output) -> std::expected<void, Failure> {
+    const auto& program = *bake.stages.program;
+    const auto& library = *program.library;
+    const auto target = output.size();
+    const auto fits = [&](int axis) { return std::max(std::int64_t{output.reduction}, output.window.size[axis]) <= bake.domain.extent[axis] - output.window.first[axis]; };
+    return scheduling::valid(
+        {{.holds = fits(0) && fits(1) && (output.rows != nil || !output.planes.empty()), .reason = "the output window and its source blocks must fit inside the domain"},
+            {.holds = output.writable(library, target), .reason = "every plane needs a writable texture on this device at the common output size"},
+            {.holds = accepts_rows(library, output.rows, output.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
+            {.holds = independent(output.textures(), bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
+}
+
 }
 
 // --- [FORMATION]

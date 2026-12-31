@@ -9,6 +9,21 @@
 #include "graphics/shading/fields/paper.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/coatings/paint.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(color) material_pulp {
@@ -82,19 +97,6 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_paper_coating {
 } material_paper_coating;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/coatings/paint.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

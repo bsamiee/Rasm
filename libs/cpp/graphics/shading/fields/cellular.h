@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "data/parameters/vectors.h"
 #include "filtered.h"
 #include "graphics/shading/numerics/dual.h"
@@ -9,9 +10,12 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [NORMS]
+constexpr constant float2 level_samples{0.30F, 0.50F};
+constexpr constant float cut_spacing MEANING("Distance between the cells a flat cut opens over that between the solid ones, which matches the area their walls cover in a model of 21 nets") = 0.86F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Number, size_t L>
 static inline auto squared_length(const metal::array<Number, L> at, const metal::vec<float, int(L)> origin = 0.0F) -> Number {
@@ -32,6 +36,8 @@ static inline auto least_lane(const float4 values) -> uint {
     const uint lane = First ? uint(pair.y < pair.x) : uint(!(pair.x < pair.y));
     return lane + ((First ? values[lane + 2U] < values[lane] : !(values[lane] <= values[lane + 2U])) ? 2U : 0U);
 }
+
+// --- [NORMS]
 
 struct Euclidean_norm {
     static constexpr auto window(const int) -> int { return 2; }
@@ -217,11 +223,6 @@ struct Elongated_norm {
     static constexpr auto volume(const int rank) -> float { return Euclidean_norm::volume(rank); }
 };
 
-// --- [STATISTICS]
-
-constexpr constant float2 level_samples{0.30F, 0.50F};
-constexpr constant float cut_spacing MEANING("Distance between the cells a flat cut opens over that between the solid ones, which matches the area their walls cover in a model of 21 nets") = 0.86F;
-
 // --- [WALLS]
 
 struct Cell_walls {
@@ -331,6 +332,10 @@ struct Cellular {
     static constexpr constant int Rank = At::rank;
     static constexpr constant int L = At::lanes;
     static constexpr constant int N = At::variables;
+    static constexpr constant float blend_window = 1.5F;
+    static constexpr constant int Tail = Rank - 1;
+    static constexpr constant uint widest = 2U * uint(Norm::window(Rank)) + 1U;
+    static constexpr constant uint row_limit = (Rank > 1 ? widest : 1U) * (Rank > 2 ? widest : 1U) * (Rank > 3 ? widest : 1U);
 
     struct Site {
         uint4 words;
@@ -374,10 +379,6 @@ struct Cellular {
         metal::vec<int, L> corner;
         uint count;
     };
-
-    static auto along_tail(const metal::vec<int, L> corner, const int value) -> metal::vec<int, L> {
-        return lanes_of<L, int>([&](const int axis) { return axis == Tail ? value : corner[axis]; });
-    }
 
     struct Rows {
         metal::vec<float, L> center;
@@ -428,11 +429,6 @@ struct Cellular {
         metal::vec<int, L> other;
     };
 
-    static constexpr constant float blend_window = 1.5F;
-    static constexpr constant int Tail = Rank - 1;
-    static constexpr constant uint widest = 2U * uint(Norm::window(Rank)) + 1U;
-    static constexpr constant uint row_limit = (Rank > 1 ? widest : 1U) * (Rank > 2 ? widest : 1U) * (Rank > 3 ? widest : 1U);
-
     Cells<Norm, Ranked> cells;
     At at;
     Lattice<Rank> lattice;
@@ -448,6 +444,10 @@ struct Cellular {
     }
 
     // --- [SEARCH]
+
+    static auto along_tail(const metal::vec<int, L> corner, const int value) -> metal::vec<int, L> {
+        return lanes_of<L, int>([&](const int axis) { return axis == Tail ? value : corner[axis]; });
+    }
 
     auto site(const metal::vec<int, L> offset) const -> Site {
         const auto cell = lattice.template neighbor<At::repeats>(offset);
@@ -588,7 +588,7 @@ struct Cellular {
         return at.resolved(spectrum(distance_samples(true)), [&]() __attribute__((always_inline)) { return lifted(away(other)); });
     }
 
-    // --- [WALLS]
+    // --- [CELL_WALLS]
 
     MEANING("Way out of a cut through solid cells, in whose plane their walls are measured, 0 for cells that lie in a plane") auto outward() const -> metal::vec<float, L> {
         if constexpr (Rank == 3 && At::filtered) {
@@ -842,17 +842,6 @@ struct Voronoi_section {
         uint draw;
     };
 
-    metal::array<Site, capacity> sites;
-    uint count;
-
-    [[gnu::always_inline]] auto added(const float3 from, const uint draw) const -> Voronoi_section {
-        Voronoi_section next = *this;
-        const bool fits = count < capacity;
-        next.sites[fits ? count : capacity - 1U] = fits ? Site{packed_float3(from), draw} : next.sites[capacity - 1U];
-        next.count = count + uint(fits);
-        return next;
-    }
-
     struct Faces {
         metal::array<uchar, capacity> order;
         metal::array<uchar, capacity> entrance;
@@ -866,6 +855,17 @@ struct Voronoi_section {
             return next;
         }
     };
+
+    metal::array<Site, capacity> sites;
+    uint count;
+
+    [[gnu::always_inline]] auto added(const float3 from, const uint draw) const -> Voronoi_section {
+        Voronoi_section next = *this;
+        const bool fits = count < capacity;
+        next.sites[fits ? count : capacity - 1U] = fits ? Site{packed_float3(from), draw} : next.sites[capacity - 1U];
+        next.count = count + uint(fits);
+        return next;
+    }
 
     template <typename State, typename Accumulate>
     [[gnu::always_inline]] auto integrated(const Place<3, 2, true>& at, const Dual<2>& scale, const State center, const Accumulate add) const -> State {
@@ -967,8 +967,6 @@ struct Voronoi_section {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PROJECTED_CELLS]
-
 template <typename State, typename Accumulate, typename Finish>
 static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, true>, 2U>& cells, const uint stream, const State center, const Accumulate add, const Finish finish) {
     const auto& at = cells.at;
@@ -1054,4 +1052,5 @@ MEANING("Cells with walls that have a body, which close where they cover all. Ea
         Walled_cell<N>{0.0F, 1.0F, 0.0F},
         [&](const uint index, const Walled_cell<N>& held) __attribute__((always_inline)) { return held.covered.value > 0.0F ? standing(index, held) : held; });
 }
+
 #endif

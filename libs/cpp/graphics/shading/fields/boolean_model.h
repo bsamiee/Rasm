@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
@@ -17,6 +18,8 @@ constexpr constant uint boolean_members = 4U;
 constexpr constant uint boolean_layer_visits = 6U * 6U * boolean_members + 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [MODELS]
 
 struct Boolean_model {
     static constexpr constant float cell_width = 1.25F;

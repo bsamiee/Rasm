@@ -267,9 +267,9 @@ static_assert(
 static_assert(sizeof(imaging_print_raster) == 52U && alignof(imaging_print_raster) == 4U);
 static_assert(__builtin_offsetof(imaging_print_raster, band) == 28U && __builtin_offsetof(imaging_print_raster, seed) == 40U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline imaging_stripes imaging_screen_stripes(const imaging_print_screen screen, const float texel_size, const uint32_t lane) {
     const float turned = STATIC_CAST(float, screen.run* screen.run + screen.rise * screen.rise);
@@ -324,9 +324,18 @@ MEANING("Angle between two screens of one ruling whose figure repeats after so m
     return 2.0F * __builtin_asinf(__builtin_fminf(0.0127F / (ruling * figure), 1.0F));
 }
 
-#endif
+#else
 
-#ifdef __METAL_VERSION__
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Mark_growth {
+    imaging_screen_mark mark;
+    metal::texture2d<float, metal::access::read> picture;
+
+    auto operator()(const float2 at) const -> float;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
 
@@ -421,19 +430,14 @@ inline auto imaging_screen_mark::reached(const float2 at) const -> float {
     return ring > 0.0F ? 2.0F * metal::abs(distance(full * ring, at)) : grown();
 }
 
-struct Mark_growth {
-    imaging_screen_mark mark;
-    metal::texture2d<float, metal::access::read> picture;
-
-    auto operator()(const float2 at) const -> float {
-        const auto pictured = [&] {
-            const float2 place = at / float2(mark.size) + 0.5F;
-            const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
-            return inside ? luminance(bilinear(picture, place * float2(texture_extent(picture)))) : 1.0F + metal::length(at);
-        };
-        return metal::is_null_texture(picture) ? mark.reached(at) : pictured();
-    }
-};
+inline auto Mark_growth::operator()(const float2 at) const -> float {
+    const auto pictured = [&] {
+        const float2 place = at / float2(mark.size) + 0.5F;
+        const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
+        return inside ? luminance(bilinear(picture, place * float2(texture_extent(picture)))) : 1.0F + metal::length(at);
+    };
+    return metal::is_null_texture(picture) ? mark.reached(at) : pictured();
+}
 
 template <uint Samples, typename Name, typename Shape>
 [[gnu::always_inline]] static inline auto marks_order(

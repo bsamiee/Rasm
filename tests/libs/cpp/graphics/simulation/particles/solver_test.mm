@@ -27,24 +27,13 @@ using test::metal::buffer_span;
 using test::metal::Supplied;
 using test::metal::supplied;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto endless = std::numeric_limits<float>::infinity();
-constexpr auto middle = 50.0F;
 constexpr auto fall = 9.80665;
+constexpr auto middle = 50.0F;
 
-auto source_of(const simulation_particle_emission& emission, const simulation_particle_birth& birth) -> simulation_particle_shape_source {
-    return {
-        .shape = {.center = {.x = middle, .y = middle, .z = middle}, .extent = {.x = 1e-6F, .y = 1e-6F, .z = 1e-6F}, .turn = {0.0F, 0.0F, 0.0F, 1.0F}}, .emission = emission, .birth = birth, .even = 1U
-    };
-}
-
-template <typename Record>
-constexpr auto entry(std::uint32_t type, const Record& record) -> field_node {
-    return {.type = type, .record = &record};
-}
-
-constexpr auto moved = entry(simulation_particle_force_move, simulation_particle_move_plain);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Trial {
     std::vector<simulation_particle_shape_source> sources;
@@ -59,6 +48,23 @@ struct Flown {
     std::vector<simulation_particle> living;
     simulation_particle_store store;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Record>
+constexpr auto entry(std::uint32_t type, const Record& record) -> field_node {
+    return {.type = type, .record = &record};
+}
+
+constexpr auto moved = entry(simulation_particle_force_move, simulation_particle_move_plain);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto source_of(const simulation_particle_emission& emission, const simulation_particle_birth& birth) -> simulation_particle_shape_source {
+    return {
+        .shape = {.center = {.x = middle, .y = middle, .z = middle}, .extent = {.x = 1e-6F, .y = 1e-6F, .z = 1e-6F}, .turn = {0.0F, 0.0F, 0.0F, 1.0F}}, .emission = emission, .birth = birth, .even = 1U
+    };
+}
 
 auto flown(const Trial& trial) -> Flown {
     @autoreleasepool {

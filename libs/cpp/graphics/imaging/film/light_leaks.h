@@ -82,12 +82,13 @@ typedef struct SUBJECT(light) imaging_light_leak {
 
 static_assert(sizeof(imaging_light_leak) == 156U && alignof(imaging_light_leak) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto leaked(const float4 picture, const float4 layers) -> float4 {
     constexpr float middle_gray = 0.18F;
     return float4(picture.rgb + metal::max(picture.a - picture.rgb, 0.0F) * (1.0F - metal::exp(-middle_gray * layers.rgb)), picture.a);
 }
+
 #endif

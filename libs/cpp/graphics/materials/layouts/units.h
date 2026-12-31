@@ -253,7 +253,14 @@ struct Set_out_wall {
 
     Bond_start first;
 
-    auto at(const float3 place) const -> Unit_place;
+    [[gnu::always_inline]] auto at(const float3 place) const -> Unit_place {
+        return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
+            const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners, first, lines);
+            const auto moved = [&](const Unit_box box) { return Unit_box{float3(box.low) + line, float3(box.high) + line}; };
+            const auto sawn = [&](const Unit_box box) { return moved(Unit_box{metal::max(float3(box.low), float3(edges.low)), metal::min(float3(box.high), float3(edges.high))}); };
+            return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal, &Unit_place::zone>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal), zone);
+        });
+    }
 
     template <typename State, typename Visit>
     [[gnu::always_inline]] auto swept(const float3 low, const float3 high, const int2 lanes, const State start, const Visit visit) const -> State {
@@ -318,82 +325,6 @@ struct Unit {
     Surface_location stock;
     float open;
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [OUTLINES]
-
-inline auto Surface_corner::rounded(const float mean) const -> Surface_corner { return with<&Surface_corner::radius>(*this, metal::max(radius, metal::min(draw * mean, limit))); }
-
-inline auto Surface_corner::distance() const -> Dual<2> { return Outline_corner{across.field(), along.field(), tangent.field()}.rounded(radius); }
-
-// --- [FACE_PROFILES]
-
-static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return shape_coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
-
-[[gnu::always_inline]] static inline auto broken_off(const Surface_state& held, const Chipped chip) -> Surface_state { return chip.marked(held).raised(-chip.loss); }
-
-inline auto material_edge_section::fall(const Dual<2> across) const -> Dual<2> {
-    struct Eased_shape {
-        float fullness;
-
-        auto ends() const -> float2 { return float2(0.0F, 1.0F); }
-
-        auto operator()(const float x) const -> float3 {
-            constexpr float upright = 0x1p-12F;
-            const float place = metal::max(x, upright);
-            const float gone = metal::powr(place, fullness);
-            const float left = metal::max(1.0F - gone, upright) * place;
-            const float level = metal::powr(metal::max(1.0F - gone, 0.0F), 1.0F / fullness);
-            const float rate = level * gone / left;
-            return float3(1.0F - level, rate, (fullness - 1.0F) * rate / left);
-        }
-    };
-
-    const auto bevel = [&] { return Sampled_section<Eased_shape>{{metal::max(fullness, 0.1F)}}(1.0F + across / width); };
-    return (depth > 0.0F && width > 0.0F ? bevel() : unit_coverage(-across)) * -depth;
-}
-
-inline auto material_crown::raised(const Surface_location& within, const float2 half_extent, const Dual<2> edge, const float2 bow) const -> Dual<2> {
-    const bool domed = rolls == 1U && rise.x * rise.y > 0.0F;
-    const bool2 rolled = bool2(!domed && rolls > 0U) && rise != 0.0F;
-    const auto active = [&] {
-        const Dual<2> inside = metal::any(rolled || bow != 0.0F) ? unit_coverage(edge) : Dual<2>();
-        const auto arched = [&](const float height, const Dual<2> across, const uint count, const float exponent, const float width) {
-            return repeated(crowned(exponent), 2.0F / width, -1.0F / width)((across * float(count) + float(count - 1U)) / width) * height * inside;
-        };
-        const auto along = [&](const int lane) {
-            const Dual<2> across = rolled[lane] || bow[lane] != 0.0F ? plane_axis(within, lane == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)) * (1.0F / half_extent[lane]) : Dual<2>();
-            const Dual<2> crown = domed          ? crowned(fullness, true)((1.0F + edge / half_extent[lane]) / share) * (0.5F * rise[lane])
-                                  : rolled[lane] ? arched(rise[lane], across, lane == 0 ? rolls : 1U, fullness, share)
-                                                 : Dual<2>();
-            return bow[lane] != 0.0F ? crown + arched(bow[lane], across, 1U, 2.0F, 1.0F) : crown;
-        };
-        return along(0) + along(1);
-    };
-    return domed || metal::any(rolled || bow != 0.0F) ? active() : Dual<2>();
-}
-
-// --- [SIDES]
-
-MEANING("Side of a box that faces the eye, by the size of its normal along each axis: 0 its front, 1 an end, 2 its top or bottom") static inline auto side_in_view(const float3 normal) -> uint {
-    return normal.x > metal::max(normal.y, normal.z) ? 1U : normal.y > normal.z ? 2U : 0U;
-}
-
-MEANING("Side of a unit that shows a face of a given length and height, whichever way it lies: 0 the laid face, 1 an end, 2 a bed") static inline auto side_made(const float3 sides, const float2 seen)
-    -> uint {
-    const auto ordered = [](const float2 pair) { return metal::log(float2(metal::min(pair.x, pair.y), metal::max(pair.x, pair.y))); };
-    const auto missed = [&](const float2 pair) __attribute__((always_inline)) { return metal::length_squared(ordered(seen) - ordered(pair)); };
-    const float3 by(missed(sides.xy), missed(sides.zy), missed(sides.xz));
-    return by.x <= metal::min(by.y, by.z) ? 0U : by.y <= by.z ? 1U : 2U;
-}
-
-MEANING("Whether a place counted from the middle of a unit turned about its height lies on its laid face, before the arris, or on the end beyond it") static inline auto on_laid_side(
-    const float turn, const float along, const float half_extent) -> bool {
-    return along * metal::copysign(1.0F, turn) + half_extent * metal::cos(2.0F * turn) >= 0.0F;
-}
-
-// --- [INTERLOCKING STONE]
 
 struct Stone_joint {
     metal::array<float2, 4> ends MEANING("Ends of the four arriving joints, from the right counterclockwise. Two meetings of three stones, or a pinning between all four");
@@ -535,6 +466,82 @@ struct Stone_stack {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [OUTLINES]
+
+inline auto Surface_corner::rounded(const float mean) const -> Surface_corner { return with<&Surface_corner::radius>(*this, metal::max(radius, metal::min(draw * mean, limit))); }
+
+inline auto Surface_corner::distance() const -> Dual<2> { return Outline_corner{across.field(), along.field(), tangent.field()}.rounded(radius); }
+
+// --- [FACE_PROFILES]
+
+static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return shape_coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
+
+[[gnu::always_inline]] static inline auto broken_off(const Surface_state& held, const Chipped chip) -> Surface_state { return chip.marked(held).raised(-chip.loss); }
+
+inline auto material_edge_section::fall(const Dual<2> across) const -> Dual<2> {
+    struct Eased_shape {
+        float fullness;
+
+        auto ends() const -> float2 { return float2(0.0F, 1.0F); }
+
+        auto operator()(const float x) const -> float3 {
+            constexpr float upright = 0x1p-12F;
+            const float place = metal::max(x, upright);
+            const float gone = metal::powr(place, fullness);
+            const float left = metal::max(1.0F - gone, upright) * place;
+            const float level = metal::powr(metal::max(1.0F - gone, 0.0F), 1.0F / fullness);
+            const float rate = level * gone / left;
+            return float3(1.0F - level, rate, (fullness - 1.0F) * rate / left);
+        }
+    };
+
+    const auto bevel = [&] { return Sampled_section<Eased_shape>{{metal::max(fullness, 0.1F)}}(1.0F + across / width); };
+    return (depth > 0.0F && width > 0.0F ? bevel() : unit_coverage(-across)) * -depth;
+}
+
+inline auto material_crown::raised(const Surface_location& within, const float2 half_extent, const Dual<2> edge, const float2 bow) const -> Dual<2> {
+    const bool domed = rolls == 1U && rise.x * rise.y > 0.0F;
+    const bool2 rolled = bool2(!domed && rolls > 0U) && rise != 0.0F;
+    const auto active = [&] {
+        const Dual<2> inside = metal::any(rolled || bow != 0.0F) ? unit_coverage(edge) : Dual<2>();
+        const auto arched = [&](const float height, const Dual<2> across, const uint count, const float exponent, const float width) {
+            return repeated(crowned(exponent), 2.0F / width, -1.0F / width)((across * float(count) + float(count - 1U)) / width) * height * inside;
+        };
+        const auto along = [&](const int lane) {
+            const Dual<2> across = rolled[lane] || bow[lane] != 0.0F ? plane_axis(within, lane == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)) * (1.0F / half_extent[lane]) : Dual<2>();
+            const Dual<2> crown = domed          ? crowned(fullness, true)((1.0F + edge / half_extent[lane]) / share) * (0.5F * rise[lane])
+                                  : rolled[lane] ? arched(rise[lane], across, lane == 0 ? rolls : 1U, fullness, share)
+                                                 : Dual<2>();
+            return bow[lane] != 0.0F ? crown + arched(bow[lane], across, 1U, 2.0F, 1.0F) : crown;
+        };
+        return along(0) + along(1);
+    };
+    return domed || metal::any(rolled || bow != 0.0F) ? active() : Dual<2>();
+}
+
+// --- [SIDES]
+
+MEANING("Side of a box that faces the eye, by the size of its normal along each axis: 0 its front, 1 an end, 2 its top or bottom") static inline auto side_in_view(const float3 normal) -> uint {
+    return normal.x > metal::max(normal.y, normal.z) ? 1U : normal.y > normal.z ? 2U : 0U;
+}
+
+MEANING("Side of a unit that shows a face of a given length and height, whichever way it lies: 0 the laid face, 1 an end, 2 a bed") static inline auto side_made(const float3 sides, const float2 seen)
+    -> uint {
+    const auto ordered = [](const float2 pair) { return metal::log(float2(metal::min(pair.x, pair.y), metal::max(pair.x, pair.y))); };
+    const auto missed = [&](const float2 pair) __attribute__((always_inline)) { return metal::length_squared(ordered(seen) - ordered(pair)); };
+    const float3 by(missed(sides.xy), missed(sides.zy), missed(sides.xz));
+    return by.x <= metal::min(by.y, by.z) ? 0U : by.y <= by.z ? 1U : 2U;
+}
+
+MEANING("Whether a place counted from the middle of a unit turned about its height lies on its laid face, before the arris, or on the end beyond it") static inline auto on_laid_side(
+    const float turn, const float along, const float half_extent) -> bool {
+    return along * metal::copysign(1.0F, turn) + half_extent * metal::cos(2.0F * turn) >= 0.0F;
+}
+
+// --- [LAYOUT]
+
 template <typename Distort>
 struct Unit_layout {
     struct Unit_pose {
@@ -669,8 +676,6 @@ public:
             }
         }
     };
-
-    // --- [UNITS]
 
     static auto unit_corner(const Outline_corner& corner, const uint2 words, const float2 half_extent) -> Surface_corner {
         const float draw = -metal::log(unit_draws(pcg(uint3(words, corner.index))).x);
@@ -862,8 +867,6 @@ public:
         });
     }
 
-    // --- [COURSES]
-
     [[gnu::always_inline]] auto clay(const Set_out_wall& set, const Unit_place& unit, const Dual<2> trim) const -> Unit_contact {
         return by_reference([&]() __attribute__((always_inline)) -> Unit_contact {
             const auto seen = [&](const float3 held) { return float2(held[lanes.x], held[lanes.y]); };
@@ -957,8 +960,6 @@ public:
         };
         return set.swept(window(-1.0F), window(1.0F), lanes, Laid_units{}, met);
     }
-
-    // --- [OUTLINES]
 
     auto departed(const float2 place) const -> float2 {
         const float2 most = float2(units.bond.tiling.scatter) * grid.pitch;
@@ -1186,8 +1187,6 @@ public:
         return metal::saturate(1.0F - safe_div(fold(Steps<field_rows_limit>(tiling.outlines.count), 0.0F, added), repeat));
     }
 
-    // --- [ZONES]
-
     [[gnu::always_inline]] auto zoned(const Surface_location& place) const -> Laid_units {
         return by_reference([&]() __attribute__((always_inline)) -> Laid_units {
             const uint zones = units.zones.count + wall.zones.count;
@@ -1353,15 +1352,6 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
         const float3 shift = metal::any(sawn) ? landed() : float3(0.0F);
         const Bond_lines lines{wall.lines, wall.edges, first.xy - shift.xy, origin};
         return {module, {low + shift, high + shift}, rows, corners, lines, float3(0.0F, 0.0F, wall.face) - shift, part.zone, part.first};
-    });
-}
-
-[[gnu::always_inline]] inline auto Set_out_wall::at(const float3 place) const -> Unit_place {
-    return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
-        const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners, first, lines);
-        const auto moved = [&](const Unit_box box) { return Unit_box{float3(box.low) + line, float3(box.high) + line}; };
-        const auto sawn = [&](const Unit_box box) { return moved(Unit_box{metal::max(float3(box.low), float3(edges.low)), metal::min(float3(box.high), float3(edges.high))}); };
-        return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal, &Unit_place::zone>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal), zone);
     });
 }
 

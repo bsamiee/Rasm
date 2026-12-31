@@ -1,13 +1,13 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
 #include "plan.h"
 #endif
-
-#include "data/parameters/parameter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -101,11 +101,8 @@ static_assert(sizeof(scheduling_index) == 8U && sizeof(scheduling_sort) == 16U &
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]] size_t scheduling_index_plan(const scheduling_index* index, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
 [[gnu::nothrow]] size_t scheduling_list_plan(const scheduling_list* list, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
 [[gnu::nothrow]] size_t scheduling_sort_plan(const scheduling_sort* sort, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
 [[gnu::nothrow]] size_t scheduling_sum_plan(const scheduling_sum* sum, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif

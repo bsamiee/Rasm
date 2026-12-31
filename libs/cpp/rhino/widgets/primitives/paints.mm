@@ -63,7 +63,6 @@ namespace rhino::widgets {
 namespace {
 
 constexpr std::size_t window_margin = 3UZ;
-
 constexpr std::size_t window_segments = viewport::inline_bytes / sizeof(Stroke_point) - window_margin;
 
 }
@@ -111,11 +110,55 @@ struct Stroke_path {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [BUILDS]
+// --- [LAYERS]
+
+auto halo_of(const Resolved_style& style) -> std::optional<Layer> {
+    const float spread = pixel_length(style, 2.0 * style.halo_width);
+    return painted(style.halo, spread > 0.0F ? style.opacity : 0.0).transform([spread](const ON_Color& color) { return Layer{.spread = spread, .stroke = color, .accent = color}; });
+}
+
+namespace {
+
+auto repeated_position(double along, double repeat) -> double {
+    const double turn = along * std::abs(repeat);
+    return repeat > 1.0 ? std::abs(std::remainder(turn, 2.0)) : repeat < -1.0 ? turn - std::floor(turn) : along;
+}
+
+}
+
+auto Layer::tint(double along, const ON_3dPoint& point, double opacity, bool inked) const -> std::optional<ON_Color> {
+    const auto sample = [&](const Gradient& ramp) {
+        const double coord = ramp.type == ON_GradientType::Radial ? point.DistanceTo(ramp.from) / ramp.from.DistanceTo(ramp.to) : along;
+        const double position = repeated_position(coord, ramp.repeat);
+        const std::span<const ON_ColorStop> stops{ramp.stops};
+        const auto found = std::ranges::lower_bound(stops, position, {}, &ON_ColorStop::m_position);
+        const auto blended = [&] {
+            const ON_ColorStop& lower = *std::prev(found);
+            return lerp(lower.m_color, found->m_color, (position - lower.m_position) / (found->m_position - lower.m_position));
+        };
+        const ON_Color base = found == stops.begin() ? stops.front().m_color : found == stops.end() ? stops.back().m_color : blended();
+        return with_opacity(base, opacity);
+    };
+    return gradient.transform(sample).or_else([&] { return inked ? accent : stroke; });
+}
+
+// --- [CURVES]
 
 auto nurbs_of(const ON_Curve& curve) -> std::optional<ON_NurbsCurve> {
     ON_NurbsCurve converted;
     return curve.GetNurbForm(converted) != 0 ? std::optional{std::move(converted)} : std::nullopt;
+}
+
+auto polyline_of(const ON_Curve& curve, ON_Interval span) -> std::optional<ON_PolylineCurve> {
+    const auto exact = [&] {
+        ON_PolylineCurve polyline;
+        return span == curve.Domain() && curve.IsPolyline(&polyline.m_pline, &polyline.m_t) > 1 && polyline.IsValid() ? std::optional{std::move(polyline)} : std::nullopt;
+    };
+    return exact().or_else([&] {
+        ON_PolylineCurve polyline;
+        const bool converted = RhinoConvertCurveToPolyline(curve, 0, 0, ON_DEFAULT_ANGLE_TOLERANCE, 0.0, 0.0, 0.0, 0.0, 0.0, polyline, true, &span);
+        return converted && polyline.IsValid() ? std::optional{std::move(polyline)} : std::nullopt;
+    });
 }
 
 auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads, bool inked) -> std::optional<Stroke> {
@@ -130,20 +173,6 @@ auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads, b
             .heads = arrowed ? heads : decltype(heads){},
             .inked = inked
         };
-    });
-}
-
-// --- [CURVES]
-
-auto polyline_of(const ON_Curve& curve, ON_Interval span) -> std::optional<ON_PolylineCurve> {
-    const auto exact = [&] {
-        ON_PolylineCurve polyline;
-        return span == curve.Domain() && curve.IsPolyline(&polyline.m_pline, &polyline.m_t) > 1 && polyline.IsValid() ? std::optional{std::move(polyline)} : std::nullopt;
-    };
-    return exact().or_else([&] {
-        ON_PolylineCurve polyline;
-        const bool converted = RhinoConvertCurveToPolyline(curve, 0, 0, ON_DEFAULT_ANGLE_TOLERANCE, 0.0, 0.0, 0.0, 0.0, 0.0, polyline, true, &span);
-        return converted && polyline.IsValid() ? std::optional{std::move(polyline)} : std::nullopt;
     });
 }
 
@@ -166,6 +195,20 @@ auto Stroke::lines(ON_Interval span) -> std::span<const ON_Line> {
         return segments;
     };
     return segmented == span ? std::span<const ON_Line>{segments} : rebuild();
+}
+
+// --- [GRADIENTS]
+
+auto faded(ON_SimpleArray<ON_ColorStop> stops, double opacity) -> ON_SimpleArray<ON_ColorStop> {
+    std::ranges::for_each(stops, [opacity](ON_ColorStop& stop) { stop.m_color = with_opacity(stop.m_color, opacity); });
+    return stops;
+}
+
+auto draw_gradient_lines(
+    CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines, float width, const Gradient& gradient, const ON_SimpleArray<ON_ColorStop>& stops, std::optional<CRhinoCacheHandle&> cache)
+    -> void {
+    pipeline.DrawLines(
+        static_cast<int>(lines.size()), lines.data(), width, stops.Count(), stops.Array(), gradient.from, gradient.to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
 }
 
 // --- [HEADS]
@@ -618,52 +661,6 @@ auto draw_heads(const Draw_pass& target, Stroke& stroke, const Resolved_style& s
             target.pipeline.get().DrawAnnotationArrowhead(arrowhead, held->transform, ink, &cache);
         });
     });
-}
-
-// --- [LAYERS]
-
-auto halo_of(const Resolved_style& style) -> std::optional<Layer> {
-    const float spread = pixel_length(style, 2.0 * style.halo_width);
-    return painted(style.halo, spread > 0.0F ? style.opacity : 0.0).transform([spread](const ON_Color& color) { return Layer{.spread = spread, .stroke = color, .accent = color}; });
-}
-
-// --- [GRADIENTS]
-
-namespace {
-
-auto repeated_position(double along, double repeat) -> double {
-    const double turn = along * std::abs(repeat);
-    return repeat > 1.0 ? std::abs(std::remainder(turn, 2.0)) : repeat < -1.0 ? turn - std::floor(turn) : along;
-}
-
-}
-
-auto Layer::tint(double along, const ON_3dPoint& point, double opacity, bool inked) const -> std::optional<ON_Color> {
-    const auto sample = [&](const Gradient& ramp) {
-        const double coord = ramp.type == ON_GradientType::Radial ? point.DistanceTo(ramp.from) / ramp.from.DistanceTo(ramp.to) : along;
-        const double position = repeated_position(coord, ramp.repeat);
-        const std::span<const ON_ColorStop> stops{ramp.stops};
-        const auto found = std::ranges::lower_bound(stops, position, {}, &ON_ColorStop::m_position);
-        const auto blended = [&] {
-            const ON_ColorStop& lower = *std::prev(found);
-            return lerp(lower.m_color, found->m_color, (position - lower.m_position) / (found->m_position - lower.m_position));
-        };
-        const ON_Color base = found == stops.begin() ? stops.front().m_color : found == stops.end() ? stops.back().m_color : blended();
-        return with_opacity(base, opacity);
-    };
-    return gradient.transform(sample).or_else([&] { return inked ? accent : stroke; });
-}
-
-auto faded(ON_SimpleArray<ON_ColorStop> stops, double opacity) -> ON_SimpleArray<ON_ColorStop> {
-    std::ranges::for_each(stops, [opacity](ON_ColorStop& stop) { stop.m_color = with_opacity(stop.m_color, opacity); });
-    return stops;
-}
-
-auto draw_gradient_lines(
-    CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines, float width, const Gradient& gradient, const ON_SimpleArray<ON_ColorStop>& stops, std::optional<CRhinoCacheHandle&> cache)
-    -> void {
-    pipeline.DrawLines(
-        static_cast<int>(lines.size()), lines.data(), width, stops.Count(), stops.Array(), gradient.from, gradient.to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
 }
 
 // --- [PANELS]

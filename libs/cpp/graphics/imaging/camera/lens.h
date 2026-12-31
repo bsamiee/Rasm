@@ -8,14 +8,13 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
-
-static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -156,7 +155,7 @@ typedef struct imaging_lens {
         return extent * (0.5F + (flat ? image_to_view_axis * (metal::tan(float2(focus.tilt)) - float2(projection.center)) / size : float2(0.0F)));
     }
 
-    auto field(const float2 pixel, const float2 extent) const -> float2 { return field_offset(pixel - axis(extent), extent); }
+    auto field(float2 pixel, float2 extent) const -> float2;
 
     auto sharp(const float2 pixel) const -> float {
         const float middle = 1.0F / focus.distance;
@@ -199,8 +198,6 @@ static_assert(__builtin_offsetof(imaging_lens, focus) == 72U && __builtin_offset
               && __builtin_offsetof(imaging_lens, exposure) == 212U && __builtin_offsetof(imaging_lens, closing) == 248U && __builtin_offsetof(imaging_lens_face, blades) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [RELATIONS]
 
 static inline float imaging_lens_spread(const imaging_lens_focus focus) {
     const float behind = focus.distance - focus.focal_length;
@@ -285,7 +282,19 @@ MEANING("The lens at its f-number before a picture so many pixels large. As it c
 
 #else
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Clear_glass {
+    auto operator()(const float2, const float) const -> float4 { return float4(1.0F); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [FIELD]
+
+static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
+
+inline auto imaging_lens::field(const float2 pixel, const float2 extent) const -> float2 { return field_offset(pixel - axis(extent), extent); }
 
 static inline auto inverse_distance(const float distance) -> float { return is_surface(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
 
@@ -307,10 +316,6 @@ static inline auto opening_light(
         return metal::is_null_texture(opening) ? float4(1.0F) : opening.sample(edge_trilinear, across * point + 0.5F, metal::level(imaging_downsample_level(deviation)));
     };
 }
-
-struct Clear_glass {
-    auto operator()(const float2, const float) const -> float4 { return float4(1.0F); }
-};
 
 template <typename Glass = Clear_glass>
 [[gnu::always_inline]] static inline auto lens_opening(const imaging_lens_pupil pupil, const float2 field, const Glass glass = {}) {
@@ -387,4 +392,5 @@ template <typename Glass = Clear_glass>
     };
     return present(sight) ? (strength > 0.0F ? natural() : 1.0F) * open() : 1.0F;
 }
+
 #endif

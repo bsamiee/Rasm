@@ -7,12 +7,6 @@
 #include "matter.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float stefan_boltzmann = 5.670374e-8F;
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(light) simulation_fuel {
@@ -42,6 +36,10 @@ static_assert(sizeof(simulation_fuel) == 48U && alignof(simulation_fuel) == 4U);
 static inline float simulation_fuel_lightness(const simulation_fuel fuel) { return fuel.weight > 0.0F ? 1.0F / fuel.weight - 1.0F : 0.0F; }
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float stefan_boltzmann = 5.670374e-8F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

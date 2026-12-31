@@ -52,6 +52,7 @@ typedef struct SUBJECT(pattern) imaging_structure {
 static_assert(sizeof(imaging_structure) == 8U && alignof(imaging_structure) == 4U);
 
 #ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] size_t imaging_structure_plan(
@@ -150,4 +151,5 @@ template <typename State, typename Step>
         return step(cell / 2 + far * side, shares.x * shares.y, held);
     });
 }
+
 #endif

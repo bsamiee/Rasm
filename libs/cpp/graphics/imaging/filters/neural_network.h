@@ -22,9 +22,9 @@ enum { imaging_neural_rows = 32, imaging_neural_products = 16, imaging_neural_in
 
 enum { imaging_neural_pictures = 16, imaging_neural_group_width = 8, imaging_neural_group_height = imaging_neural_rows / imaging_neural_group_width };
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 enum : uint32_t { imaging_neural_constant_width, imaging_neural_constant_weighs };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct imaging_neural_layer {
     uint32_t guides MEANING("Pictures of the caller it reads, from the first on. Those the layer before it wrote follow them, 16 in all at most");
@@ -93,6 +93,7 @@ static inline uint32_t imaging_neural_row_weights(const imaging_neural_pass pass
 }
 
 #ifndef __METAL_VERSION__
+
 MEANING("Pass of a layer that reads as many pictures of the layer before it") static inline imaging_neural_pass imaging_neural_pass_after(const uint32_t before, const imaging_neural_layer layer) {
     const uint32_t pictures = layer.guides + before;
     const uint32_t read = layer.side * layer.side * pictures * 4U + 2U;

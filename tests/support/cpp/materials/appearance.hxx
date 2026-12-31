@@ -13,10 +13,10 @@ namespace test::appearance {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr std::size_t levels = 9U;
-inline constexpr std::array texel_scales{-12, -9};
 inline constexpr int finest = -10;
+inline constexpr std::size_t levels = 9U;
 inline constexpr std::size_t octaves = 10U;
+inline constexpr std::array texel_scales{-12, -9};
 inline constexpr float unmeasured = std::numeric_limits<float>::quiet_NaN();
 
 // --- [TYPES] ---------------------------------------------------------------------------

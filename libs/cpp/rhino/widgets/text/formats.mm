@@ -35,6 +35,14 @@
 
 namespace rhino::widgets {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::array arabic_zeros{L'\u0660', L'\u06F0'};
+
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
@@ -102,8 +110,6 @@ auto digits_of(double value, int deepest, double (&place)(int)) -> int {
     const auto coarse = [&rounded, tolerance, exact = rounded(limit)](int places) { return std::fabs(rounded(places) - exact) > tolerance; };
     return static_cast<int>(std::ranges::distance(std::views::indices(limit) | std::views::take_while(coarse)));
 }
-
-constexpr std::array arabic_zeros{L'\u0660', L'\u06F0'};
 
 auto first_digit_of(std::uint16_t zero) -> wchar_t { return zero == 0U ? L'0' : static_cast<wchar_t>(zero); }
 

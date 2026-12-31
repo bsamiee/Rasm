@@ -17,6 +17,11 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Bend {
+    float strength;
+    float3 direction;
+};
+
 struct Moments {
     float weight;
     float3 mean;
@@ -41,13 +46,6 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
     const float2 turned(metal::dot(direction, start), metal::dot(direction, metal::cross(axis, start)));
     return present(math_tau * metal::fract(metal::precise::atan2(turned.y, turned.x) / math_tau), metal::length_squared(turned) > FLT_EPSILON);
 }
-
-// --- [CURVATURE]
-
-struct Bend {
-    float strength;
-    float3 direction;
-};
 
 inline auto curvature(const thread graphics::viewport::Surfaces<graphics::viewport::View>& surfaces, const uint2 pixel, const graphics::viewport::Surface center, const float reach) -> Bend {
     constexpr uint around = 8U;
@@ -91,8 +89,6 @@ inline auto curvature(const thread graphics::viewport::Surfaces<graphics::viewpo
     const float2 along = Orientation::of(metal::copysign(1.0F, middle) * turn).along;
     return {present(middle + metal::copysign(metal::length(turn), middle), whole > 0.0F), frame * float3(along, 0.0F)};
 }
-
-// --- [LIGHT]
 
 inline auto received(constant shading_light* const lamps, const uint count, const float3 point, const float3 normal, const float3 ground, const float aspect) -> float {
     const auto level = [&](const float3 direction) { return safe_normalize(direction - metal::dot(direction, ground) * ground); };

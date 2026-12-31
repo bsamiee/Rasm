@@ -153,6 +153,8 @@ static_assert(sizeof(material_film) == 64U && sizeof(material_pigmentation) == 6
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Film_mixture {
     Pigment pigment MEANING("Absorption and scattering of the whole depth of film");
     Dual<2> scattering MEANING("Its scattering in green light, with its slope");
@@ -430,8 +432,6 @@ template <typename Body, typename Top>
         constexpr float thinnest = 0x1p-4F;
         const float total = film.total();
 
-        // --- [LAYING]
-
         const Dual<2> hollow = laying.level.without_unresolved_variance() - bare.coat.without_unresolved_variance();
         const Dual<2> share = laying.load * (load.stated() ? max(load(laying.place), 0.0F) : Dual<2>(1.0F));
         const Dual<2> laid = min(share, 1.0F);
@@ -456,8 +456,6 @@ template <typename Body, typename Top>
         const Dual<2> whole = smooth_maximum(fill + built - sunk + hand.rise * laid + sagged, least, metal::min(least.value, total - least.value));
         const Dual<2> bound = hand.cover * (metal::isfinite(laying.margin.value) ? shape_coverage(-laying.margin) : Dual<2>(1.0F));
 
-        // --- [LOSS]
-
         const Layer_remains remains = dry.left(loss, blisters, bare, whole, {.thickness = whole * (1.0F / total)}, torn, min(crack.edge, laying.margin), branch(seed, 4U));
         const Layer_loss& gone = remains.gone;
         const Dual<2> crazed = remains.crazed;
@@ -467,8 +465,6 @@ template <typename Body, typename Top>
         const Layer_section cut = uncut.grooved(gap, cracks.depth > 0.0F && gap.value > 0.0F ? Layer_section::remaining(remains.height - cracks.depth) : Layer_section{});
         const Layer_section section = cut.grooved(1.0F - bound, Layer_section::remaining(sagged - laying.worn));
         const Dual<2> attached = bound * uncut.area;
-
-        // --- [FILM]
 
         const auto soaked = [&]() __attribute__((always_inline)) {
             const Pigment taken = body(sunk * bound).pigment;

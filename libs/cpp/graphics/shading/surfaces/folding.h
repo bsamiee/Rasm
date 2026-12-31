@@ -66,6 +66,8 @@ static_assert(sizeof(shading_sheet_stiffness) == 16U && sizeof(shading_sheet_cre
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Nearest_crease {
     Dual<2> away MEANING("Meters to it across the sheet, below 0 to its left") = INFINITY;
     Dual<2> run MEANING("Meters along a fold, or the place on a crushed ridge projected onto one axis throughout the crushing"){};
@@ -97,11 +99,7 @@ struct Creased_sheet {
     }
 };
 
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
 
 // --- [FOLDS]
 

@@ -78,14 +78,16 @@ struct Work {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto record_gpu_context() -> void;
-
 template <auto Operation>
 auto call(auto&&... arguments) -> std::expected<void, std::string> {
     const auto [status, reason] = test::metal::answered(Operation, std::forward<decltype(arguments)>(arguments)...);
     return status == scheduling_status_done ? std::expected<void, std::string>{}
                                             : std::unexpected{std::format("status {}: {}", std::to_underlying(status), graphics::scheduling::text(reason.localizedDescription))};
 }
+
+// --- [DEVICES]
+
+auto record_gpu_context() -> void;
 
 // --- [PICTURES]
 

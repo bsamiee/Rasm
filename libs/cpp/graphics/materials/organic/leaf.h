@@ -291,6 +291,8 @@ typedef struct ROLE(substance, 0.4F) SUBJECT(pattern) material_shoot {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Leaf_place {
     Dual<2> along;
     Dual<2> beside;

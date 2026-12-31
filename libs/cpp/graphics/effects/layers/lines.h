@@ -182,9 +182,16 @@ static inline float effect_layer_tube_spread(const effect_layer_tube tube) {
 }
 
 static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed) { return __builtin_fminf(bleed.spread, bleed.stroke * bleed.share); }
-#else
 
-// --- [WAVES]
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Outlined_line {
     const thread effect_layer_line& line;
@@ -248,6 +255,8 @@ struct Outlined_line {
         return line.width.x != line.width.y ? swollen() : line.width.y;
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STROKES]
 
@@ -378,8 +387,5 @@ template <typename Layer>
     };
     return {contour.distance < reach + at.pixel() ? soaked() : float4(0.0F), float3(0.0F)};
 }
-#endif
 
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-}
 #endif

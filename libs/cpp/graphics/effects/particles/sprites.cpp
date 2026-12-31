@@ -85,9 +85,34 @@ auto sprite_buffers(Plan& plan, const effect_sprites& drawing, const Tiles& tile
     return {reads.sprites, ranked, entries, starts};
 }
 
+auto planned(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
+        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
+        sized(request))
+        .transform([&] {
+            Plan plan{request, effect_sprites_role_picture};
+            draw_sprites(plan,
+                drawing,
+                request,
+                {.sprites = plan.supplied(effect_sprites_role_sprites, buffer<effect_sprite>(drawing.capacity)),
+                    .count = plan.supplied(effect_sprites_role_count, buffer<std::uint32_t>()),
+                    .scene = plan.supplied(effect_sprites_role_scene),
+                    .depth = plan.supplied(effect_sprites_role_depth),
+                    .pictures = plan.supplied(effect_sprites_role_pictures, scheduling::standing_whole({.kind = scheduling_resource_kind_planes})),
+                    .light = plan.supplied(effect_sprites_role_light),
+                    .transmission = plan.supplied(effect_sprites_role_transmission),
+                    .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
+                    .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume}),
+                    .picture = plan.result(effect_sprites_role_picture, plan.picture(scheduling_format_rgba16_float)),
+                    .nearest = plan.wanted(effect_sprites_role_nearest, plan.picture(scheduling_format_r32_float)),
+                    .surface = plan.wanted(effect_sprites_role_surface, plan.picture(scheduling_format_rgba16_float)),
+                    .motion = plan.wanted(effect_sprites_role_motion, plan.picture(scheduling_format_rg16_float)),
+                    .identity = plan.wanted(effect_sprites_role_identity, plan.picture(scheduling_format_r32_uint))});
+            return plan;
+        });
 }
 
-// --- [INTERFACE]
+}
 
 auto draw_sprites(Plan& plan, effect_sprites drawing, const scheduling_request& request, const Sprite_drawing& reads) -> void {
     auto& iris = drawing.bokeh.iris;
@@ -124,37 +149,6 @@ auto draw_sprites(Plan& plan, effect_sprites drawing, const scheduling_request& 
             std::move(arguments),
             {.records = std::move(records), .constants = {constant(effect_sprites_constant_order, drawing.order), constant(effect_sprites_constant_resumes, resumes)}});
     });
-}
-
-namespace {
-
-auto planned(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
-        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
-        sized(request))
-        .transform([&] {
-            Plan plan{request, effect_sprites_role_picture};
-            draw_sprites(plan,
-                drawing,
-                request,
-                {.sprites = plan.supplied(effect_sprites_role_sprites, buffer<effect_sprite>(drawing.capacity)),
-                    .count = plan.supplied(effect_sprites_role_count, buffer<std::uint32_t>()),
-                    .scene = plan.supplied(effect_sprites_role_scene),
-                    .depth = plan.supplied(effect_sprites_role_depth),
-                    .pictures = plan.supplied(effect_sprites_role_pictures, scheduling::standing_whole({.kind = scheduling_resource_kind_planes})),
-                    .light = plan.supplied(effect_sprites_role_light),
-                    .transmission = plan.supplied(effect_sprites_role_transmission),
-                    .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
-                    .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume}),
-                    .picture = plan.result(effect_sprites_role_picture, plan.picture(scheduling_format_rgba16_float)),
-                    .nearest = plan.wanted(effect_sprites_role_nearest, plan.picture(scheduling_format_r32_float)),
-                    .surface = plan.wanted(effect_sprites_role_surface, plan.picture(scheduling_format_rgba16_float)),
-                    .motion = plan.wanted(effect_sprites_role_motion, plan.picture(scheduling_format_rg16_float)),
-                    .identity = plan.wanted(effect_sprites_role_identity, plan.picture(scheduling_format_r32_uint))});
-            return plan;
-        });
-}
-
 }
 
 SCHEDULING_PLAN(effect_sprites, effect_sprites, sprites)

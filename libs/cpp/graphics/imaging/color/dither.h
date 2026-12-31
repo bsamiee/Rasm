@@ -13,8 +13,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#endif
-#ifdef __METAL_VERSION__
+#else
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -25,6 +24,10 @@ extern "C" {
 #include "step_arguments.h"
 #include "tone.h"
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_dither_constant_plates = 1 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,8 +70,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_diffusion_front
     imaging_diffusion_front_run MEANING("Pixels of a row that pass errors on to each other") = 8U,
     imaging_diffusion_front_line MEANING("Pixels that do so in the rows where fronts open and meet") = 32U
 } imaging_diffusion_front;
-
-enum { imaging_dither_constant_plates = 1 };
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_palette_limit {
     imaging_dither_palette_limit_mixture = 8U,
@@ -195,6 +196,8 @@ static_assert(sizeof(imaging_quantized) == 296U && alignof(imaging_quantized) ==
 
 #ifndef __METAL_VERSION__
 
+// --- [ROLES]
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : uint32_t {
     imaging_dither_role_scene MEANING("Picture to round, as codes of the stated curve, premultiplied by its coverage"),
     imaging_dither_role_picture MEANING("The finished picture"),
@@ -290,4 +293,5 @@ template <typename Light, typename Seen>
     };
     return float4(colors > 0U ? painted() : settings(color.rgb, offset), color.a);
 }
+
 #endif

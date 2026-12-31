@@ -60,9 +60,9 @@ static_assert(sizeof(effect_shafts) == 244U && alignof(effect_shafts) == 4U && _
 static_assert(sizeof(effect_flare_lamp) == sizeof(imaging_flare) + 188U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == sizeof(imaging_flare)
               && sizeof(effect_flare) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FOCUS]
 
@@ -151,4 +151,5 @@ template <typename Layer>
     });
     return metal::any(light > 0.0F) ? site.shown(site.linear(site.color) + float4(light, 0.0F)) : site.color;
 }
+
 #endif

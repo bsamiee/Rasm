@@ -30,13 +30,12 @@
 
 namespace {
 
-using graphics::shading::Vector3;
-
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::iterate;
 using data::outcomes::require;
 using data::outcomes::traverse;
+using graphics::shading::Vector3;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -55,20 +54,8 @@ auto gathered(std::ranges::viewable_range auto&& rows, auto make) {
     return std::forward<decltype(rows)>(rows) | std::views::transform(std::move(make)) | std::views::join | std::ranges::to<std::vector>();
 }
 
-auto greatest(std::ranges::viewable_range auto&& rows, double least, auto measure) -> double {
-    return std::ranges::fold_left(std::forward<decltype(rows)>(rows) | std::views::transform(std::move(measure)), least, std::ranges::max);
-}
-
 auto summed(std::ranges::viewable_range auto&& rows, auto measure) -> double {
     return std::ranges::fold_left(std::forward<decltype(rows)>(rows) | std::views::transform(std::move(measure)), 0.0, std::plus{});
-}
-
-template <std::ranges::input_range Rows>
-auto firsts(Rows&& rows, auto alike) -> std::vector<std::ranges::range_value_t<Rows>> {
-    std::vector<std::ranges::range_value_t<Rows>> held;
-    const auto fresh = [&](const auto& next) { return std::ranges::none_of(held, [&](const auto& other) { return alike(other, next); }); };
-    std::ranges::copy_if(std::forward<Rows>(rows), std::back_inserter(held), fresh);
-    return held;
 }
 
 // --- [PLANE]
@@ -86,11 +73,12 @@ auto unit(simd_double2 way) -> simd_double2 {
     return length > 0.0 ? way / length : simd_double2{};
 }
 
-auto worded(std::size_t entry, simd_int2 step) -> std::uint32_t {
-    return static_cast<std::uint32_t>(entry) | (static_cast<std::uint32_t>(step.x) & 0xFFU) << 16U | (static_cast<std::uint32_t>(step.y) & 0xFFU) << 24U;
-}
-
 struct Lattice {
+    struct Shift {
+        simd_int2 step;
+        simd_double2 offset;
+    };
+
     simd_double2 along;
     simd_double2 up;
     std::array<bool, 2> open;
@@ -122,11 +110,6 @@ struct Lattice {
     auto step(std::size_t axis) const -> simd_double2 { return open[axis] ? simd_double2{} : axis == 0UZ ? along : up; }
 
     auto height(std::size_t axis) const -> double { return std::abs(area()) / simd_length(axis == 0UZ ? up : along); }
-
-    struct Shift {
-        simd_int2 step;
-        simd_double2 offset;
-    };
 
     auto window(double reach) const {
         const auto times = [&](std::size_t axis) { return open[axis] ? 0 : static_cast<int>(std::clamp(std::ceil(reach / height(axis)), 1.0, 100.0)); };
@@ -210,14 +193,6 @@ constexpr auto enclosed = [](const auto& ring) static -> double {
         return 0.5 * wedge(side.from, side.to) + (square == 0.0 ? 0.0 : simd_length_squared(side.way()) * (sum * sum * std::atan(side.bulge) - side.bulge * (1.0 - square)) / (8.0 * square));
     });
 };
-
-auto middle_of(const auto& ring) -> simd_double2 {
-    const auto total = std::ranges::fold_left(ring, Vector3{}, [](const Vector3& sum, const Curve& side) static {
-        const double cross = wedge(side.from, side.to);
-        return sum + Vector3::of(cross / 6.0 * (side.from + side.to), 0.5 * cross);
-    });
-    return std::abs(total.z) > seam ? total.xy() / total.z : ring.front().from;
-}
 
 struct Crossed {
     double first;
@@ -384,6 +359,30 @@ struct Made {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto greatest(std::ranges::viewable_range auto&& rows, double least, auto measure) -> double {
+    return std::ranges::fold_left(std::forward<decltype(rows)>(rows) | std::views::transform(std::move(measure)), least, std::ranges::max);
+}
+
+template <std::ranges::input_range Rows>
+auto firsts(Rows&& rows, auto alike) -> std::vector<std::ranges::range_value_t<Rows>> {
+    std::vector<std::ranges::range_value_t<Rows>> held;
+    const auto fresh = [&](const auto& next) { return std::ranges::none_of(held, [&](const auto& other) { return alike(other, next); }); };
+    std::ranges::copy_if(std::forward<Rows>(rows), std::back_inserter(held), fresh);
+    return held;
+}
+
+auto worded(std::size_t entry, simd_int2 step) -> std::uint32_t {
+    return static_cast<std::uint32_t>(entry) | (static_cast<std::uint32_t>(step.x) & 0xFFU) << 16U | (static_cast<std::uint32_t>(step.y) & 0xFFU) << 24U;
+}
+
+auto middle_of(const auto& ring) -> simd_double2 {
+    const auto total = std::ranges::fold_left(ring, Vector3{}, [](const Vector3& sum, const Curve& side) static {
+        const double cross = wedge(side.from, side.to);
+        return sum + Vector3::of(cross / 6.0 * (side.from + side.to), 0.5 * cross);
+    });
+    return std::abs(total.z) > seam ? total.xy() / total.z : ring.front().from;
+}
+
 // --- [REFUSALS]
 
 auto refusal(shading_ornament_reason reason, std::size_t entry = 0UZ, std::size_t part = 0UZ) -> field_made {
@@ -395,17 +394,6 @@ auto made_in(std::size_t bytes, std::uint32_t count) -> field_made { return {.by
 auto at_entry(field_made held, std::size_t entry) -> field_made {
     held.entry = static_cast<std::uint32_t>(entry);
     return held;
-}
-
-// --- [OUTLINES]
-
-auto holds(const Piece& piece, simd_double2 place) -> bool {
-    return std::ranges::fold_left(piece.rings | std::views::join, false, [&](bool inside, const Curve& side) {
-        const simd_double2 apart = place - side.from;
-        const bool passed = (side.from.y > place.y) != (side.to.y > place.y) && apart.x < apart.y * side.way().x / side.way().y;
-        const bool beyond = side.bulge != 0.0 && simd_distance(place, side.center()) < side.radius() && wedge(side.way(), apart) * side.bulge < 0.0;
-        return (inside != passed) != beyond;
-    });
 }
 
 // --- [CROSSINGS]
@@ -1018,6 +1006,15 @@ auto walks(const Net& net) -> std::vector<Walked> {
     return found;
 }
 
+auto holds(const Piece& piece, simd_double2 place) -> bool {
+    return std::ranges::fold_left(piece.rings | std::views::join, false, [&](bool inside, const Curve& side) {
+        const simd_double2 apart = place - side.from;
+        const bool passed = (side.from.y > place.y) != (side.to.y > place.y) && apart.x < apart.y * side.way().x / side.way().y;
+        const bool beyond = side.bulge != 0.0 && simd_distance(place, side.center()) < side.radius() && wedge(side.way(), apart) * side.bulge < 0.0;
+        return (inside != passed) != beyond;
+    });
+}
+
 auto pieced(Net net) -> Net {
     constexpr double least = 1e-9;
     auto found = walks(net);
@@ -1378,7 +1375,7 @@ auto built(const shading_ornament_design& design, const shading_ornament_strap& 
 
 }
 
-// --- [EXPORTED]
+// --- [INTERFACE]
 
 auto shading_ornament_cell_build(const shading_ornament_design* const design, const shading_ornament_strap* const strap, shading_ornament_cell* const cell) noexcept -> field_made {
     return built(*design, *strap, [&](const Made& made) { return outlined(made.net, *cell); });

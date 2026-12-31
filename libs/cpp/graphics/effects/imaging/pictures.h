@@ -61,6 +61,8 @@ static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Mosaic_cell {
     float2 center;
     float2 pitch;
@@ -350,8 +352,6 @@ template <typename Layer>
         return within(share) ? (scanned ? raster.gathered() : 1.0F) * softened() : float3(0.0F);
     };
 
-    // --- [BEAM]
-
     const auto picture = [&](const float2 share) { return within(share) ? at.clamped_linear()(place_of(share)) : float4(0.0F); };
     const auto beamed = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
         const auto landed = [&](const graphics::imaging::Footprint place) {
@@ -362,8 +362,6 @@ template <typename Layer>
         const auto older = [](const graphics::imaging::Footprint, const graphics::imaging::Beam current) { return current.energy; };
         return float4(raster.light(record.view, sight, landed, older, glow(sight.point, shown), mask), picture(shown.place(sight.point + 0.5F * size)).a);
     };
-
-    // --- [CELLS]
 
     const auto held = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
         const auto read = [&](const graphics::imaging::Wall_face on, const graphics::imaging::Footprint cell, const bool) {

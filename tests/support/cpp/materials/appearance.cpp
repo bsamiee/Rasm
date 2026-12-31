@@ -58,9 +58,13 @@ struct Weighted {
     auto mean() const -> float { return weight > 0.0 ? static_cast<float>(sum / weight) : unmeasured; }
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [IMAGES]
+
+namespace {
 
 auto oklab(const std::array<float, 4>& color) -> std::array<float, 3> {
     const auto [red, green, blue, roughness] = color;
@@ -107,7 +111,11 @@ auto bands(Plane image, std::size_t count) -> std::vector<Plane> {
     return found;
 }
 
+}
+
 // --- [STATISTICS]
+
+namespace {
 
 auto average(std::span<const float> samples, std::invocable<float> auto part) -> float {
     return static_cast<float>(std::ranges::fold_left(samples, 0.0, [&](double sum, float value) { return sum + double(part(value)); }) / static_cast<double>(samples.size()));
@@ -135,6 +143,36 @@ auto correlation(const Plane& first, const Plane& second) -> float {
         return std::array{sums[0] + x * y, sums[1] + x * x, sums[2] + y * y};
     });
     return one > 0.0 && two > 0.0 ? static_cast<float>(joint / std::sqrt(one * two)) : 0.0F;
+}
+
+auto persistence(const Plane& fine, const Plane& coarse) -> float {
+    const Plane reduced = plane(coarse.side, [&](std::size_t at) {
+        const std::size_t x = at % coarse.side * 2U;
+        const std::size_t y = at / coarse.side * 2U;
+        return 0.25F * (std::abs(fine.at(x, y)) + std::abs(fine.at(x + 1U, y)) + std::abs(fine.at(x, y + 1U)) + std::abs(fine.at(x + 1U, y + 1U)));
+    });
+    return correlation(reduced, plane(coarse.side, [&](std::size_t at) { return std::abs(coarse.values[at]); }));
+}
+
+auto axes(const Plane& band) -> std::array<std::complex<double>, 2> {
+    struct Sums {
+        std::array<std::complex<double>, 2> moments;
+        double energy;
+    };
+
+    const std::size_t inner = band.side - 1U;
+    const auto [moments, energy] = std::ranges::fold_left(std::views::indices(inner * inner), Sums{}, [&](const Sums& held, std::size_t at) {
+        const std::size_t x = at % inner;
+        const std::size_t y = at / inner;
+        const std::complex<double> rate{
+            static_cast<double>(band.at(x + 1U, y) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x, y + 1U)),
+            static_cast<double>(band.at(x, y + 1U) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x + 1U, y))
+        };
+        const auto twice = rate * rate;
+        const double power = std::norm(rate);
+        return Sums{.moments = {held.moments[0] + twice, held.moments[1] + (power > 0.0 ? twice * twice / power : 0.0)}, .energy = held.energy + power};
+    });
+    return {energy > 0.0 ? moments[0] / energy : 0.0, energy > 0.0 ? moments[1] / energy : 0.0};
 }
 
 auto distributions(Appearance& found, const Window& window, std::span<const std::array<float, 3>> color, Plane roughness) -> void {
@@ -178,36 +216,6 @@ auto distributions(Appearance& found, const Window& window, std::span<const std:
     found.levels_of.back() = quantiles(roughness.values);
 }
 
-auto persistence(const Plane& fine, const Plane& coarse) -> float {
-    const Plane reduced = plane(coarse.side, [&](std::size_t at) {
-        const std::size_t x = at % coarse.side * 2U;
-        const std::size_t y = at / coarse.side * 2U;
-        return 0.25F * (std::abs(fine.at(x, y)) + std::abs(fine.at(x + 1U, y)) + std::abs(fine.at(x, y + 1U)) + std::abs(fine.at(x + 1U, y + 1U)));
-    });
-    return correlation(reduced, plane(coarse.side, [&](std::size_t at) { return std::abs(coarse.values[at]); }));
-}
-
-auto axes(const Plane& band) -> std::array<std::complex<double>, 2> {
-    struct Sums {
-        std::array<std::complex<double>, 2> moments;
-        double energy;
-    };
-
-    const std::size_t inner = band.side - 1U;
-    const auto [moments, energy] = std::ranges::fold_left(std::views::indices(inner * inner), Sums{}, [&](const Sums& held, std::size_t at) {
-        const std::size_t x = at % inner;
-        const std::size_t y = at / inner;
-        const std::complex<double> rate{
-            static_cast<double>(band.at(x + 1U, y) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x, y + 1U)),
-            static_cast<double>(band.at(x, y + 1U) - band.at(x, y) + band.at(x + 1U, y + 1U) - band.at(x + 1U, y))
-        };
-        const auto twice = rate * rate;
-        const double power = std::norm(rate);
-        return Sums{.moments = {held.moments[0] + twice, held.moments[1] + (power > 0.0 ? twice * twice / power : 0.0)}, .energy = held.energy + power};
-    });
-    return {energy > 0.0 ? moments[0] / energy : 0.0, energy > 0.0 ? moments[1] / energy : 0.0};
-}
-
 auto repetition(const Plane& band) -> float {
     constexpr std::size_t near = 16U;
     const auto order = static_cast<vDSP_Length>(std::bit_width(band.side)) - 1U;
@@ -227,14 +235,6 @@ auto repetition(const Plane& band) -> float {
     };
     return setup ? measured(setup.get()) : unmeasured;
 }
-
-// --- [COMPARISON]
-
-auto visible(float amount, float threshold) -> float { return amount / (amount + threshold); }
-
-auto spread(float reference, float made, float threshold) -> float { return std::abs(std::log2((made + threshold) / (reference + threshold))); }
-
-auto apart(std::array<float, 2> first, std::array<float, 2> second) -> float { return std::hypot(first[0] - second[0], first[1] - second[1]); }
 
 }
 
@@ -312,6 +312,18 @@ auto trusted(const Appearance& look, std::optional<const Appearance&> shine) -> 
         band.relief_agreement = relief_band.relief_agreement;
     });
     return found;
+}
+
+// --- [COMPARISON]
+
+namespace {
+
+auto apart(std::array<float, 2> first, std::array<float, 2> second) -> float { return std::hypot(first[0] - second[0], first[1] - second[1]); }
+
+auto spread(float reference, float made, float threshold) -> float { return std::abs(std::log2((made + threshold) / (reference + threshold))); }
+
+auto visible(float amount, float threshold) -> float { return amount / (amount + threshold); }
+
 }
 
 auto differences(const Appearance& reference, const Appearance& made) -> Differences {

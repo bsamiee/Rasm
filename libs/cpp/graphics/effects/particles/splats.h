@@ -41,7 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_splats_role : ui
 static_assert(sizeof(effect_splat) == 52U && alignof(effect_splat) == 4U);
 static_assert(sizeof(effect_splats) == 492U && alignof(effect_splats) == 4U && __builtin_offsetof(effect_splats, view) == 36U && __builtin_offsetof(effect_splats, cut) == 196U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(effect_splats, whole) = {.degree = 3U, .variance = 0.3F, .lower = {-INFINITY, -INFINITY, -INFINITY}, .upper = {INFINITY, INFINITY, INFINITY}};
 

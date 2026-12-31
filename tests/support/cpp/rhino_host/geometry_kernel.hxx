@@ -13,6 +13,18 @@
 
 namespace test {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class Geometry_kernel {
+    static auto release() noexcept -> void;
+    boost::scope::scope_exit<std::constant_wrapper<release>> ownership_{std::cw<release>};
+
+    Geometry_kernel() noexcept = default;
+
+public:
+    static auto open() -> std::expected<Geometry_kernel, int>;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto claim_rhino() -> bool;
@@ -30,17 +42,5 @@ inline auto cage_indices(const ON_NurbsCage& cage) {
     const auto& [r, s, _] = cage.m_cv_count;
     return std::views::indices(cage.CVCount()) | std::views::transform([r, s](int index) { return std::array{index % r, index / r % s, index / r / s}; });
 }
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-class Geometry_kernel {
-    Geometry_kernel() noexcept = default;
-
-    static auto release() noexcept -> void;
-    boost::scope::scope_exit<std::constant_wrapper<release>> ownership_{std::cw<release>};
-
-public:
-    static auto open() -> std::expected<Geometry_kernel, int>;
-};
 
 }

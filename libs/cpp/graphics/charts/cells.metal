@@ -119,6 +119,10 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
     picture.write(float4(graphics::charts::column_value(settings.values, cell.y * settings.columns + cell.x)), cell + uint2(settings.left, settings.top));
 }
 
+[[kernel]] void chart_cell_read(device float4& found [[buffer(0)]], const metal::texture2d<float, metal::access::read> picture [[texture(0)]], const constant uint2& cell [[buffer(1)]]) {
+    found = picture.read(cell);
+}
+
 // --- [RANKS]
 
 [[kernel]] void chart_rank_counts(
@@ -236,8 +240,4 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
         return Tint{metal::mix(own.sum, beside.sum, 0.5F * share), metal::mix(own.count, beside.count, 0.5F * share)};
     });
     output.write(tint.sum.a > 0.0F && tint.count > 0.0F ? float4(tint.sum.rgb / tint.sum.a, tint.sum.a / tint.count) : float4(0.0F), cell);
-}
-
-[[kernel]] void chart_cell_read(device float4& found [[buffer(0)]], const metal::texture2d<float, metal::access::read> picture [[texture(0)]], const constant uint2& cell [[buffer(1)]]) {
-    found = picture.read(cell);
 }

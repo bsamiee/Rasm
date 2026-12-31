@@ -5,7 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum {
     imaging_display_aperture_capacity = 16,
@@ -17,6 +17,8 @@ enum {
     imaging_display_constant_halo_axis = 0,
     imaging_display_constant_scanned = 1
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [RASTER]
 
@@ -297,8 +299,6 @@ namespace graphics::imaging {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [WINDOWS]
-
 struct Footprint {
     float2 center;
     float2 extent;
@@ -356,17 +356,6 @@ struct Beam {
     float3 radius;
 };
 
-template <typename T>
-static inline auto risen(const T at) -> T {
-    const T held = metal::clamp(at, -1.0F, 1.0F);
-    return held * (1.0F + held * held * (0.5F * metal::abs(held) - 1.0F));
-}
-
-template <typename T>
-static inline auto crossed(const T offset, const T reach, const T width) -> T {
-    return risen((offset + reach) / width) - risen((offset - reach) / width);
-}
-
 // --- [MASK]
 
 struct Opening {
@@ -379,22 +368,7 @@ struct Opening {
 
     auto reach() const -> float2 { return aperture.angle != 0.0F ? float2(metal::length(float2(aperture.half_extent))) : float2(aperture.half_extent); }
 
-    auto covered(const float2 offset, const float2 width) const -> float {
-        const float2 half_extent = aperture.half_extent;
-        const float corner = aperture.corner;
-        const float widest = metal::max(width.x, width.y);
-        const auto boxed = [&] {
-            const float2 share = crossed(offset, half_extent, width);
-            return share.x * share.y * area() / (4.0F * half_extent.x * half_extent.y);
-        };
-        const auto edged = [&] {
-            const float2 local = offset * rotation(aperture.angle);
-            return 0.5F - risen(rounded_box(half_extent, corner)(local.x, local.y).distance / widest);
-        };
-        const bool shaped = corner > 0.0F || aperture.angle != 0.0F;
-        const float coarse = shaped ? metal::smoothstep(0.5F, 2.0F, widest / metal::min(half_extent.x, half_extent.y)) : 1.0F;
-        return coarse < 1.0F ? metal::mix(edged(), boxed(), coarse) : boxed();
-    }
+    auto covered(float2 offset, float2 width) const -> float;
 };
 
 struct No_tile {
@@ -487,7 +461,82 @@ struct Mask {
 template <typename Screen, typename Tile>
 Mask(Screen, Tile) -> Mask<Screen, Tile>;
 
+// --- [BEAM]
+
+template <typename Display>
+struct Raster {
+    Display display;
+    float2 load;
+
+    auto swept() const -> float2 {
+        return metal::max(1.0F + float2(display->beam.overscan) + display->beam.swelling * load, 1.0F / float(display->beam.lines.count)) * float2(display->screen.face.size);
+    }
+
+    auto gathered() const -> float {
+        const float2 gain = float2(display->screen.face.size) / swept();
+        return gain.x * gain.y;
+    }
+
+    auto spot(const float3 light) const -> float3 {
+        constexpr float edge = 0.865F;
+        return (1.0F + display->beam.loosening * load.x) * 0.5F / edge * metal::mix(float3(display->beam.spot[0]), float3(display->beam.spot[1]), metal::sqrt(metal::max(light, 0.0F)));
+    }
+
+    auto landing(const float2 point, const uint axis) const -> float3 {
+        const float2 across = 2.0F * point / float2(display->screen.face.size);
+        return float3(display->beam.red[axis], 0.0F, display->beam.blue[axis]) * metal::fma(display->beam.misconvergence, 0.5F * metal::length_squared(across), 1.0F);
+    }
+
+    auto reach(const float3 error) const -> float {
+        const float3 stray = metal::abs(error) + metal::max(spot(float3(0.0F)), spot(float3(1.0F)));
+        return metal::max3(stray.x, stray.y, stray.z);
+    }
+
+    auto strayed(const float3 light, const float2 point) const -> float3 {
+        const imaging_display_magnet magnet = display->beam.magnet;
+        const float2 away = (point - float2(magnet.center)) / metal::max(magnet.radius, FLT_EPSILON);
+        const float share = magnet.shift * metal::exp(-metal::length_squared(away));
+        return metal::mix(light, share < 0.0F ? light.gbr : light.brg, metal::min(metal::abs(share), 1.0F));
+    }
+
+    template <typename Read, typename Older, typename Masked>
+    [[gnu::always_inline]] auto light(imaging_display_viewing view, Sight sight, Read landed_at, Older older, float3 glow, Masked mask) const -> float3;
+};
+
+template <typename Display>
+Raster(Display, float2) -> Raster<Display>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename T>
+static inline auto risen(const T at) -> T {
+    const T held = metal::clamp(at, -1.0F, 1.0F);
+    return held * (1.0F + held * held * (0.5F * metal::abs(held) - 1.0F));
+}
+
+template <typename T>
+static inline auto crossed(const T offset, const T reach, const T width) -> T {
+    return risen((offset + reach) / width) - risen((offset - reach) / width);
+}
+
+// --- [MASK]
+
+inline auto Opening::covered(const float2 offset, const float2 width) const -> float {
+    const float2 half_extent = aperture.half_extent;
+    const float corner = aperture.corner;
+    const float widest = metal::max(width.x, width.y);
+    const auto boxed = [&] {
+        const float2 share = crossed(offset, half_extent, width);
+        return share.x * share.y * area() / (4.0F * half_extent.x * half_extent.y);
+    };
+    const auto edged = [&] {
+        const float2 local = offset * rotation(aperture.angle);
+        return 0.5F - risen(rounded_box(half_extent, corner)(local.x, local.y).distance / widest);
+    };
+    const bool shaped = corner > 0.0F || aperture.angle != 0.0F;
+    const float coarse = shaped ? metal::smoothstep(0.5F, 2.0F, widest / metal::min(half_extent.x, half_extent.y)) : 1.0F;
+    return coarse < 1.0F ? metal::mix(edged(), boxed(), coarse) : boxed();
+}
 
 // --- [COLORS]
 
@@ -614,81 +663,43 @@ template <uint Most, typename State, typename Step>
 }
 
 template <typename Display>
-struct Raster {
-    Display display;
-    float2 load;
-
-    auto swept() const -> float2 {
-        return metal::max(1.0F + float2(display->beam.overscan) + display->beam.swelling * load, 1.0F / float(display->beam.lines.count)) * float2(display->screen.face.size);
-    }
-
-    auto gathered() const -> float {
-        const float2 gain = float2(display->screen.face.size) / swept();
-        return gain.x * gain.y;
-    }
-
-    auto spot(const float3 light) const -> float3 {
-        constexpr float edge = 0.865F;
-        return (1.0F + display->beam.loosening * load.x) * 0.5F / edge * metal::mix(float3(display->beam.spot[0]), float3(display->beam.spot[1]), metal::sqrt(metal::max(light, 0.0F)));
-    }
-
-    auto landing(const float2 point, const uint axis) const -> float3 {
-        const float2 across = 2.0F * point / float2(display->screen.face.size);
-        return float3(display->beam.red[axis], 0.0F, display->beam.blue[axis]) * metal::fma(display->beam.misconvergence, 0.5F * metal::length_squared(across), 1.0F);
-    }
-
-    auto reach(const float3 error) const -> float {
-        const float3 stray = metal::abs(error) + metal::max(spot(float3(0.0F)), spot(float3(1.0F)));
-        return metal::max3(stray.x, stray.y, stray.z);
-    }
-
-    auto strayed(const float3 light, const float2 point) const -> float3 {
-        const imaging_display_magnet magnet = display->beam.magnet;
-        const float2 away = (point - float2(magnet.center)) / metal::max(magnet.radius, FLT_EPSILON);
-        const float share = magnet.shift * metal::exp(-metal::length_squared(away));
-        return metal::mix(light, share < 0.0F ? light.gbr : light.brg, metal::min(metal::abs(share), 1.0F));
-    }
-
-    template <typename Read, typename Older, typename Masked>
-    [[gnu::always_inline]] auto light(const imaging_display_viewing view, const Sight sight, const Read landed_at, const Older older, const float3 glow, const Masked mask) const -> float3 {
-        const auto screen = &display->screen;
-        const float2 size = screen->face.size;
-        const Footprint seen = sight.footprint(size, view.photosite);
-        const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
-        const float lines = float(display->beam.lines.count);
-        const uint passes = imaging_raster_fields(display->beam.lines);
-        const float behind = float(passes - display->beam.lines.first % passes);
-        const float2 sweep = swept();
-        const float gain = gathered();
-        const float pitch = sweep.y / lines;
-        const float limit = brightest(view);
-        const Afterglow persistence = afterglow(display->phosphor, screen->rate);
-        const float2 window = shutter(view, screen->rate, sight.down);
-        const float place = seen.center.y - 0.5F * (size.y - sweep.y);
-        const float3 error = landing(sight.point, 1U);
-        const float around = metal::max(reach(error), pitch / limit) + height;
-        const float3 drawn = fold_reached<64U>((place + float2(-around, around)) / pitch, lines, float3(0.0F), [&](const float3 held, const float line, const float count) {
-            const Footprint at{float2(seen.center.x / size.x, line / lines), float2(seen.extent.x / size.x, 0.0F)};
-            const float phase = (metal::fmod(metal::floor(line) + behind, float(passes)) + at.center.y) / float(passes);
-            const Beam landed = landed_at(at);
-            const float3 light = emitted(gain * landed.energy, gain * older(at, landed), persistence, 0.0F, float3(phase), window, limit);
-            const float3 radius = metal::max(landed.radius, light * pitch / limit);
-            const float3 offset = place - error - line * pitch;
-            const float3 width = metal::max(radius, FLT_EPSILON * pitch);
-            const float3 away = metal::min(metal::abs(offset) / width, 1.0F);
-            const float3 spot = (1.0F + away * away * (2.0F * away - 3.0F)) / width;
-            const float3 mean = crossed(offset, float3(0.5F * height), width) / height;
-            return held + light * (count * pitch) * metal::select(mean, spot, height < metal::sqrt(FLT_EPSILON) * width);
-        });
-        const float3 struck = strayed(metal::mix(drawn, glow, display->beam.backscatter), sight.point);
-        const float3 open = metal::max(mask.open().rgb, FLT_EPSILON);
-        const float3 holes = mask(seen, float2(0.0F), [](const float4 passed, const Footprint) { return passed.rgb; }) / open;
-        return colored(display->phosphor.primaries, metal::mix(kept(struck, struck * metal::mix(holes, 1.0F, screen->leak), open, view), glow, display->beam.haze));
-    }
-};
-
-template <typename Display>
-Raster(Display, float2) -> Raster<Display>;
+template <typename Read, typename Older, typename Masked>
+[[gnu::always_inline]] inline auto Raster<Display>::light(const imaging_display_viewing view, const Sight sight, const Read landed_at, const Older older, const float3 glow, const Masked mask) const
+    -> float3 {
+    const auto screen = &display->screen;
+    const float2 size = screen->face.size;
+    const Footprint seen = sight.footprint(size, view.photosite);
+    const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
+    const float lines = float(display->beam.lines.count);
+    const uint passes = imaging_raster_fields(display->beam.lines);
+    const float behind = float(passes - display->beam.lines.first % passes);
+    const float2 sweep = swept();
+    const float gain = gathered();
+    const float pitch = sweep.y / lines;
+    const float limit = brightest(view);
+    const Afterglow persistence = afterglow(display->phosphor, screen->rate);
+    const float2 window = shutter(view, screen->rate, sight.down);
+    const float place = seen.center.y - 0.5F * (size.y - sweep.y);
+    const float3 error = landing(sight.point, 1U);
+    const float around = metal::max(reach(error), pitch / limit) + height;
+    const float3 drawn = fold_reached<64U>((place + float2(-around, around)) / pitch, lines, float3(0.0F), [&](const float3 held, const float line, const float count) {
+        const Footprint at{float2(seen.center.x / size.x, line / lines), float2(seen.extent.x / size.x, 0.0F)};
+        const float phase = (metal::fmod(metal::floor(line) + behind, float(passes)) + at.center.y) / float(passes);
+        const Beam landed = landed_at(at);
+        const float3 light = emitted(gain * landed.energy, gain * older(at, landed), persistence, 0.0F, float3(phase), window, limit);
+        const float3 radius = metal::max(landed.radius, light * pitch / limit);
+        const float3 offset = place - error - line * pitch;
+        const float3 width = metal::max(radius, FLT_EPSILON * pitch);
+        const float3 away = metal::min(metal::abs(offset) / width, 1.0F);
+        const float3 spot = (1.0F + away * away * (2.0F * away - 3.0F)) / width;
+        const float3 mean = crossed(offset, float3(0.5F * height), width) / height;
+        return held + light * (count * pitch) * metal::select(mean, spot, height < metal::sqrt(FLT_EPSILON) * width);
+    });
+    const float3 struck = strayed(metal::mix(drawn, glow, display->beam.backscatter), sight.point);
+    const float3 open = metal::max(mask.open().rgb, FLT_EPSILON);
+    const float3 holes = mask(seen, float2(0.0F), [](const float4 passed, const Footprint) { return passed.rgb; }) / open;
+    return colored(display->phosphor.primaries, metal::mix(kept(struck, struck * metal::mix(holes, 1.0F, screen->leak), open, view), glow, display->beam.haze));
+}
 
 // --- [CELLS]
 

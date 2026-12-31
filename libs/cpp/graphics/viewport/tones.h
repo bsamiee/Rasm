@@ -19,11 +19,6 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_tone_role : ui
     viewport_tone_role_picture
 } viewport_tone_role;
 
-typedef enum __attribute__((enum_extensibility(closed))) viewport_relief_role : uint32_t {
-    viewport_relief_role_color MEANING("Picture the relief shades") = viewport_surface_roles,
-    viewport_relief_role_picture
-} viewport_relief_role;
-
 typedef enum __attribute__((enum_extensibility(closed))) viewport_lit_role : uint32_t {
     viewport_lit_role_light MEANING("Lit picture of the same scene, of any size, its coverage in alpha") = viewport_surface_roles,
     viewport_lit_role_light_depths MEANING("Depth of what each of its pixels shows, as its camera codes it"),
@@ -32,6 +27,11 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_lit_role : uin
     viewport_lit_role_scene MEANING("Picture kept where the light shows another surface, as on a cut or behind something that has moved on"),
     viewport_lit_role_picture
 } viewport_lit_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_relief_role : uint32_t {
+    viewport_relief_role_color MEANING("Picture the relief shades") = viewport_surface_roles,
+    viewport_relief_role_picture
+} viewport_relief_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_tone : uint32_t {
     viewport_tone_right MEANING("Cosine between the normal and the right of the picture"),
@@ -90,6 +90,12 @@ typedef struct viewport_toning {
 } viewport_toning;
 #endif
 
+static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) == 4U);
+static_assert(sizeof(viewport_tone_table) == 216U && alignof(viewport_tone_table) == 4U);
+static_assert(__builtin_offsetof(viewport_tone_table, light) == 184U && __builtin_offsetof(viewport_tone_table, turn) == 196U);
+static_assert(sizeof(viewport_lighting) == 332U && alignof(viewport_lighting) == 4U && __builtin_offsetof(viewport_lighting, light) == 160U);
+static_assert(sizeof(viewport_relief) == 352U && alignof(viewport_relief) == 4U);
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(viewport_tone_table, captured) = {
@@ -106,11 +112,4 @@ PRESET(viewport_tone_table, lit) = {
 };
 
 PRESET(viewport_relief, creased) = {.pixel = 1.0F, .ridge = 0.6F, .valley = 0.8F, .reach = 0.5F, .near_radius = 1.0F, .far_radius = 1.0F};
-
 PRESET(viewport_relief, edged) = {.pixel = 1.0F, .edge = 1.4F, .reach = INFINITY, .near_radius = 2.0F, .far_radius = 8.0F, .far_share = 0.45F};
-
-static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) == 4U);
-static_assert(sizeof(viewport_tone_table) == 216U && alignof(viewport_tone_table) == 4U);
-static_assert(__builtin_offsetof(viewport_tone_table, light) == 184U && __builtin_offsetof(viewport_tone_table, turn) == 196U);
-static_assert(sizeof(viewport_lighting) == 332U && alignof(viewport_lighting) == 4U && __builtin_offsetof(viewport_lighting, light) == 160U);
-static_assert(sizeof(viewport_relief) == 352U && alignof(viewport_relief) == 4U);

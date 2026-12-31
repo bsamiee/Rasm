@@ -38,6 +38,8 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [REFUSALS]
+
 auto drawable(const effect_water_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& ripples = scene.ripples;
     const auto narrowest = double{std::fmin(std::abs(ripples.size.x), std::abs(ripples.size.y))};
@@ -189,6 +191,8 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
 }
 
 }
+
+// --- [INTERFACE]
 
 SCHEDULING_PLAN(effect_water, effect_water_scene, scene)
 

@@ -48,9 +48,9 @@ static_assert(sizeof(effect_ribbon_station) == 28U && alignof(effect_ribbon_stat
 static_assert(sizeof(effect_ribbon_flight) == 56U && alignof(effect_ribbon_flight) == 4U && __builtin_offsetof(effect_ribbon_flight, swirls) == 32U);
 static_assert(sizeof(effect_ribbon_look) == 92U && alignof(effect_ribbon_look) == 4U && __builtin_offsetof(effect_ribbon_look, stations) == 76U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Velocity of swirls that neither gather nor spread, about 1 at its strongest") static inline auto effect_swirls(const float2 place, const float width, const uint seed) -> float2 {
     return perlin_noise<float4>(place / width, seed).yx * float2(1.0F, -1.0F);

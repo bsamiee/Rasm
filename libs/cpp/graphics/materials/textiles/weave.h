@@ -191,7 +191,7 @@ private:
 
 #ifdef __METAL_VERSION__
 
-// --- [LOOM]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Loom_yarn {
     Wound_yarn wound;
@@ -271,8 +271,6 @@ template <bool Embedded>
         const bool drawn = figure.stated();
         const bool edged = selvage.width > 0.0F;
 
-        // --- [LOOM_WIDTH]
-
         const metal::array<Order_extent, 2> orders{{order_extent(order(0U), spaced(0U)), order_extent(order(1U), spaced(1U))}};
         const float2 pitch = float2(orders[0].length, orders[1].length) / float2(orders[0].yarns, orders[1].yarns);
         const float2 units(repeat(0U, orders[0]), repeat(1U, orders[1]));
@@ -327,8 +325,6 @@ template <bool Embedded>
             return {own, yarns, present ? yarns->yarn.diameter * metal::rsqrt(fineness) : 0.0F, fineness, home.y, key};
         };
 
-        // --- [INTERLACING]
-
         const auto lifted = [&](const float2 numbers, const bool inside) {
             const float outermost = inward(numbers.x);
             const bool bound = selvage.draft.squares.count > 0U && outermost >= 0.0F && outermost < rim.yarns;
@@ -339,8 +335,6 @@ template <bool Embedded>
             fold(Steps<field_rows_limit>(creel.count), metal::max(extent(warp), extent(weft)), [&](const uint index, const float3 most) { return metal::max(most, extent(creel.first[index])); });
         const float cloths = limits.x;
         const bool puckered = limits.y > 0.0F;
-
-        // --- [MEAN_YARNS]
 
         const auto across_order = [&](const uint side, const auto start, const auto measure) __attribute__((always_inline)) {
             return order_fold(
@@ -407,8 +401,6 @@ template <bool Embedded>
             };
             return yarns->slack * yarns->pucker > 0.0F ? gathered() : Dual<2>();
         };
-
-        // --- [THREADS]
 
         const auto tapped = [&](const float2 straight, const metal::float2x2 footprint, const bool afar) __attribute__((always_inline)) -> Crossed_sample {
             return by_reference([&]() __attribute__((always_inline)) -> Crossed_sample {
@@ -624,8 +616,6 @@ template <bool Embedded>
             });
         };
 
-        // --- [DISTANCE]
-
         const auto near = [&](const float2 straight, const metal::float2x2 footprint) __attribute__((always_inline)) { return tapped(straight, footprint, false); };
         const auto far = [&](const float) __attribute__((always_inline)) {
             const auto repeated = [&](const uint side) {
@@ -647,8 +637,6 @@ template <bool Embedded>
             };
             return Crossed_sample{unequal(cloth.first), unequal(cloth.second)};
         };
-
-        // --- [FACE]
 
         const float depth = 0.5F * storey + cloths * storey;
         const float2 opening = metal::max(pitch - means[0], 0.0F);

@@ -15,9 +15,11 @@ extern "C" {
 #endif
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { imaging_match_bins = 256U, imaging_match_regions = 8U, imaging_match_references = 16U };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(color) imaging_color_match {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole match applied");

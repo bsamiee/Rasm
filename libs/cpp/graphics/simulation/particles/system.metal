@@ -19,6 +19,8 @@
 #include "sources.h"
 #include "state.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant uint particle_followed [[function_constant(simulation_constant_followed)]];
 
 namespace {
@@ -36,8 +38,6 @@ struct Particle_fields {
 
     [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site { return within.placed(at, basis); }
 };
-
-static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }
 
 struct Row_words {
     uint words[simulation_particle_record_bytes / sizeof(uint)];
@@ -57,16 +57,8 @@ struct Particle_rows {
     float time;
     float shutter;
 
-    [[gnu::always_inline]] auto taken(
-        const device uchar* const row, const simulation_particle particle, const simulation_particle_home home, const simulation_shape shape, const float width = 0.0F) const
-        -> Followed_row<Row_words> {
-        const Field_site at({.point = float3(particle.position), .dx = float3(width, 0.0F, 0.0F), .dy = float3(0.0F, width, 0.0F)}, time, shutter);
-        const auto stated = row_record<Row_words>(row);
-        return particle_followed == 0U ? Followed_row<Row_words>{stated, float4(1.0F)}
-                                       : row_followed(row, stated, Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, shape, [&](const Field_textures textures) {
-                                             return Particle_fields{{textures, shape}, particle, home};
-                                         });
-    }
+    auto taken(const device uchar* const row, const simulation_particle particle, const simulation_particle_home home, const simulation_shape shape, const float width = 0.0F) const
+        -> Followed_row<Row_words>;
 };
 
 struct Cradle {
@@ -86,6 +78,18 @@ struct Newborn {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }
+
+[[gnu::always_inline]] inline auto Particle_rows::taken(
+    const device uchar* const row, const simulation_particle particle, const simulation_particle_home home, const simulation_shape shape, const float width) const -> Followed_row<Row_words> {
+    const Field_site at({.point = float3(particle.position), .dx = float3(width, 0.0F, 0.0F), .dy = float3(0.0F, width, 0.0F)}, time, shutter);
+    const auto stated = row_record<Row_words>(row);
+    return particle_followed == 0U ? Followed_row<Row_words>{stated, float4(1.0F)}
+                                   : row_followed(row, stated, Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, shape, [&](const Field_textures textures) {
+                                         return Particle_fields{{textures, shape}, particle, home};
+                                     });
+}
 
 inline auto forced(const uint type, const thread Row_words& row, const Particle_flight& held, const thread Particle_surroundings& around) -> Particle_flight {
     switch (simulation_particle_force(type)) {
@@ -178,8 +182,6 @@ inline auto free_place(const device simulation_particle_births& births, const de
 }
 
 }
-
-// --- [LIGHT]
 
 [[gnu::always_inline]] inline auto scattered(const simulation_particle_sight sight, const Froxel_light arriving, const float2 screen, const float distance, const float3 toward, const float3 normal)
     -> float3 {

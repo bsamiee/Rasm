@@ -47,6 +47,48 @@ struct Element_reach {
 template <typename Reach>
 concept Reaches = std::is_invocable_r_v<Element_reach, const Reach&, const Element_seen&>;
 
+struct Strata {
+    std::uint32_t levels;
+    std::uint32_t flying;
+    std::uint32_t layers;
+    float spacing;
+    float recession;
+    bool active;
+
+    explicit Strata(const shading_scatter_settings& scatter);
+
+    auto count() const -> std::uint32_t { return (levels + flying) * layers; }
+
+    auto fold(auto initial, const auto& visit) const {
+        return std::ranges::fold_left(std::views::indices(active ? layers : 0U), initial, [&](const auto& previous, std::uint32_t layer) {
+            const auto scale = std::pow(recession, -static_cast<float>(layer));
+            return std::ranges::fold_left(std::views::indices(levels + flying), previous, [&](const auto& held, std::uint32_t step) {
+                const auto cell = spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
+                return visit(held, step > flying ? step - flying : 0U, scale, cell);
+            });
+        });
+    }
+};
+
+template <Reaches Reach>
+struct Walk {
+    shading_scatter_settings scatter{};
+    Largest_elements ends{};
+    Reach reach;
+    float crowd = std::numeric_limits<float>::infinity();
+
+    auto opening() const -> float { return std::isfinite(crowd) ? 2.0F : 1.0F; }
+
+    auto present() const -> float {
+        const auto dense = scatter.density;
+        const auto fade = scatter.fade;
+        return (dense >= fade ? dense - (0.5F * fade) : 0.5F * dense * dense / fade) * (scatter.lifetime > 0.0F ? 2.0F * std::numbers::inv_pi_v<float> : 1.0F);
+    }
+
+    auto shown(std::uint32_t level, float scale, float cell) const -> Element_reach;
+    auto visits() const -> float;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LAWS]
@@ -156,65 +198,30 @@ inline auto places(const shading_scatter_settings& scatter, float radius, float 
 
 // --- [WALKS]
 
-struct Strata {
-    std::uint32_t levels;
-    std::uint32_t flying;
-    std::uint32_t layers;
-    float spacing;
-    float recession;
-    bool active;
-
-    explicit Strata(const shading_scatter_settings& scatter)
-        : levels{std::min(scatter.levels, std::uint32_t{shading_scatter_levels})},
-          flying{scatter.flying != 0U ? 1U : 0U},
-          layers{std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers})},
-          spacing{scatter.spacing},
-          recession{scatter.recession},
-          active{stands(scatter)} {}
-
-    auto count() const -> std::uint32_t { return (levels + flying) * layers; }
-
-    auto fold(auto initial, const auto& visit) const {
-        return std::ranges::fold_left(std::views::indices(active ? layers : 0U), initial, [&](const auto& previous, std::uint32_t layer) {
-            const auto scale = std::pow(recession, -static_cast<float>(layer));
-            return std::ranges::fold_left(std::views::indices(levels + flying), previous, [&](const auto& held, std::uint32_t step) {
-                const auto cell = spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
-                return visit(held, step > flying ? step - flying : 0U, scale, cell);
-            });
-        });
-    }
-};
+inline Strata::Strata(const shading_scatter_settings& scatter)
+    : levels{std::min(scatter.levels, std::uint32_t{shading_scatter_levels})},
+      flying{scatter.flying != 0U ? 1U : 0U},
+      layers{std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers})},
+      spacing{scatter.spacing},
+      recession{scatter.recession},
+      active{stands(scatter)} {}
 
 template <Reaches Reach>
-struct Walk {
-    shading_scatter_settings scatter{};
-    Largest_elements ends{};
-    Reach reach;
-    float crowd = std::numeric_limits<float>::infinity();
+inline auto Walk<Reach>::shown(std::uint32_t level, float scale, float cell) const -> Element_reach {
+    const auto [size, gain] = ends.levels[level];
+    const auto [radius, swept] = reach(Element_seen{.size = size * scale, .gain = gain, .scale = scale, .cell = cell, .level = level});
+    return {.radius = radius + (scale * strayed(scatter)), .swept = swept};
+}
 
-    auto opening() const -> float { return std::isfinite(crowd) ? 2.0F : 1.0F; }
-
-    auto present() const -> float {
-        const auto dense = scatter.density;
-        const auto fade = scatter.fade;
-        return (dense >= fade ? dense - (0.5F * fade) : 0.5F * dense * dense / fade) * (scatter.lifetime > 0.0F ? 2.0F * std::numbers::inv_pi_v<float> : 1.0F);
-    }
-
-    auto shown(std::uint32_t level, float scale, float cell) const -> Element_reach {
-        const auto [size, gain] = ends.levels[level];
-        const auto [radius, swept] = reach(Element_seen{.size = size * scale, .gain = gain, .scale = scale, .cell = cell, .level = level});
-        return {.radius = radius + (scale * strayed(scatter)), .swept = swept};
-    }
-
-    auto visits() const -> float {
-        const auto base = opening();
-        const auto seen = present();
-        return Strata{scatter}.fold(0.0F, [&](float held, std::uint32_t level, float scale, float cell) {
-            const auto [radius, swept] = shown(level, scale, cell);
-            return held + base + (seen < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);
-        });
-    }
-};
+template <Reaches Reach>
+inline auto Walk<Reach>::visits() const -> float {
+    const auto base = opening();
+    const auto seen = present();
+    return Strata{scatter}.fold(0.0F, [&](float held, std::uint32_t level, float scale, float cell) {
+        const auto [radius, swept] = shown(level, scale, cell);
+        return held + base + (seen < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);
+    });
+}
 
 // --- [LIMITS]
 

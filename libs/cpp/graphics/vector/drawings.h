@@ -19,6 +19,10 @@
 #include "paints.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [NODES]
@@ -92,8 +96,6 @@ typedef struct vector_instances {
     packed_float2 row MEANING("From one row of repeats to the next");
     float row_shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a column by which every second row moves, 0.5 for a brick or a half drop");
 } vector_instances;
-
-enum : uint32_t { vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U };
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_process : uint32_t {
     vector_process_none = 0U,

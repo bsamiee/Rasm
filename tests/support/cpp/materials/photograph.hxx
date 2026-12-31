@@ -16,6 +16,8 @@
 
 namespace test::appearance {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 inline constexpr CGBitmapInfo float_bitmap =
     static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | static_cast<CGBitmapInfo>(kCGBitmapFloatComponents) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Host);
 

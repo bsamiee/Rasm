@@ -19,6 +19,10 @@
 
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -92,10 +96,6 @@ typedef struct imaging_density {
 } imaging_density;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 [[gnu::nothrow]] MEANING("Pass that paints matter a noise forms") size_t imaging_density_plan(
     const imaging_density* _Nonnull density, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -234,4 +234,5 @@ template <typename Table>
 [[gnu::always_inline]] inline auto density_applied(const float4 color, const float2 pixel, const imaging_density_picture& picture) -> float4 {
     return density_layer(color, pixel, picture, picture.paint.colors, picture.paint.glow);
 }
+
 #endif

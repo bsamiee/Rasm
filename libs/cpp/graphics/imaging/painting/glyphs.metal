@@ -222,8 +222,6 @@ inline auto sheet_tile(const metal::texture2d<float, metal::access::read> sheet,
     const uint letter = reads ? lettered() : 0U;
     const bool stands = (gridded || own.laid()) && letter < characters;
 
-    // --- [DIRECTION]
-
     const float2 rate = float2(texture_extent(picture)) / table.whole;
     const auto light = [&](const float4 color) __attribute__((always_inline)) { return metal::dot(luminance, unpremultiply(color).rgb); };
     const bool aligned = page.course.hand + page.rows.turn == 0.0F && page.rows.stagger == 0.0F;
@@ -241,8 +239,6 @@ inline auto sheet_tile(const metal::texture2d<float, metal::access::read> sheet,
         return metal::any(gradient != 0.0F) ? bearing(page.follow * metal::precise::atan2(tangent.y, tangent.x)) : float2(1.0F, 0.0F);
     };
     const float2 heading = page.follow > 0.0F ? turned() : float2(1.0F, 0.0F);
-
-    // --- [TONE]
 
     const float beneath = metal::mix(0.5F, metal::dot(luminance, float3(page.paper)), page.covering);
     const bool darkens = page.coloring == imaging_glyph_coloring_text && metal::dot(luminance, text) < beneath;
@@ -267,8 +263,6 @@ inline auto sheet_tile(const metal::texture2d<float, metal::access::read> sheet,
     const float range = ranked(page.count - 1U).x - least;
     const float even = ranked(metal::min(uint(level * float(page.count)), page.count - 1U)).x;
     const float wanted = metal::mix(least + level * range, even, page.evenness);
-
-    // --- [CHOICE]
 
     const float relief = metal::sqrt(fold(Steps<Glyph_parts::most_rows>(shaping ? parts.rows() : 0U), 0.0F, [&](const uint row, const float held) {
         const uint4 mask = uint4(1U, 2U, 4U, 8U) << (4U * row);
@@ -302,8 +296,6 @@ inline auto sheet_tile(const metal::texture2d<float, metal::access::read> sheet,
         }).glyph;
     };
     const uint best = !stands ? 0U : reads || relief > 0.0F ? compared() : closest();
-
-    // --- [INK]
 
     const auto colored = [&]() -> float3 {
         switch (page.coloring) {

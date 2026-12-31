@@ -54,13 +54,13 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto open_interval() noexcept -> std::optional<std::uint64_t>;
-
 auto record(std::uint64_t interval, Heap_change change, const Call_stack& stack) noexcept -> void;
 
 auto attach() noexcept -> void;
-
 auto events() noexcept -> Counters;
 
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" [[gnu::visibility("default")]] const bench::Heap_recorder bench_heap_recorder;

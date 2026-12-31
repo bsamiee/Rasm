@@ -25,6 +25,10 @@
 
 enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulation_most_steps = 256, simulation_most_parts = 255, simulation_air_steps = 32, simulation_block_side = 32 };
 
+#ifndef __METAL_VERSION__
+enum { simulation_fluid_picture_limit = 48 };
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_measure : uint32_t { simulation_measure_crossed, simulation_measure_uneven } simulation_measure;
@@ -163,6 +167,7 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
 } simulation_fluid_scene;
 
 #pragma clang assume_nonnull end
+
 #endif
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role : uint32_t {
@@ -200,6 +205,7 @@ typedef struct simulation_fluid_blend {
 } simulation_fluid_blend;
 
 #ifndef __METAL_VERSION__
+
 #pragma clang assume_nonnull begin
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_blend_role : uint32_t {
@@ -230,8 +236,6 @@ typedef struct simulation_play_time {
     double rate;
 } simulation_play_time;
 
-enum { simulation_fluid_picture_limit = 48 };
-
 typedef struct simulation_fluid_step {
     const simulation_fluid_scene* scene;
     simulation_domain domain;
@@ -252,19 +256,19 @@ typedef struct simulation_fluid_step {
 
 static_assert(sizeof(simulation_fluid_step) == 128U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 96U);
 
+typedef struct REFERENCE simulation_fluid simulation_fluid;
+
 #pragma clang assume_nonnull end
 
 #else
+
 #include "graphics/shading/textures.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant simulation_air_column simulation_air_still{};
 
-static inline auto aloft(const constant simulation_air_column& column, const float3 point) -> float4 {
-    const float4 climb(column.climb);
-    const float step = metal::clamp(metal::dot(climb.xyz, point) + climb.w, 0.0F, float(simulation_air_steps));
-    const uint below = metal::min(uint(step), uint(simulation_air_steps) - 1U);
-    return metal::mix(float4(column.steps[below]), float4(column.steps[below + 1U]), step - float(below));
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Flow {
     Grid grid;
@@ -272,7 +276,7 @@ struct Flow {
     metal::texture3d<float> faces;
     const constant simulation_air_column* column;
 
-    auto outside(const float3 place) const -> float4 { return aloft(*column, grid.point(place)); }
+    auto outside(const float3 place) const -> float4;
 
     auto component(const float3 place, const uint axis) const -> float {
         const float3 offset = place + 0.5F * float3(axis_unit(axis));
@@ -315,9 +319,18 @@ struct Flow {
     }
 };
 
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto aloft(const constant simulation_air_column& column, const float3 point) -> float4 {
+    const float4 climb(column.climb);
+    const float step = metal::clamp(metal::dot(climb.xyz, point) + climb.w, 0.0F, float(simulation_air_steps));
+    const uint below = metal::min(uint(step), uint(simulation_air_steps) - 1U);
+    return metal::mix(float4(column.steps[below]), float4(column.steps[below + 1U]), step - float(below));
+}
+
+inline auto Flow::outside(const float3 place) const -> float4 { return aloft(*column, grid.point(place)); }
+
+#endif
 
 #ifndef __METAL_VERSION__
 
@@ -327,7 +340,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-typedef struct REFERENCE simulation_fluid simulation_fluid;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PASS_ORDER]
 

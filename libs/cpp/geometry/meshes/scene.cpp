@@ -103,14 +103,59 @@ struct Preparing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto matrix_of(const mesh_frame& frame) -> Eigen::Matrix3f { return (Eigen::Matrix3f{} << vector_of(frame.x), vector_of(frame.y), vector_of(frame.z)).finished(); }
+
+auto ray_of(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) -> RTCRay {
+    return {.org_x = origin.x(), .org_y = origin.y(), .org_z = origin.z(), .dir_x = direction.x(), .dir_y = direction.y(), .dir_z = direction.z(), .tfar = reach, .mask = absent};
+}
+
+auto struck(RTCSceneTy& tree, const RTCRay& ray) -> std::optional<Hit> {
+    RTCRayHit found{.ray = ray, .hit = {}};
+    found.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+    found.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
+    rtcIntersect1(&tree, &found, nullptr);
+    const auto& hit = found.hit;
+    return hit.geomID != RTC_INVALID_GEOMETRY_ID ? std::optional{Hit{.site = {.body = hit.instID[0], .triangle = hit.primID, .weights = {hit.u, hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
+                                                 : std::nullopt;
+}
+
+}
+
+// --- [TREES]
+
+auto device() -> RTCDeviceTy& {
+    [[clang::no_destroy]] static const std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> held{rtcNewDevice(nullptr)};
+    return *held;
+}
+
+auto device_outcome() -> std::expected<void, mesh_status> {
+    const auto error = rtcGetDeviceError(&device());
+    return require(error == RTC_ERROR_NONE, error == RTC_ERROR_CANCELLED ? mesh_status_cancelled : error == RTC_ERROR_OUT_OF_MEMORY ? mesh_status_out_of_memory : mesh_status_failed);
+}
+
+auto tree_over(std::span<const std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>> geometries, const Progress& progress)
+    -> std::expected<std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>>, mesh_status> {
+    std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree{rtcNewScene(&device())};
+    Tree_progress watched{.progress = progress};
+    std::ranges::for_each(geometries, [&](const auto& geometry) {
+        rtcCommitGeometry(geometry.get());
+        rtcAttachGeometry(tree.get(), geometry.get());
+    });
+    rtcSetSceneFlags(tree.get(), RTC_SCENE_FLAG_ROBUST);
+    rtcSetSceneProgressMonitorFunction(tree.get(), [](void* asked, double done) static { return static_cast<Tree_progress*>(asked)->report(done); }, &watched);
+    rtcCommitScene(tree.get());
+    rtcSetSceneProgressMonitorFunction(tree.get(), nullptr, nullptr);
+    return device_outcome().transform([&] { return std::move(tree); });
+}
+
 // --- [SHAPES]
+
+namespace {
 
 auto living() -> Living_shapes& {
     [[clang::no_destroy]] static Living_shapes held;
     return held;
 }
-
-auto matrix_of(const mesh_frame& frame) -> Eigen::Matrix3f { return (Eigen::Matrix3f{} << vector_of(frame.x), vector_of(frame.y), vector_of(frame.z)).finished(); }
 
 auto digest_of(const Rows& rows) -> std::array<std::uint64_t, 2> {
     const std::array bytes{
@@ -273,121 +318,7 @@ auto corner_areas(const Eigen::Matrix3f& places) -> Eigen::Vector3f {
     return doubled > 0.0 ? shared() : Eigen::Vector3f::Zero();
 }
 
-// --- [PLACEMENTS]
-
-auto placed(const mesh_placement& stated) -> std::optional<Placed> {
-    constexpr auto slack = 1.0e-3F;
-    const Eigen::Matrix3f turn = matrix_of(stated.frame);
-    const Eigen::Vector3f origin = vector_of(stated.frame.origin);
-    const bool rigid = turn.allFinite() && origin.allFinite() && (turn.transpose() * turn - Eigen::Matrix3f::Identity()).cwiseAbs().maxCoeff() < slack;
-    const auto straightened = [&] -> Eigen::Matrix3f {
-        const Eigen::Vector3f first = turn.col(0).normalized();
-        const Eigen::Vector3f second = (turn.col(1) - first * first.dot(turn.col(1))).normalized();
-        return (Eigen::Matrix3f{} << first, second, std::copysign(1.0F, turn.determinant()) * first.cross(second)).finished();
-    };
-    return rigid ? std::optional{Placed{.shape = stated.shape->held, .turn = straightened(), .origin = origin, .identity = stated.identity, .shelters = stated.shelters != 0U}} : std::nullopt;
 }
-
-auto instance_of(const Placed& body) -> std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> {
-    const Eigen::Matrix<float, 3, 4> frame = body.frame();
-    std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> made{rtcNewGeometry(&device(), RTC_GEOMETRY_TYPE_INSTANCE)};
-    rtcSetGeometryInstancedScene(made.get(), (*body.shape->tree).get());
-    rtcSetGeometryTransform(made.get(), 0U, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, frame.data());
-    return made;
-}
-
-auto opened(std::span<const mesh_placement> placements, const Progress& progress, std::span<std::size_t> refused) -> std::expected<std::shared_ptr<const Scene>, mesh_status> {
-    const auto rows = placements | std::views::transform(placed) | std::ranges::to<std::vector>();
-    const auto rejected = std::ranges::find(rows, false, &std::optional<Placed>::has_value);
-    const auto scene = std::make_shared<Scene>();
-    const auto grow = [&] {
-        scene->bodies.assign_range(rows | std::views::join);
-        auto shapes = scene->bodies | std::views::transform(&Placed::shape) | std::ranges::to<std::vector>();
-        deduplicate(shapes);
-        std::vector<std::expected<void, mesh_status>> grown(shapes.size());
-        return each(shapes.size(), 1UZ, progress.part(0.0), [&](std::size_t index) { grown[index] = shapes[index]->grow(progress.part(0.8 / static_cast<double>(shapes.size()))); }).and_then([&] {
-            return data::outcomes::each(grown);
-        });
-    };
-    std::ranges::fill(refused, static_cast<std::size_t>(std::distance(rows.begin(), rejected)));
-    return require(rejected == rows.end(), mesh_status_invalid)
-        .and_then(grow)
-        .and_then([&] { return tree_over(scene->bodies | std::views::transform(instance_of) | std::ranges::to<std::vector>(), progress.part(0.2)); })
-        .transform([&](auto tree) {
-            scene->tree = std::move(tree);
-            return std::shared_ptr<const Scene>{scene};
-        });
-}
-
-auto ray_of(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) -> RTCRay {
-    return {.org_x = origin.x(), .org_y = origin.y(), .org_z = origin.z(), .dir_x = direction.x(), .dir_y = direction.y(), .dir_z = direction.z(), .tfar = reach, .mask = absent};
-}
-
-auto struck(RTCSceneTy& tree, const RTCRay& ray) -> std::optional<Hit> {
-    RTCRayHit found{.ray = ray, .hit = {}};
-    found.hit.geomID = RTC_INVALID_GEOMETRY_ID;
-    found.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
-    rtcIntersect1(&tree, &found, nullptr);
-    const auto& hit = found.hit;
-    return hit.geomID != RTC_INVALID_GEOMETRY_ID ? std::optional{Hit{.site = {.body = hit.instID[0], .triangle = hit.primID, .weights = {hit.u, hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
-                                                 : std::nullopt;
-}
-
-auto nearest_weights(const Eigen::Matrix3f& corners, const Eigen::Vector3f& point) -> Eigen::Vector3f {
-    const Eigen::Vector3f face = (corners.col(1) - corners.col(0)).cross(corners.col(2) - corners.col(0));
-    const float doubled = face.squaredNorm();
-    const auto part = [&](int from, int into) { return (corners.col(into) - corners.col(from)).cross(point - corners.col(from)).dot(face); };
-    const Eigen::Vector3f within{part(1, 2), part(2, 0), part(0, 1)};
-    return doubled > 0.0F && within.minCoeff() >= 0.0F ? Eigen::Vector3f{within / within.sum()} : nearest_on_rim<3>(corners, point);
-}
-
-auto axes_along(const Eigen::Matrix<float, 3, 2>& ways, const Eigen::Vector3f& out) -> Eigen::Matrix3f {
-    const Eigen::Vector3f right = (ways.col(0) - out * out.dot(ways.col(0))).stableNormalized();
-    const Eigen::Vector3f rising = ways.col(1) - out * out.dot(ways.col(1));
-    return (Eigen::Matrix3f{} << right.transpose(), (rising - right * right.dot(rising)).stableNormalized().transpose(), out.transpose()).finished();
-}
-
-auto textured(const Surface_point& point) -> Eigen::Matrix3f {
-    const Placed& held = point.body;
-    const Shape& shape = *held.shape;
-    const Eigen::Vector3f out = shape.normal(point.triangle, point.weights);
-    const auto from_uv = [&] {
-        const auto [scaled, determinant] = shape.rates(point.triangle, shape.mapped(point.triangle));
-        return axes_along(std::copysign(1.0F, determinant) * scaled, out);
-    };
-    return (point.ways ? axes_along(*point.ways, out) : shape.coordinates.empty() ? axes_along(tangent_basis(out), out) : from_uv()) * held.turn.transpose();
-}
-
-}
-
-// --- [TREES]
-
-auto device() -> RTCDeviceTy& {
-    [[clang::no_destroy]] static const std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> held{rtcNewDevice(nullptr)};
-    return *held;
-}
-
-auto device_outcome() -> std::expected<void, mesh_status> {
-    const auto error = rtcGetDeviceError(&device());
-    return require(error == RTC_ERROR_NONE, error == RTC_ERROR_CANCELLED ? mesh_status_cancelled : error == RTC_ERROR_OUT_OF_MEMORY ? mesh_status_out_of_memory : mesh_status_failed);
-}
-
-auto tree_over(std::span<const std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>> geometries, const Progress& progress)
-    -> std::expected<std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>>, mesh_status> {
-    std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree{rtcNewScene(&device())};
-    Tree_progress watched{.progress = progress};
-    std::ranges::for_each(geometries, [&](const auto& geometry) {
-        rtcCommitGeometry(geometry.get());
-        rtcAttachGeometry(tree.get(), geometry.get());
-    });
-    rtcSetSceneFlags(tree.get(), RTC_SCENE_FLAG_ROBUST);
-    rtcSetSceneProgressMonitorFunction(tree.get(), [](void* asked, double done) static { return static_cast<Tree_progress*>(asked)->report(done); }, &watched);
-    rtcCommitScene(tree.get());
-    rtcSetSceneProgressMonitorFunction(tree.get(), nullptr, nullptr);
-    return device_outcome().transform([&] { return std::move(tree); });
-}
-
-// --- [GEOMETRY]
 
 auto Shape::rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plane) const -> Rates {
     const Eigen::Matrix3f places = corners(triangle);
@@ -443,6 +374,27 @@ auto Shape::way_out(const Eigen::Vector3f& origin, const Eigen::Vector3f& direct
 
 // --- [PLACES]
 
+namespace {
+
+auto axes_along(const Eigen::Matrix<float, 3, 2>& ways, const Eigen::Vector3f& out) -> Eigen::Matrix3f {
+    const Eigen::Vector3f right = (ways.col(0) - out * out.dot(ways.col(0))).stableNormalized();
+    const Eigen::Vector3f rising = ways.col(1) - out * out.dot(ways.col(1));
+    return (Eigen::Matrix3f{} << right.transpose(), (rising - right * right.dot(rising)).stableNormalized().transpose(), out.transpose()).finished();
+}
+
+auto textured(const Surface_point& point) -> Eigen::Matrix3f {
+    const Placed& held = point.body;
+    const Shape& shape = *held.shape;
+    const Eigen::Vector3f out = shape.normal(point.triangle, point.weights);
+    const auto from_uv = [&] {
+        const auto [scaled, determinant] = shape.rates(point.triangle, shape.mapped(point.triangle));
+        return axes_along(std::copysign(1.0F, determinant) * scaled, out);
+    };
+    return (point.ways ? axes_along(*point.ways, out) : shape.coordinates.empty() ? axes_along(tangent_basis(out), out) : from_uv()) * held.turn.transpose();
+}
+
+}
+
 auto Surface_point::axes(mesh_space space) const -> Eigen::Matrix3f {
     switch (space) {
     case mesh_space_scene:
@@ -461,6 +413,62 @@ auto Surface_point::part() const -> std::uint32_t {
 }
 
 // --- [SCENES]
+
+namespace {
+
+auto placed(const mesh_placement& stated) -> std::optional<Placed> {
+    constexpr auto slack = 1.0e-3F;
+    const Eigen::Matrix3f turn = matrix_of(stated.frame);
+    const Eigen::Vector3f origin = vector_of(stated.frame.origin);
+    const bool rigid = turn.allFinite() && origin.allFinite() && (turn.transpose() * turn - Eigen::Matrix3f::Identity()).cwiseAbs().maxCoeff() < slack;
+    const auto straightened = [&] -> Eigen::Matrix3f {
+        const Eigen::Vector3f first = turn.col(0).normalized();
+        const Eigen::Vector3f second = (turn.col(1) - first * first.dot(turn.col(1))).normalized();
+        return (Eigen::Matrix3f{} << first, second, std::copysign(1.0F, turn.determinant()) * first.cross(second)).finished();
+    };
+    return rigid ? std::optional{Placed{.shape = stated.shape->held, .turn = straightened(), .origin = origin, .identity = stated.identity, .shelters = stated.shelters != 0U}} : std::nullopt;
+}
+
+auto instance_of(const Placed& body) -> std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> {
+    const Eigen::Matrix<float, 3, 4> frame = body.frame();
+    std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> made{rtcNewGeometry(&device(), RTC_GEOMETRY_TYPE_INSTANCE)};
+    rtcSetGeometryInstancedScene(made.get(), (*body.shape->tree).get());
+    rtcSetGeometryTransform(made.get(), 0U, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, frame.data());
+    return made;
+}
+
+auto opened(std::span<const mesh_placement> placements, const Progress& progress, std::span<std::size_t> refused) -> std::expected<std::shared_ptr<const Scene>, mesh_status> {
+    const auto rows = placements | std::views::transform(placed) | std::ranges::to<std::vector>();
+    const auto rejected = std::ranges::find(rows, false, &std::optional<Placed>::has_value);
+    const auto scene = std::make_shared<Scene>();
+    const auto grow = [&] {
+        scene->bodies.assign_range(rows | std::views::join);
+        auto shapes = scene->bodies | std::views::transform(&Placed::shape) | std::ranges::to<std::vector>();
+        deduplicate(shapes);
+        std::vector<std::expected<void, mesh_status>> grown(shapes.size());
+        return each(shapes.size(), 1UZ, progress.part(0.0), [&](std::size_t index) { grown[index] = shapes[index]->grow(progress.part(0.8 / static_cast<double>(shapes.size()))); }).and_then([&] {
+            return data::outcomes::each(grown);
+        });
+    };
+    std::ranges::fill(refused, static_cast<std::size_t>(std::distance(rows.begin(), rejected)));
+    return require(rejected == rows.end(), mesh_status_invalid)
+        .and_then(grow)
+        .and_then([&] { return tree_over(scene->bodies | std::views::transform(instance_of) | std::ranges::to<std::vector>(), progress.part(0.2)); })
+        .transform([&](auto tree) {
+            scene->tree = std::move(tree);
+            return std::shared_ptr<const Scene>{scene};
+        });
+}
+
+auto nearest_weights(const Eigen::Matrix3f& corners, const Eigen::Vector3f& point) -> Eigen::Vector3f {
+    const Eigen::Vector3f face = (corners.col(1) - corners.col(0)).cross(corners.col(2) - corners.col(0));
+    const float doubled = face.squaredNorm();
+    const auto part = [&](int from, int into) { return (corners.col(into) - corners.col(from)).cross(point - corners.col(from)).dot(face); };
+    const Eigen::Vector3f within{part(1, 2), part(2, 0), part(0, 1)};
+    return doubled > 0.0F && within.minCoeff() >= 0.0F ? Eigen::Vector3f{within / within.sum()} : nearest_on_rim<3>(corners, point);
+}
+
+}
 
 auto moved(const Scene& before, const Scene& after) -> std::vector<Eigen::AlignedBox3f> {
     struct Stand {
@@ -553,8 +561,6 @@ extern "C" const char* mesh_status_describe(mesh_status status) noexcept {
     }
 }
 
-// --- [SHAPES]
-
 extern "C" mesh_status mesh_shapes_create(
     const mesh_body* _Nullable bodies, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
@@ -593,8 +599,6 @@ extern "C" mesh_status mesh_shape_areas_read(const mesh_shape* shape, const uint
 
 extern "C" void mesh_shape_destroy(mesh_shape* _Nullable shape) noexcept { const std::unique_ptr<mesh_shape> owned{shape}; }
 
-// --- [SCENES]
-
 extern "C" mesh_status mesh_scene_create(
     const mesh_placement* _Nullable placements, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_scene* _Nullable* _Nonnull scene) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
@@ -605,8 +609,6 @@ extern "C" mesh_status mesh_scene_create(
 }
 
 extern "C" void mesh_scene_destroy(mesh_scene* _Nullable scene) noexcept { const std::unique_ptr<mesh_scene> owned{scene}; }
-
-// --- [SITES]
 
 extern "C" mesh_status mesh_sites_find(const mesh_scene* scene,
     const packed_float3* _Nullable points,

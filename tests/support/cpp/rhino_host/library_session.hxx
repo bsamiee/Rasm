@@ -30,37 +30,17 @@
 
 namespace test {
 
-inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
+inline auto new_uuid() -> rhino_uuid;
+auto await_main_loop(std::predicate auto complete) -> bool;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr rhino_handle populated_handle{.index = 1U, .generation = 2U, .pool = 3U};
 
 template <typename Callbacks>
 inline constexpr Callbacks ignored_callbacks{.on = [](void*, const auto*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr};
 
 inline constexpr std::array<std::uint16_t, 3> nul_split_units{u'a', 0U, u'b'};
 
-// --- [MAIN_LOOP] -----------------------------------------------------------------------
-
-auto await_main_loop(std::predicate auto complete) -> bool {
-    auto* const loop = CFRunLoopGetMain();
-    const auto release = [](CFRunLoopObserverRef observer) static noexcept {
-        CFRunLoopObserverInvalidate(observer);
-        CFRelease(observer);
-    };
-    const std::unique_ptr<std::remove_pointer_t<CFRunLoopObserverRef>, decltype(release)> observer{CFRunLoopObserverCreateWithHandler(
-        kCFAllocatorDefault, kCFRunLoopBeforeSources | kCFRunLoopBeforeWaiting, Boolean{1U}, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
-            const auto finish = complete() ? CFRunLoopStop : +[](CFRunLoopRef) static {};
-            finish(loop);
-        })};
-    const auto run = [&] {
-        CFRunLoopAddObserver(loop, observer.get(), kCFRunLoopDefaultMode);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
-        return true;
-    };
-    return observer && run();
-}
+inline constexpr rhino_handle populated_handle{.index = 1U, .generation = 2U, .pool = 3U};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,11 +51,6 @@ struct Library_session {
 };
 
 class Display_list_registration {
-    struct Receipt {
-        std::shared_ptr<Receipt> native_owner;
-        std::atomic<unsigned> releases{};
-    };
-
 public:
     static auto add(const Library_session& library, const rhino_display_list& list = {.scale = 1.0}) -> std::expected<Display_list_registration, rhino_status> {
         auto receipt = std::make_shared<Receipt>();
@@ -109,14 +84,40 @@ public:
     }
 
 private:
-    Display_list_registration(rhino_handle handle, std::shared_ptr<Receipt> receipt) noexcept
-        : handle_{handle}, receipt_{std::move(receipt)} {}
+    struct Receipt {
+        std::shared_ptr<Receipt> native_owner;
+        std::atomic<unsigned> releases{};
+    };
 
     rhino_handle handle_;
     std::shared_ptr<Receipt> receipt_;
+
+    Display_list_registration(rhino_handle handle, std::shared_ptr<Receipt> receipt) noexcept
+        : handle_{handle}, receipt_{std::move(receipt)} {}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
+
+auto await_main_loop(std::predicate auto complete) -> bool {
+    auto* const loop = CFRunLoopGetMain();
+    const auto release = [](CFRunLoopObserverRef observer) static noexcept {
+        CFRunLoopObserverInvalidate(observer);
+        CFRelease(observer);
+    };
+    const std::unique_ptr<std::remove_pointer_t<CFRunLoopObserverRef>, decltype(release)> observer{CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault, kCFRunLoopBeforeSources | kCFRunLoopBeforeWaiting, Boolean{1U}, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+            const auto finish = complete() ? CFRunLoopStop : +[](CFRunLoopRef) static {};
+            finish(loop);
+        })};
+    const auto run = [&] {
+        CFRunLoopAddObserver(loop, observer.get(), kCFRunLoopDefaultMode);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
+        return true;
+    };
+    return observer && run();
+}
 
 inline auto drain_main_queue() -> bool {
     const auto settled = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{

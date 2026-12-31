@@ -78,6 +78,6 @@ typedef struct viewport_texturing {
 #endif
 
 static_assert(sizeof(viewport_texture) == 236U && alignof(viewport_texture) == 4U);
+static_assert(__builtin_offsetof(viewport_texture, tile) == 196U && __builtin_offsetof(viewport_texture, material) == 224U);
 static_assert(sizeof(viewport_board) == 220U && alignof(viewport_board) == 4U && __builtin_offsetof(viewport_board, size) == 196U);
 static_assert(sizeof(viewport_texture_start) == 24U && alignof(viewport_texture_start) == 4U);
-static_assert(__builtin_offsetof(viewport_texture, tile) == 196U && __builtin_offsetof(viewport_texture, material) == 224U);

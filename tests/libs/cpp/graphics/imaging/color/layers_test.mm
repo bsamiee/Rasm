@@ -35,6 +35,7 @@
 #include "testing/tolerance.hxx"
 
 namespace imaging {
+
 namespace {
 
 using test::metal::Operation_stage;
@@ -42,6 +43,7 @@ using test::metal::Operation_stage;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr packed_float3 rec709{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
+
 constexpr shading_blend_settings signal{.space = shading_blend_space_signal, .white = 1, .luminance = rec709};
 constexpr shading_blend_settings scene_light{.space = shading_blend_space_scene_linear, .white = 1, .grey = 0.18F, .luminance = rec709};
 
@@ -62,14 +64,14 @@ constexpr auto framed(float across, float down) -> imaging_layer {
     return layer;
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 auto stacked(const Operation_stage& stage, std::span<const imaging_layer> layers, id<MTLTexture> ground, std::initializer_list<id<MTLTexture>> pictures, std::span<const void* const> fields = {}) {
     const imaging_layers stack{.layers = layers.data(), .layer_count = layers.size(), .fields = fields.data(), .field_count = fields.size()};
     auto supplied = test::metal::supplied(imaging_layers_role_laid, pictures);
     supplied.push_back({.role = imaging_layers_role_ground, .object = ground});
     return stage.picture(imaging_layers_plan, stack, imaging_layers_role_picture, supplied);
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 template <typename Colors = std::initializer_list<std::array<float, 4>>>
 auto with_pairs(const Colors& backdrops, const Colors& sources, auto run) -> void {
@@ -108,6 +110,8 @@ auto joined(const Operation_stage& stage, const std::array<float, 4>& under, con
     const auto scaled = [&](const std::array<float, 4>& color) { return stage.solid({color[0] * gain, color[1] * gain, color[2] * gain, color[3]}); };
     const auto [red, green, blue, alpha] = stacked(stage, std::array{layer}, scaled(under), {scaled(over)}).front();
     return {red / gain, green / gain, blue / gain, alpha};
+}
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -437,5 +441,4 @@ TEST_CASE("A key on the canvas sees what the layers below laid, and a ramp on a 
     });
 }
 
-}
 }

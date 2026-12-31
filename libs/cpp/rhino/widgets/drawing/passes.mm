@@ -153,6 +153,20 @@ auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2 {
     };
 }
 
+// --- [DRAWING]
+
+auto passes_of(bool always_in_front, const rhino_style& row) noexcept -> std::span<const viewport::Depth_test::Shown> {
+    static constexpr auto order = magic_enum::enum_values<viewport::Depth_test::Shown>();
+    const auto from = [](viewport::Depth_test::Shown first, std::size_t count) static { return std::span<const viewport::Depth_test::Shown>{order}.subspan(std::to_underlying(first), count); };
+    const bool overlay = magic_enum::enum_flags_test(row.flags, rhino_style_flags_overlay);
+    const bool visible = magic_enum::enum_flags_test(row.flags, rhino_style_flags_visible);
+    const bool xray = magic_enum::enum_flags_test(row.flags, rhino_style_flags_xray);
+    const bool front = overlay || (!visible && !xray && (always_in_front || row.occluded_opacity >= 1.0));
+    return front                                    ? from(viewport::Depth_test::Shown::always, 1U)
+           : !visible && row.occluded_opacity > 0.0 ? from(viewport::Depth_test::Shown::behind, 2U)
+                                                    : from(viewport::Depth_test::Shown::before, 1U);
+}
+
 namespace {
 
 auto paint_all(std::ranges::input_range auto&& entries, auto paint) -> std::expected<void, values::Rhino_error> {
@@ -307,22 +321,6 @@ private:
         evaluation.get().points.append_range(points);
     }
 };
-
-}
-
-auto passes_of(bool always_in_front, const rhino_style& row) noexcept -> std::span<const viewport::Depth_test::Shown> {
-    static constexpr auto order = magic_enum::enum_values<viewport::Depth_test::Shown>();
-    const auto from = [](viewport::Depth_test::Shown first, std::size_t count) static { return std::span<const viewport::Depth_test::Shown>{order}.subspan(std::to_underlying(first), count); };
-    const bool overlay = magic_enum::enum_flags_test(row.flags, rhino_style_flags_overlay);
-    const bool visible = magic_enum::enum_flags_test(row.flags, rhino_style_flags_visible);
-    const bool xray = magic_enum::enum_flags_test(row.flags, rhino_style_flags_xray);
-    const bool front = overlay || (!visible && !xray && (always_in_front || row.occluded_opacity >= 1.0));
-    return front                                    ? from(viewport::Depth_test::Shown::always, 1U)
-           : !visible && row.occluded_opacity > 0.0 ? from(viewport::Depth_test::Shown::behind, 2U)
-                                                    : from(viewport::Depth_test::Shown::before, 1U);
-}
-
-namespace {
 
 auto paint_parts(Scene& state,
     const List_snapshot& list,

@@ -126,54 +126,244 @@ private:
     std::vector<Stroke> strokes_;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto normal_of(const rhino_shape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
-    const bool backward = magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_normal_backward);
-    return magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_normal_forward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
-                                                                                      : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
-}
-
 class Shape_source final : public CRhinoWidgetGeometry {
 public:
     explicit Shape_source(const rhino_shape& shape)
         : shape_{shape} {}
 
-    auto AddToDrawCache(IRhWidgetDrawCache& cache, const ON_Xform& unit, const UUID& id) -> bool override {
-        const rhino_shape& shape = shape_;
-        const bool capped = magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_capped);
-        const auto sweep_of = [&] {
-            CSweep sweep;
-            sweep.angles = {.dHorzSweepSta = shape.sweep.horizontal.t0, .dHorzSweepEnd = shape.sweep.horizontal.t1, .dVertSweepSta = shape.sweep.vertical.t0, .dVertSweepEnd = shape.sweep.vertical.t1};
-            sweep.iNumLat = shape.sweep.latitudes;
-            sweep.iNumLon = shape.sweep.longitudes;
-            sweep.iHighlightLatMod = shape.sweep.latitude_highlight;
-            sweep.iHighlightLonMod = shape.sweep.longitude_highlight;
-            return sweep;
-        };
-        const auto sweep = identical(shape.sweep, rhino_sweep{}) ? std::nullopt : std::optional{sweep_of()};
-        switch (shape.kind) {
-        case rhino_shape_kind_box:
-            AddBoxToDrawCache(cache, unit, id);
-            return true;
-        case rhino_shape_kind_plane:
-            AddPlaneToDrawCache(cache, unit, id, capped, normal_of(shape));
-            return true;
-        case rhino_shape_kind_ellipsoid:
-            AddEllipsoidToDrawCache(cache, unit, id, sweep ? &*sweep : nullptr);
-            return true;
-        case rhino_shape_kind_cylinder:
-            AddCylinderToDrawCache(cache, unit, id, capped, sweep ? &*sweep : nullptr);
-            return true;
-        }
-        __builtin_verbose_trap("drawing", "shape outside rhino_shape_kind");
-    }
+    auto AddToDrawCache(IRhWidgetDrawCache& cache, const ON_Xform& unit, const UUID& id) -> bool override;
 
 private:
     std::reference_wrapper<const rhino_shape> shape_;
 };
 
-// --- [CURVES]
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PICTURES]
+
+auto sheet_of(const rhino_picture& picture) -> ON_Xform {
+    const ON_Plane camera = *values::plane_of(picture.camera);
+    const auto at = [&](double across, double up) { return camera.PointAt(across, up, -picture.depth); };
+    const ON_3dPoint corner = at(picture.across.t0, picture.up.t1);
+    return ON_Xform{corner, at(picture.across.t1, picture.up.t1) - corner, at(picture.across.t0, picture.up.t0) - corner, camera.zaxis};
+}
+
+namespace {
+
+auto picture_request(
+    const Reader& reader, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, std::optional<const viewport::Pass&> pass = {}, const ON_BoundingBox& area = ON_BoundingBox::EmptyBoundingBox)
+    -> rhino_picture_request {
+    return {
+        .frame = pass ? &pass->frame.get() : nullptr,
+        .pass = pass ? &pass->metadata.get() : nullptr,
+        .pipeline = &pipeline,
+        .area = std::bit_cast<rhino_bounding_box>(area),
+        .definition = reader.list().defined,
+        .primitive = primitive,
+        .reserved = 0U
+    };
+}
+
+}
+
+auto leave_out_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline) -> void {
+    const auto request = picture_request(reader, primitive, pipeline);
+    rhino_picture_frame unread{};
+    live.registration.notify(&rhino_display_callbacks::picture, &request, &unread);
+}
+
+namespace {
+
+auto area_of(const rhino_picture& picture, const ON_Xform& screen, const ON_BoundingBox& port) -> std::optional<ON_BoundingBox> {
+    const auto projected = [&] {
+        const auto include = [placed = screen * sheet_of(picture)](const std::optional<ON_BoundingBox>& box, const ON_3dPoint& corner) {
+            return box.and_then(
+                [&](const ON_BoundingBox& held) { return screen_point(placed, corner).transform([&](const ON_2dPoint& at) { return united(held, ON_BoundingBox{ON_3dPoint{at}, ON_3dPoint{at}}); }); });
+        };
+        const std::array corners{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{1.0, 0.0, 0.0}, ON_3dPoint{1.0, 1.0, 0.0}, ON_3dPoint{0.0, 1.0, 0.0}};
+        return std::ranges::fold_left(corners, std::optional{ON_BoundingBox::EmptyBoundingBox}, include);
+    };
+    const auto fitted = [&] {
+        const ON_3dVector room = port.Diagonal();
+        const double scale = std::min(room.x / picture.width, room.y / picture.height);
+        const ON_3dVector half{0.5 * scale * picture.width, 0.5 * scale * picture.height, 0.0};
+        return ON_BoundingBox{port.Center() - half, port.Center() + half};
+    };
+    switch (picture.projection) {
+    case rhino_picture_projection_matched:
+        return projected();
+    case rhino_picture_projection_screen:
+        return fitted();
+    case rhino_picture_projection_standing:
+    case rhino_picture_projection_worn:
+        return port;
+    }
+    __builtin_verbose_trap("drawing", "projection outside rhino_picture_projection");
+}
+
+auto source_of(const rhino_picture& picture, const ON_Xform& screen, const ON_BoundingBox& area) -> ON_Xform {
+    const auto within = [&area] {
+        const ON_3dVector size = area.Diagonal();
+        return ON_Xform::DiagonalTransformation(1.0 / size.x, 1.0 / size.y, 1.0) * ON_Xform::TranslationTransformation(-area.m_min.x, -area.m_min.y, 0.0);
+    };
+    const auto across_sheet = [&] {
+        const ON_Xform sheet = screen * sheet_of(picture);
+        const auto& [across, down, depth, w] = sheet.m_xform;
+        return ON_Xform{across[0], across[1], 0.0, across[3], down[0], down[1], 0.0, down[3], 0.0, 0.0, 1.0, 0.0, w[0], w[1], 0.0, w[3]}.Inverse();
+    };
+    return lies_flat(picture) ? within() : across_sheet();
+}
+
+auto is_among(MTLPixelFormat format, std::same_as<MTLPixelFormat> auto... formats) -> bool { return ((format == formats) || ...); }
+
+auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelFormat target) -> imaging_present_color {
+    const auto encoding = [](MTLPixelFormat format, shading_color_primaries primaries, bool linear) static {
+        const bool decoded = linear || imaging_pixel_format_layout(format, MTLBlitOptionNone).srgb;
+        return shading_color_pixel{.encoding = {.primaries = primaries, .transfer = decoded ? shading_color_transfer_linear : shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
+    };
+    const bool wide = frame.primaries == rhino_picture_primaries_display_p3;
+    const auto converted = [&] {
+        return imaging_present_color{
+            .source = encoding(source, wide ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, frame.linear),
+            .destination = encoding(target, shading_color_primaries_rec709, false),
+            .source_peak = frame.headroom,
+            .destination_peak = frame.headroom > 1.0F ? 1.0F : 0.0F,
+            .levels = is_among(target, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBGRA8Unorm)       ? 255.0F
+                      : is_among(target, MTLPixelFormatRGB10A2Unorm, MTLPixelFormatBGR10A2Unorm) ? 1023.0F
+                                                                                                 : 0.0F,
+            .frame = 0U
+        };
+    };
+    return frame.primaries == rhino_picture_primaries_target ? imaging_present_color{} : converted();
+}
+
+auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
+    const auto turned = [clip_to_world = world_to_clip.Inverse()](const ON_PlaneEquation& plane) {
+        const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.d} * clip_to_world;
+        const double most = held.MaximumCoordinate();
+        return simd_float4{static_cast<float>(held.x / most), static_cast<float>(held.y / most), static_cast<float>(-2.0 * held.z / most), static_cast<float>((held.z + held.w) / most)};
+    };
+    const auto planes = viewport::clip_planes(pipeline);
+    return planes | std::views::transform(turned) | std::ranges::to<std::vector>();
+}
+
+auto lens_of(const rhino_picture& picture, double meters) -> shading_camera_lens {
+    const double scale = picture.parallel ? meters : 1.0 / picture.depth;
+    const ON_Interval across{picture.across.t0, picture.across.t1};
+    const ON_Interval up{picture.up.t0, picture.up.t1};
+    return {
+        .kind = picture.parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear,
+        .width = 1U,
+        .height = 1U,
+        .center = {static_cast<float>(across.Mid() * scale), static_cast<float>(up.Mid() * scale)},
+        .size = {static_cast<float>(across.Length() * scale), static_cast<float>(up.Length() * scale)},
+        .factor = 0.0F,
+        .sweep = 0.0F,
+        .panini = {},
+        .distortion = {}
+    };
+}
+
+auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xform& model_to_clip, bool worn, const imaging_present_uniforms& presentation) -> imaging_present_projected_uniforms {
+    const ON_Plane camera = *values::plane_of(picture.camera);
+    const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / meters);
+    return {
+        .world_to_clip = viewport::metal_clip(model_to_clip * placed),
+        .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture, meters)},
+        .sheet_depth = static_cast<float>(picture.depth * meters),
+        .silhouette_threshold = static_cast<float>(picture.largest_jump),
+        .columns = worn ? picture.columns : 1U,
+        .rows = worn ? picture.rows : 1U,
+        .worn = worn ? 1U : 0U,
+        .presentation = presentation
+    };
+}
+
+auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_picture& picture, std::uint32_t primitive, const Resolved_style& style) -> std::expected<void, values::Rhino_error> {
+    CRhinoDisplayPipeline& pipeline = target.pipeline;
+    const View& view = target.view;
+    const List& live = *target.live;
+    const ON_Xform model = pipeline.ModelTransform();
+    const ON_Xform screen = view.device * model;
+    const ON_BoundingBox port = room_of(view);
+    const bool flat = lies_flat(picture);
+    const auto snapped = [snaps = flat && picture.snaps_to_pixels](double at, double pixels = 1.0) { return snaps ? std::nearbyint(at * pixels) / pixels : at; };
+    const auto aligned = [&](const ON_BoundingBox& box) {
+        return ON_BoundingBox{ON_3dPoint{snapped(box.m_min.x), snapped(box.m_min.y), 0.0}, ON_3dPoint{snapped(box.m_max.x), snapped(box.m_max.y), 0.0}};
+    };
+    const ON_BoundingBox area = area_of(picture, screen, port).transform(aligned).value_or(ON_BoundingBox::EmptyBoundingBox);
+    const ON_3dVector size = area.Diagonal();
+    const ON_Interval across{snapped(picture.crop_across.t0, size.x), snapped(picture.crop_across.t1, size.x)};
+    const ON_Interval down{snapped(picture.crop_down.t0, size.y), snapped(picture.crop_down.t1, size.y)};
+    const auto cropped = [&] {
+        const auto at = [&](int end) { return area.m_min + ON_3dVector{across[end] * size.x, down[end] * size.y, 0.0}; };
+        return ON_BoundingBox{at(0), at(1)};
+    };
+    std::optional<ON_Xform>& pictured = reader.cache(primitive).pictured;
+    pictured.reset();
+    const auto encode = [&](Shaders& shaders, const viewport::Pass& pass, const rhino_picture_frame& given) {
+        const auto texture = (__bridge id<MTLTexture>)given.texture;
+        const id<MTLTexture> depth = picture.projection == rhino_picture_projection_worn ? (__bridge id<MTLTexture>)given.depth : nil;
+        const bool unfiltered = !pass.encoder.device.supports32BitFloatFiltering && is_among(texture.pixelFormat, MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float);
+        const float share = picture.projection == rhino_picture_projection_worn && depth == nil ? picture.fallback_opacity : 1.0F;
+        const auto submit = [&](const auto& placed, NSUInteger slot, NSUInteger count, const imaging_present_uniforms& uniforms, std::span<const simd_float4> sections) {
+            return shaders.bind(pass, shaders.picture(flat, !sections.empty()), {.shown = target.shown})
+                .and_then([&] { return sections.empty() ? all<values::Rhino_error>() : pass.bind(std::as_bytes(sections), MTLRenderStageFragment, 1U); })
+                .transform([&] {
+                    [pass.encoder setVertexBytes:&placed length:sizeof(placed) atIndex:slot];
+                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
+                    [pass.encoder setVertexTexture:depth != nil ? depth : texture atIndex:0U];
+                    [pass.encoder setFragmentTexture:texture atIndex:0U];
+                    [pass.encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:count];
+                    pictured = depth == nil ? std::optional{source_of(picture, screen, area)} : std::nullopt;
+                });
+        };
+        const auto uniforms_with = [&](std::span<const simd_float4> sections) {
+            return imaging_present_uniforms{
+                .opacity = static_cast<float>(style.opacity) * picture.opacity * share,
+                .flipped = 0U,
+                .software_linear = unfiltered ? 1U : 0U,
+                .sections = static_cast<std::uint32_t>(sections.size()),
+                .half_plane =
+                    {.start = {static_cast<float>(picture.edge_from.x), static_cast<float>(picture.edge_from.y)},
+                        .end = {static_cast<float>(picture.edge_to.x), static_cast<float>(picture.edge_to.y)}},
+                .clip = {static_cast<float>(across[0]), static_cast<float>(down[0]), static_cast<float>(across[1]), static_cast<float>(down[1])},
+                .color = color_of(given, texture.pixelFormat, pass.format.colors[0])
+            };
+        };
+        const auto lay = [&] {
+            const simd_float2 first = clipped(view, ON_2dPoint{area.m_min});
+            const simd_float2 last = clipped(view, ON_2dPoint{area.m_max});
+            return submit(simd_float4{first.x, first.y, last.x, last.y}, 1U, 6U, uniforms_with({}), {});
+        };
+        const auto stand = [&](const ON_Xform& world_to_clip) {
+            const auto sections = sections_of(pipeline, world_to_clip);
+            const double meters = ON::UnitScale(reader.evaluation().refreshed->lettering.formatting.units, ON::LengthUnitSystem::Meters);
+            const auto placed = projected_uniforms(picture, meters, world_to_clip * model, depth != nil, uniforms_with(sections));
+            return submit(placed, 0U, NSUInteger{6U} * placed.columns * placed.rows, placed.presentation, sections);
+        };
+        return flat ? lay() : present(pass.projection(), values::Rhino_error::invalid).and_then(stand);
+    };
+    const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
+        const auto request = picture_request(reader, primitive, pipeline, pass, area);
+        rhino_picture_frame given{};
+        return live.registration.ask(&rhino_display_callbacks::picture, &request, &given) && given.texture != nullptr ? encode(shaders, pass, given) : all<values::Rhino_error>();
+    };
+    const auto leave_out = [&] {
+        leave_out_picture(reader, primitive, live, pipeline);
+        return all<values::Rhino_error>();
+    };
+    const bool seen = picture.opacity > 0.0F && area.IsValid() && size.x > 0.0 && size.y > 0.0 && across.IsIncreasing() && down.IsIncreasing() && !port.IsDisjoint(flat ? cropped() : port);
+    return seen ? draw_shaded(target, shade) : leave_out();
+}
+
+}
+
+// --- [STROKES]
+
+namespace {
 
 auto heads_of(rhino_arrow_type start, rhino_arrow_type end) -> decltype(Stroke::heads) {
     return {ON_Arrowhead::ArrowTypeFromUnsigned(static_cast<unsigned int>(start)), ON_Arrowhead::ArrowTypeFromUnsigned(static_cast<unsigned int>(end))};
@@ -213,7 +403,47 @@ auto build_shape(const rhino_shape& shape) -> Primitive_cache {
 
 }
 
-// --- [BUILDS]
+// --- [FORMS]
+
+namespace {
+
+auto normal_of(const rhino_shape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
+    const bool backward = magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_normal_backward);
+    return magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_normal_forward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
+                                                                                      : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
+}
+
+auto Shape_source::AddToDrawCache(IRhWidgetDrawCache& cache, const ON_Xform& unit, const UUID& id) -> bool {
+    const rhino_shape& shape = shape_;
+    const bool capped = magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_capped);
+    const auto sweep_of = [&] {
+        CSweep sweep;
+        sweep.angles = {.dHorzSweepSta = shape.sweep.horizontal.t0, .dHorzSweepEnd = shape.sweep.horizontal.t1, .dVertSweepSta = shape.sweep.vertical.t0, .dVertSweepEnd = shape.sweep.vertical.t1};
+        sweep.iNumLat = shape.sweep.latitudes;
+        sweep.iNumLon = shape.sweep.longitudes;
+        sweep.iHighlightLatMod = shape.sweep.latitude_highlight;
+        sweep.iHighlightLonMod = shape.sweep.longitude_highlight;
+        return sweep;
+    };
+    const auto sweep = identical(shape.sweep, rhino_sweep{}) ? std::nullopt : std::optional{sweep_of()};
+    switch (shape.kind) {
+    case rhino_shape_kind_box:
+        AddBoxToDrawCache(cache, unit, id);
+        return true;
+    case rhino_shape_kind_plane:
+        AddPlaneToDrawCache(cache, unit, id, capped, normal_of(shape));
+        return true;
+    case rhino_shape_kind_ellipsoid:
+        AddEllipsoidToDrawCache(cache, unit, id, sweep ? &*sweep : nullptr);
+        return true;
+    case rhino_shape_kind_cylinder:
+        AddCylinderToDrawCache(cache, unit, id, capped, sweep ? &*sweep : nullptr);
+        return true;
+    }
+    __builtin_verbose_trap("drawing", "shape outside rhino_shape_kind");
+}
+
+}
 
 auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom {
     switch (shape.kind) {
@@ -552,13 +782,110 @@ auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Resolv
     return built.gradient && shown(*built.gradient) ? std::optional<const Gradient&>{*built.gradient} : std::nullopt;
 }
 
+auto fills(const Primitive_cache& built, const Resolved_style& style) -> bool { return built.fill && (painted(style.fill, style.opacity) || ramp_of(built, style)); }
+
+// --- [BOUNDS]
+
 auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const Resolved_style& style, const ON_Xform& device) -> std::optional<ON_BoundingBox> {
     ON_BoundingBox box = built.bounds;
     const bool screen = path.screen_rectangle && !ramp_of(built, style);
     return screen && box.Transform(device) ? valid(box) : std::nullopt;
 }
 
-auto fills(const Primitive_cache& built, const Resolved_style& style) -> bool { return built.fill && (painted(style.fill, style.opacity) || ramp_of(built, style)); }
+auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
+    constexpr auto at = [](const ON_3dPoint& point) static { return ON_BoundingBox{point, point}; };
+    return reader.rows().primitives[primitive].shape.visit(Overloaded{
+        [](const rhino_picture& picture) static {
+            ON_BoundingBox sheet{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 0.0}};
+            return !lies_flat(picture) && sheet.Transform(sheet_of(picture)) ? sheet : ON_BoundingBox::EmptyBoundingBox;
+        },
+        [&](const rhino_field& field) { return std::ranges::fold_left(corners_of(field) | std::views::transform(at), ON_BoundingBox::EmptyBoundingBox, united); },
+        [&](const rhino_uuid& item) {
+            return object_of(document_of(reader.evaluation().view), item).transform([](const CRhinoObject& object) static { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox);
+        },
+        [&](const One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_burst, rhino_inset> auto&) {
+            return reader.cache(primitive).bounds;
+        }
+    });
+}
+
+namespace {
+
+auto part_bounds(const Reader& reader) -> ON_BoundingBox {
+    const Placement& placement = reader.placement();
+    const Part_facts& facts = reader.rows().facts[reader.part()];
+    const Evaluation& evaluation = reader.evaluation();
+    const auto bounds_at = [&](const ON_Xform& transform, std::uint32_t primitive) {
+        ON_BoundingBox placed = bounds_of(reader, primitive);
+        const auto padded = [&] {
+            const Primitive& stated = reader.rows().primitives[primitive];
+            const auto style = as<rhino_ruler>(stated).transform([](const rhino_ruler& ruler) static { return std::uint32_t{ruler.label_style}; }).or_else([&] {
+                return is_shape<rhino_label>(stated) ? std::optional{std::uint32_t{reader.row().style}} : std::nullopt;
+            });
+            double pixels = 0.0;
+            const double extent = style && evaluation.view.viewport && evaluation.view.viewport->GetWorldToScreenScale(placed.Center(), &pixels) && pixels > 0.0
+                                      ? resolved_style_of(reader, *style, placement.state, evaluation.at).font_size * evaluation.dpi / pixels
+                                      : 0.0;
+            const ON_3dVector reach{extent, extent, extent};
+            return ON_BoundingBox{placed.m_min - reach, placed.m_max + reach};
+        };
+        return placed.IsValid() && placed.Transform(transform) ? padded() : ON_BoundingBox::EmptyBoundingBox;
+    };
+    return std::ranges::fold_left(std::views::indices(facts.pinned ? 0U : placement.copies), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& joined, std::uint32_t copy) {
+        return std::ranges::fold_left(facts.primitives_on(copy) | std::views::transform(std::bind_front(bounds_at, placement.frame.placed(copy))), joined, united);
+    });
+}
+
+auto measure_bounds(const List_snapshot& list, Evaluation& evaluation, std::ranges::input_range auto&& parts) -> ON_BoundingBox {
+    const auto measured = [&] {
+        auto boxes = parts | std::views::transform([&](std::uint32_t part) { return part_bounds(Reader{list, evaluation, part}); });
+        return std::ranges::fold_left(boxes, ON_BoundingBox::EmptyBoundingBox, united);
+    };
+    return list.rows->referencing ? measured() : evaluation.bounds ? *evaluation.bounds : evaluation.bounds.emplace(measured());
+}
+
+auto list_bounds(const List_snapshot& list, Evaluation& evaluation) -> ON_BoundingBox {
+    auto visible = indices_of(list.rows->parts) | std::views::filter([&](std::uint32_t part) { return evaluation.placements[part].shown > 0.0 && !list.marked[part].hidden; });
+    return magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden) ? ON_BoundingBox::EmptyBoundingBox : measure_bounds(list, evaluation, visible);
+}
+
+}
+
+auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
+    const std::optional<const CRhinoDisplayPipeline&> pipeline = viewport.and_then([](const CRhinoViewport& held) { return borrowed<const CRhinoDisplayPipeline>(held.DisplayPipeline()); });
+    return !viewport                                          ? list.read(now, [&] { return list_bounds(list, viewless(list, now)); })
+           : pipeline && pipeline->GetRhinoVP() == &*viewport ? bounds_of(list, *pipeline, now)
+                                                              : ON_BoundingBox::EmptyBoundingBox;
+}
+
+auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> ON_BoundingBox {
+    return list.read(now, [&] {
+        return prepare_frame(list, pipeline, now, true)
+            .transform([&](Evaluation& evaluation) {
+                const ON_BoundingBox current = list_bounds(list, evaluation);
+                const auto departed = [&](Departure& departure) {
+                    return departure.shown_in(evaluation.view)
+                        .transform([&departure](Evaluation& held) { return measure_bounds(*held.published, held, departure.parts); })
+                        .value_or(ON_BoundingBox::EmptyBoundingBox);
+                };
+                return evaluation.complete ? current : std::ranges::fold_left(list.departures | std::views::transform(departed), current, united);
+            })
+            .value_or(ON_BoundingBox::EmptyBoundingBox);
+    });
+}
+
+auto span_of(List& list, const CRhinoViewport& viewport, std::uint32_t part, Clock::time_point now) -> std::optional<double> {
+    return list.read(now, [&] {
+        return (part < list.rows->parts.size() ? shown_in(list, viewport) : std::nullopt).and_then([&](Evaluation& evaluation) -> std::optional<double> {
+            const auto snapshot = list.shown(evaluation);
+            const ON_BoundingBox box = screen_box_of(Reader{*snapshot, evaluation, part});
+            const double extent = box.IsValid() ? std::max(box.m_max.x - box.m_min.x, box.m_max.y - box.m_min.y) / evaluation.dpi : 0.0;
+            return extent > 0.0 ? std::optional{extent} : std::nullopt;
+        });
+    });
+}
+
+// --- [DRAWING]
 
 namespace {
 
@@ -566,8 +893,6 @@ auto point_style(const Resolved_style& resolved, bool visible) -> std::optional<
     const auto style = point_style_of(resolved.row.get().point_style);
     return visible && style ? std::optional{*style} : std::nullopt;
 }
-
-// --- [DRAWING]
 
 auto draw_layers(CRhinoDisplayPipeline& pipeline, const std::optional<Layer>& halo, const Layer& base, std::invocable<const Layer&> auto draw) -> void {
     std::ranges::for_each(halo, [&](const Layer& layer) { draw_translucent(pipeline, [&] { std::invoke(draw, layer); }); });
@@ -868,103 +1193,6 @@ auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_ge
     cached ? draw_cache(target, reader, primitive, style) : standard || faces ? draw_model() : row.display == rhino_geometry_display_silhouette ? silhouette() : draw_edges();
 }
 
-}
-
-auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
-    constexpr auto at = [](const ON_3dPoint& point) static { return ON_BoundingBox{point, point}; };
-    return reader.rows().primitives[primitive].shape.visit(Overloaded{
-        [](const rhino_picture& picture) static {
-            ON_BoundingBox sheet{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 0.0}};
-            return !lies_flat(picture) && sheet.Transform(sheet_of(picture)) ? sheet : ON_BoundingBox::EmptyBoundingBox;
-        },
-        [&](const rhino_field& field) { return std::ranges::fold_left(corners_of(field) | std::views::transform(at), ON_BoundingBox::EmptyBoundingBox, united); },
-        [&](const rhino_uuid& item) {
-            return object_of(document_of(reader.evaluation().view), item).transform([](const CRhinoObject& object) static { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox);
-        },
-        [&](const One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_burst, rhino_inset> auto&) {
-            return reader.cache(primitive).bounds;
-        }
-    });
-}
-
-namespace {
-
-auto part_bounds(const Reader& reader) -> ON_BoundingBox {
-    const Placement& placement = reader.placement();
-    const Part_facts& facts = reader.rows().facts[reader.part()];
-    const Evaluation& evaluation = reader.evaluation();
-    const auto bounds_at = [&](const ON_Xform& transform, std::uint32_t primitive) {
-        ON_BoundingBox placed = bounds_of(reader, primitive);
-        const auto padded = [&] {
-            const Primitive& stated = reader.rows().primitives[primitive];
-            const auto style = as<rhino_ruler>(stated).transform([](const rhino_ruler& ruler) static { return std::uint32_t{ruler.label_style}; }).or_else([&] {
-                return is_shape<rhino_label>(stated) ? std::optional{std::uint32_t{reader.row().style}} : std::nullopt;
-            });
-            double pixels = 0.0;
-            const double extent = style && evaluation.view.viewport && evaluation.view.viewport->GetWorldToScreenScale(placed.Center(), &pixels) && pixels > 0.0
-                                      ? resolved_style_of(reader, *style, placement.state, evaluation.at).font_size * evaluation.dpi / pixels
-                                      : 0.0;
-            const ON_3dVector reach{extent, extent, extent};
-            return ON_BoundingBox{placed.m_min - reach, placed.m_max + reach};
-        };
-        return placed.IsValid() && placed.Transform(transform) ? padded() : ON_BoundingBox::EmptyBoundingBox;
-    };
-    return std::ranges::fold_left(std::views::indices(facts.pinned ? 0U : placement.copies), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& joined, std::uint32_t copy) {
-        return std::ranges::fold_left(facts.primitives_on(copy) | std::views::transform(std::bind_front(bounds_at, placement.frame.placed(copy))), joined, united);
-    });
-}
-
-auto measure_bounds(const List_snapshot& list, Evaluation& evaluation, std::ranges::input_range auto&& parts) -> ON_BoundingBox {
-    const auto measured = [&] {
-        auto boxes = parts | std::views::transform([&](std::uint32_t part) { return part_bounds(Reader{list, evaluation, part}); });
-        return std::ranges::fold_left(boxes, ON_BoundingBox::EmptyBoundingBox, united);
-    };
-    return list.rows->referencing ? measured() : evaluation.bounds ? *evaluation.bounds : evaluation.bounds.emplace(measured());
-}
-
-auto list_bounds(const List_snapshot& list, Evaluation& evaluation) -> ON_BoundingBox {
-    auto visible = indices_of(list.rows->parts) | std::views::filter([&](std::uint32_t part) { return evaluation.placements[part].shown > 0.0 && !list.marked[part].hidden; });
-    return magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden) ? ON_BoundingBox::EmptyBoundingBox : measure_bounds(list, evaluation, visible);
-}
-
-}
-
-auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
-    const std::optional<const CRhinoDisplayPipeline&> pipeline = viewport.and_then([](const CRhinoViewport& held) { return borrowed<const CRhinoDisplayPipeline>(held.DisplayPipeline()); });
-    return !viewport                                          ? list.read(now, [&] { return list_bounds(list, viewless(list, now)); })
-           : pipeline && pipeline->GetRhinoVP() == &*viewport ? bounds_of(list, *pipeline, now)
-                                                              : ON_BoundingBox::EmptyBoundingBox;
-}
-
-auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> ON_BoundingBox {
-    return list.read(now, [&] {
-        return prepare_frame(list, pipeline, now, true)
-            .transform([&](Evaluation& evaluation) {
-                const ON_BoundingBox current = list_bounds(list, evaluation);
-                const auto departed = [&](Departure& departure) {
-                    return departure.shown_in(evaluation.view)
-                        .transform([&departure](Evaluation& held) { return measure_bounds(*held.published, held, departure.parts); })
-                        .value_or(ON_BoundingBox::EmptyBoundingBox);
-                };
-                return evaluation.complete ? current : std::ranges::fold_left(list.departures | std::views::transform(departed), current, united);
-            })
-            .value_or(ON_BoundingBox::EmptyBoundingBox);
-    });
-}
-
-auto span_of(List& list, const CRhinoViewport& viewport, std::uint32_t part, Clock::time_point now) -> std::optional<double> {
-    return list.read(now, [&] {
-        return (part < list.rows->parts.size() ? shown_in(list, viewport) : std::nullopt).and_then([&](Evaluation& evaluation) -> std::optional<double> {
-            const auto snapshot = list.shown(evaluation);
-            const ON_BoundingBox box = screen_box_of(Reader{*snapshot, evaluation, part});
-            const double extent = box.IsValid() ? std::max(box.m_max.x - box.m_min.x, box.m_max.y - box.m_min.y) / evaluation.dpi : 0.0;
-            return extent > 0.0 ? std::optional{extent} : std::nullopt;
-        });
-    });
-}
-
-namespace {
-
 auto clipped_field(std::span<const ON_2dPoint> outline, const ON_Xform& model, const ON_Plane& plane, std::span<const ON_PlaneEquation> planes) -> std::vector<ON_2dPoint> {
     const auto clip = [&](const std::vector<ON_2dPoint>& polygon, const ON_PlaneEquation& boundary) {
         const auto distance = [&](const ON_2dPoint& at) { return boundary.ValueAt(model * plane.PointAt(at.x, at.y)); };
@@ -1063,226 +1291,6 @@ auto draw_burst(const Draw_pass& target, const Reader& reader, const rhino_burst
         });
     };
     return progress.and_then([](float elapsed) static { return elapsed >= 0.0F && elapsed < 1.0F ? std::optional{elapsed} : std::nullopt; }).transform(scatter).value_or(all<values::Rhino_error>());
-}
-
-}
-
-// --- [PICTURES]
-
-auto sheet_of(const rhino_picture& picture) -> ON_Xform {
-    const ON_Plane camera = *values::plane_of(picture.camera);
-    const auto at = [&](double across, double up) { return camera.PointAt(across, up, -picture.depth); };
-    const ON_3dPoint corner = at(picture.across.t0, picture.up.t1);
-    return ON_Xform{corner, at(picture.across.t1, picture.up.t1) - corner, at(picture.across.t0, picture.up.t0) - corner, camera.zaxis};
-}
-
-namespace {
-
-auto picture_request(
-    const Reader& reader, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, std::optional<const viewport::Pass&> pass = {}, const ON_BoundingBox& area = ON_BoundingBox::EmptyBoundingBox)
-    -> rhino_picture_request {
-    return {
-        .frame = pass ? &pass->frame.get() : nullptr,
-        .pass = pass ? &pass->metadata.get() : nullptr,
-        .pipeline = &pipeline,
-        .area = std::bit_cast<rhino_bounding_box>(area),
-        .definition = reader.list().defined,
-        .primitive = primitive,
-        .reserved = 0U
-    };
-}
-
-}
-
-auto leave_out_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline) -> void {
-    const auto request = picture_request(reader, primitive, pipeline);
-    rhino_picture_frame unread{};
-    live.registration.notify(&rhino_display_callbacks::picture, &request, &unread);
-}
-
-namespace {
-
-auto area_of(const rhino_picture& picture, const ON_Xform& screen, const ON_BoundingBox& port) -> std::optional<ON_BoundingBox> {
-    const auto projected = [&] {
-        const auto include = [placed = screen * sheet_of(picture)](const std::optional<ON_BoundingBox>& box, const ON_3dPoint& corner) {
-            return box.and_then(
-                [&](const ON_BoundingBox& held) { return screen_point(placed, corner).transform([&](const ON_2dPoint& at) { return united(held, ON_BoundingBox{ON_3dPoint{at}, ON_3dPoint{at}}); }); });
-        };
-        const std::array corners{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{1.0, 0.0, 0.0}, ON_3dPoint{1.0, 1.0, 0.0}, ON_3dPoint{0.0, 1.0, 0.0}};
-        return std::ranges::fold_left(corners, std::optional{ON_BoundingBox::EmptyBoundingBox}, include);
-    };
-    const auto fitted = [&] {
-        const ON_3dVector room = port.Diagonal();
-        const double scale = std::min(room.x / picture.width, room.y / picture.height);
-        const ON_3dVector half{0.5 * scale * picture.width, 0.5 * scale * picture.height, 0.0};
-        return ON_BoundingBox{port.Center() - half, port.Center() + half};
-    };
-    switch (picture.projection) {
-    case rhino_picture_projection_matched:
-        return projected();
-    case rhino_picture_projection_screen:
-        return fitted();
-    case rhino_picture_projection_standing:
-    case rhino_picture_projection_worn:
-        return port;
-    }
-    __builtin_verbose_trap("drawing", "projection outside rhino_picture_projection");
-}
-
-auto source_of(const rhino_picture& picture, const ON_Xform& screen, const ON_BoundingBox& area) -> ON_Xform {
-    const auto within = [&area] {
-        const ON_3dVector size = area.Diagonal();
-        return ON_Xform::DiagonalTransformation(1.0 / size.x, 1.0 / size.y, 1.0) * ON_Xform::TranslationTransformation(-area.m_min.x, -area.m_min.y, 0.0);
-    };
-    const auto across_sheet = [&] {
-        const ON_Xform sheet = screen * sheet_of(picture);
-        const auto& [across, down, depth, w] = sheet.m_xform;
-        return ON_Xform{across[0], across[1], 0.0, across[3], down[0], down[1], 0.0, down[3], 0.0, 0.0, 1.0, 0.0, w[0], w[1], 0.0, w[3]}.Inverse();
-    };
-    return lies_flat(picture) ? within() : across_sheet();
-}
-
-auto is_among(MTLPixelFormat format, std::same_as<MTLPixelFormat> auto... formats) -> bool { return ((format == formats) || ...); }
-
-auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelFormat target) -> imaging_present_color {
-    const auto encoding = [](MTLPixelFormat format, shading_color_primaries primaries, bool linear) static {
-        const bool decoded = linear || imaging_pixel_format_layout(format, MTLBlitOptionNone).srgb;
-        return shading_color_pixel{.encoding = {.primaries = primaries, .transfer = decoded ? shading_color_transfer_linear : shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
-    };
-    const bool wide = frame.primaries == rhino_picture_primaries_display_p3;
-    const auto converted = [&] {
-        return imaging_present_color{
-            .source = encoding(source, wide ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, frame.linear),
-            .destination = encoding(target, shading_color_primaries_rec709, false),
-            .source_peak = frame.headroom,
-            .destination_peak = frame.headroom > 1.0F ? 1.0F : 0.0F,
-            .levels = is_among(target, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBGRA8Unorm)       ? 255.0F
-                      : is_among(target, MTLPixelFormatRGB10A2Unorm, MTLPixelFormatBGR10A2Unorm) ? 1023.0F
-                                                                                                 : 0.0F,
-            .frame = 0U
-        };
-    };
-    return frame.primaries == rhino_picture_primaries_target ? imaging_present_color{} : converted();
-}
-
-auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
-    const auto turned = [clip_to_world = world_to_clip.Inverse()](const ON_PlaneEquation& plane) {
-        const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.d} * clip_to_world;
-        const double most = held.MaximumCoordinate();
-        return simd_float4{static_cast<float>(held.x / most), static_cast<float>(held.y / most), static_cast<float>(-2.0 * held.z / most), static_cast<float>((held.z + held.w) / most)};
-    };
-    const auto planes = viewport::clip_planes(pipeline);
-    return planes | std::views::transform(turned) | std::ranges::to<std::vector>();
-}
-
-auto lens_of(const rhino_picture& picture, double meters) -> shading_camera_lens {
-    const double scale = picture.parallel ? meters : 1.0 / picture.depth;
-    const ON_Interval across{picture.across.t0, picture.across.t1};
-    const ON_Interval up{picture.up.t0, picture.up.t1};
-    return {
-        .kind = picture.parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear,
-        .width = 1U,
-        .height = 1U,
-        .center = {static_cast<float>(across.Mid() * scale), static_cast<float>(up.Mid() * scale)},
-        .size = {static_cast<float>(across.Length() * scale), static_cast<float>(up.Length() * scale)},
-        .factor = 0.0F,
-        .sweep = 0.0F,
-        .panini = {},
-        .distortion = {}
-    };
-}
-
-auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xform& model_to_clip, bool worn, const imaging_present_uniforms& presentation) -> imaging_present_projected_uniforms {
-    const ON_Plane camera = *values::plane_of(picture.camera);
-    const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / meters);
-    return {
-        .world_to_clip = viewport::metal_clip(model_to_clip * placed),
-        .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture, meters)},
-        .sheet_depth = static_cast<float>(picture.depth * meters),
-        .silhouette_threshold = static_cast<float>(picture.largest_jump),
-        .columns = worn ? picture.columns : 1U,
-        .rows = worn ? picture.rows : 1U,
-        .worn = worn ? 1U : 0U,
-        .presentation = presentation
-    };
-}
-
-auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_picture& picture, std::uint32_t primitive, const Resolved_style& style) -> std::expected<void, values::Rhino_error> {
-    CRhinoDisplayPipeline& pipeline = target.pipeline;
-    const View& view = target.view;
-    const List& live = *target.live;
-    const ON_Xform model = pipeline.ModelTransform();
-    const ON_Xform screen = view.device * model;
-    const ON_BoundingBox port = room_of(view);
-    const bool flat = lies_flat(picture);
-    const auto snapped = [snaps = flat && picture.snaps_to_pixels](double at, double pixels = 1.0) { return snaps ? std::nearbyint(at * pixels) / pixels : at; };
-    const auto aligned = [&](const ON_BoundingBox& box) {
-        return ON_BoundingBox{ON_3dPoint{snapped(box.m_min.x), snapped(box.m_min.y), 0.0}, ON_3dPoint{snapped(box.m_max.x), snapped(box.m_max.y), 0.0}};
-    };
-    const ON_BoundingBox area = area_of(picture, screen, port).transform(aligned).value_or(ON_BoundingBox::EmptyBoundingBox);
-    const ON_3dVector size = area.Diagonal();
-    const ON_Interval across{snapped(picture.crop_across.t0, size.x), snapped(picture.crop_across.t1, size.x)};
-    const ON_Interval down{snapped(picture.crop_down.t0, size.y), snapped(picture.crop_down.t1, size.y)};
-    const auto cropped = [&] {
-        const auto at = [&](int end) { return area.m_min + ON_3dVector{across[end] * size.x, down[end] * size.y, 0.0}; };
-        return ON_BoundingBox{at(0), at(1)};
-    };
-    std::optional<ON_Xform>& pictured = reader.cache(primitive).pictured;
-    pictured.reset();
-    const auto encode = [&](Shaders& shaders, const viewport::Pass& pass, const rhino_picture_frame& given) {
-        const auto texture = (__bridge id<MTLTexture>)given.texture;
-        const id<MTLTexture> depth = picture.projection == rhino_picture_projection_worn ? (__bridge id<MTLTexture>)given.depth : nil;
-        const bool unfiltered = !pass.encoder.device.supports32BitFloatFiltering && is_among(texture.pixelFormat, MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float);
-        const float share = picture.projection == rhino_picture_projection_worn && depth == nil ? picture.fallback_opacity : 1.0F;
-        const auto submit = [&](const auto& placed, NSUInteger slot, NSUInteger count, const imaging_present_uniforms& uniforms, std::span<const simd_float4> sections) {
-            return shaders.bind(pass, shaders.picture(flat, !sections.empty()), {.shown = target.shown})
-                .and_then([&] { return sections.empty() ? all<values::Rhino_error>() : pass.bind(std::as_bytes(sections), MTLRenderStageFragment, 1U); })
-                .transform([&] {
-                    [pass.encoder setVertexBytes:&placed length:sizeof(placed) atIndex:slot];
-                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                    [pass.encoder setVertexTexture:depth != nil ? depth : texture atIndex:0U];
-                    [pass.encoder setFragmentTexture:texture atIndex:0U];
-                    [pass.encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:count];
-                    pictured = depth == nil ? std::optional{source_of(picture, screen, area)} : std::nullopt;
-                });
-        };
-        const auto uniforms_with = [&](std::span<const simd_float4> sections) {
-            return imaging_present_uniforms{
-                .opacity = static_cast<float>(style.opacity) * picture.opacity * share,
-                .flipped = 0U,
-                .software_linear = unfiltered ? 1U : 0U,
-                .sections = static_cast<std::uint32_t>(sections.size()),
-                .half_plane =
-                    {.start = {static_cast<float>(picture.edge_from.x), static_cast<float>(picture.edge_from.y)},
-                        .end = {static_cast<float>(picture.edge_to.x), static_cast<float>(picture.edge_to.y)}},
-                .clip = {static_cast<float>(across[0]), static_cast<float>(down[0]), static_cast<float>(across[1]), static_cast<float>(down[1])},
-                .color = color_of(given, texture.pixelFormat, pass.format.colors[0])
-            };
-        };
-        const auto lay = [&] {
-            const simd_float2 first = clipped(view, ON_2dPoint{area.m_min});
-            const simd_float2 last = clipped(view, ON_2dPoint{area.m_max});
-            return submit(simd_float4{first.x, first.y, last.x, last.y}, 1U, 6U, uniforms_with({}), {});
-        };
-        const auto stand = [&](const ON_Xform& world_to_clip) {
-            const auto sections = sections_of(pipeline, world_to_clip);
-            const double meters = ON::UnitScale(reader.evaluation().refreshed->lettering.formatting.units, ON::LengthUnitSystem::Meters);
-            const auto placed = projected_uniforms(picture, meters, world_to_clip * model, depth != nil, uniforms_with(sections));
-            return submit(placed, 0U, NSUInteger{6U} * placed.columns * placed.rows, placed.presentation, sections);
-        };
-        return flat ? lay() : present(pass.projection(), values::Rhino_error::invalid).and_then(stand);
-    };
-    const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
-        const auto request = picture_request(reader, primitive, pipeline, pass, area);
-        rhino_picture_frame given{};
-        return live.registration.ask(&rhino_display_callbacks::picture, &request, &given) && given.texture != nullptr ? encode(shaders, pass, given) : all<values::Rhino_error>();
-    };
-    const auto leave_out = [&] {
-        leave_out_picture(reader, primitive, live, pipeline);
-        return all<values::Rhino_error>();
-    };
-    const bool seen = picture.opacity > 0.0F && area.IsValid() && size.x > 0.0 && size.y > 0.0 && across.IsIncreasing() && down.IsIncreasing() && !port.IsDisjoint(flat ? cropped() : port);
-    return seen ? draw_shaded(target, shade) : leave_out();
 }
 
 }

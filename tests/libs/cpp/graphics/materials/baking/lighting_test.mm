@@ -34,6 +34,14 @@ using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::metal::checked;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto mean(std::ranges::forward_range auto&& pixels) -> float {
+    REQUIRE_FALSE(std::ranges::empty(pixels));
+    const auto sum = std::ranges::fold_left(pixels, 0.0, [](double total, const auto& pixel) static { return total + double((pixel[0] + pixel[1] + pixel[2]) / 3); });
+    return static_cast<float>(sum / static_cast<double>(std::ranges::distance(pixels)));
+}
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Bench {
@@ -80,6 +88,10 @@ auto changed(auto change) -> material_texel {
     return texel;
 }
 
+auto shape_of(material_form form, const material_surface& surface [[clang::lifetimebound]], float side) -> material_shape {
+    return {.surfaces = &surface, .surface_count = 1, .form = form, .cells = 128, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F};
+}
+
 auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_shot {
     const auto back = simd_normalize(eye);
     const auto guide = std::abs(back.z) < 0.99F ? simd_float3{0, 0, 1} : simd_float3{0, 1, 0};
@@ -94,16 +106,6 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     shot.sampling.seed = 3;
     shot.sampling.brightest = std::numeric_limits<float>::infinity();
     return shot;
-}
-
-auto shape_of(material_form form, const material_surface& surface [[clang::lifetimebound]], float side) -> material_shape {
-    return {.surfaces = &surface, .surface_count = 1, .form = form, .cells = 128, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F};
-}
-
-auto mean(std::ranges::forward_range auto&& pixels) -> float {
-    REQUIRE_FALSE(std::ranges::empty(pixels));
-    const auto sum = std::ranges::fold_left(pixels, 0.0, [](double total, const auto& pixel) static { return total + double((pixel[0] + pixel[1] + pixel[2]) / 3); });
-    return static_cast<float>(sum / static_cast<double>(std::ranges::distance(pixels)));
 }
 
 auto matte(const Bench& bench, const material_lighting& room, std::uint32_t samples = 256U, packed_float2 slope = {}) -> float {

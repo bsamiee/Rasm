@@ -45,11 +45,11 @@ constexpr auto window_key(std::uint32_t source, imaging_measure measure, float l
 
 // --- [CHAINS]
 
+constexpr auto type_of(const field_combination&) -> std::uint32_t { return field_kind_combination; }
+
 constexpr auto type_of(const field_picture&) -> std::uint32_t { return field_kind_picture; }
 
 constexpr auto type_of(const field_ramp&) -> std::uint32_t { return field_kind_ramp; }
-
-constexpr auto type_of(const field_combination&) -> std::uint32_t { return field_kind_combination; }
 
 constexpr auto type_of(const imaging_key&) -> std::uint32_t { return field_kind_added; }
 

@@ -35,45 +35,6 @@
 
 namespace graphics::vector {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto integrated(double from, double to, std::invocable<double> auto rate) {
-    constexpr std::array<std::array<double, 2>, 4> nodes{
-        {{-0.8611363115940526, 0.3478548451374538}, {-0.3399810435848563, 0.6521451548625461}, {0.3399810435848563, 0.6521451548625461}, {0.8611363115940526, 0.3478548451374538}}
-    };
-    const auto middle = std::midpoint(from, to);
-    const auto half = 0.5 * (to - from);
-    const auto part = [&](const std::array<double, 2>& node) { return node[1] * std::invoke(rate, middle + half * node[0]); };
-    return half * (part(nodes[0]) + part(nodes[1]) + part(nodes[2]) + part(nodes[3]));
-}
-
-inline auto wide(packed_float2 point) -> simd_double2 { return simd_double(simd_float2(point)); }
-
-inline auto seed_at(packed_float2 place) -> std::uint32_t {
-    const auto [across, down] = std::bit_cast<std::array<std::uint32_t, 2>>(place);
-    return shading_mixed_word(shading_mixed_word(across) ^ down);
-}
-
-MEANING("Seed of a path with these curves. One that states none keeps the draws of the place it starts at") inline auto seed_of(const vector_path& path, std::span<const vector_curve> curves)
-    -> std::uint32_t {
-    return path.seed != 0U || curves.empty() ? path.seed : seed_at(curves.front().start);
-}
-
-inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
-
-// --- [CURVES]
-
-inline auto cubic(simd_float2 start, simd_float2 start_control, simd_float2 end_control, simd_float2 end, float weight = 1) -> vector_curve {
-    return {.start = start, .start_control = start_control, .end_control = end_control, .end = end, .weight = weight};
-}
-
-inline auto line(simd_float2 start, simd_float2 end) -> vector_curve { return cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
-
-MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inline auto conic(simd_float2 start, simd_float2 control, simd_float2 end, float weight = 1) -> vector_curve {
-    const auto share = 1 / (1 + 2 * weight);
-    return cubic(start, share * start + 2 * weight * share * control, share * end + 2 * weight * share * control, end, (1 + 2 * weight) / 3);
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [ROWS]
@@ -133,11 +94,7 @@ struct Box {
         return {.low = {-most, -most}, .high = {most, most}};
     }
 
-    static auto around(std::span<const vector_curve> curves) -> Box {
-        return std::ranges::fold_left(curves, Box{}, [](const Box& held, const vector_curve& curve) static {
-            return held.with(wide(curve.start)).with(wide(curve.start_control)).with(wide(curve.end_control)).with(wide(curve.end));
-        });
-    }
+    static auto around(std::span<const vector_curve> curves) -> Box;
 
     auto empty() const -> bool { return low.x > high.x || low.y > high.y; }
 
@@ -172,13 +129,7 @@ struct Projective {
     graphics::shading::Vector3 down{.x = 0, .y = 1, .z = 0};
     graphics::shading::Vector3 origin{.x = 0, .y = 0, .z = 1};
 
-    static auto of(const packed_float3x2& matrix) -> Projective {
-        return {
-            .across = graphics::shading::Vector3::of(wide(matrix.rows[0]), 0),
-            .down = graphics::shading::Vector3::of(wide(matrix.rows[1]), 0),
-            .origin = graphics::shading::Vector3::of(wide(matrix.rows[2]), 1)
-        };
-    }
+    static auto of(const packed_float3x2& matrix) -> Projective;
 
     static auto of(const packed_float3x3& matrix) -> Projective {
         return {.across = graphics::shading::Vector3::of(matrix.c0), .down = graphics::shading::Vector3::of(matrix.c1), .origin = graphics::shading::Vector3::of(matrix.c2)};
@@ -310,15 +261,14 @@ struct Quadratic {
 
     auto reversed() const -> Quadratic { return {.start = end, .control = control, .end = start}; }
 
-    auto leaving() const -> simd_double2 { return (met(start, control) ? end : control) - start; }
-
-    auto arriving() const -> simd_double2 { return end - (met(control, end) ? start : control); }
+    auto leaving() const -> simd_double2;
+    auto arriving() const -> simd_double2;
 
     auto low() const -> simd_double2 { return simd_min(start, end); }
 
     auto high() const -> simd_double2 { return simd_max(start, end); }
 
-    auto extended() const -> bool { return !met(start, end); }
+    auto extended() const -> bool;
 
     auto monotone() const -> std::array<Quadratic, 3> {
         const auto slope = start - control;
@@ -357,20 +307,9 @@ struct Cubic {
     std::array<simd_double2, 4> controls{};
     std::array<double, 4> weights{1, 1, 1, 1};
 
-    static auto of(const vector_curve& curve) -> Cubic {
-        const auto weight = double{curve.weight};
-        return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weights = {1, weight, weight, 1}};
-    }
-
-    auto leaving() const -> simd_double2 {
-        const auto& [start, first, last, end] = controls;
-        return (!met(first, start) ? first : !met(last, start) ? last : end) - start;
-    }
-
-    auto arriving() const -> simd_double2 {
-        const auto& [start, first, last, end] = controls;
-        return end - (!met(last, end) ? last : !met(first, end) ? first : start);
-    }
+    static auto of(const vector_curve& curve) -> Cubic;
+    auto leaving() const -> simd_double2;
+    auto arriving() const -> simd_double2;
 
     auto placed(const Projective& space) const -> Cubic {
         auto made = *this;
@@ -397,9 +336,7 @@ struct Cubic {
         return 3 * (s * s * (part(1UZ) - part(0UZ)) + 2 * s * t * (part(2UZ) - part(1UZ)) + t * t * (part(3UZ) - part(2UZ))) / depth;
     }
 
-    auto length(double from, double to) const -> double {
-        return integrated(from, to, [this](double t) { return simd_length(velocity(t)); });
-    }
+    auto length(double from, double to) const -> double;
 
     auto length_to(double t, int divisions = 4) const -> double {
         return std::ranges::fold_left(std::views::indices(divisions), 0.0, [&](double sum, int step) { return sum + length(t * step / divisions, t * (step + 1) / divisions); });
@@ -417,26 +354,6 @@ struct Cubic {
             flatten(pieces, flatness, middle, to);
         };
         near || to - from <= 0x1p-12 ? pieces.append_range(whole.monotone() | std::views::filter(&Quadratic::extended)) : halves();
-    }
-};
-
-struct Draws {
-    std::uint32_t seed;
-
-    auto word(std::uint32_t index, auto lane) const -> std::uint32_t { return shading_mixed_word(shading_mixed_word(seed ^ shading_mixed_word(std::to_underlying(lane) + 1U)) + index); }
-
-    auto unit(std::uint32_t index, auto lane) const -> double { return word(index, lane) * 0x1p-32; }
-
-    auto normal(std::uint32_t index, auto lane) const -> double {
-        const auto angle = 2 * std::numbers::pi * word(word(index, lane), lane) * 0x1p-32;
-        return std::sqrt(-2 * std::log1p(-unit(index, lane))) * std::cos(angle);
-    }
-
-    auto drift(double place, auto lane) const -> double {
-        const auto before = std::floor(place);
-        const auto turn = 0.5 * std::numbers::pi * (place - before);
-        const auto index = static_cast<std::uint32_t>(static_cast<std::int64_t>(before));
-        return std::cos(turn) * normal(index, lane) + std::sin(turn) * normal(index + 1U, lane);
     }
 };
 
@@ -474,7 +391,9 @@ struct Outlined_paths {
             std::vector<Quadratic> made;
             const auto append = [&](const vector_curve& curve) { Cubic::of(curve).flatten(made, flatness); };
             std::ranges::for_each(own, append);
-            append(line(own.back().end, own.front().start));
+            const simd_float2 start(own.back().end);
+            const simd_float2 end(own.front().start);
+            append({.start = start, .start_control = start + (end - start) / 3.0F, .end_control = end + (start - end) / 3.0F, .end = end, .weight = 1});
             return made;
         });
     }
@@ -485,9 +404,116 @@ private:
     MEANING("Curves and contours of paths, vector_none curves where the verbs take other points and weights than given") static auto counted(const vector_paths& paths) -> vector_outline;
 };
 
+struct Measured_contour {
+    struct Location {
+        std::size_t curve;
+        double parameter;
+    };
+
+    std::vector<Cubic> curves;
+    std::vector<double> distances{0.0};
+    bool closed;
+
+    Measured_contour(const Outlined_paths& paths, const vector_contour& contour)
+        : closed{contour.closed != 0U} {
+        std::ranges::for_each(paths.pieces(contour), [&](const vector_curve& row) {
+            const auto curve = Cubic::of(row);
+            const auto end = distances.back() + curve.length_to(1.0);
+            const int count = end > distances.back() ? 1 : 0;
+            curves.append_range(std::views::repeat(curve, count));
+            distances.append_range(std::views::repeat(end, count));
+        });
+    }
+
+    auto whole() const -> double { return distances.back(); }
+
+    auto parameter_at(double along) const -> Location {
+        const auto distance = std::clamp(along, 0.0, whole());
+        const auto index = std::min(static_cast<std::size_t>(std::ranges::upper_bound(distances, distance) - distances.begin() - 1), curves.size() - 1UZ);
+        const auto& curve = curves[index];
+        const auto part = distance - distances[index];
+        const auto span = distances[index + 1UZ] - distances[index];
+        const auto parameter = [&](this auto&& solve, double t, double low, double high, int left) -> double {
+            const auto error = curve.length_to(t) - part;
+            const auto speed = simd_length(curve.velocity(t));
+            const auto next = speed > 0 ? t - error / speed : low;
+            const auto first = error > 0 ? low : t;
+            const auto last = error > 0 ? t : high;
+            return left == 0 || std::abs(error) <= span * 0x1p-24 ? t : solve(next > first && next < last ? next : std::midpoint(first, last), first, last, left - 1);
+        };
+        return {.curve = index, .parameter = parameter(part / span, 0.0, 1.0, 20)};
+    }
+
+    auto append(Path_record& made, double low, double high) const -> void;
+
+    auto point(double along) const -> simd_double2 {
+        const auto [index, t] = parameter_at(along);
+        return curves[index].at(t);
+    }
+
+    auto at(double along, std::uint32_t contour) const -> vector_mark;
+};
+
+// --- [DRAWS]
+
+struct Draws {
+    std::uint32_t seed;
+
+    auto word(std::uint32_t index, auto lane) const -> std::uint32_t { return shading_mixed_word(shading_mixed_word(seed ^ shading_mixed_word(std::to_underlying(lane) + 1U)) + index); }
+
+    auto unit(std::uint32_t index, auto lane) const -> double { return word(index, lane) * 0x1p-32; }
+
+    auto normal(std::uint32_t index, auto lane) const -> double {
+        const auto angle = 2 * std::numbers::pi * word(word(index, lane), lane) * 0x1p-32;
+        return std::sqrt(-2 * std::log1p(-unit(index, lane))) * std::cos(angle);
+    }
+
+    auto drift(double place, auto lane) const -> double {
+        const auto before = std::floor(place);
+        const auto turn = 0.5 * std::numbers::pi * (place - before);
+        const auto index = static_cast<std::uint32_t>(static_cast<std::int64_t>(before));
+        return std::cos(turn) * normal(index, lane) + std::sin(turn) * normal(index + 1U, lane);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto integrated(double from, double to, std::invocable<double> auto rate) {
+    constexpr std::array<std::array<double, 2>, 4> nodes{
+        {{-0.8611363115940526, 0.3478548451374538}, {-0.3399810435848563, 0.6521451548625461}, {0.3399810435848563, 0.6521451548625461}, {0.8611363115940526, 0.3478548451374538}}
+    };
+    const auto middle = std::midpoint(from, to);
+    const auto half = 0.5 * (to - from);
+    const auto part = [&](const std::array<double, 2>& node) { return node[1] * std::invoke(rate, middle + half * node[0]); };
+    return half * (part(nodes[0]) + part(nodes[1]) + part(nodes[2]) + part(nodes[3]));
+}
+
+inline auto wide(packed_float2 point) -> simd_double2 { return simd_double(simd_float2(point)); }
+
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
+
+inline auto seed_at(packed_float2 place) -> std::uint32_t {
+    const auto [across, down] = std::bit_cast<std::array<std::uint32_t, 2>>(place);
+    return shading_mixed_word(shading_mixed_word(across) ^ down);
+}
+
+MEANING("Seed of a path with these curves. One that states none keeps the draws of the place it starts at") inline auto seed_of(const vector_path& path, std::span<const vector_curve> curves)
+    -> std::uint32_t {
+    return path.seed != 0U || curves.empty() ? path.seed : seed_at(curves.front().start);
+}
+
+inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
+
+inline auto cubic(simd_float2 start, simd_float2 start_control, simd_float2 end_control, simd_float2 end, float weight = 1) -> vector_curve {
+    return {.start = start, .start_control = start_control, .end_control = end_control, .end = end, .weight = weight};
+}
+
+inline auto line(simd_float2 start, simd_float2 end) -> vector_curve { return cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
+
+MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inline auto conic(simd_float2 start, simd_float2 control, simd_float2 end, float weight = 1) -> vector_curve {
+    const auto share = 1 / (1 + 2 * weight);
+    return cubic(start, share * start + 2 * weight * share * control, share * end + 2 * weight * share * control, end, (1 + 2 * weight) / 3);
+}
 
 auto totals(const std::ranges::sized_range auto& values) -> std::vector<double> {
     std::vector<double> sums(values.size() + 1U);
@@ -523,85 +549,78 @@ inline auto heading_of(const Cubic& curve, double t) -> simd_double2 {
     return unit(simd_length(velocity) > 0 ? velocity : curve.at(std::min(t + step, 1.0)) - curve.at(std::max(t - step, 0.0)));
 }
 
-struct Measured_contour {
-    std::vector<Cubic> curves;
-    std::vector<double> distances{0.0};
-    bool closed;
+inline auto Box::around(std::span<const vector_curve> curves) -> Box {
+    return std::ranges::fold_left(curves, Box{}, [](const Box& held, const vector_curve& curve) static {
+        return held.with(wide(curve.start)).with(wide(curve.start_control)).with(wide(curve.end_control)).with(wide(curve.end));
+    });
+}
 
-    Measured_contour(const Outlined_paths& paths, const vector_contour& contour)
-        : closed{contour.closed != 0U} {
-        std::ranges::for_each(paths.pieces(contour), [&](const vector_curve& row) {
-            const auto curve = Cubic::of(row);
-            const auto end = distances.back() + curve.length_to(1.0);
-            const int count = end > distances.back() ? 1 : 0;
-            curves.append_range(std::views::repeat(curve, count));
-            distances.append_range(std::views::repeat(end, count));
-        });
-    }
-
-    auto whole() const -> double { return distances.back(); }
-
-    struct Location {
-        std::size_t curve;
-        double parameter;
+inline auto Projective::of(const packed_float3x2& matrix) -> Projective {
+    return {
+        .across = graphics::shading::Vector3::of(wide(matrix.rows[0]), 0),
+        .down = graphics::shading::Vector3::of(wide(matrix.rows[1]), 0),
+        .origin = graphics::shading::Vector3::of(wide(matrix.rows[2]), 1)
     };
+}
 
-    auto parameter_at(double along) const -> Location {
-        const auto distance = std::clamp(along, 0.0, whole());
-        const auto index = std::min(static_cast<std::size_t>(std::ranges::upper_bound(distances, distance) - distances.begin() - 1), curves.size() - 1UZ);
+inline auto Quadratic::leaving() const -> simd_double2 { return (met(start, control) ? end : control) - start; }
+
+inline auto Quadratic::arriving() const -> simd_double2 { return end - (met(control, end) ? start : control); }
+
+inline auto Quadratic::extended() const -> bool { return !met(start, end); }
+
+inline auto Cubic::of(const vector_curve& curve) -> Cubic {
+    const auto weight = double{curve.weight};
+    return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weights = {1, weight, weight, 1}};
+}
+
+inline auto Cubic::leaving() const -> simd_double2 {
+    const auto& [start, first, last, end] = controls;
+    return (!met(first, start) ? first : !met(last, start) ? last : end) - start;
+}
+
+inline auto Cubic::arriving() const -> simd_double2 {
+    const auto& [start, first, last, end] = controls;
+    return end - (!met(last, end) ? last : !met(first, end) ? first : start);
+}
+
+inline auto Cubic::length(double from, double to) const -> double {
+    return integrated(from, to, [this](double t) { return simd_length(velocity(t)); });
+}
+
+inline auto Measured_contour::append(Path_record& made, double low, double high) const -> void {
+    const auto [first, start] = parameter_at(low);
+    const auto [last, end] = parameter_at(high);
+    std::ranges::for_each(std::views::iota(first, last + std::size_t{end > 0.0}), [&](std::size_t index) {
         const auto& curve = curves[index];
-        const auto part = distance - distances[index];
-        const auto span = distances[index + 1UZ] - distances[index];
-        const auto parameter = [&](this auto&& solve, double t, double low, double high, int left) -> double {
-            const auto error = curve.length_to(t) - part;
-            const auto speed = simd_length(curve.velocity(t));
-            const auto next = speed > 0 ? t - error / speed : low;
-            const auto first = error > 0 ? low : t;
-            const auto last = error > 0 ? t : high;
-            return left == 0 || std::abs(error) <= span * 0x1p-24 ? t : solve(next > first && next < last ? next : std::midpoint(first, last), first, last, left - 1);
+        const auto from = index == first ? start : 0.0;
+        const auto to = index == last ? end : 1.0;
+        const auto cubic = [&] {
+            const auto part = (to - from) / 3.0;
+            made.verbs.push_back(vector_verb_cubic);
+            made.points.push_back(packed(curve.at(from) + part * curve.velocity(from)));
+            made.points.push_back(packed(curve.at(to) - part * curve.velocity(to)));
         };
-        return {.curve = index, .parameter = parameter(part / span, 0.0, 1.0, 20)};
-    }
+        const auto conic = [&] {
+            const auto weight = 0.5 * (3 * curve.weights[1] - 1);
+            const auto control = 0.5 * (3 * curve.weights[1] * curve.controls[1] - curve.controls[0]);
+            const auto depth = [weight](double low_end, double high_end) { return (1 - low_end) * (1 - high_end) + (low_end + high_end - 2 * low_end * high_end) * weight + low_end * high_end; };
+            const auto middle = depth(from, to);
+            const auto homogeneous = (1 - from) * (1 - to) * curve.controls[0] + (from + to - 2 * from * to) * control + from * to * curve.controls[3];
+            made.verbs.push_back(vector_verb_conic);
+            made.points.push_back(packed(homogeneous / middle));
+            made.weights.push_back(static_cast<float>(middle / std::sqrt(depth(from, from) * depth(to, to))));
+        };
+        std::is_eq(curve.weights[1] <=> 1.0) ? cubic() : conic();
+        made.points.push_back(packed(curve.at(to)));
+    });
+}
 
-    auto append(Path_record& made, double low, double high) const -> void {
-        const auto [first, start] = parameter_at(low);
-        const auto [last, end] = parameter_at(high);
-        std::ranges::for_each(std::views::iota(first, last + std::size_t{end > 0.0}), [&](std::size_t index) {
-            const auto& curve = curves[index];
-            const auto from = index == first ? start : 0.0;
-            const auto to = index == last ? end : 1.0;
-            const auto cubic = [&] {
-                const auto part = (to - from) / 3.0;
-                made.verbs.push_back(vector_verb_cubic);
-                made.points.push_back(packed(curve.at(from) + part * curve.velocity(from)));
-                made.points.push_back(packed(curve.at(to) - part * curve.velocity(to)));
-            };
-            const auto conic = [&] {
-                const auto weight = 0.5 * (3 * curve.weights[1] - 1);
-                const auto control = 0.5 * (3 * curve.weights[1] * curve.controls[1] - curve.controls[0]);
-                const auto depth = [weight](double low_end, double high_end) { return (1 - low_end) * (1 - high_end) + (low_end + high_end - 2 * low_end * high_end) * weight + low_end * high_end; };
-                const auto middle = depth(from, to);
-                const auto homogeneous = (1 - from) * (1 - to) * curve.controls[0] + (from + to - 2 * from * to) * control + from * to * curve.controls[3];
-                made.verbs.push_back(vector_verb_conic);
-                made.points.push_back(packed(homogeneous / middle));
-                made.weights.push_back(static_cast<float>(middle / std::sqrt(depth(from, from) * depth(to, to))));
-            };
-            std::is_eq(curve.weights[1] <=> 1.0) ? cubic() : conic();
-            made.points.push_back(packed(curve.at(to)));
-        });
-    }
-
-    auto point(double along) const -> simd_double2 {
-        const auto [index, t] = parameter_at(along);
-        return curves[index].at(t);
-    }
-
-    auto at(double along, std::uint32_t contour) const -> vector_mark {
-        const auto [index, t] = parameter_at(along);
-        const auto& curve = curves[index];
-        return {.place = packed(curve.at(t)), .tangent = packed(heading_of(curve, t)), .distance = static_cast<float>(std::clamp(along, 0.0, whole())), .contour = contour};
-    }
-};
+inline auto Measured_contour::at(double along, std::uint32_t contour) const -> vector_mark {
+    const auto [index, t] = parameter_at(along);
+    const auto& curve = curves[index];
+    return {.place = packed(curve.at(t)), .tangent = packed(heading_of(curve, t)), .distance = static_cast<float>(std::clamp(along, 0.0, whole())), .contour = contour};
+}
 
 }
 

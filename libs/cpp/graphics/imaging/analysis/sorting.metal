@@ -30,8 +30,6 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [ROWS]
-
 [[kernel]] void imaging_sort_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const metal::texture2d<float, metal::access::read> keys [[texture(2)]],

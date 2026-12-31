@@ -166,7 +166,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [TAPS]
+// --- [CORRELATION]
 
 [[kernel]] void imaging_correlation_taps(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -209,7 +209,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     output.write(windowed(tile, size + uint2(width, window.filter.height) - 1U, position, local, size, seen, answered), position);
 }
 
-// --- [RESIDUALS]
+// --- [DETAIL]
 
 [[kernel]] void imaging_residual_restored(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

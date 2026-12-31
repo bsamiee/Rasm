@@ -44,12 +44,16 @@ using graphics::simulation::Fluid;
 using graphics::simulation::Fluid_layer;
 using graphics::simulation::fluid_layers;
 
-// --- [GRIDS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Snapshot {
     simulation_recording record{};
     std::array<id<MTLTexture> _Nullable, fluid_layers.size()> textures{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GRIDS]
 
 auto lanes(packed_float3 value) -> openvdb::Vec3s { return {value.x, value.y, value.z}; }
 
@@ -88,7 +92,7 @@ auto written(const Snapshot& snapshot, const Fluid_layer& layer, MTLSize size, c
     return grid;
 }
 
-// --- [TRANSFER] -------------------------------------------------------------------------
+// --- [TRANSFER]
 
 auto transferred(const Queue& queue, id<MTLTexture> texture, bool reading, auto convert) -> std::expected<void, Failure> {
     const auto size = MTLSizeMake(texture.width, texture.height, texture.depth);
@@ -219,7 +223,7 @@ auto opened(const Queue& queue, const std::string& path) -> std::expected<Snapsh
 
 }
 
-// --- [INTERFACE] -----------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto simulation_fluid_keep(const simulation_fluid* fluid, const simulation_frame* frame, const char* path, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {

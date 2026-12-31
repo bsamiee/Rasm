@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
 #include "graphics/vector/ribbons.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
@@ -84,6 +85,18 @@ static_assert(sizeof(chart_buckets) == 20U && alignof(chart_buckets) == 4U && __
 static_assert(sizeof(chart_sample) == 12U && __builtin_offsetof(chart_sample, row) == 8U && sizeof(chart_bucket) == 64U && sizeof(chart_anchor) == 12U);
 static_assert(sizeof(chart_band) == 320U && alignof(chart_band) == 8U && __builtin_offsetof(chart_band, monotone) == 196U && __builtin_offsetof(chart_band, color) == 200U
               && __builtin_offsetof(chart_band, upper) == 304U);
+
+#ifndef __METAL_VERSION__
+
+typedef struct chart_series_drawing {
+    chart_frame frame;
+    chart_buckets buckets;
+    uint32_t count MEANING("Series, and lines");
+} chart_series_drawing;
+
+static_assert(sizeof(chart_series_drawing) == 124U && alignof(chart_series_drawing) == 4U && __builtin_offsetof(chart_series_drawing, count) == 120U);
+
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -169,16 +182,6 @@ MEANING("Eye that sees lines where the page lies, for vector_ribbon_slot_view") 
     const vector_ribbon_view view = {page.clip, page.extent, 0.5F * __builtin_fmaxf(right, down), nearest, 0U};
     return view;
 }
-
-// --- [PLANS]
-
-typedef struct chart_series_drawing {
-    chart_frame frame;
-    chart_buckets buckets;
-    uint32_t count MEANING("Series, and lines");
-} chart_series_drawing;
-
-static_assert(sizeof(chart_series_drawing) == 124U && alignof(chart_series_drawing) == 4U && __builtin_offsetof(chart_series_drawing, count) == 120U);
 
 [[gnu::nothrow]] MEANING("Passes that reduce series to buckets and draw lines through their rows in order, with the same pixels as all of them. The columns stay where they are, so the caller keeps "
                          "their memory on the GPU") size_t

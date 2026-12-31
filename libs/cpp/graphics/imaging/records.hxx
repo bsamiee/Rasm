@@ -12,30 +12,12 @@
 
 namespace graphics::imaging {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Value>
-auto loaded(std::span<const std::byte> bytes) -> Value {
-    Value held{};
-    std::ranges::copy(bytes.first(std::min(sizeof(Value), bytes.size())), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
-    return held;
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <std::size_t Limit>
 class Steps {
 public:
-    explicit Steps(std::span<const std::byte> bytes [[clang::lifetimebound]], std::size_t count = Limit)
-        : bytes_{bytes}, count_{data::outcomes::iterate(0UZ, [&](std::size_t index) {
-              const auto rest = bytes.subspan(starts_[index]);
-              const auto stride = loaded<parameter_step>(rest).stride;
-              const auto next = [&] {
-                  starts_[index + 1UZ] = starts_[index] + stride;
-                  return index + 1UZ;
-              };
-              return index < std::min(count, Limit) && stride >= sizeof(parameter_step) && stride <= rest.size() ? std::optional{next()} : std::nullopt;
-          })} {}
+    explicit Steps(std::span<const std::byte> bytes [[clang::lifetimebound]], std::size_t count = Limit);
 
     auto starts() const [[clang::lifetimebound]] -> std::span<const std::size_t> { return std::span{starts_}.first(count_ + 1UZ); }
 
@@ -52,5 +34,26 @@ private:
     std::array<std::size_t, Limit + 1UZ> starts_{};
     std::size_t count_;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Value>
+auto loaded(std::span<const std::byte> bytes) -> Value {
+    Value held{};
+    std::ranges::copy(bytes.first(std::min(sizeof(Value), bytes.size())), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
+    return held;
+}
+
+template <std::size_t Limit>
+Steps<Limit>::Steps(std::span<const std::byte> bytes [[clang::lifetimebound]], std::size_t count)
+    : bytes_{bytes}, count_{data::outcomes::iterate(0UZ, [&](std::size_t index) {
+          const auto rest = bytes.subspan(starts_[index]);
+          const auto stride = loaded<parameter_step>(rest).stride;
+          const auto next = [&] {
+              starts_[index + 1UZ] = starts_[index] + stride;
+              return index + 1UZ;
+          };
+          return index < std::min(count, Limit) && stride >= sizeof(parameter_step) && stride <= rest.size() ? std::optional{next()} : std::nullopt;
+      })} {}
 
 }

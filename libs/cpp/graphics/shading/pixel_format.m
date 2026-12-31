@@ -3,9 +3,7 @@
 #include <stdckdint.h>
 #include <stdint.h>
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [LAYOUT]
+// --- [VALUES] --------------------------------------------------------------------------
 
 #define TEXEL(Format, Component, Scalar, Count, Sampled, ...) \
     [MTLPixelFormat##Format] = { \
@@ -92,6 +90,10 @@ static const imaging_pixel_layout layouts[] = {
 #undef NORMAL
 #undef BLOCK
 #undef TEXEL
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LAYOUT]
 
 imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     enum { count = sizeof(layouts) / sizeof(*layouts) };

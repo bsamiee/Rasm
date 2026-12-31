@@ -32,12 +32,6 @@
 #include "rhino/geometry.h"
 #include "rhino/geometry.hxx"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct rhino_morph {
-    std::vector<std::shared_ptr<const ON_SpaceMorph>> steps;
-};
-
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::decode_optional;
@@ -47,12 +41,28 @@ using data::outcomes::present;
 using data::outcomes::require;
 using data::outcomes::traverse;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 namespace rhino::modeling {
 
 namespace {
 
 constexpr auto axes = std::views::indices(std::extent_v<decltype(rhino_cage::cv_count)>);
 constexpr std::size_t coordinates_per_point = sizeof(ON_4dPoint) / sizeof(double);
+
+}
+
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct rhino_morph {
+    std::vector<std::shared_ptr<const ON_SpaceMorph>> steps;
+};
+
+namespace rhino::modeling {
+
+namespace {
 
 struct Called_morph final : ON_SpaceMorph {
     rhino_morph_function function{};

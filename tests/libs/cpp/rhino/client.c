@@ -7,7 +7,7 @@
 #include "rhino/interface_digest.h"
 #include "rhino/session.h"
 
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static bool verify(uint64_t change) {
     const uint64_t digest = rhino_interface_digest ^ change;

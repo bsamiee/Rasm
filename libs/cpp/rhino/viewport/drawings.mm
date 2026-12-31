@@ -38,8 +38,6 @@
 #include "rhino/pixels.hxx"
 #include "rhino/threads.hxx"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extern "C" {
 
 auto CRhinoDisplayPen_New(std::int32_t color,
@@ -102,6 +100,8 @@ using data::outcomes::present;
 using data::outcomes::require;
 
 namespace rhino::viewport {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [BITMAPS]
 

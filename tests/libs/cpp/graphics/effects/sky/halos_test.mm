@@ -17,18 +17,22 @@
 
 namespace effects {
 
-using Catch::Matchers::WithinAbs;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
+using Catch::Matchers::WithinAbs;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr double degree = std::numbers::pi / 180;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sample {
     double angle;
     double light;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto brightest(const std::vector<Sample>& seen, double least, double most, double pitch) -> double {
     std::vector<std::pair<double, double>> rings(static_cast<std::size_t>((most - least) / pitch));

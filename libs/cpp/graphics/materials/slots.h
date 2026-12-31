@@ -6,6 +6,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/shapes.h"
@@ -20,10 +21,6 @@ enum { material_spatial_guides_constant = 6 };
 
 #ifdef __METAL_VERSION__
 constant bool material_spatial_guides [[function_constant(material_spatial_guides_constant)]];
-
-static inline auto spatial_guides() -> bool { return is_function_constant_defined(material_spatial_guides) && material_spatial_guides; }
-
-[[visible, gnu::noinline]] auto material_guide_sample(const device void* source, const Surface_location& at) -> Field_sample;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,6 +64,10 @@ static_assert(sizeof(material_guide) == 72U && alignof(material_guide) == 8U && 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+static inline auto spatial_guides() -> bool { return is_function_constant_defined(material_spatial_guides) && material_spatial_guides; }
+
+[[visible, gnu::noinline]] auto material_guide_sample(const device void* source, const Surface_location& at) -> Field_sample;
 
 inline auto material_field_map::operator()(const Surface_location& at) const -> Dual<2> {
     const auto texture = picture();

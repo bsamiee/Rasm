@@ -61,9 +61,10 @@ static_assert(sizeof(imaging_difference_settings) == 56U && alignof(imaging_diff
 static_assert(sizeof(imaging_matte) == 8U && alignof(imaging_matte) == 8U);
 static_assert(sizeof(imaging_world_position) == 200U && alignof(imaging_world_position) == 4U);
 
+#ifdef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
 inline auto channels_applied(const float4 color, const Step_site site, const imaging_channels routes) -> float4 {
     const uint2 position = site.texel;
     const float4 second = !metal::is_null_texture(routes.source) && metal::all(position < texture_extent(routes.source)) ? routes.source.read(position) : float4(0.0F);
@@ -108,4 +109,5 @@ inline auto matte_applied(const float4 color, const float2, const imaging_matte 
     const auto material = [&] { return uint(index) < table_size(parameters.table) ? table_entry(parameters.table, uint(index)) : float4(0.0F); };
     return !metal::is_null_texture(parameters.table) && index >= 0.0F && index < 0x1p32F && index == metal::trunc(index) ? material() : float4(0.0F);
 }
+
 #endif

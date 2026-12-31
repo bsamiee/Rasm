@@ -67,6 +67,8 @@ protected:
     }
 
 private:
+    test::metal::Compute_harness harness_ = test::metal::checked(test::metal::Compute_harness::open());
+
     template <test::metal::Readback Output, auto Cases>
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const test::metal::Texture_binding> textures, const auto&... inputs) const {
         @autoreleasepool {
@@ -90,8 +92,6 @@ private:
                 harness_.run(steps).and_then([&] { return harness_.read<Output>(output); }))};
         }
     }
-
-    test::metal::Compute_harness harness_ = test::metal::checked(test::metal::Compute_harness::open());
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

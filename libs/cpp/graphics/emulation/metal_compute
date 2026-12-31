@@ -16,15 +16,11 @@ enum thread_scope { thread_scope_thread, thread_scope_simdgroup, thread_scope_th
 
 constexpr auto operator|(const mem_flags left, const mem_flags right) -> mem_flags { return mem_flags(int(left) | int(right)); }
 
-// --- [BARRIERS]
-
 [[gnu::always_inline]] inline auto threadgroup_barrier(const mem_flags, const auto...) -> void { emulation_lane_current() != nullptr ? emulation_lanes_wait(emulation_scope_threadgroup) : void(); }
 
 [[gnu::always_inline]] inline auto simdgroup_barrier(const mem_flags, const auto...) -> void { emulation_lane_current() != nullptr ? emulation_lanes_wait(emulation_scope_simdgroup) : void(); }
 
 namespace emulation {
-
-// --- [MEMORY]
 
 template <typename T, typename Key>
 inline const char group_memory_key = 0;

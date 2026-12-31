@@ -14,10 +14,6 @@
 #include "graphics/simulation/world.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { simulation_reaction_constant_model = 0, simulation_reaction_tile = 16, simulation_reaction_rings = 4, simulation_reaction_padded = 24 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_model : uint32_t {
@@ -71,28 +67,6 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_rol
 static_assert(sizeof(simulation_reaction_parameters) == 44U && alignof(simulation_reaction_parameters) == 4U && __builtin_offsetof(simulation_reaction_parameters, grain) == 24U);
 static_assert(sizeof(simulation_reaction_leg) == sizeof(simulation_domain) + 64U && __builtin_offsetof(simulation_reaction_leg, unit) == sizeof(simulation_domain) + 44U);
 
-// --- [PRESETS]
-
-PRESET(simulation_reaction_parameters, maze) = {
-    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
-};
-PRESET(simulation_reaction_parameters, stripes) = {
-    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .grain = {1.0F, 0.0F}, .stretch = 2.0F, .height = 0.002F
-};
-PRESET(simulation_reaction_parameters, spots) = {
-    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0635F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
-};
-PRESET(simulation_reaction_parameters, worms) = {
-    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.05F, 0.0645F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
-};
-PRESET(simulation_reaction_parameters, holes) = {
-    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.04F, 0.0572F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
-};
-PRESET(simulation_reaction_parameters, rings) = {
-    .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F, .period = 1.25F
-};
-PRESET(simulation_reaction_parameters, spiral) = {.model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F};
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -121,11 +95,51 @@ typedef struct SUBJECT(pattern) simulation_reaction_scene {
 
 typedef struct REFERENCE simulation_reaction simulation_reaction;
 
+#pragma clang assume_nonnull end
+
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { simulation_reaction_constant_model = 0, simulation_reaction_tile = 16, simulation_reaction_rings = 4, simulation_reaction_padded = 24 };
+
+PRESET(simulation_reaction_parameters, maze) = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+
+PRESET(simulation_reaction_parameters, stripes) = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .grain = {1.0F, 0.0F}, .stretch = 2.0F, .height = 0.002F
+};
+
+PRESET(simulation_reaction_parameters, spots) = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0635F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+
+PRESET(simulation_reaction_parameters, worms) = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.05F, 0.0645F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+
+PRESET(simulation_reaction_parameters, holes) = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.04F, 0.0572F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+
+PRESET(simulation_reaction_parameters, rings) = {
+    .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F, .period = 1.25F
+};
+
+PRESET(simulation_reaction_parameters, spiral) = {.model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F};
+
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#pragma clang assume_nonnull begin
+
+// --- [PASS_ORDER]
 
 [[gnu::nothrow]] MEANING("Largest cell side in meters that resolves the requested pattern spacing") double simulation_reaction_maximum_cell(const simulation_reaction_parameters* parameters);
 
@@ -150,10 +164,10 @@ extern "C" {
 
 [[gnu::nothrow]] void simulation_reaction_destroy(simulation_reaction* _Nullable reaction);
 
+#pragma clang assume_nonnull end
+
 #ifdef __cplusplus
 }
 #endif
-
-#pragma clang assume_nonnull end
 
 #endif

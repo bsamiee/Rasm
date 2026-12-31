@@ -20,14 +20,15 @@
 
 namespace effects {
 
+namespace {
+
 using Catch::Matchers::WithinRel;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 8U;
 constexpr shading_medium fog{.absorption = {.x = 0.01F, .y = 0.02F, .z = 0.1F}, .scattering = {.x = 0.04F, .y = 0.08F, .z = 0.1F}};
+
 constexpr effect_volume bank{
     .place = {.origin = {.x = -20, .y = -20, .z = -8}},
     .size = {.x = 40, .y = 40, .z = 5},
@@ -35,6 +36,8 @@ constexpr effect_volume bank{
     .medium = {.code = shading_medium_form_coefficients, .coefficients = fog},
     .tint = {.x = 1, .y = 1, .z = 1}
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto lit_bank(const shading_light& sun, std::uint32_t samples) -> effect_volume_scene {
     return {

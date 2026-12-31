@@ -1,11 +1,30 @@
 #pragma once
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 enum { shading_gamma_terms = 64U };
 
 #ifdef __METAL_VERSION__
+
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "iteration.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant metal::array<float2, 9> erfinv_coefficients{
+    {{2.81022636e-08F, -0.000200214257F},
+        {3.43273939e-07F, 0.000100950558F},
+        {-3.5233877e-06F, 0.00134934322F},
+        {-4.39150654e-06F, -0.00367342844F},
+        {0.00021858087F, 0.00573950773F},
+        {-0.00125372503F, -0.0076224613F},
+        {-0.00417768164F, 0.00943887047F},
+        {0.246640727F, 1.00167406F},
+        {1.50140941F, 2.83297682F}}
+};
+
+constexpr constant float triangular_reach MEANING("Farthest a triangular draw strays, in standard deviations") = 2.4494897F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,6 +42,14 @@ struct Rational {
 struct Quadratic_roots {
     float discriminant MEANING("Below 0 where there is no root");
     float2 at MEANING("The root that takes the square root away, then the one that adds it. Both are the one root of a straight line");
+};
+
+struct Normal_excess {
+    float share MEANING("Share of a normal value that lies above 0");
+    float mean MEANING("Mean of what lies above, 0 counted for the rest");
+    float bend MEANING("Change of the share with the mean of the value");
+
+    static auto of(const float level, const float deviation) -> Normal_excess;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,30 +151,12 @@ static inline auto normal_mean_between(const T low, const T high) -> T {
     return metal::clamp(metal::select(mean, -mean, mirrored), low, high);
 }
 
-struct Normal_excess {
-    float share MEANING("Share of a normal value that lies above 0");
-    float mean MEANING("Mean of what lies above, 0 counted for the rest");
-    float bend MEANING("Change of the share with the mean of the value");
-
-    static auto of(const float level, const float deviation) -> Normal_excess {
-        const float standard = level / deviation;
-        const float share = normal_survival(-standard);
-        const float density = normal_density(standard);
-        return {share, metal::max(level * share + deviation * density, 0.0F), density / deviation};
-    }
-};
-
-constexpr constant metal::array<float2, 9> erfinv_coefficients{
-    {{2.81022636e-08F, -0.000200214257F},
-        {3.43273939e-07F, 0.000100950558F},
-        {-3.5233877e-06F, 0.00134934322F},
-        {-4.39150654e-06F, -0.00367342844F},
-        {0.00021858087F, 0.00573950773F},
-        {-0.00125372503F, -0.0076224613F},
-        {-0.00417768164F, 0.00943887047F},
-        {0.246640727F, 1.00167406F},
-        {1.50140941F, 2.83297682F}}
-};
+inline auto Normal_excess::of(const float level, const float deviation) -> Normal_excess {
+    const float standard = level / deviation;
+    const float share = normal_survival(-standard);
+    const float density = normal_density(standard);
+    return {share, metal::max(level * share + deviation * density, 0.0F), density / deviation};
+}
 
 template <typename T>
 [[gnu::always_inline]] static inline auto erfinv(const T x, const T w) -> T {
@@ -187,8 +196,6 @@ static inline auto triangular_quantile(const T p) -> T {
     const T centered = 2.0F * p - 1.0F;
     return metal::copysign(1.0F - metal::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered);
 }
-
-constexpr constant float triangular_reach MEANING("Farthest a triangular draw strays, in standard deviations") = 2.4494897F;
 
 MEANING("Draw with a deviation of 1 that has a largest and a smallest, for a search that must end") template <typename T>
 static inline auto triangular_draw(const T rank) -> T {

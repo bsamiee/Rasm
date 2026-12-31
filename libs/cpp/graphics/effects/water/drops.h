@@ -11,17 +11,19 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum {
     effect_drops_most = 16384,
     effect_drops_most_strokes = 64,
     effect_drops_beside MEANING("Pixels aside at which the water is read again, to find how far apart neighboring pixels see the scene") = 1
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_drops_role : uint32_t {
     effect_drops_role_picture MEANING("The scene seen through the wet pane"),

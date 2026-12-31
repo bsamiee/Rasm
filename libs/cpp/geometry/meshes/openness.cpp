@@ -73,6 +73,12 @@ auto look_of(const mesh_openness& asked) -> Look {
     return {.ways = std::move(ways), .center = center, .reach = asked.reach > 0.0F ? asked.reach : std::numeric_limits<float>::infinity(), .reference = reference, .own = own};
 }
 
+auto valid(const mesh_openness& asked) -> bool {
+    return vector_of(asked.toward).allFinite() && asked.error > 0.0F && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F && asked.space <= mesh_space_raster;
+}
+
+// --- [OPENNESS]
+
 auto exposure(const Scene& scene, const Look& look, const Surface_point& point, bool with_open) -> Open_sum {
     constexpr auto faint = 1.0e-6F;
     const Eigen::Vector3f face = point.face();
@@ -89,23 +95,6 @@ auto exposure(const Scene& scene, const Look& look, const Surface_point& point, 
     });
     return {.way = sum.way / sum.total + faint * face, .open = sum.open / sum.total, .received = look.reference > 0.0F ? sum.received / look.reference : 0.0F, .total = 1.0F};
 }
-
-auto depth(const Look& look, const Surface_point& at) -> Hit {
-    const Shape& shape = *at.body.get().shape;
-    const Eigen::Vector3f inward = -shape.face(at.triangle).stableNormalized();
-    const Eigen::Vector3f origin = lifted(at.within(), inward);
-    const Eigen::Matrix3f turn = turned_to(inward);
-    const auto ways = std::ranges::fold_left(look.ways, Way_out{}, [&](const Way_out& held, const Eigen::Vector3f& way) {
-        return shape.way_out(origin, turn * way, look.reach / way.z())
-            .transform([&](const Hit& hit) {
-                return Way_out{.thinness = held.thinness + 1.0F / std::max(way.z() * hit.distance, std::numeric_limits<float>::min()), .end = std::ranges::min(held.end, hit, {}, &Hit::distance)};
-            })
-            .value_or(Way_out{.thinness = held.thinness + 1.0F / look.reach, .end = held.end});
-    });
-    return {.site = ways.end.site, .distance = ways.thinness > 0.0F ? static_cast<float>(look.ways.size()) / ways.thinness : 0.0F};
-}
-
-// --- [CHANGES]
 
 auto shelters(const Cell_reach& cell, const Placed& body, const Eigen::AlignedBox3f& other, const mesh_openness& asked) -> bool {
     constexpr auto kept_share = 0.5F;
@@ -127,13 +116,7 @@ auto shelters(const Cell_reach& cell, const Placed& body, const Eigen::AlignedBo
     return rise > 0.0F && lies_toward && (asked.reach <= 0.0F || gap < asked.reach) && shown > kept_share * asked.error * std::numbers::pi_v<float> * sine * sine * gap * gap;
 }
 
-auto valid(const mesh_openness& asked) -> bool {
-    return vector_of(asked.toward).allFinite() && asked.error > 0.0F && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F && asked.space <= mesh_space_raster;
 }
-
-}
-
-// --- [OPENNESS]
 
 extern "C" mesh_status mesh_openness_measure(
     const mesh_places* places, const mesh_openness* openness, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float4* _Nullable open, float* _Nullable received) noexcept {
@@ -201,6 +184,25 @@ extern "C" mesh_status mesh_openness_changes_find(const mesh_atlas* atlas,
 }
 
 // --- [THICKNESS]
+
+namespace {
+
+auto depth(const Look& look, const Surface_point& at) -> Hit {
+    const Shape& shape = *at.body.get().shape;
+    const Eigen::Vector3f inward = -shape.face(at.triangle).stableNormalized();
+    const Eigen::Vector3f origin = lifted(at.within(), inward);
+    const Eigen::Matrix3f turn = turned_to(inward);
+    const auto ways = std::ranges::fold_left(look.ways, Way_out{}, [&](const Way_out& held, const Eigen::Vector3f& way) {
+        return shape.way_out(origin, turn * way, look.reach / way.z())
+            .transform([&](const Hit& hit) {
+                return Way_out{.thinness = held.thinness + 1.0F / std::max(way.z() * hit.distance, std::numeric_limits<float>::min()), .end = std::ranges::min(held.end, hit, {}, &Hit::distance)};
+            })
+            .value_or(Way_out{.thinness = held.thinness + 1.0F / look.reach, .end = held.end});
+    });
+    return {.site = ways.end.site, .distance = ways.thinness > 0.0F ? static_cast<float>(look.ways.size()) / ways.thinness : 0.0F};
+}
+
+}
 
 extern "C" mesh_status mesh_thickness_measure(
     const mesh_places* places, const mesh_thickness* thickness, const uint32_t* _Nullable cancelled, double* _Nullable share, float* _Nullable depths, mesh_site* _Nullable ends) noexcept {

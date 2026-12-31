@@ -99,6 +99,21 @@ private:
     }
 };
 
+struct Patch {
+    static constexpr constant uint most = (2U * imaging_repair_most_radius + 1U) * (2U * imaging_repair_most_radius + 1U);
+
+    int radius;
+
+    explicit Patch(const uint wanted)
+        : radius(int(metal::clamp(wanted, 1U, uint(imaging_repair_most_radius)))) {}
+
+    auto side() const -> uint { return 2U * uint(radius) + 1U; }
+
+    auto taps() const -> Steps<most> { return Steps<most>(side() * side()); }
+
+    auto spot(const uint tap) const -> int2 { return int2(uint2(tap % side(), tap / side())) - radius; }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto known_texel(const metal::texture2d<float, metal::access::read> level, const int2 at) -> float4 {
@@ -131,21 +146,6 @@ inline auto reduced_share(const int2 offset) -> float {
     const int2 away = metal::abs(offset);
     return metal::all(away <= 2) ? reduced_shares[away.x] * reduced_shares[away.y] : 0.0F;
 }
-
-struct Patch {
-    static constexpr constant uint most = (2U * imaging_repair_most_radius + 1U) * (2U * imaging_repair_most_radius + 1U);
-
-    int radius;
-
-    explicit Patch(const uint wanted)
-        : radius(int(metal::clamp(wanted, 1U, uint(imaging_repair_most_radius)))) {}
-
-    auto side() const -> uint { return 2U * uint(radius) + 1U; }
-
-    auto taps() const -> Steps<most> { return Steps<most>(side() * side()); }
-
-    auto spot(const uint tap) const -> int2 { return int2(uint2(tap % side(), tap / side())) - radius; }
-};
 
 }
 

@@ -26,7 +26,7 @@ using Catch::Matchers::RangeEquals;
 using test::metal::Extent;
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
 

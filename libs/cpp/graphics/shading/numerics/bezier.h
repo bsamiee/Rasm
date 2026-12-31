@@ -23,31 +23,6 @@ struct Quadratic_nearest {
     float parameter;
 };
 
-struct Polyline_nearest {
-    float squared MEANING("Square of the distance to the path, infinite before any segment") = INFINITY;
-    float aside = 0.0F;
-    float side MEANING("1 left of the path, -1 right of it") = 1.0F;
-    float run MEANING("Way along the path to the nearest place") = 0.0F;
-    float share MEANING("Share of its segment before that place") = 0.0F;
-    uint segment = 0U;
-    float2 offset MEANING("Way from that place to the point") = float2(0.0F);
-    float2 heading = float2(1.0F, 0.0F);
-
-    auto against(const float2 at, const float3 from, const float3 to, const uint index) const -> Polyline_nearest {
-        constexpr float level = 0x1p-12F;
-        const float2 edge = to.xy - from.xy;
-        const float2 reach = at - from.xy;
-        const float span = metal::length_squared(edge);
-        const float along = metal::saturate(safe_div(metal::dot(reach, edge), span));
-        const float2 beside = reach - along * edge;
-        const float found = metal::length_squared(beside);
-        const float inverse = metal::rsqrt(metal::max(span, FLT_MIN));
-        const float turned = wedge(edge, reach) * inverse;
-        const bool nearer = found < squared * (1.0F - level) || (found <= squared * (1.0F + level) && metal::abs(turned) > aside);
-        return nearer && span > 0.0F ? Polyline_nearest{found, metal::abs(turned), turned < 0.0F ? -1.0F : 1.0F, metal::mix(from.z, to.z, along), along, index, beside, edge * inverse} : *this;
-    }
-};
-
 struct Quadratic_curve {
     float2 start;
     float2 control;
@@ -171,6 +146,33 @@ struct Quadratic_curve {
             return Nearest{within ? metal::min(held.squared, metal::length_squared(arc.closest(point).offset)) : held.squared, held.winding + (crossed ? arc.winding(point) : 0)};
         });
         return metal::copysign(metal::sqrt(nearest.squared), nearest.winding == 0 ? 1.0F : -1.0F);
+    }
+};
+
+// --- [POLYLINES]
+
+struct Polyline_nearest {
+    float squared MEANING("Square of the distance to the path, infinite before any segment") = INFINITY;
+    float aside = 0.0F;
+    float side MEANING("1 left of the path, -1 right of it") = 1.0F;
+    float run MEANING("Way along the path to the nearest place") = 0.0F;
+    float share MEANING("Share of its segment before that place") = 0.0F;
+    uint segment = 0U;
+    float2 offset MEANING("Way from that place to the point") = float2(0.0F);
+    float2 heading = float2(1.0F, 0.0F);
+
+    auto against(const float2 at, const float3 from, const float3 to, const uint index) const -> Polyline_nearest {
+        constexpr float level = 0x1p-12F;
+        const float2 edge = to.xy - from.xy;
+        const float2 reach = at - from.xy;
+        const float span = metal::length_squared(edge);
+        const float along = metal::saturate(safe_div(metal::dot(reach, edge), span));
+        const float2 beside = reach - along * edge;
+        const float found = metal::length_squared(beside);
+        const float inverse = metal::rsqrt(metal::max(span, FLT_MIN));
+        const float turned = wedge(edge, reach) * inverse;
+        const bool nearer = found < squared * (1.0F - level) || (found <= squared * (1.0F + level) && metal::abs(turned) > aside);
+        return nearer && span > 0.0F ? Polyline_nearest{found, metal::abs(turned), turned < 0.0F ? -1.0F : 1.0F, metal::mix(from.z, to.z, along), along, index, beside, edge * inverse} : *this;
     }
 };
 
@@ -341,7 +343,7 @@ struct Cubic_lengths {
     }
 };
 
-// --- [APPROXIMATION]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_curve {
 #pragma METAL fp math_mode(safe)

@@ -1465,8 +1465,6 @@ MEANING("Reads every crack at a place. The last argument gives the share left th
         const Surface_location stock = frame.stock;
         const auto reciprocal = reciprocal_steps(stock);
 
-        // --- [PIECES]
-
         const auto spun = [&](const Fractured& held, const float3 center, const uint key, const float free) __attribute__((always_inline)) {
             const auto spin = cracks.motion.spin(key, frame.seed, free);
             const Surface_location carried = (spin * held.stock.shifted(-center)).shifted(center);
@@ -1519,8 +1517,6 @@ MEANING("Reads every crack at a place. The last argument gives the share left th
         };
         const Fractured laid = set.divides() ? parted() : met;
         const Fractured split = with<&Fractured::unseen>(laid, fold(set.generations(), laid.unseen, crowded));
-
-        // --- [BLOWS]
 
         const auto struck = [&]() __attribute__((always_inline)) {
             const Crack_place star = cracks.star.at(frame.seed, with<&Surface_location::point>(stock, frame.axes * (frame.at - frame.aside)));

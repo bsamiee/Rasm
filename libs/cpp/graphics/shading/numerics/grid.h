@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "iteration.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

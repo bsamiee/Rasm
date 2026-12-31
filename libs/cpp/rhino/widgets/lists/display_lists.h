@@ -25,25 +25,15 @@ extern "C" {
 // --- [ALIASES]
 
 typedef int32_t rhino_arrow_type;
-
 typedef uint8_t rhino_angle_format;
-
 typedef int32_t rhino_point_style;
-
 typedef int32_t rhino_gradient_type;
-
 typedef uint8_t rhino_font_weight;
-
 typedef uint8_t rhino_font_style;
-
 typedef uint8_t rhino_font_stretch;
-
 typedef uint8_t rhino_text_horizontal_alignment;
-
 typedef uint8_t rhino_text_vertical_alignment;
-
 typedef int32_t rhino_lighting_schema;
-
 typedef int32_t rhino_active_space;
 
 // --- [PARAMETERS]

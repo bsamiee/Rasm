@@ -126,7 +126,7 @@ auto converted(const float4 stored, const imaging_present_color color, const uin
     return unchanged ? float4(stored.rgb, alpha == shading_color_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, alpha, 1.0F, at, straight);
 }
 
-// --- [TEXTURE_ACCESS]
+// --- [PRESENTATION]
 
 auto sample_image(const metal::texture2d<float> source, const float2 at, const metal::float2x2 steps, constant imaging_present_uniforms& uniforms) -> float4 {
     constexpr float same_size = 1.01F;
@@ -220,7 +220,7 @@ auto presented(const thread Present_sheet& sheet, const metal::texture2d<float> 
     return presented(in, source, uniforms, [&](const uint index) { return !sectioned(in.clip_position.interpolate_at_sample(index), planes, uniforms.sections); });
 }
 
-// --- [PIXEL_TRANSFER]
+// --- [CONVERSION]
 
 [[kernel]] void imaging_present_convert(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant imaging_present_color& color [[buffer(0)]]) {

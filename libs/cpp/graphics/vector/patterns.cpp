@@ -28,13 +28,10 @@
 #pragma clang assume_nonnull begin
 
 namespace graphics::vector {
+
 namespace {
 
-auto right_of(simd_double2 way) -> simd_double2 { return {-way.y, way.x}; }
-
-auto rotated(simd_double2 way, double radians) -> simd_double2 { return std::cos(radians) * way + std::sin(radians) * right_of(way); }
-
-auto turn_of(simd_double2 from, simd_double2 to) -> double { return std::atan2(simd_dot(right_of(from), to), simd_dot(from, to)); }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Reading {
     double size;
@@ -70,20 +67,7 @@ struct Corner {
     double angle;
     bool split;
 
-    auto tangent(vector_mark_site site) const -> simd_double2 {
-        switch (site) {
-        case vector_mark_site_start:
-            return leaving;
-        case vector_mark_site_end:
-            return entering;
-        case vector_mark_site_side:
-        case vector_mark_site_branch:
-        case vector_mark_site_outer:
-        case vector_mark_site_inner:
-        case vector_mark_site_turning:
-            return rotated(entering, angle * 0.5);
-        }
-    }
+    auto tangent(vector_mark_site site) const -> simd_double2;
 };
 
 struct Interval {
@@ -159,31 +143,7 @@ struct Run {
         }) | std::ranges::to<std::vector>();
     }
 
-    auto turns() const -> std::vector<Interval> {
-        constexpr auto divisions = 32;
-        const auto angle = double{brush.row.angle};
-        const auto boundary = [&](double at) { return static_cast<std::size_t>(std::ranges::lower_bound(line.get().distances, at) - line.get().distances.begin()); };
-        const auto trace = std::views::iota(boundary(start), boundary(end))
-                           | std::views::transform([&](std::size_t index) {
-                                 return std::views::indices(divisions + 1) | std::views::transform([&, index](int step) {
-                                     const auto& curve = line.get().curves[index];
-                                     const auto t = static_cast<double>(step) / divisions;
-                                     return std::pair{line.get().distances[index] + curve.length_to(t), heading_of(curve, t)};
-                                 });
-                             })
-                           | std::views::join
-                           | std::ranges::to<std::vector>();
-        const auto increments =
-            trace | std::views::adjacent_transform<2>([](const auto& before, const auto& after) static { return std::abs(turn_of(before.second, after.second)); }) | std::ranges::to<std::vector>();
-        const auto angles = totals(increments);
-        const auto count = angle > 0 ? static_cast<std::size_t>(std::min(std::floor(angles.back() / angle), double{vector_curve_limit})) : 0UZ;
-        return std::views::indices(count) | std::views::transform([&](std::size_t index) {
-            const auto turn = angle * (static_cast<double>(index) + 1);
-            const auto last = std::min(static_cast<std::size_t>(std::ranges::lower_bound(angles, turn) - angles.begin()), angles.size() - 1UZ);
-            const auto at = std::lerp(trace[last - 1UZ].first, trace[last].first, (turn - angles[last - 1UZ]) / increments[last - 1UZ]);
-            return Interval{.at = at};
-        }) | std::ranges::to<std::vector>();
-    }
+    auto turns() const -> std::vector<Interval>;
 
     auto marks() const -> std::vector<Interval> {
         const auto site = brush.row.site;
@@ -211,28 +171,6 @@ struct Run {
         return {};
     }
 };
-
-auto along(const Outlined_paths& outlines, const Brush& brush, auto draw) -> void {
-    std::ranges::for_each(std::views::indices(outlines.contours.size()), [&](std::size_t index) {
-        const Measured_contour line{outlines, outlines.contours[index]};
-        const auto corners = std::views::indices(line.curves.size()) | std::views::drop(line.closed ? 0 : 1) | std::views::transform([&](std::size_t curve) {
-            const auto incoming = heading_of(line.curves[curve == 0UZ ? line.curves.size() - 1UZ : curve - 1UZ], 1);
-            const auto outgoing = heading_of(line.curves[curve], 0);
-            const auto angle = turn_of(incoming, outgoing);
-            const bool split = brush.row.restart != 0U || std::abs(angle) > std::numbers::pi * 0.75;
-            return std::abs(angle) > 0x1p-12 ? std::optional{Corner{.along = line.distances[curve], .entering = incoming, .leaving = outgoing, .angle = angle, .split = split}} : std::nullopt;
-        }) | std::views::join | std::ranges::to<std::vector>();
-        std::vector<double> cuts{0};
-        cuts.append_range(corners | std::views::filter(&Corner::split) | std::views::transform(&Corner::along));
-        cuts.push_back(line.whole());
-        std::ranges::for_each(cuts | std::views::adjacent<2>, [&](const auto& interval) {
-            const auto [start, end] = interval;
-            const Run run{.line = line, .corners = corners, .brush = brush, .start = start, .end = end, .contour = static_cast<std::uint32_t>(index), .wraps = line.closed && cuts.size() == 2UZ};
-            const auto pieces = end > start ? run.marks() : std::vector<Interval>{};
-            std::ranges::for_each(std::views::indices(pieces.size()), [&](std::size_t number) { draw(run, pieces[number], number); });
-        });
-    });
-}
 
 struct Figure {
     std::span<const vector_contour> contours;
@@ -267,78 +205,10 @@ struct Stamp {
         return interval.extent > 0 && length > 0 ? fitted() : x * width;
     }
 
-    auto inside() const -> bool {
-        const auto bounds = figure.bounds;
-        const auto reach = [&](double x, double y) { return rotated(simd_double2{along_axis(x), y * width * reflection}, angle).x; };
-        const auto [low, high] =
-            std::ranges::minmax(std::array{reach(bounds.low.x, bounds.low.y), reach(bounds.low.x, bounds.high.y), reach(bounds.high.x, bounds.low.y), reach(bounds.high.x, bounds.high.y)});
-        return run.wraps || run.brush.row.whole == 0U || (interval.at + low >= run.start && interval.at + high <= run.end);
-    }
-
-    auto corner(const Corner& bend, double delta, double across) const -> simd_double2 {
-        const auto way = unit(bend.entering + bend.leaving);
-        const auto middle = run.line.get().point(bend.along);
-        const auto miter = across / simd_dot(way, bend.entering);
-        const auto back = std::abs(miter * simd_dot(right_of(way), bend.entering));
-        const auto part = back > 0 ? std::clamp(0.5 + 0.5 * delta / back, 0.0, 1.0) : 0.5;
-        const auto entering = right_of(bend.entering);
-        const auto leaving = right_of(bend.leaving);
-        const auto ahead = delta < 0 ? bend.entering : bend.leaving;
-        const auto joint = middle + right_of(way) * miter;
-        const auto inner = across * bend.angle > 0;
-        const auto tip = inner ? joint : middle + across * right_of(ahead);
-        const auto edge = middle + ahead * delta + across * right_of(ahead);
-        const auto outer = [&] {
-            switch (run.brush.row.join) {
-            case vector_join_miter:
-                return joint + (edge - joint) * (std::abs(delta) / back);
-            case vector_join_round:
-                return middle + across * rotated(entering, part * bend.angle);
-            case vector_join_bevel:
-                return middle + across * (entering + (leaving - entering) * part);
-            }
-            return tip;
-        };
-        return inner || back <= 0 ? tip : outer();
-    }
-
-    auto bent(double along, double across) const -> simd_double2 {
-        const auto distance = run.distance(along);
-        const auto place = [&](double at) { return run.line.get().at(run.distance(at), run.contour); };
-        const auto near = std::ranges::lower_bound(run.corners, distance, std::ranges::less{}, &Corner::along);
-        const auto index = static_cast<std::size_t>(near - run.corners.begin());
-        const auto count = run.corners.size();
-        const std::array candidates{index < count ? index : run.wraps ? 0UZ : count, index > 0UZ ? index - 1UZ : run.wraps && count > 0UZ ? count - 1UZ : count};
-        const auto delta = [&](const Corner& bend) { return run.wraps ? std::remainder(distance - bend.along, run.line.get().whole()) : distance - bend.along; };
-        const auto joined = std::ranges::find_if(candidates, [&](std::size_t candidate) {
-            return candidate < count && !run.corners[candidate].split && std::abs(delta(run.corners[candidate])) <= std::abs(across * std::tan(0.5 * run.corners[candidate].angle));
-        });
-        const auto curved = [&] {
-            const auto here = place(distance);
-            const auto stride = std::min(run.line.get().whole() * 0.01, std::max(tolerance, width * 0.01));
-            const auto low = run.wraps ? distance - stride : std::max(run.start, distance - stride);
-            const auto high = run.wraps ? distance + stride : std::min(run.end, distance + stride);
-            const auto curvature = turn_of(wide(place(low).tangent), wide(place(high).tangent)) / (high - low);
-            const auto bend = across * curvature;
-            const auto shift = bend < 0.5 ? 2 * across / (1 + std::sqrt(1 - 2 * bend)) : 1 / curvature;
-            const auto tangent = !run.wraps && distance >= run.end ? wide(place(std::nextafter(run.end, run.start)).tangent) : wide(here.tangent);
-            return wide(here.place) + right_of(tangent) * shift;
-        };
-        return joined == candidates.end() ? curved() : corner(run.corners[*joined], delta(run.corners[*joined]), across);
-    }
-
-    auto map(simd_double2 at) const -> simd_double2 {
-        const auto local = rotated(simd_double2{along_axis(at.x), at.y * width * reflection}, angle);
-        const auto& row = run.brush.row;
-        const auto tangent = wide(anchor.tangent);
-        const auto rigid = [&] {
-            const auto axis = row.form == vector_mark_form_upright ? simd_double2{1, 0} : tangent;
-            const auto up = wide(row.up);
-            const auto way = simd_dot(right_of(rotated(axis, angle)), up) > 0 ? -axis : axis;
-            return wide(anchor.place) + offset * right_of(tangent) + local.x * way + local.y * right_of(way);
-        };
-        return row.form == vector_mark_form_bent ? bent(interval.at + local.x, offset + local.y) : rigid();
-    }
+    auto inside() const -> bool;
+    auto corner(const Corner& bend, double delta, double across) const -> simd_double2;
+    auto bent(double along, double across) const -> simd_double2;
+    auto map(simd_double2 at) const -> simd_double2;
 
     auto trace(std::vector<packed_float2>& points, const Cubic& curve, double start, double end, simd_double2 from, simd_double2 to, int left) const -> void {
         const auto middle = std::midpoint(start, end);
@@ -362,6 +232,150 @@ struct Stamp {
         });
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto right_of(simd_double2 way) -> simd_double2 { return {-way.y, way.x}; }
+
+auto rotated(simd_double2 way, double radians) -> simd_double2 { return std::cos(radians) * way + std::sin(radians) * right_of(way); }
+
+auto turn_of(simd_double2 from, simd_double2 to) -> double { return std::atan2(simd_dot(right_of(from), to), simd_dot(from, to)); }
+
+auto Corner::tangent(vector_mark_site site) const -> simd_double2 {
+    switch (site) {
+    case vector_mark_site_start:
+        return leaving;
+    case vector_mark_site_end:
+        return entering;
+    case vector_mark_site_side:
+    case vector_mark_site_branch:
+    case vector_mark_site_outer:
+    case vector_mark_site_inner:
+    case vector_mark_site_turning:
+        return rotated(entering, angle * 0.5);
+    }
+}
+
+auto Run::turns() const -> std::vector<Interval> {
+    constexpr auto divisions = 32;
+    const auto angle = double{brush.row.angle};
+    const auto boundary = [&](double at) { return static_cast<std::size_t>(std::ranges::lower_bound(line.get().distances, at) - line.get().distances.begin()); };
+    const auto trace = std::views::iota(boundary(start), boundary(end))
+                       | std::views::transform([&](std::size_t index) {
+                             return std::views::indices(divisions + 1) | std::views::transform([&, index](int step) {
+                                 const auto& curve = line.get().curves[index];
+                                 const auto t = static_cast<double>(step) / divisions;
+                                 return std::pair{line.get().distances[index] + curve.length_to(t), heading_of(curve, t)};
+                             });
+                         })
+                       | std::views::join
+                       | std::ranges::to<std::vector>();
+    const auto increments =
+        trace | std::views::adjacent_transform<2>([](const auto& before, const auto& after) static { return std::abs(turn_of(before.second, after.second)); }) | std::ranges::to<std::vector>();
+    const auto angles = totals(increments);
+    const auto count = angle > 0 ? static_cast<std::size_t>(std::min(std::floor(angles.back() / angle), double{vector_curve_limit})) : 0UZ;
+    return std::views::indices(count) | std::views::transform([&](std::size_t index) {
+        const auto turn = angle * (static_cast<double>(index) + 1);
+        const auto last = std::min(static_cast<std::size_t>(std::ranges::lower_bound(angles, turn) - angles.begin()), angles.size() - 1UZ);
+        const auto at = std::lerp(trace[last - 1UZ].first, trace[last].first, (turn - angles[last - 1UZ]) / increments[last - 1UZ]);
+        return Interval{.at = at};
+    }) | std::ranges::to<std::vector>();
+}
+
+auto along(const Outlined_paths& outlines, const Brush& brush, auto draw) -> void {
+    std::ranges::for_each(std::views::indices(outlines.contours.size()), [&](std::size_t index) {
+        const Measured_contour line{outlines, outlines.contours[index]};
+        const auto corners = std::views::indices(line.curves.size()) | std::views::drop(line.closed ? 0 : 1) | std::views::transform([&](std::size_t curve) {
+            const auto incoming = heading_of(line.curves[curve == 0UZ ? line.curves.size() - 1UZ : curve - 1UZ], 1);
+            const auto outgoing = heading_of(line.curves[curve], 0);
+            const auto angle = turn_of(incoming, outgoing);
+            const bool split = brush.row.restart != 0U || std::abs(angle) > std::numbers::pi * 0.75;
+            return std::abs(angle) > 0x1p-12 ? std::optional{Corner{.along = line.distances[curve], .entering = incoming, .leaving = outgoing, .angle = angle, .split = split}} : std::nullopt;
+        }) | std::views::join | std::ranges::to<std::vector>();
+        std::vector<double> cuts{0};
+        cuts.append_range(corners | std::views::filter(&Corner::split) | std::views::transform(&Corner::along));
+        cuts.push_back(line.whole());
+        std::ranges::for_each(cuts | std::views::adjacent<2>, [&](const auto& interval) {
+            const auto [start, end] = interval;
+            const Run run{.line = line, .corners = corners, .brush = brush, .start = start, .end = end, .contour = static_cast<std::uint32_t>(index), .wraps = line.closed && cuts.size() == 2UZ};
+            const auto pieces = end > start ? run.marks() : std::vector<Interval>{};
+            std::ranges::for_each(std::views::indices(pieces.size()), [&](std::size_t number) { draw(run, pieces[number], number); });
+        });
+    });
+}
+
+auto Stamp::inside() const -> bool {
+    const auto bounds = figure.bounds;
+    const auto reach = [&](double x, double y) { return rotated(simd_double2{along_axis(x), y * width * reflection}, angle).x; };
+    const auto [low, high] =
+        std::ranges::minmax(std::array{reach(bounds.low.x, bounds.low.y), reach(bounds.low.x, bounds.high.y), reach(bounds.high.x, bounds.low.y), reach(bounds.high.x, bounds.high.y)});
+    return run.wraps || run.brush.row.whole == 0U || (interval.at + low >= run.start && interval.at + high <= run.end);
+}
+
+auto Stamp::corner(const Corner& bend, double delta, double across) const -> simd_double2 {
+    const auto way = unit(bend.entering + bend.leaving);
+    const auto middle = run.line.get().point(bend.along);
+    const auto miter = across / simd_dot(way, bend.entering);
+    const auto back = std::abs(miter * simd_dot(right_of(way), bend.entering));
+    const auto part = back > 0 ? std::clamp(0.5 + 0.5 * delta / back, 0.0, 1.0) : 0.5;
+    const auto entering = right_of(bend.entering);
+    const auto leaving = right_of(bend.leaving);
+    const auto ahead = delta < 0 ? bend.entering : bend.leaving;
+    const auto joint = middle + right_of(way) * miter;
+    const auto inner = across * bend.angle > 0;
+    const auto tip = inner ? joint : middle + across * right_of(ahead);
+    const auto edge = middle + ahead * delta + across * right_of(ahead);
+    const auto outer = [&] {
+        switch (run.brush.row.join) {
+        case vector_join_miter:
+            return joint + (edge - joint) * (std::abs(delta) / back);
+        case vector_join_round:
+            return middle + across * rotated(entering, part * bend.angle);
+        case vector_join_bevel:
+            return middle + across * (entering + (leaving - entering) * part);
+        }
+        return tip;
+    };
+    return inner || back <= 0 ? tip : outer();
+}
+
+auto Stamp::bent(double along, double across) const -> simd_double2 {
+    const auto distance = run.distance(along);
+    const auto place = [&](double at) { return run.line.get().at(run.distance(at), run.contour); };
+    const auto near = std::ranges::lower_bound(run.corners, distance, std::ranges::less{}, &Corner::along);
+    const auto index = static_cast<std::size_t>(near - run.corners.begin());
+    const auto count = run.corners.size();
+    const std::array candidates{index < count ? index : run.wraps ? 0UZ : count, index > 0UZ ? index - 1UZ : run.wraps && count > 0UZ ? count - 1UZ : count};
+    const auto delta = [&](const Corner& bend) { return run.wraps ? std::remainder(distance - bend.along, run.line.get().whole()) : distance - bend.along; };
+    const auto joined = std::ranges::find_if(candidates, [&](std::size_t candidate) {
+        return candidate < count && !run.corners[candidate].split && std::abs(delta(run.corners[candidate])) <= std::abs(across * std::tan(0.5 * run.corners[candidate].angle));
+    });
+    const auto curved = [&] {
+        const auto here = place(distance);
+        const auto stride = std::min(run.line.get().whole() * 0.01, std::max(tolerance, width * 0.01));
+        const auto low = run.wraps ? distance - stride : std::max(run.start, distance - stride);
+        const auto high = run.wraps ? distance + stride : std::min(run.end, distance + stride);
+        const auto curvature = turn_of(wide(place(low).tangent), wide(place(high).tangent)) / (high - low);
+        const auto bend = across * curvature;
+        const auto shift = bend < 0.5 ? 2 * across / (1 + std::sqrt(1 - 2 * bend)) : 1 / curvature;
+        const auto tangent = !run.wraps && distance >= run.end ? wide(place(std::nextafter(run.end, run.start)).tangent) : wide(here.tangent);
+        return wide(here.place) + right_of(tangent) * shift;
+    };
+    return joined == candidates.end() ? curved() : corner(run.corners[*joined], delta(run.corners[*joined]), across);
+}
+
+auto Stamp::map(simd_double2 at) const -> simd_double2 {
+    const auto local = rotated(simd_double2{along_axis(at.x), at.y * width * reflection}, angle);
+    const auto& row = run.brush.row;
+    const auto tangent = wide(anchor.tangent);
+    const auto rigid = [&] {
+        const auto axis = row.form == vector_mark_form_upright ? simd_double2{1, 0} : tangent;
+        const auto up = wide(row.up);
+        const auto way = simd_dot(right_of(rotated(axis, angle)), up) > 0 ? -axis : axis;
+        return wide(anchor.place) + offset * right_of(tangent) + local.x * way + local.y * right_of(way);
+    };
+    return row.form == vector_mark_form_bent ? bent(interval.at + local.x, offset + local.y) : rigid();
+}
 
 auto printed(const Outlined_paths& paths, const Outlined_paths& art, const Brush& brush) -> Path_record {
     const auto alternatives = std::views::indices(art.paths().size()) | std::views::transform([&](std::size_t index) {
@@ -402,8 +416,6 @@ auto printed(const Outlined_paths& paths, const Outlined_paths& art, const Brush
 }
 
 }
-
-// --- [INTERFACE]
 
 extern "C" auto vector_marks(vector_paths paths, vector_pattern pattern, const vector_pattern_station* _Nullable stations, std::size_t count, vector_mark* _Nullable marks) noexcept -> std::size_t {
     return scheduling::contain([&] -> std::expected<std::size_t, scheduling::Failure> {

@@ -1,21 +1,10 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "graphics/shading/primitives.h"
 #include "iteration.h"
 #include "special_functions.h"
-
-// --- [PIXELS] --------------------------------------------------------------------------
-
-template <int N>
-static inline auto resolved_variance(const metal::vec<float, N> slope) -> float {
-    return metal::length_squared(slope) / 12.0F;
-}
-
-template <int N>
-static inline auto resolved_variance(const metal::matrix<float, 2, N> slope) -> metal::vec<float, N> {
-    return (slope[0] * slope[0] + slope[1] * slope[1]) / 12.0F;
-}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +26,7 @@ struct Dual {
     [[gnu::always_inline]] Dual(const float level, const metal::vec<float, N> rate, const metal::matrix<float, N, N> bend, const float lost, const metal::matrix<float, N, N> lost_slope)
         : slope(rate), curvature(bend), slope_covariance(lost_slope), value(level), variance(lost) {}
 
-    auto pixel_variance() const -> float { return variance + resolved_variance(slope); }
+    auto pixel_variance() const -> float;
 
     auto slope_variance() const -> float {
         return unrolled<0, N>(0.0F, [&](const int axis, const float sum) { return sum + slope_covariance[axis][axis]; });
@@ -334,6 +323,23 @@ struct Dual_vector {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PIXELS]
+
+template <int N>
+static inline auto resolved_variance(const metal::vec<float, N> slope) -> float {
+    return metal::length_squared(slope) / 12.0F;
+}
+
+template <int N>
+static inline auto resolved_variance(const metal::matrix<float, 2, N> slope) -> metal::vec<float, N> {
+    return (slope[0] * slope[0] + slope[1] * slope[1]) / 12.0F;
+}
+
+template <int N>
+inline auto Dual<N>::pixel_variance() const -> float {
+    return variance + resolved_variance(slope);
+}
 
 // --- [ELEMENTARY_FUNCTIONS]
 

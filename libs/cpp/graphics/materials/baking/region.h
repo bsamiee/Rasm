@@ -107,14 +107,14 @@ static_assert(sizeof(material_name_texture) == 8U && sizeof(material_supply_row)
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant uint material_supplies_stated [[function_constant(material_supplies_constant)]];
 constant bool material_reached_stated [[function_constant(material_reached_constant)]];
 
-static inline auto material_supply_count() -> uint { return is_function_constant_defined(material_supplies_stated) ? material_supplies_stated : 0U; }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 static inline auto extent_of(const constant material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
-
-static inline auto size_of(const constant material_region& region) -> float2 { return float2(extent_of(region)) * float2(region.domain.texel_size); }
 
 struct Bake_pixel {
     uint2 pixel;
@@ -146,9 +146,18 @@ struct Raster_place {
     auto seen(const Dual<2> field) const -> Dual<2> { return field.pulled_back(steps); }
 };
 
+struct Supplied {
+    metal::array<Dual<2>, 4> lanes;
+    Dual<2> share MEANING("Share of the place it says something of") = 1.0F;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TEXELS]
+
+static inline auto material_supply_count() -> uint { return is_function_constant_defined(material_supplies_stated) ? material_supplies_stated : 0U; }
+
+static inline auto size_of(const constant material_region& region) -> float2 { return float2(extent_of(region)) * float2(region.domain.texel_size); }
 
 static inline auto window_origin(const constant material_region& region) -> int2 { return int2(uint2(region.mapped.x, region.mapped.y)) - int2(uint2(region.first.x, region.first.y)); }
 
@@ -223,17 +232,10 @@ MEANING("What a property measured on relief is where there is none") static inli
     return property == uint(material_property_sky) ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F);
 }
 
-struct Supplied {
-    metal::array<Dual<2>, 4> lanes;
-    Dual<2> share MEANING("Share of the place it says something of") = 1.0F;
-};
-
 struct Supplies {
     constant material_supply_row* rows;
     Raster_place seat;
     constant material_region& region;
-
-    // --- [READS]
 
     MEANING("Nothing where it holds no number") [[gnu::always_inline]] auto lanes(const uint index) const -> Supplied {
         constant material_supply_row& row = rows[index];
@@ -248,8 +250,6 @@ struct Supplies {
         const uint2 extent = texture_extent(row.names);
         return row.names.read(Raster_place{seat.at * float2(extent) / float2(extent_of(region))}.texel(region.domain, extent))[row.channels & 3U];
     }
-
-    // --- [JOINS]
 
     MEANING("What a property is where the object alone has one value and the relief on it another") [[gnu::always_inline]] static auto joined(
         const uint property, const metal::array<Dual<2>, 4> relief, const metal::array<Dual<2>, 4> object) -> metal::array<Dual<2>, 4> {

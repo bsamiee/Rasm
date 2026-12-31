@@ -43,9 +43,9 @@ struct Attract_probe {
     constexpr std::size_t samples = 64UZ;
     constexpr std::uint32_t part = 0U;
     constexpr std::uint32_t component = 0U;
+    constexpr std::uint32_t component_count = 2U;
     constexpr double pixels_per_unit = 2.0;
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    constexpr std::uint32_t component_count = 2U;
     std::mt19937 engine{widget_seed ^ count};
     auto fixture = display_list_of(1U, component_count, engine);
 

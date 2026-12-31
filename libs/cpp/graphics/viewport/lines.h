@@ -62,6 +62,8 @@ typedef struct viewport_pen {
     viewport_pen_stroke within MEANING("Parts of a cut between two solids that show one material. Without identities no part is one");
 } viewport_pen;
 
+static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
+
 // --- [MODEL]
 
 typedef struct viewport_edge {
@@ -79,6 +81,9 @@ typedef struct viewport_topology {
     uint32_t first_vertex MEANING("Vertices of all bodies before it");
     uint32_t drawn_edges MEANING("Edges of the body that can draw a line, the first of its list");
 } viewport_topology;
+
+static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
+static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, drawn_edges) == 44U);
 
 // --- [LEVELS]
 
@@ -100,6 +105,8 @@ typedef struct SUBJECT(form) viewport_level {
     uint32_t cut MEANING("Plane of the section it draws the cut of, counted from 1, which then stands in for the plane above. 0 for any other line");
     uint32_t material MEANING("Material whose surfaces it is drawn on, as a site beside a building. viewport_every_surface for each");
 } viewport_level;
+
+static_assert(sizeof(viewport_level) == 80U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
 
 // --- [DRAWING]
 
@@ -170,6 +177,8 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role :
     viewport_drawing_role_counts MEANING("One viewport_line_counts")
 } viewport_drawing_role;
 
+static_assert(sizeof(viewport_lines) == 528U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 500U);
+
 // --- [RESULTS]
 
 typedef struct viewport_segment {
@@ -225,25 +234,22 @@ typedef struct viewport_line_sample {
     uint32_t entered MEANING("1 where the line comes into the picture");
 } viewport_line_sample;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
+static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 12U && sizeof(viewport_line_sample) == 16U);
 
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::nothrow]]
 MEANING("Finds the edges of a mesh, each with the first two triangles beside it, those that can draw a line before the others and both in the order of their vertices. Vertices at one place count as "
         "one, so a seam of normals is no free edge, and a triangle that closes to a line, as at a pole, parts no two faces. Takes room for three edges for each triangle and one for each line")
-viewport_edge_counts viewport_edges_write(const viewport_mesh* mesh,
+viewport_edge_counts
+viewport_edges_write(const viewport_mesh* mesh,
     viewport_edge* _Nullable edges MEANING("Null for a mesh with no triangles or lines"),
     uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),
     uint32_t* _Nullable marks MEANING("One number for each edge, 1 where a line runs along it"));
 #endif
-
-static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
-static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
-static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, drawn_edges) == 44U);
-static_assert(sizeof(viewport_level) == 80U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
-static_assert(sizeof(viewport_lines) == 528U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 500U);
-static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
-static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 12U && sizeof(viewport_line_sample) == 16U);
 
 #pragma clang assume_nonnull end
 

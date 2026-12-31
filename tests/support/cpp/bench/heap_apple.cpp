@@ -141,6 +141,8 @@ auto lock_unfair(os_unfair_lock_t lock, auto... flags) noexcept -> void {
 
 }
 
+// --- [TRACING]
+
 auto bench::attach() noexcept -> void {
     static_cast<void>(pthread_once(&Tracing::prepared, [] static noexcept {
         Tracing::allocators = {image_of(std::bit_cast<std::uintptr_t>(&logged)), image_of(std::bit_cast<std::uintptr_t>(&malloc_size))};

@@ -30,9 +30,11 @@ namespace {
 
 using test::metal::Operation_stage;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr float missing = std::numeric_limits<float>::quiet_NaN();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto column(id<MTLBuffer> numbers, const auto& rows, std::uint32_t place = 0U) -> chart_column {
     return {.values = numbers.gpuAddress + (place * sizeof(float)), .stride = sizeof(rows.front()), .scalar = chart_scalar_float32};

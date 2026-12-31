@@ -17,6 +17,8 @@
 #include "graphics/shading/textures.h"
 #include "region.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool stock_stated [[function_constant(material_stock_constant)]];
 constant bool outlines_stated [[function_constant(material_outlines_constant)]];
 constant bool places_stated [[function_constant(material_places_constant)]];

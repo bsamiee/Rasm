@@ -367,4 +367,5 @@ struct Crystal_lattice {
     const float3 own = metal::select(float3(change.x), change, used);
     return frame.shown(color, held, held + metal::mix(shared, own, chroma));
 }
+
 #endif

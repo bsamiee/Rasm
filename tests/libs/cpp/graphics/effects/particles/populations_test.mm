@@ -30,9 +30,11 @@ namespace effects {
 
 namespace {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr packed_float3x2 centered{.rows = {{1, 0}, {0, 1}, {0.5F, 0.5F}}};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto clustered(float size) -> effect_population_scatter {
     constexpr shading_random_distribution graded{.table = {}, .law = shading_random_law_power, .location = 0, .spread = 1.6F, .least = 1, .most = 6, .reserved = 0};

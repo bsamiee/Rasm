@@ -18,8 +18,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PLACES]
-
 #ifdef __METAL_VERSION__
 
 struct Page_place {
@@ -60,13 +58,6 @@ struct Deposit {
     auto over(const Deposit earlier) const -> Deposit { return {pigment + earlier.pigment, water + earlier.water, touched > 0.0F ? load : earlier.load, metal::max(touched, earlier.touched)}; }
 };
 
-static inline auto leaned(const Paper_relief relief, const float2 lead) -> Paper_relief {
-    const auto met = [&](const Dual<2> level) {
-        return with<&Dual<2>::value, &Dual<2>::variance>(level, level.value + metal::dot(lead, level.slope), level.variance + metal::dot(lead, level.slope_covariance * lead));
-    };
-    return {met(relief.seen), met(relief.whole)};
-}
-
 #endif
 
 // --- [PAGE]
@@ -96,6 +87,8 @@ typedef struct SUBJECT(relief) vector_page {
     }
 #endif
 } vector_page;
+
+static_assert(sizeof(vector_page) == 44U + sizeof(shading_paper_tooth) && alignof(vector_page) == 4U && __builtin_offsetof(vector_page, unit) == 36U && __builtin_offsetof(vector_page, tooth) == 44U);
 
 // --- [MEDIUM]
 
@@ -173,11 +166,7 @@ typedef struct SUBJECT(form) vector_medium {
         return {pigment * film * touched * (rim > 0.0F ? carried() : 1.0F), water * film * touched, load, touched};
     }
 
-    auto laid(const vector_page page, const Pen_place& pen, const Page_place& flat, const uint stroke, const metal::texture2d<float> heights) const -> Deposit {
-        const Page_place followed = pen.stroke();
-        const Page_place under = page.under(followed, flat);
-        return deposit(pen, leaned(page.tooth(under.at, under.step, heights), tilt_reach * pen.drawing.onto(under, pen.lean)) + face(followed, stroke));
-    }
+    auto laid(const vector_page page, const Pen_place& pen, const Page_place& flat, const uint stroke, const metal::texture2d<float> heights) const -> Deposit;
 
     auto hidden(const Deposit laid) const -> float {
         const auto covered = [&] { return laid.touched * -expm1(-laid.pigment / (laid.touched * hiding)); };
@@ -185,6 +174,11 @@ typedef struct SUBJECT(form) vector_medium {
     }
 #endif
 } vector_medium;
+
+static_assert(sizeof(vector_medium) == 92U && alignof(vector_medium) == 4U);
+static_assert(__builtin_offsetof(vector_medium, grain_size) == 24U && __builtin_offsetof(vector_medium, pooling) == 56U && __builtin_offsetof(vector_medium, seed) == 80U);
+
+// --- [DEPOSIT]
 
 typedef struct vector_deposit_request {
     packed_float3x2 frame MEANING("Pixels to units of the drawing");
@@ -195,9 +189,6 @@ typedef struct vector_deposit_request {
         MEANING("Rows of vector_pen_sample along the stroke, whose pressure, lean and speed the pen has at each place. Below 2 it keeps the pressure and lean of the coverage picture");
 } vector_deposit_request;
 
-static_assert(sizeof(vector_page) == 44U + sizeof(shading_paper_tooth) && alignof(vector_page) == 4U && __builtin_offsetof(vector_page, unit) == 36U && __builtin_offsetof(vector_page, tooth) == 44U);
-static_assert(sizeof(vector_medium) == 92U && alignof(vector_medium) == 4U);
-static_assert(__builtin_offsetof(vector_medium, grain_size) == 24U && __builtin_offsetof(vector_medium, pooling) == 56U && __builtin_offsetof(vector_medium, seed) == 80U);
 static_assert(sizeof(vector_deposit_request) == 52U && alignof(vector_deposit_request) == 4U);
 
 #ifndef __METAL_VERSION__
@@ -219,9 +210,36 @@ typedef struct vector_deposit {
     const vector_pen_sample* _Nullable samples;
 } vector_deposit;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #ifdef __cplusplus
-extern "C"
+extern "C" {
 #endif
-    [[gnu::nothrow]] MEANING("Draws from coverage, pressure and lean, and optional stroke places, in the stated medium. Deposits and contacts feed a step of a painting") size_t vector_deposit_plan(
-        const vector_deposit* _Nonnull deposit, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Draws from coverage, pressure and lean, and optional stroke places, in the stated medium. Deposits and contacts feed a step of a painting") size_t vector_deposit_plan(
+    const vector_deposit* _Nonnull deposit, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto leaned(const Paper_relief relief, const float2 lead) -> Paper_relief {
+    const auto met = [&](const Dual<2> level) {
+        return with<&Dual<2>::value, &Dual<2>::variance>(level, level.value + metal::dot(lead, level.slope), level.variance + metal::dot(lead, level.slope_covariance * lead));
+    };
+    return {met(relief.seen), met(relief.whole)};
+}
+
+inline auto vector_medium::laid(const vector_page page, const Pen_place& pen, const Page_place& flat, const uint stroke, const metal::texture2d<float> heights) const -> Deposit {
+    const Page_place followed = pen.stroke();
+    const Page_place under = page.under(followed, flat);
+    return deposit(pen, leaned(page.tooth(under.at, under.step, heights), tilt_reach * pen.drawing.onto(under, pen.lean)) + face(followed, stroke));
+}
+
 #endif

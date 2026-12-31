@@ -37,7 +37,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
 } material_oiling;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"

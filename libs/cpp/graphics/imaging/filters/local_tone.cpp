@@ -151,8 +151,6 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
         const Record controls{tone};
         const auto scene = plan.supplied(imaging_local_tone_role_scene);
 
-        // --- [HAZE]
-
         const auto veiled = [&] {
             const bool measured = plan.holds(imaging_local_tone_role_depth) && !plan.holds(imaging_local_tone_role_veil);
             return measured ? plan.run({.function = "imaging_depth_veil"},
@@ -171,8 +169,6 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
         const auto veil = clears(tone) || plan.wants(imaging_local_tone_role_veil) ? veiled() : Resource::none;
         const auto air = clears(tone) || plan.wants(imaging_local_tone_role_air) ? lit() : Resource::none;
 
-        // --- [CURVES]
-
         const auto measured = [&] {
             const auto areas = tone.equalization.columns * tone.equalization.rows;
             return plan.run({.function = "imaging_tone_curves", .grid = {1U, areas, 1U}, .unit = scheduling_unit_groups, .cut = scheduling_axis_flags_y},
@@ -180,8 +176,6 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
                 {.resources = {scene}, .records = {controls}});
         };
         const auto curves = equalizes(tone) || plan.wants(imaging_local_tone_role_curves) ? measured() : Resource::none;
-
-        // --- [AREAS]
 
         const auto whole = whole_of(settings, request);
         const auto side = std::min(whole.x, whole.y);

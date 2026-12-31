@@ -60,7 +60,21 @@ auto placed(float scale, float angle, packed_float2 shift) -> packed_float3x2 {
     return {.rows = {{cosine, sine}, {-sine, cosine}, shift}};
 }
 
+auto view_of(Extent extent, float scale = 1, std::array<std::uint32_t, 2> tile = {}) -> vector_view {
+    return {
+        .transform = {.c0 = {.x = scale, .y = 0, .z = 0}, .c1 = {.x = 0, .y = scale, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}},
+        .background = {0.06F, 0.07F, 0.09F, 1},
+        .origin = {tile[0] * extent.width, tile[1] * extent.height},
+        .extent = {extent.width, extent.height},
+        .regions = 16U,
+        .flatness = 0x1p-4F
+    };
+}
+
 auto scattered(vector_view view, std::uint32_t count) -> Drawing {
+    constexpr std::uint32_t inks = 32U;
+    constexpr std::uint32_t grouped = 8U;
+    constexpr auto period = grouped * grouped;
     Drawing held{view, false};
     const auto outline = held.path(
         {.verbs = {vector_verb_move, vector_verb_quadratic, vector_verb_quadratic, vector_verb_quadratic, vector_verb_quadratic, vector_verb_close},
@@ -75,9 +89,6 @@ auto scattered(vector_view view, std::uint32_t count) -> Drawing {
                 packed_float2{-0.3F, -0.3F},
                 packed_float2{0, -1}
             }});
-    constexpr std::uint32_t inks = 32U;
-    constexpr std::uint32_t grouped = 8U;
-    constexpr auto period = grouped * grouped;
     const std::array strokes{std::uint32_t{vector_none}, Drawing::append(held.strokes, {.width = 0.12F, .miter_limit = 4})};
     const auto starts = std::views::indices(count) | std::views::stride(period);
     held.groups.assign(starts.size(), vector_group{.clip = vector_none, .isolated = 1U});
@@ -131,17 +142,6 @@ auto folded(vector_view view, std::uint32_t count) -> Drawing {
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
-
-auto view_of(Extent extent, float scale = 1, std::array<std::uint32_t, 2> tile = {}) -> vector_view {
-    return {
-        .transform = {.c0 = {.x = scale, .y = 0, .z = 0}, .c1 = {.x = 0, .y = scale, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}},
-        .background = {0.06F, 0.07F, 0.09F, 1},
-        .origin = {tile[0] * extent.width, tile[1] * extent.height},
-        .extent = {extent.width, extent.height},
-        .regions = 16U,
-        .flatness = 0x1p-4F
-    };
-}
 
 auto again(test::metal::Picture_run& picture, id<MTLTexture> target, const Drawing&) -> std::expected<void, std::string> { return picture.draw(vector_picture_role_color, target); }
 

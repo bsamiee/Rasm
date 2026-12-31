@@ -29,9 +29,9 @@ namespace rhino::shading {
 
 // --- [SURFACES]
 
+struct Mapped_coordinates;
 struct Mapping;
 struct Mesh_entry;
-struct Mapped_coordinates;
 
 struct Surface {
     ON_Xform to_material;

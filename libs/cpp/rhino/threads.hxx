@@ -64,7 +64,6 @@ public:
     ~Protected_region() noexcept;
 
     static auto prepare() -> std::expected<void, Rhino_error>;
-
     static auto retire(std::shared_ptr<Retire_node> object) noexcept -> void;
 
 private:

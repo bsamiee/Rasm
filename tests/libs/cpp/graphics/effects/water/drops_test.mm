@@ -15,11 +15,12 @@
 
 namespace effects {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr std::uint32_t side = 64;
+
 constexpr effect_drops_scene crowded_pane{
     .time = 1,
     .storm = {.spells = {{.wind = {.roughness = 0.03F, .gust_length = 20, .gust_life = 10}}}, .count = 1},
@@ -38,10 +39,14 @@ constexpr effect_drops_scene crowded_pane{
     .elapsed = 0.0166667F
 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Water {
     std::size_t count;
     double volume;
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto drops_after(test::metal::Operation_stage& stage, std::size_t steps) -> Water {
     const auto& stream = stage.start_stream();

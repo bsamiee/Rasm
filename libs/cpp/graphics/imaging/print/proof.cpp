@@ -830,8 +830,6 @@ auto planned(const imaging_print_proof& proof, const scheduling_request& request
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_print, imaging_print_proof, proof)
 
 }

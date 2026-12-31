@@ -17,15 +17,19 @@
 
 namespace imaging {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr std::uint32_t side = 4U;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto gray(float light) -> std::array<float, 4> { return {light, light, light, 1.0F}; }
 
 constexpr auto inked(std::uint32_t character, std::uint32_t x, std::uint32_t y) -> float { return static_cast<float>((character >> (y * side + x)) & 1U); }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 template <std::regular_invocable<std::uint32_t, std::uint32_t> Light>
 auto printed(std::span<const std::uint32_t> characters, float text, float paper, Light light) -> std::vector<std::array<float, 4>> {

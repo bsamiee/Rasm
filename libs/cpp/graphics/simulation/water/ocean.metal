@@ -14,9 +14,9 @@
 constant uint sea_side [[function_constant(simulation_ocean_constant_side)]];
 constant bool sea_moving [[function_constant(simulation_ocean_constant_moving)]];
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Transform {
     Fourier_line line;
@@ -27,6 +27,16 @@ struct Transform {
         const Fourier_waves waves = line(Fourier_line::storage(scratch, line.size, row), -1.0F, load);
         each_share<simulation_ocean_longest_side>(line.size, line.worker, [&](const uint at) { store(at, waves(at)); });
     }
+};
+
+struct Sea_waves {
+    uint2 at;
+    float4 ahead;
+    float2 behind;
+    float size;
+
+    static auto read(const metal::texture2d_array<float, metal::access::read> spectrum, const uint2 at, const uint band, const float size) -> Sea_waves;
+    auto planes(const float2 time, const float choppiness, const bool turned) const -> float4;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,34 +54,27 @@ static inline auto gain_at(constant simulation_ocean_spectra& sea, const float w
     return sea.gain_count > 0U ? simulation_ocean_gain_between(sea.gains[metal::max(next, 1U) - 1U], sea.gains[metal::min(next, sea.gain_count - 1U)], wavelength) : 1.0F;
 }
 
-struct Sea_waves {
-    uint2 at;
-    float4 ahead;
-    float2 behind;
-    float size;
+inline auto Sea_waves::read(const metal::texture2d_array<float, metal::access::read> spectrum, const uint2 at, const uint band, const float size) -> Sea_waves {
+    return {at, spectrum.read(at, band), conjugate(spectrum.read((sea_side - at) % sea_side, band).xy), size};
+}
 
-    static auto read(const metal::texture2d_array<float, metal::access::read> spectrum, const uint2 at, const uint band, const float size) -> Sea_waves {
-        return {at, spectrum.read(at, band), conjugate(spectrum.read((sea_side - at) % sea_side, band).xy), size};
-    }
-
-    auto planes(const float2 time, const float choppiness, const bool turned) const -> float4 {
-        const float2 wave = sea_wave(at, sea_side, size);
-        const float turns = ahead.z / math_tau;
-        const float half_turns = 2.0F * (period_product(turns, time.x) + period_product(turns, time.y));
-        const float2 phase = bearing_pi(half_turns);
-        const float2 running = complex_product(conjugate(phase), ahead.xy);
-        const float2 returning = complex_product(phase, behind);
-        const float2 height = running + returning;
-        const float2 pushed = wave * safe_div(choppiness * ahead.w, metal::length(wave));
-        const auto raised = [&] { return float4((1.0F + pushed.x) * quarter_turn(height), (pushed.y - pushed.x * wave.y) * quarter_turn(height)); };
-        const auto sloped = [&] { return float4(wave.x * quarter_turn(height) - wave.y * height, -pushed.x * wave.x * height - pushed.y * wave.y * quarter_turn(height)); };
-        const auto moving = [&] {
-            const float2 rate = ahead.z * quarter_turn(returning - running);
-            return float4((1.0F + pushed.x) * quarter_turn(rate), quarter_turn(pushed.y * rate - ahead.z * ahead.z * height));
-        };
-        return sea_moving ? moving() : turned ? sloped() : raised();
-    }
-};
+inline auto Sea_waves::planes(const float2 time, const float choppiness, const bool turned) const -> float4 {
+    const float2 wave = sea_wave(at, sea_side, size);
+    const float turns = ahead.z / math_tau;
+    const float half_turns = 2.0F * (period_product(turns, time.x) + period_product(turns, time.y));
+    const float2 phase = bearing_pi(half_turns);
+    const float2 running = complex_product(conjugate(phase), ahead.xy);
+    const float2 returning = complex_product(phase, behind);
+    const float2 height = running + returning;
+    const float2 pushed = wave * safe_div(choppiness * ahead.w, metal::length(wave));
+    const auto raised = [&] { return float4((1.0F + pushed.x) * quarter_turn(height), (pushed.y - pushed.x * wave.y) * quarter_turn(height)); };
+    const auto sloped = [&] { return float4(wave.x * quarter_turn(height) - wave.y * height, -pushed.x * wave.x * height - pushed.y * wave.y * quarter_turn(height)); };
+    const auto moving = [&] {
+        const float2 rate = ahead.z * quarter_turn(returning - running);
+        return float4((1.0F + pushed.x) * quarter_turn(rate), quarter_turn(pushed.y * rate - ahead.z * ahead.z * height));
+    };
+    return sea_moving ? moving() : turned ? sloped() : raised();
+}
 
 }
 

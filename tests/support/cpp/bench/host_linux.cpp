@@ -55,6 +55,13 @@ struct Counter_file {
     }
 };
 
+struct Package {
+    Counter_file energy;
+    std::int64_t range;
+    std::int64_t last;
+    std::int64_t spent{};
+};
+
 struct Hardware_event {
     perf_hw_id id;
     double Counters::* counter;
@@ -73,6 +80,8 @@ struct Hardware_event {
     }
 };
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr std::array hardware_events{
     Hardware_event{.id = PERF_COUNT_HW_INSTRUCTIONS, .counter = &Counters::instructions},
     Hardware_event{.id = PERF_COUNT_HW_CPU_CYCLES, .counter = &Counters::cycles},
@@ -80,14 +89,15 @@ constexpr std::array hardware_events{
     Hardware_event{.id = PERF_COUNT_HW_CACHE_MISSES, .counter = &Counters::cache_misses}
 };
 
-struct Package {
-    Counter_file energy;
-    std::int64_t range;
-    std::int64_t last;
-    std::int64_t spent{};
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto describe_host() -> void {
+#ifdef BENCH_HEAP_LIBRARY
+    benchmark::AddCustomContext("counting_environment", R"({"LD_PRELOAD":"$ORIGIN/../)" BENCH_HEAP_LIBRARY R"("})");
+#endif
+    const auto level = Counter_file{"/proc/sys/kernel/perf_event_paranoid"}.number();
+    benchmark::AddCustomContext("perf_event_paranoid", level.transform([](std::int64_t held) static { return std::to_string(held); }).value_or("absent"));
+}
 
 auto packages() -> std::vector<Package> {
     std::error_code unlisted;
@@ -139,14 +149,6 @@ auto thread_counters() -> std::function<Counters()> {
         counters.energy_nj = meters->energy.empty() ? uncounted : std::ranges::fold_left(meters->energy, 0.0, spent);
         return counters;
     };
-}
-
-auto describe_host() -> void {
-#ifdef BENCH_HEAP_LIBRARY
-    benchmark::AddCustomContext("counting_environment", R"({"LD_PRELOAD":"$ORIGIN/../)" BENCH_HEAP_LIBRARY R"("})");
-#endif
-    const auto level = Counter_file{"/proc/sys/kernel/perf_event_paranoid"}.number();
-    benchmark::AddCustomContext("perf_event_paranoid", level.transform([](std::int64_t held) static { return std::to_string(held); }).value_or("absent"));
 }
 
 }

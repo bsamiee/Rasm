@@ -40,8 +40,6 @@ auto planned(const imaging_gain_map& map, const scheduling_request& request) -> 
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_gain_map, imaging_gain_map, map)
 
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #ifdef __cplusplus
 #define SDK_CLASS(Name) class Name
 #else

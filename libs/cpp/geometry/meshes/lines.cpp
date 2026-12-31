@@ -36,6 +36,11 @@ using data::outcomes::require;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Meetings {
+    std::size_t triangle{};
+    std::vector<Piece> pieces;
+};
+
 struct Reading {
     float distance{std::numeric_limits<float>::max()};
     float height{std::numeric_limits<float>::max()};
@@ -44,14 +49,9 @@ struct Reading {
     std::uint32_t segment{absent};
 };
 
-struct Meetings {
-    std::size_t triangle{};
-    std::vector<Piece> pieces;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DRAWN_LINES]
+// --- [PIECES]
 
 auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t line) -> std::vector<Piece> {
     const auto steps = std::views::indices(points.size() - (!closed && points.size() > 1UZ ? 1UZ : 0UZ));
@@ -174,14 +174,6 @@ auto edges_found(const Placed& body, const mesh_edge_search& search) -> std::vec
 
 // --- [NEAREST]
 
-constexpr auto bound = [](const RTCBoundsFunctionArguments* const arguments) static {
-    const auto& segment = static_cast<const mesh_lines*>(arguments->geometryUserPtr)->segments[arguments->primID];
-    const Eigen::Vector3f reach = Eigen::Vector3f::Constant(0.5F * std::max(segment.start.width, segment.end.width));
-    const Eigen::Vector3f low = lifted(vector_of(segment.start.place).cwiseMin(vector_of(segment.end.place)) - reach, Eigen::Vector3f::Constant(-1.0F));
-    const Eigen::Vector3f high = lifted(vector_of(segment.start.place).cwiseMax(vector_of(segment.end.place)) + reach, Eigen::Vector3f::Constant(1.0F));
-    *arguments->bounds_o = {.lower_x = low.x(), .lower_y = low.y(), .lower_z = low.z(), .upper_x = high.x(), .upper_y = high.y(), .upper_z = high.z()};
-};
-
 auto nearest_on(const Lines& lines, const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach, std::uint32_t guess) -> std::optional<Nearest> {
     constexpr auto same_way = 1.4F;
     Nearest held;
@@ -218,6 +210,20 @@ auto reading(const Lines& lines, const Nearest& found, const Surface_point& at, 
 
 }
 
+// --- [LINES]
+
+namespace {
+
+constexpr auto bound = [](const RTCBoundsFunctionArguments* const arguments) static {
+    const auto& segment = static_cast<const mesh_lines*>(arguments->geometryUserPtr)->segments[arguments->primID];
+    const Eigen::Vector3f reach = Eigen::Vector3f::Constant(0.5F * std::max(segment.start.width, segment.end.width));
+    const Eigen::Vector3f low = lifted(vector_of(segment.start.place).cwiseMin(vector_of(segment.end.place)) - reach, Eigen::Vector3f::Constant(-1.0F));
+    const Eigen::Vector3f high = lifted(vector_of(segment.start.place).cwiseMax(vector_of(segment.end.place)) + reach, Eigen::Vector3f::Constant(1.0F));
+    *arguments->bounds_o = {.lower_x = low.x(), .lower_y = low.y(), .lower_z = low.z(), .upper_x = high.x(), .upper_y = high.y(), .upper_z = high.z()};
+};
+
+}
+
 auto Lines::from(std::uint32_t segment, const Eigen::Vector3f& point) const -> Nearest {
     const auto& held = segments[segment];
     const Eigen::Vector3f start = vector_of(held.start.place);
@@ -240,6 +246,8 @@ auto strung(std::span<const Piece> pieces, const Progress& progress) -> std::exp
         return std::move(made);
     });
 }
+
+// --- [INTERFACE]
 
 extern "C" mesh_status mesh_lines_create(const mesh_line* _Nullable lines, size_t count, mesh_lines* _Nullable* _Nonnull made) noexcept {
     return boundary({}, [&](const Progress& progress) {

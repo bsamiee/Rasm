@@ -31,13 +31,6 @@
 
 #pragma clang assume_nonnull begin
 
-extern "C" auto scheduling_clock_of(id<MTL4CommandQueue> queue) noexcept -> scheduling_clock* {
-    NSMutableData* const held = scheduling_associated(queue, @selector(schedulingClock), ^{
-        return scheduling_storage(sizeof(scheduling_clock));
-    });
-    return static_cast<scheduling_clock*>(held.mutableBytes);
-}
-
 namespace graphics::scheduling {
 
 using data::outcomes::borrowed;
@@ -174,6 +167,55 @@ struct Queue::State {
 
 namespace {
 
+class Recorder final : public Schedule {
+public:
+    Recorder(std::shared_ptr<Queue::State> state, const Submission& submission)
+        : state_{std::move(state)},
+          submission_{submission},
+          memory_{submission.memory > 0U ? submission.memory : state_->queue.device.recommendedMaxWorkingSetSize},
+          pace_{scheduling_pace_resolve(submission.pace)} {}
+
+    auto wait() -> std::expected<void, Failure> override;
+    auto attempt(std::span<const Work> works) -> std::expected<void, Failure>;
+    auto finish(std::expected<void, Failure> recorded) -> std::expected<void, Failure>;
+    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override;
+    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override;
+
+private:
+    auto enter(const auto& steps, Portion portion) -> std::expected<void, Failure>;
+    auto encode(const Work& work, double portion) -> std::expected<void, Failure>;
+    auto grow(const Work& work) -> std::expected<void, Failure>;
+    auto enqueue(const Work& work) -> std::expected<void, Failure>;
+
+    auto crowded(const Work& work) const -> bool;
+    auto drain() -> std::expected<void, Failure>;
+    auto within_budget(const Work& work, simd_ulong3 first, simd_ulong3 part, double portion, bool whole = false) -> std::expected<void, Failure>;
+    auto apart(const Work& work, double portion) -> std::expected<void, Failure>;
+
+    auto record(std::invocable auto operation) -> std::expected<void, Failure>;
+    auto report(double share) const -> void;
+    auto proceeds() const -> std::expected<void, Failure>;
+
+    auto begin() -> std::expected<void, Failure>;
+    auto submit(bool settled = false) -> std::expected<void, Failure>;
+    auto settle(std::size_t remaining) -> std::expected<void, Failure>;
+
+    std::shared_ptr<Queue::State> state_;
+    std::shared_ptr<Frame> frame_{};
+    std::deque<std::shared_ptr<Frame>> sent_{};
+    std::expected<void, Failure> outcome_{};
+    Submission submission_;
+    std::uint64_t memory_;
+    std::size_t charges_{};
+    double landed_{};
+    double until_{1.0};
+    scheduling_pace pace_;
+    std::atomic_flag recording_{};
+    bool trial_{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto deadline_after(double seconds) -> dispatch_time_t { return dispatch_time(DISPATCH_TIME_NOW, static_cast<std::int64_t>(seconds * static_cast<double>(NSEC_PER_SEC))); }
 
 auto slot_of(const std::shared_ptr<Queue::State>& state) -> std::expected<std::shared_ptr<Command_slot>, Failure> {
@@ -200,8 +242,6 @@ auto slot_of(const std::shared_ptr<Queue::State>& state) -> std::expected<std::s
     });
 }
 
-// --- [PIECES]
-
 auto pieces_of(std::span<const Work> works, double limit, bool divisible) -> std::vector<Piece> {
     std::vector<Piece> pieces{};
     pieces.reserve(works.size());
@@ -224,282 +264,251 @@ auto pieces_of(std::span<const Work> works, double limit, bool divisible) -> std
 
 // --- [RECORDING]
 
-class Recorder final : public Schedule {
-public:
-    Recorder(std::shared_ptr<Queue::State> state, const Submission& submission)
-        : state_{std::move(state)},
-          submission_{submission},
-          memory_{submission.memory > 0U ? submission.memory : state_->queue.device.recommendedMaxWorkingSetSize},
-          pace_{scheduling_pace_resolve(submission.pace)} {}
+auto Recorder::wait() -> std::expected<void, Failure> {
+    return record([&] { return submit(true); });
+}
 
-    auto wait() -> std::expected<void, Failure> override {
-        return record([&] { return submit(true); });
-    }
+auto Recorder::attempt(std::span<const Work> works) -> std::expected<void, Failure> {
+    constexpr auto open = [](const Work& work) static { return work.tried && work.encode != nullptr; };
+    trial_ = true;
+    return record([&] { return each(works | std::views::filter(open), [&](const Work& work) { return grow(work); }); });
+}
 
-    auto attempt(std::span<const Work> works) -> std::expected<void, Failure> {
-        constexpr auto open = [](const Work& work) static { return work.tried && work.encode != nullptr; };
-        trial_ = true;
-        return record([&] { return each(works | std::views::filter(open), [&](const Work& work) { return grow(work); }); });
-    }
+auto Recorder::finish(std::expected<void, Failure> recorded) -> std::expected<void, Failure> {
+    return record([&] { return std::move(recorded); }).and_then([&] { return wait(); }).transform([&] {
+        state_->pipelines->save();
+        report(until_);
+    });
+}
 
-    auto finish(std::expected<void, Failure> recorded) -> std::expected<void, Failure> {
-        return record([&] { return std::move(recorded); }).and_then([&] { return wait(); }).transform([&] {
-            state_->pipelines->save();
-            report(until_);
-        });
-    }
+auto Recorder::run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> { return enter(passes, portion); }
 
-    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return enter(passes, portion); }
+auto Recorder::run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> { return enter(steps, portion); }
 
-    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return enter(steps, portion); }
-
-private:
-    // --- [STEPS]
-
-    auto enter(const auto& steps, Portion portion) -> std::expected<void, Failure> {
-        return record([&] {
-            auto& pipelines = *state_->pipelines;
-            const auto kernels = kernels_of(steps);
-            landed_ = std::fmax(landed_, portion.first);
-            until_ = portion.last;
-            const bool ready = std::ranges::all_of(kernels, [&](const Kernel& kernel) { return pipelines.known(kernel).has_value(); });
-            return require(ready, [&] { return submit(); })
-                .and_then([&] { return pipelines.ready(kernels, borrowed(submission_.cancelled)); })
-                .and_then([&] { return state_->works(steps, 0.0, false, std::exchange(charges_, charges_ + steps.size())); })
-                .and_then([&](const std::vector<Work>& works) {
-                    const auto prices = works | std::views::transform(&Work::priced) | std::ranges::to<std::vector>();
-                    const auto whole = std::ranges::fold_left(prices, 0.0, std::plus{});
-                    return each(std::views::zip(works, prices), [&](const auto& row) {
-                        const auto& [work, price] = row;
-                        return encode(work, whole > 0.0 ? (portion.last - portion.first) * price / whole : 0.0);
-                    });
-                });
-        });
-    }
-
-    auto encode(const Work& work, double portion) -> std::expected<void, Failure> {
-        return work.enqueue             ? enqueue(work)
-               : !work.encode           ? std::expected<void, Failure>{}
-               : work.timing == nullptr ? apart(work, portion)
-                                        : work.admitted(double{pace_.timeout}, false).and_then([&] { return within_budget(work, {}, work.extent, portion); });
-    }
-
-    auto grow(const Work& work) -> std::expected<void, Failure> {
-        constexpr auto telling_share = 0.125;
-        const auto next = [&](simd_ulong3 part) {
-            const simd_ulong3 first = (work.extent - part) / 2U / work.grain * work.grain;
-            return within_budget(work, first, part, 0.0, true).and_then([&] { return submit(true); }).transform([&] {
-                const auto trial = work.timing->tried();
-                const bool tells = simd_equal(part, work.extent) || !known(trial) || trial.seconds >= telling_share * static_cast<double>(pace_.command);
-                return tells ? std::nullopt : std::optional{simd_min(work.extent, part * 2U)};
-            });
-        };
-        const auto least = simd_min(work.least, work.extent);
-        const auto grown = [&] { return data::outcomes::iterate(least, next).transform([](simd_ulong3) static {}); };
-        return require(!work.needs_trial(work.cost()), [&] { return work.constrained ? next(least).transform([](const auto&) static {}) : grown(); });
-    }
-
-    auto enqueue(const Work& work) -> std::expected<void, Failure> {
-        const auto update = [&] {
-            const dispatch_group_t returned = dispatch_group_create();
-            const auto outcome = std::make_shared<std::expected<void, Failure>>();
-            const id<MTL4CommandQueue> queue = state_->queue;
-            const auto stated = work.enqueue;
-            dispatch_group_async(returned, state_->submissions, ^{
-                *outcome = contain([&] -> std::expected<void, Failure> {
-                    stated(queue);
-                    return {};
+auto Recorder::enter(const auto& steps, Portion portion) -> std::expected<void, Failure> {
+    return record([&] {
+        auto& pipelines = *state_->pipelines;
+        const auto kernels = kernels_of(steps);
+        landed_ = std::fmax(landed_, portion.first);
+        until_ = portion.last;
+        const bool ready = std::ranges::all_of(kernels, [&](const Kernel& kernel) { return pipelines.known(kernel).has_value(); });
+        return require(ready, [&] { return submit(); })
+            .and_then([&] { return pipelines.ready(kernels, borrowed(submission_.cancelled)); })
+            .and_then([&] { return state_->works(steps, 0.0, false, std::exchange(charges_, charges_ + steps.size())); })
+            .and_then([&](const std::vector<Work>& works) {
+                const auto prices = works | std::views::transform(&Work::priced) | std::ranges::to<std::vector>();
+                const auto whole = std::ranges::fold_left(prices, 0.0, std::plus{});
+                return each(std::views::zip(works, prices), [&](const auto& row) {
+                    const auto& [work, price] = row;
+                    return encode(work, whole > 0.0 ? (portion.last - portion.first) * price / whole : 0.0);
                 });
             });
-            const bool answered = dispatch_group_wait(returned, deadline_after(static_cast<double>(pace_.timeout))) == 0;
-            return answered ? *outcome : failure(Cause::timed_out, std::format("the queue has not taken a change of sparse tiles after {} s", pace_.timeout));
-        };
-        return submit(true).and_then([&] { return proceeds(); }).and_then(update);
-    }
+    });
+}
 
-    // --- [BUDGET]
+auto Recorder::encode(const Work& work, double portion) -> std::expected<void, Failure> {
+    return work.enqueue             ? enqueue(work)
+           : !work.encode           ? std::expected<void, Failure>{}
+           : work.timing == nullptr ? apart(work, portion)
+                                    : work.admitted(double{pace_.timeout}, false).and_then([&] { return within_budget(work, {}, work.extent, portion); });
+}
 
-    auto crowded(const Work& work) const -> bool { return frame_->slot->in_flight.with(work.accesses) > memory_; }
-
-    auto drain() -> std::expected<void, Failure> {
-        return settle(0UZ).transform([&] { frame_->slot->in_flight = frame_->slot->own; });
-    }
-
-    auto within_budget(const Work& work, simd_ulong3 first, simd_ulong3 part, double portion, bool whole = false) -> std::expected<void, Failure> {
-        return begin().and_then([&] {
-            auto& slot = *frame_->slot;
-            const auto cost = work.cost();
-            const auto amount = work.amount(part);
-            const auto budget = static_cast<double>(std::min(pace_.command, pace_.timeout));
-            const bool probing = !known(cost) || amount > cost.proven;
-            const auto seconds = scheduling_cost_estimate(cost, amount);
-            const bool divide = whole ? known(cost) && seconds > double{pace_.timeout} : scheduling_cost_permits(cost, amount, budget) == 0U || seconds > double{pace_.timeout};
-            const auto halves = divide ? work.halves(part, known(cost)) : std::nullopt;
-            const bool over_memory = !halves && crowded(work);
-            const bool full = !slot.workloads.entries.empty() && (probing || over_memory || slot.workloads.predicted + seconds > budget);
-            const bool waiting = over_memory && !sent_.empty();
-            const auto split = [&](const Halves& cut) { return within_budget(work, first, cut.near, portion).and_then([&] { return within_budget(work, first + cut.step, cut.far, portion); }); };
-            const auto again = [&] { return within_budget(work, first, part, portion, whole); };
-            const auto account = [&] {
-                slot.workloads.add(work.timing, amount);
-                frame_->completes += portion * amount / work.amount(work.extent);
-                return require(!probing && seconds <= budget, [&] { return submit(true); });
-            };
-            return halves ? split(*halves) : full ? submit().and_then(again) : waiting ? drain().and_then(again) : work.record(slot, first, part).and_then(account);
+auto Recorder::grow(const Work& work) -> std::expected<void, Failure> {
+    constexpr auto telling_share = 0.125;
+    const auto next = [&](simd_ulong3 part) {
+        const simd_ulong3 first = (work.extent - part) / 2U / work.grain * work.grain;
+        return within_budget(work, first, part, 0.0, true).and_then([&] { return submit(true); }).transform([&] {
+            const auto trial = work.timing->tried();
+            const bool tells = simd_equal(part, work.extent) || !known(trial) || trial.seconds >= telling_share * static_cast<double>(pace_.command);
+            return tells ? std::nullopt : std::optional{simd_min(work.extent, part * 2U)};
         });
-    }
+    };
+    const auto least = simd_min(work.least, work.extent);
+    const auto grown = [&] { return data::outcomes::iterate(least, next).transform([](simd_ulong3) static {}); };
+    return require(!work.needs_trial(work.cost()), [&] { return work.constrained ? next(least).transform([](const auto&) static {}) : grown(); });
+}
 
-    auto apart(const Work& work, double portion) -> std::expected<void, Failure> {
-        return submit()
-            .and_then([&] { return begin(); })
-            .and_then([&] { return require(!crowded(work), [&] { return drain(); }); })
-            .and_then([&] { return work.record(*frame_->slot, {}, work.extent); })
-            .and_then([&] {
-                frame_->completes += portion;
-                return submit(true);
+auto Recorder::enqueue(const Work& work) -> std::expected<void, Failure> {
+    const auto update = [&] {
+        const dispatch_group_t returned = dispatch_group_create();
+        const auto outcome = std::make_shared<std::expected<void, Failure>>();
+        const id<MTL4CommandQueue> queue = state_->queue;
+        const auto stated = work.enqueue;
+        dispatch_group_async(returned, state_->submissions, ^{
+            *outcome = contain([&] -> std::expected<void, Failure> {
+                stated(queue);
+                return {};
             });
-    }
-
-    // --- [OUTCOMES]
-
-    auto record(std::invocable auto operation) -> std::expected<void, Failure> {
-        const auto contained = [&] {
-            const auto result = contain(operation);
-            const auto drains = [&] {
-                frame_.reset();
-                return drained(result, sent_.empty() || result.error().cause == Cause::timed_out ? std::expected<void, Failure>{} : settle(0UZ));
-            };
-            return result ? result : drains();
-        };
-        const auto entered = [&] {
-            constexpr auto release = [](std::atomic_flag* flag) static { flag->clear(std::memory_order_release); };
-            const std::unique_ptr<std::atomic_flag, decltype(release)> held{&recording_, release};
-            return contained();
-        };
-        return recording_.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "a schedule cannot be entered again while it records") : entered();
-    }
-
-    auto report(double share) const -> void {
-        std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref<double>{into}.store(share, std::memory_order_relaxed); });
-    }
-
-    auto proceeds() const -> std::expected<void, Failure> {
-        return stopped(borrowed(submission_.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : std::expected<void, Failure>{};
-    }
-
-    // --- [SUBMISSION]
-
-    auto begin() -> std::expected<void, Failure> {
-        const auto opened = [&] {
-            auto turn = std::make_unique<Turn>(state_->clock, pace_, borrowed(submission_.cancelled));
-            const auto start = [&](std::shared_ptr<Command_slot> slot) {
-                @autoreleasepool {
-                    return required([slot->allocator.device newCommandBuffer], "command memory ran out", Cause::out_of_memory).and_then([&](id<MTL4CommandBuffer> commands) {
-                        std::ranges::for_each(sent_,
-                            [&](const std::shared_ptr<Frame>& before) { std::ranges::for_each(before->slot->own.sizes, [&](const auto& entry) { slot->in_flight.add(entry.first, entry.second); }); });
-                        frame_ = std::make_shared<Frame>(Frame{.slot = slot, .turn = std::move(turn), .trial = trial_});
-                        slot->plans.append_range(submission_.retained);
-                        [slot->allocator reset];
-                        [commands beginCommandBufferWithAllocator:slot->allocator];
-                        slot->commands = commands;
-                        return slot->begin(Latest{.commands = commands});
-                    });
-                }
-            };
-            return settle(most_waiting).and_then([&] { return turn->enter(); }).and_then([&] { return slot_of(state_); }).and_then(start);
-        };
-        return frame_ != nullptr ? outcome_ : opened();
-    }
-
-    auto submit(bool settled = false) -> std::expected<void, Failure> {
-        const auto send = [&] {
-            const auto frame = std::exchange(frame_, nullptr);
-            const auto state = state_;
-            MTL4CommitOptions* const options = [MTL4CommitOptions new];
-            [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
-                const auto start = feedback.GPUStartTime;
-                frame->taken = frame->turn->land(start > 0.0 ? feedback.GPUEndTime - start : 0.0);
-                frame->error = feedback.error;
-                const auto fault = contain([&] -> std::expected<std::optional<Fault>, Failure> { return fault_of(frame->error); }).value_or(std::nullopt);
-                bool revoked{};
-                state->revoked.compare_exchange_strong(revoked, fault == Fault::submissions_refused, std::memory_order_relaxed);
-                dispatch_group_notify(frame->returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                    frame->slot->retire();
-                    dispatch_semaphore_signal(frame->ended);
-                });
-            }];
-            frame->slot->end(settled);
-            [frame->slot->commands endCommandBuffer];
-            const id<MTL4CommandQueue> queue = state_->queue;
-            sent_.push_back(frame);
-            dispatch_group_async(frame->returned, state_->submissions, ^{
-                frame->commit = contain([&] -> std::expected<void, Failure> {
-                    const id<MTL4CommandBuffer> recorded = frame->slot->commands;
-                    [queue commit:&recorded count:1U options:options];
-                    return {};
-                }).transform_error([&](Failure cause) {
-                    frame->taken = frame->turn->land();
-                    frame->slot->retire();
-                    return cause;
-                });
-            });
-            const bool overlaps = !settled && pace_.share >= scheduling_pace_most.share;
-            const bool accepted = overlaps && dispatch_group_wait(frame->returned, deadline_after(std::max(0.0, frame->turn->left()))) == 0 && frame->commit;
-            return settle(accepted ? most_waiting : 0UZ);
-        };
-        return frame_ == nullptr ? settle(settled ? 0UZ : most_waiting) : settle(most_waiting).and_then([&] { return frame_->turn->commit(); }).and_then(send);
-    }
-
-    auto settle(std::size_t remaining) -> std::expected<void, Failure> {
-        const auto land = [&](const Frame& frame) {
-            sent_.pop_front();
-            const auto& slot = *frame.slot;
-            const auto [occupied, measured] = frame.taken;
-            const auto outcome = frame.error != nil ? failure(frame.error, "the GPU stopped") : frame.commit;
-            outcome_ = drained(outcome_, outcome.transform([&] {
-                const auto elapsed = measured.or_else([&] { return slot.workloads.entries.size() == 1U && occupied > 0.0 ? std::optional{occupied} : std::nullopt; });
-                std::ranges::for_each(elapsed, [&](double seconds) { slot.workloads.learn(seconds, frame.trial); });
-                landed_ += frame.completes;
-            }));
-            report(std::fmin(landed_, until_));
-            const auto took = measured.value_or(0.0);
-            const std::unique_lock counting{state_->lock};
-            const auto [longest, seconds, peak] = state_->usage;
-            state_->usage = {.longest = std::max(longest, took), .seconds = seconds + took, .peak = std::max(peak, slot.in_flight.bytes)};
-        };
-        const auto landed = each(std::views::indices(sent_.size()) | std::views::reverse, [&](std::size_t behind) -> std::expected<void, Failure> {
-            const auto frame = sent_.front();
-            const auto left = frame->turn->left();
-            const bool waits = behind >= remaining;
-            const auto ready = [&](double seconds) {
-                const auto until = seconds > 0.0 ? deadline_after(seconds) : DISPATCH_TIME_NOW;
-                return dispatch_group_wait(frame->returned, until) == 0 && (!frame->commit || dispatch_semaphore_wait(frame->ended, until) == 0);
-            };
-            const auto completed = ready(waits ? left : 0.0) || (waits && ready(frame->turn->left())) ? borrowed(frame.get()) : std::nullopt;
-            std::ranges::for_each(completed, land);
-            return !completed && (waits || left <= 0.0)
-                       ? failure(Cause::timed_out, std::format("the queue has not ended a command of this work after {} s, held by it or by what stands before it", pace_.timeout))
-                       : std::expected<void, Failure>{};
-        }).and_then([&] {
-            return state_->revoked.load(std::memory_order_relaxed) ? failure(Cause::timed_out, "the system takes no more GPU work from this process after repeated faults")
-                                                                   : std::expected<void, Failure>{};
         });
-        return drained(outcome_, landed);
-    }
+        const bool answered = dispatch_group_wait(returned, deadline_after(static_cast<double>(pace_.timeout))) == 0;
+        return answered ? *outcome : failure(Cause::timed_out, std::format("the queue has not taken a change of sparse tiles after {} s", pace_.timeout));
+    };
+    return submit(true).and_then([&] { return proceeds(); }).and_then(update);
+}
 
-    std::shared_ptr<Queue::State> state_;
-    std::shared_ptr<Frame> frame_{};
-    std::deque<std::shared_ptr<Frame>> sent_{};
-    std::expected<void, Failure> outcome_{};
-    Submission submission_;
-    std::uint64_t memory_;
-    std::size_t charges_{};
-    double landed_{};
-    double until_{1.0};
-    scheduling_pace pace_;
-    std::atomic_flag recording_{};
-    bool trial_{};
-};
+auto Recorder::crowded(const Work& work) const -> bool { return frame_->slot->in_flight.with(work.accesses) > memory_; }
+
+auto Recorder::drain() -> std::expected<void, Failure> {
+    return settle(0UZ).transform([&] { frame_->slot->in_flight = frame_->slot->own; });
+}
+
+auto Recorder::within_budget(const Work& work, simd_ulong3 first, simd_ulong3 part, double portion, bool whole) -> std::expected<void, Failure> {
+    return begin().and_then([&] {
+        auto& slot = *frame_->slot;
+        const auto cost = work.cost();
+        const auto amount = work.amount(part);
+        const auto budget = static_cast<double>(std::min(pace_.command, pace_.timeout));
+        const bool probing = !known(cost) || amount > cost.proven;
+        const auto seconds = scheduling_cost_estimate(cost, amount);
+        const bool divide = whole ? known(cost) && seconds > double{pace_.timeout} : scheduling_cost_permits(cost, amount, budget) == 0U || seconds > double{pace_.timeout};
+        const auto halves = divide ? work.halves(part, known(cost)) : std::nullopt;
+        const bool over_memory = !halves && crowded(work);
+        const bool full = !slot.workloads.entries.empty() && (probing || over_memory || slot.workloads.predicted + seconds > budget);
+        const bool waiting = over_memory && !sent_.empty();
+        const auto split = [&](const Halves& cut) { return within_budget(work, first, cut.near, portion).and_then([&] { return within_budget(work, first + cut.step, cut.far, portion); }); };
+        const auto again = [&] { return within_budget(work, first, part, portion, whole); };
+        const auto account = [&] {
+            slot.workloads.add(work.timing, amount);
+            frame_->completes += portion * amount / work.amount(work.extent);
+            return require(!probing && seconds <= budget, [&] { return submit(true); });
+        };
+        return halves ? split(*halves) : full ? submit().and_then(again) : waiting ? drain().and_then(again) : work.record(slot, first, part).and_then(account);
+    });
+}
+
+auto Recorder::apart(const Work& work, double portion) -> std::expected<void, Failure> {
+    return submit()
+        .and_then([&] { return begin(); })
+        .and_then([&] { return require(!crowded(work), [&] { return drain(); }); })
+        .and_then([&] { return work.record(*frame_->slot, {}, work.extent); })
+        .and_then([&] {
+            frame_->completes += portion;
+            return submit(true);
+        });
+}
+
+auto Recorder::record(std::invocable auto operation) -> std::expected<void, Failure> {
+    const auto contained = [&] {
+        const auto result = contain(operation);
+        const auto drains = [&] {
+            frame_.reset();
+            return drained(result, sent_.empty() || result.error().cause == Cause::timed_out ? std::expected<void, Failure>{} : settle(0UZ));
+        };
+        return result ? result : drains();
+    };
+    const auto entered = [&] {
+        constexpr auto release = [](std::atomic_flag* flag) static { flag->clear(std::memory_order_release); };
+        const std::unique_ptr<std::atomic_flag, decltype(release)> held{&recording_, release};
+        return contained();
+    };
+    return recording_.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "a schedule cannot be entered again while it records") : entered();
+}
+
+auto Recorder::report(double share) const -> void {
+    std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref<double>{into}.store(share, std::memory_order_relaxed); });
+}
+
+auto Recorder::proceeds() const -> std::expected<void, Failure> {
+    return stopped(borrowed(submission_.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : std::expected<void, Failure>{};
+}
+
+auto Recorder::begin() -> std::expected<void, Failure> {
+    const auto opened = [&] {
+        auto turn = std::make_unique<Turn>(state_->clock, pace_, borrowed(submission_.cancelled));
+        const auto start = [&](std::shared_ptr<Command_slot> slot) {
+            @autoreleasepool {
+                return required([slot->allocator.device newCommandBuffer], "command memory ran out", Cause::out_of_memory).and_then([&](id<MTL4CommandBuffer> commands) {
+                    std::ranges::for_each(sent_,
+                        [&](const std::shared_ptr<Frame>& before) { std::ranges::for_each(before->slot->own.sizes, [&](const auto& entry) { slot->in_flight.add(entry.first, entry.second); }); });
+                    frame_ = std::make_shared<Frame>(Frame{.slot = slot, .turn = std::move(turn), .trial = trial_});
+                    slot->plans.append_range(submission_.retained);
+                    [slot->allocator reset];
+                    [commands beginCommandBufferWithAllocator:slot->allocator];
+                    slot->commands = commands;
+                    return slot->begin(Latest{.commands = commands});
+                });
+            }
+        };
+        return settle(most_waiting).and_then([&] { return turn->enter(); }).and_then([&] { return slot_of(state_); }).and_then(start);
+    };
+    return frame_ != nullptr ? outcome_ : opened();
+}
+
+auto Recorder::submit(bool settled) -> std::expected<void, Failure> {
+    const auto send = [&] {
+        const auto frame = std::exchange(frame_, nullptr);
+        const auto state = state_;
+        MTL4CommitOptions* const options = [MTL4CommitOptions new];
+        [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+            const auto start = feedback.GPUStartTime;
+            frame->taken = frame->turn->land(start > 0.0 ? feedback.GPUEndTime - start : 0.0);
+            frame->error = feedback.error;
+            const auto fault = contain([&] -> std::expected<std::optional<Fault>, Failure> { return fault_of(frame->error); }).value_or(std::nullopt);
+            bool revoked{};
+            state->revoked.compare_exchange_strong(revoked, fault == Fault::submissions_refused, std::memory_order_relaxed);
+            dispatch_group_notify(frame->returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                frame->slot->retire();
+                dispatch_semaphore_signal(frame->ended);
+            });
+        }];
+        frame->slot->end(settled);
+        [frame->slot->commands endCommandBuffer];
+        const id<MTL4CommandQueue> queue = state_->queue;
+        sent_.push_back(frame);
+        dispatch_group_async(frame->returned, state_->submissions, ^{
+            frame->commit = contain([&] -> std::expected<void, Failure> {
+                const id<MTL4CommandBuffer> recorded = frame->slot->commands;
+                [queue commit:&recorded count:1U options:options];
+                return {};
+            }).transform_error([&](Failure cause) {
+                frame->taken = frame->turn->land();
+                frame->slot->retire();
+                return cause;
+            });
+        });
+        const bool overlaps = !settled && pace_.share >= scheduling_pace_most.share;
+        const bool accepted = overlaps && dispatch_group_wait(frame->returned, deadline_after(std::max(0.0, frame->turn->left()))) == 0 && frame->commit;
+        return settle(accepted ? most_waiting : 0UZ);
+    };
+    return frame_ == nullptr ? settle(settled ? 0UZ : most_waiting) : settle(most_waiting).and_then([&] { return frame_->turn->commit(); }).and_then(send);
+}
+
+auto Recorder::settle(std::size_t remaining) -> std::expected<void, Failure> {
+    const auto land = [&](const Frame& frame) {
+        sent_.pop_front();
+        const auto& slot = *frame.slot;
+        const auto [occupied, measured] = frame.taken;
+        const auto outcome = frame.error != nil ? failure(frame.error, "the GPU stopped") : frame.commit;
+        outcome_ = drained(outcome_, outcome.transform([&] {
+            const auto elapsed = measured.or_else([&] { return slot.workloads.entries.size() == 1U && occupied > 0.0 ? std::optional{occupied} : std::nullopt; });
+            std::ranges::for_each(elapsed, [&](double seconds) { slot.workloads.learn(seconds, frame.trial); });
+            landed_ += frame.completes;
+        }));
+        report(std::fmin(landed_, until_));
+        const auto took = measured.value_or(0.0);
+        const std::unique_lock counting{state_->lock};
+        const auto [longest, seconds, peak] = state_->usage;
+        state_->usage = {.longest = std::max(longest, took), .seconds = seconds + took, .peak = std::max(peak, slot.in_flight.bytes)};
+    };
+    const auto landed = each(std::views::indices(sent_.size()) | std::views::reverse, [&](std::size_t behind) -> std::expected<void, Failure> {
+        const auto frame = sent_.front();
+        const auto left = frame->turn->left();
+        const bool waits = behind >= remaining;
+        const auto ready = [&](double seconds) {
+            const auto until = seconds > 0.0 ? deadline_after(seconds) : DISPATCH_TIME_NOW;
+            return dispatch_group_wait(frame->returned, until) == 0 && (!frame->commit || dispatch_semaphore_wait(frame->ended, until) == 0);
+        };
+        const auto completed = ready(waits ? left : 0.0) || (waits && ready(frame->turn->left())) ? borrowed(frame.get()) : std::nullopt;
+        std::ranges::for_each(completed, land);
+        return !completed && (waits || left <= 0.0)
+                   ? failure(Cause::timed_out, std::format("the queue has not ended a command of this work after {} s, held by it or by what stands before it", pace_.timeout))
+                   : std::expected<void, Failure>{};
+    }).and_then([&] {
+        return state_->revoked.load(std::memory_order_relaxed) ? failure(Cause::timed_out, "the system takes no more GPU work from this process after repeated faults")
+                                                               : std::expected<void, Failure>{};
+    });
+    return drained(outcome_, landed);
+}
 
 }
 
@@ -664,6 +673,15 @@ auto Queue::encode(std::span<const Operation> operations, scheduling_commands& c
     auto made = recording ? encode(*recording, commands) : Lent{.outcome = std::unexpected{std::move(recording).error()}};
     made.outcome = followed(operations, std::move(made.outcome));
     return made;
+}
+
+// --- [INTERFACE]
+
+extern "C" auto scheduling_clock_of(id<MTL4CommandQueue> queue) noexcept -> scheduling_clock* {
+    NSMutableData* const held = scheduling_associated(queue, @selector(schedulingClock), ^{
+        return scheduling_storage(sizeof(scheduling_clock));
+    });
+    return static_cast<scheduling_clock*>(held.mutableBytes);
 }
 
 }

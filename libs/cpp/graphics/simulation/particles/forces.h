@@ -16,7 +16,7 @@
 #include "state.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #define SIMULATION_PARTICLE_FORCES(APPLY) \
     APPLY(gravity) \
@@ -33,8 +33,6 @@
     APPLY(end)
 
 #define SIMULATION_PARTICLE_FORCE_KIND(name) simulation_particle_force_##name RECORD(simulation_particle_##name),
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_force : uint32_t {
     simulation_particle_force_none,
@@ -280,33 +278,39 @@ typedef struct simulation_particle_reading {
 #endif
 } simulation_particle_reading;
 
-enum { simulation_field_kind_particle RECORD(simulation_particle_reading) = field_kind_added };
-
 static_assert(sizeof(simulation_particle_gravity) == 12U && sizeof(simulation_particle_air) == 20U && sizeof(simulation_particle_turbulence) == 28U);
 static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_flock) == 32U && sizeof(simulation_particle_burning) == 28U);
 static_assert(sizeof(simulation_particle_heat) == 12U && sizeof(simulation_particle_collision) == 64U && sizeof(simulation_particle_reading) == 8U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { simulation_field_kind_particle RECORD(simulation_particle_reading) = field_kind_added };
 
 PRESET(simulation_medium, air) = {.density = 1.204F, .viscosity = 1.82e-5F};
-
 PRESET(simulation_medium, water) = {.density = 998.0F, .viscosity = 1.0e-3F};
 
 PRESET(simulation_particle_gravity, earth) = {.acceleration = {0.0F, -9.80665F, 0.0F}};
 
-PRESET(simulation_particle_water, fresh) = {.density = 998.0F, .viscosity = 0.001F};
-
 PRESET(simulation_particle_air, still) = {.strength = 1.0F};
-
 PRESET(simulation_particle_air, coarse_sand) = {.wind = {1.6F, 0.2F, 0.0F}, .rate = 9.80665F / 3.0F};
-
 PRESET(simulation_particle_air, dust) = {.wind = {2.2F, 0.9F, 0.0F}, .rate = 9.80665F / 0.25F};
 
+PRESET(simulation_particle_water, fresh) = {.density = 998.0F, .viscosity = 0.001F};
+
 PRESET(simulation_particle_turbulence, breeze) = {.strength = 0.6F, .size = 0.8F, .turnover = 1.5F, .roughness = 0.63F, .octaves = 3U, .form = simulation_turbulence_form_air};
-
 PRESET(simulation_particle_turbulence, coarse_sand) = {.strength = 0.12F, .size = 0.35F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air};
-
 PRESET(simulation_particle_turbulence, dust) = {.strength = 0.35F, .size = 0.3F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air};
+
+PRESET(simulation_particle_attraction, point) = {.pull = 9.8F, .axis = {0.0F, 0.0F, 1.0F}, .core = 0.1F, .falloff = 2.0F, .reach = INFINITY};
+PRESET(simulation_particle_attraction, vortex) = {.pull = 2.0F, .axis = {0.0F, 0.0F, 1.0F}, .swirl = 8.0F, .core = 0.2F, .falloff = 1.0F, .reach = INFINITY, .line = 1U};
+
+PRESET(simulation_particle_flock, birds) SOURCE(
+    "Starlings heed their nearest 6 or 7 however far they are, so a flock that thins stays together (Ballerini 2008, doi.org/10.1073/pnas.0711437105). The reach is that of 6.5 of them at 0.003 a "
+    "cubic meter, less than a tenth of the thinnest of ten filmed flocks. The pulls are estimates") = {
+    .reach = 8.0F, .heeded = 6.5F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F
+};
+
+PRESET(simulation_particle_limit, cruising) SOURCE("Starling flocks filmed at 6.9 to 15.2 m/s (Ballerini 2008)") = {.least = 7.0F, .most = 15.0F};
 
 PRESET(simulation_particle_burning, iron) SOURCE("Iron to FeO, its bright stage. Reaches 2,500 K in flight, where 2,506 K is measured on grains 26 to 54 um wide (Ning)") = {
     .ignition = 500.0F, .heat = 4.76e6F, .supply = 4.7e-5F, .fresh = 7870.0F, .burnt = 5750.0F, .residue = 1.286F, .capacity = 800.0F
@@ -318,22 +322,9 @@ PRESET(simulation_particle_burning, char) SOURCE(
 };
 
 PRESET(simulation_particle_heat, iron) = {.surroundings = 293.0F, .capacity = 800.0F, .emissivity = 0.7F};
-
 PRESET(simulation_particle_heat, char) = {.surroundings = 293.0F, .capacity = 1500.0F, .emissivity = 0.9F};
 
 PRESET(simulation_particle_move, plain) = {.pace = 1.0F};
-
-PRESET(simulation_particle_attraction, point) = {.pull = 9.8F, .axis = {0.0F, 0.0F, 1.0F}, .core = 0.1F, .falloff = 2.0F, .reach = INFINITY};
-
-PRESET(simulation_particle_attraction, vortex) = {.pull = 2.0F, .axis = {0.0F, 0.0F, 1.0F}, .swirl = 8.0F, .core = 0.2F, .falloff = 1.0F, .reach = INFINITY, .line = 1U};
-
-PRESET(simulation_particle_flock, birds) SOURCE(
-    "Starlings heed their nearest 6 or 7 however far they are, so a flock that thins stays together (Ballerini 2008, doi.org/10.1073/pnas.0711437105). The reach is that of 6.5 of them at 0.003 a "
-    "cubic meter, less than a tenth of the thinnest of ten filmed flocks. The pulls are estimates") = {
-    .reach = 8.0F, .heeded = 6.5F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F
-};
-
-PRESET(simulation_particle_limit, cruising) SOURCE("Starling flocks filmed at 6.9 to 15.2 m/s (Ballerini 2008)") = {.least = 7.0F, .most = 15.0F};
 
 PRESET(simulation_particle_collision, ground) = {.bounce = 0.3F, .grip = 0.2F};
 

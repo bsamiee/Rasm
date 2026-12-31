@@ -38,12 +38,8 @@
 #pragma clang assume_nonnull begin
 
 namespace graphics::materials {
+
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr double color_range = 999.0;
-constexpr double centimeters = 100.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,8 +48,6 @@ struct Side {
     std::string_view order;
     std::string_view heading;
 };
-
-constexpr std::array sides{Side{.name = "warp", .order = "ends", .heading = "WARP"}, Side{.name = "weft", .order = "picks", .heading = "WEFT"}};
 
 template <typename Color>
 struct Strand {
@@ -159,6 +153,12 @@ struct Weaving_file {
     auto lists(std::string_view name) const -> bool { return sections.contains(name) && (*this)["contents"].holds(name, true); }
 };
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr double color_range = 999.0;
+constexpr double centimeters = 100.0;
+constexpr std::array sides{Side{.name = "warp", .order = "ends", .heading = "WARP"}, Side{.name = "weft", .order = "picks", .heading = "WEFT"}};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READING]
@@ -215,57 +215,6 @@ auto strands_of(const Weaving_file& file, const Side& side, std::size_t threads)
         const auto dye = static_cast<std::size_t>(std::max(colors.number(key, color), 0.0));
         return Strand<std::size_t>{.color = dye, .spacing = spacings.number(key, spacing) * meters, .thickness = thicknesses.number(key, thickness) * meters};
     }) | std::ranges::to<std::vector>();
-}
-
-// --- [WRITING]
-
-auto held_number(const glz::generic& of, std::string_view key) -> double {
-    const auto stated = member(of, key);
-    return stated && stated->is_object() ? number_in(*stated, "value") : as<double>(stated).value_or(0.0);
-}
-
-auto entry_in(const glz::generic& of, std::string_view key, std::span<const glz::generic> list [[clang::lifetimebound]]) -> std::optional<const glz::generic&> {
-    const auto name = text_in(of, key);
-    const auto named = [](const glz::generic& row [[clang::lifetimebound]]) static { return text_in(row, "name"); };
-    return name.empty() ? data::outcomes::at(list, static_cast<std::size_t>(std::max(held_number(of, key), 0.0)) - 1U) : data::outcomes::find(list, name, named);
-}
-
-auto strands_of(const glz::generic& weave, const Side& side) -> std::vector<Strand<std::array<double, 3U>>> {
-    const auto usual = member(weave, side.name);
-    const auto order = member(weave, side.order);
-    const auto creel = rows_in(weave, "creel");
-    const auto dyes = rows_in(weave, "dyes");
-    const auto stated = order ? rows_in(*order, "runs") : std::span<const glz::generic>{};
-    const auto mirrored = order && held_number(*order, "mirrored") > 0.0;
-    const auto back = stated | std::views::reverse | std::views::take(mirrored ? std::ssize(stated) : 0);
-    const auto strand = [&](const glz::generic& row) {
-        const auto yarns = entry_in(row, "yarn", creel).or_else([&] { return usual; });
-        const auto yarn = yarns.and_then([](const glz::generic& held [[clang::lifetimebound]]) static { return member(held, "yarn"); });
-        const auto dye = entry_in(row, "dye", dyes).or_else([&] { return yarn; });
-        const auto color = dye ? rows_in(*dye, "color") : std::span<const glz::generic>{};
-        const auto pitch = held_number(row, "pitch");
-        const auto spacing = pitch > 0.0 ? pitch : yarns ? held_number(*yarns, "pitch") : 0.0;
-        Strand<std::array<double, 3U>> made{.spacing = spacing, .thickness = yarn ? held_number(*yarn, "diameter") : 0.0};
-        std::ranges::transform(color | std::views::take(std::ssize(made.color)), made.color.begin(), [](const glz::generic& lane) static { return lane.is_number() ? lane.get_number() : 0.0; });
-        return made;
-    };
-
-    struct Winding {
-        std::vector<Strand<std::array<double, 3U>>> strands;
-        double gap{};
-    };
-
-    auto wound = std::ranges::fold_left(std::views::concat(stated, back), Winding{}, [&](Winding held, const glz::generic& row) {
-        const auto own = strand(row);
-        const auto count = static_cast<std::size_t>(std::max(held_number(row, "count"), 0.0));
-        const auto first = held.strands.size();
-        held.strands.insert(held.strands.end(), count, own);
-        std::ranges::for_each(data::outcomes::at(std::span{held.strands}, first), [&](auto& next) { next.spacing += std::exchange(held.gap, 0.0); });
-        held.gap += count == 0U ? own.spacing : 0.0;
-        return held;
-    });
-    std::ranges::for_each(wound.strands | std::views::take(1), [&](auto& first) { first.spacing += wound.gap; });
-    return stated.empty() ? std::vector(mirrored ? 2UZ : 1UZ, strand(glz::generic{})) : std::move(wound.strands);
 }
 
 }
@@ -338,6 +287,61 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
     return warp == 0U || weft == 0U ? refused(material_refusal_malformed, {}, "is a weaving file without its warp, weft, threading or treadling")
            : most <= least          ? refused(material_refusal_malformed, {}, "is a weaving file whose palette spans no range")
                                     : std::expected<glz::generic, Refusal>{weave()};
+}
+
+// --- [WRITING]
+
+namespace {
+
+auto held_number(const glz::generic& of, std::string_view key) -> double {
+    const auto stated = member(of, key);
+    return stated && stated->is_object() ? number_in(*stated, "value") : as<double>(stated).value_or(0.0);
+}
+
+auto entry_in(const glz::generic& of, std::string_view key, std::span<const glz::generic> list [[clang::lifetimebound]]) -> std::optional<const glz::generic&> {
+    const auto name = text_in(of, key);
+    const auto named = [](const glz::generic& row [[clang::lifetimebound]]) static { return text_in(row, "name"); };
+    return name.empty() ? data::outcomes::at(list, static_cast<std::size_t>(std::max(held_number(of, key), 0.0)) - 1U) : data::outcomes::find(list, name, named);
+}
+
+auto strands_of(const glz::generic& weave, const Side& side) -> std::vector<Strand<std::array<double, 3U>>> {
+    const auto usual = member(weave, side.name);
+    const auto order = member(weave, side.order);
+    const auto creel = rows_in(weave, "creel");
+    const auto dyes = rows_in(weave, "dyes");
+    const auto stated = order ? rows_in(*order, "runs") : std::span<const glz::generic>{};
+    const auto mirrored = order && held_number(*order, "mirrored") > 0.0;
+    const auto back = stated | std::views::reverse | std::views::take(mirrored ? std::ssize(stated) : 0);
+    const auto strand = [&](const glz::generic& row) {
+        const auto yarns = entry_in(row, "yarn", creel).or_else([&] { return usual; });
+        const auto yarn = yarns.and_then([](const glz::generic& held [[clang::lifetimebound]]) static { return member(held, "yarn"); });
+        const auto dye = entry_in(row, "dye", dyes).or_else([&] { return yarn; });
+        const auto color = dye ? rows_in(*dye, "color") : std::span<const glz::generic>{};
+        const auto pitch = held_number(row, "pitch");
+        const auto spacing = pitch > 0.0 ? pitch : yarns ? held_number(*yarns, "pitch") : 0.0;
+        Strand<std::array<double, 3U>> made{.spacing = spacing, .thickness = yarn ? held_number(*yarn, "diameter") : 0.0};
+        std::ranges::transform(color | std::views::take(std::ssize(made.color)), made.color.begin(), [](const glz::generic& lane) static { return lane.is_number() ? lane.get_number() : 0.0; });
+        return made;
+    };
+
+    struct Winding {
+        std::vector<Strand<std::array<double, 3U>>> strands;
+        double gap{};
+    };
+
+    auto wound = std::ranges::fold_left(std::views::concat(stated, back), Winding{}, [&](Winding held, const glz::generic& row) {
+        const auto own = strand(row);
+        const auto count = static_cast<std::size_t>(std::max(held_number(row, "count"), 0.0));
+        const auto first = held.strands.size();
+        held.strands.insert(held.strands.end(), count, own);
+        std::ranges::for_each(data::outcomes::at(std::span{held.strands}, first), [&](auto& next) { next.spacing += std::exchange(held.gap, 0.0); });
+        held.gap += count == 0U ? own.spacing : 0.0;
+        return held;
+    });
+    std::ranges::for_each(wound.strands | std::views::take(1), [&](auto& first) { first.spacing += wound.gap; });
+    return stated.empty() ? std::vector(mirrored ? 2UZ : 1UZ, strand(glz::generic{})) : std::move(wound.strands);
+}
+
 }
 
 auto weaving_file(const glz::generic& weave, const std::string& place) -> std::expected<std::string, Refusal> {

@@ -4,8 +4,6 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
 #ifdef __cplusplus
@@ -13,6 +11,8 @@ extern "C" {
 #endif
 
 #pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct effect_sky_place {
     double time MEANING("Seconds since the start of 1970 in universal time, leap seconds left out");

@@ -76,22 +76,52 @@ struct rhino_prior_frame {
         return build_from<rhino::values::Rhino_error>(std::move(operation)).transform([&] { unclaimed.set_active(false); });
     }
 
-    auto restore() noexcept -> std::expected<void, rhino::values::Rhino_error> {
-        return std::ranges::fold_left(std::exchange(actions, {}) | std::views::reverse, all<rhino::values::Rhino_error>(), [](auto first, auto& undo) static {
-            const auto result = rhino::values::unpooled_catch(rhino::values::outcome_of, undo);
-            return first ? result : first;
-        });
-    }
-
     static auto saved(const CRhinoDisplayEngine& engine, bool rhino_prior_frame::* member) noexcept -> bool {
         const auto contains = [&](this const auto& self, std::optional<const rhino_prior_frame&> scope) -> bool {
             return scope && ((scope->pass.engine == &engine && (*scope).*member) || self(borrowed<const rhino_prior_frame>(scope->outer)));
         };
         return contains(borrowed<const rhino_prior_frame>(current));
     }
+
+    auto restore() noexcept -> std::expected<void, rhino::values::Rhino_error> {
+        return std::ranges::fold_left(std::exchange(actions, {}) | std::views::reverse, all<rhino::values::Rhino_error>(), [](auto first, auto& undo) static {
+            const auto result = rhino::values::unpooled_catch(rhino::values::outcome_of, undo);
+            return first ? result : first;
+        });
+    }
 };
 
 namespace rhino::viewport {
+
+namespace {
+
+struct Layout {
+    ON_2iSize full;
+    ON_4iRect tile;
+
+    static auto of(const CRhinoDisplayPipeline& pipeline) -> Layout {
+        const auto tiled = [&pipeline](Layout layout) {
+            pipeline.GetTiledFrameInfo(layout.full, layout.tile);
+            return layout;
+        };
+        const Layout whole{.full = pipeline.GetFrameSize(), .tile = ON_4iRect::Zero};
+        return pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? tiled(whole) : whole;
+    }
+};
+
+struct Scale {
+    static constexpr double pixels_per_inch = 96.0;
+    double density;
+    std::optional<const CRhinoPrintInfo&> print{borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo())};
+    double dpi{print.transform(&CRhinoPrintInfo::ScaledDPI).value_or(pixels_per_inch * density)};
+
+    explicit Scale(float factor)
+        : density{factor > 0.0F ? static_cast<double>(factor) : 1.0} {}
+
+    auto pixels() const -> double { return dpi / (pixels_per_inch * density); }
+};
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -123,24 +153,6 @@ auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplay
                 [&](magic_enum::enum_constant<rhino_frame_mask_kind_specular>) { return rendered(pipeline.GetSpecularMask(drawn, size.cx, size.cy, attributes, request.ignores_transparency)); }
             });
     });
-}
-
-namespace {
-
-struct Layout {
-    ON_2iSize full;
-    ON_4iRect tile;
-
-    static auto of(const CRhinoDisplayPipeline& pipeline) -> Layout {
-        const auto tiled = [&pipeline](Layout layout) {
-            pipeline.GetTiledFrameInfo(layout.full, layout.tile);
-            return layout;
-        };
-        const Layout whole{.full = pipeline.GetFrameSize(), .tile = ON_4iRect::Zero};
-        return pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? tiled(whole) : whole;
-    }
-};
-
 }
 
 auto whole_port_of(const CRhinoDisplayPipeline& pipeline, const ON_4iRect& port) -> ON_4iRect {
@@ -176,18 +188,6 @@ auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
 }
 
 namespace {
-
-struct Scale {
-    static constexpr double pixels_per_inch = 96.0;
-    double density;
-    std::optional<const CRhinoPrintInfo&> print{borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo())};
-    double dpi{print.transform(&CRhinoPrintInfo::ScaledDPI).value_or(pixels_per_inch * density)};
-
-    explicit Scale(float factor)
-        : density{factor > 0.0F ? static_cast<double>(factor) : 1.0} {}
-
-    auto pixels() const -> double { return dpi / (pixels_per_inch * density); }
-};
 
 auto dots_per_page_unit(const CRhinoDisplayPipeline& pipeline) -> std::optional<double> {
     const ON_Viewport& camera = pipeline.VP();

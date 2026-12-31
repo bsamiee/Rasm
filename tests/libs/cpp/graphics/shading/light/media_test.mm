@@ -33,6 +33,8 @@ constexpr auto over_sphere = [](std::size_t samples, auto value) static {
     return std::ranges::fold_left(rings, 0.0, std::plus{}) * 2 * std::numbers::pi * std::numbers::pi / static_cast<double>(samples);
 };
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 auto droplets(float diameter) -> shading_medium_settings {
     return {
         .code = shading_medium_form_droplets, .phase = {}, .emission = {}, .droplets = {.diameter = diameter, .content = 3e-4F, .liquid_density = 1000, .liquid_ior = 1.333F, .liquid_absorption = {}}

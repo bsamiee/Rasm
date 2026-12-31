@@ -72,11 +72,9 @@ inline auto resolved(const simulation_domain& domain, float cell) -> std::array<
 }
 
 auto spacing_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::array<float, 3>;
-
 auto narrowest(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> float;
 
 auto bounded(const simulation_domain& domain) -> std::expected<void, scheduling_refusal>;
-
 auto bounded(const simulation_domain& domain, std::span<const std::uint32_t, 3> cells) -> std::expected<void, scheduling_refusal>;
 
 auto field_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, const Quantity& quantity, double time) -> field_picture;

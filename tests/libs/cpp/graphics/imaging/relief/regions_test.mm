@@ -27,29 +27,18 @@
 
 namespace imaging {
 
+namespace {
+
 using test::metal::Supplied;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array pitch{0.25, 0.5};
 
-auto search(shading_texture_wrap wrap, bool diagonal, std::uint32_t capacity) -> imaging_region_search {
-    return {
-        .domain = {.texel_size = {float{pitch[0]}, float{pitch[1]}}, .across = wrap, .down = wrap},
-        .rule = {.low = 0.1F, .high = 0.9F, .step = 0.35F, .channel = 1U, .diagonal = static_cast<std::uint32_t>(diagonal), .capacity = capacity}
-    };
-}
-
-auto painted(const test::metal::Operation_stage& stage, std::regular_invocable<std::uint32_t, std::uint32_t> auto value) -> Supplied {
-    return {.role = imaging_region_role_values, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{7.0F, std::invoke(value, x, y), 7.0F, 1.0F}; })};
-}
-
-// --- [FLOOD_FILL]
-
 constexpr int tile_width = 37;
 constexpr int tile_height = 29;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Field {
     int width;
@@ -57,31 +46,6 @@ struct Field {
     std::vector<float> values;
     std::vector<std::uint32_t> elements = std::vector<std::uint32_t>(values.size());
 };
-
-auto drawn(int across, int down, auto value) -> Field {
-    return {.width = across, .height = down, .values = std::views::indices(across * down) | std::views::transform([&](int at) {
-                return value(at % across, at / across);
-            }) | std::ranges::to<std::vector<float>>()};
-}
-
-auto masked(double phase, double share) -> float { return phase - std::floor(phase) < share ? 0.5F : 0.0F; }
-
-auto noise() -> Field {
-    std::mt19937 engine{7U};
-    std::uniform_real_distribution<float> draw{0.0F, 1.0F};
-    Field field{.width = tile_width, .height = tile_height, .values = std::vector<float>(std::size_t{tile_width} * tile_height)};
-    std::ranges::generate(field.values, [&] { return draw(engine); });
-    std::ranges::transform(std::views::indices(field.elements.size()), field.elements.begin(), [](std::size_t at) static { return at / 5UZ % 3UZ == 0UZ; });
-    return field;
-}
-
-auto spiral() -> Field {
-    return drawn(tile_width, tile_height, [](int column, int row) static {
-        const double x = (column + 11) % tile_width - 18.0;
-        const double y = (row + 9) % tile_height - 14.0;
-        return masked(std::hypot(x, y) / 5.0 + std::atan2(y, x) / (2.0 * std::numbers::pi), 0.5);
-    });
-}
 
 struct Flooded {
     std::vector<std::array<double, 2>> places{};
@@ -141,10 +105,50 @@ struct Flooding {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto masked(double phase, double share) -> float { return phase - std::floor(phase) < share ? 0.5F : 0.0F; }
+
 auto offset_from(const imaging_region& region, const std::array<double, 2>& place) -> std::array<double, 2> {
     const std::array offset{place[0] - double{region.centroid.x}, place[1] - double{region.centroid.y}};
     const std::array axis{double{region.axis.x}, double{region.axis.y}};
     return {offset[0] * axis[0] + offset[1] * axis[1], offset[1] * axis[0] - offset[0] * axis[1]};
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto search(shading_texture_wrap wrap, bool diagonal, std::uint32_t capacity) -> imaging_region_search {
+    return {
+        .domain = {.texel_size = {float{pitch[0]}, float{pitch[1]}}, .across = wrap, .down = wrap},
+        .rule = {.low = 0.1F, .high = 0.9F, .step = 0.35F, .channel = 1U, .diagonal = static_cast<std::uint32_t>(diagonal), .capacity = capacity}
+    };
+}
+
+auto painted(const test::metal::Operation_stage& stage, std::regular_invocable<std::uint32_t, std::uint32_t> auto value) -> Supplied {
+    return {.role = imaging_region_role_values, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{7.0F, std::invoke(value, x, y), 7.0F, 1.0F}; })};
+}
+
+auto drawn(int across, int down, auto value) -> Field {
+    return {.width = across, .height = down, .values = std::views::indices(across * down) | std::views::transform([&](int at) {
+                return value(at % across, at / across);
+            }) | std::ranges::to<std::vector<float>>()};
+}
+
+auto noise() -> Field {
+    std::mt19937 engine{7U};
+    std::uniform_real_distribution<float> draw{0.0F, 1.0F};
+    Field field{.width = tile_width, .height = tile_height, .values = std::vector<float>(std::size_t{tile_width} * tile_height)};
+    std::ranges::generate(field.values, [&] { return draw(engine); });
+    std::ranges::transform(std::views::indices(field.elements.size()), field.elements.begin(), [](std::size_t at) static { return at / 5UZ % 3UZ == 0UZ; });
+    return field;
+}
+
+auto spiral() -> Field {
+    return drawn(tile_width, tile_height, [](int column, int row) static {
+        const double x = (column + 11) % tile_width - 18.0;
+        const double y = (row + 9) % tile_height - 14.0;
+        return masked(std::hypot(x, y) / 5.0 + std::atan2(y, x) / (2.0 * std::numbers::pi), 0.5);
+    });
 }
 
 }

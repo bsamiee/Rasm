@@ -33,7 +33,7 @@ using Catch::Matchers::WithinAbs;
 
 constexpr float inf = std::numeric_limits<float>::infinity();
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Field_record {
     parameter_step header;
@@ -42,6 +42,8 @@ struct Field_record {
 };
 
 static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) == 16 && offsetof(Field_record, reserved) == 76);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto primitive =
     [](shading_distance_field operation, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {

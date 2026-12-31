@@ -7,6 +7,7 @@
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"

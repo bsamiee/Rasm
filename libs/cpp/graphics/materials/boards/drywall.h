@@ -70,10 +70,12 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
 
 #ifdef __METAL_VERSION__
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 template <>
 inline constexpr constant bool separate_formation<material_drywall> = false;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_drywall::operator()(const Surface_state substrate) const -> Surface_state {
     enum Stream : uint { straying = 1U, loosening = 2U, lifting = 3U };
@@ -90,8 +92,6 @@ inline constexpr constant bool separate_formation<material_drywall> = false;
     const Surface_location at = hung.stock;
     const bool taped = coats.count > 0U;
 
-    // --- [JOINTS]
-
     const auto inward = [&](const int axis) { return hung.unit.half_extent[axis] - metal::abs(hung.unit.within.point[axis]); };
     const bool butted = inward(0) < inward(1);
     const Dual<2> strayed = taped && wander > 0.0F ? rough(at, float3(coats.first[0].reach), brownian, branch(seed, straying)) * wander : Dual<2>();
@@ -106,14 +106,10 @@ inline constexpr constant bool separate_formation<material_drywall> = false;
     });
     const Dual<2> taping = taped && print > 0.0F ? shape_coverage(away - 0.5F * tape, 0.1F * tape) * print : Dual<2>();
 
-    // --- [FIXINGS]
-
     const Fixing fixing = fixings.nearest(hung);
     const Dual<2> spotted = fixing.covered(spot);
     const Dual<2> driven = fixing.covered(radius);
     const bool loose = unit_draws(fixing.key.x, seed, loosening).x < popped;
-
-    // --- [FACE]
 
     const Dual<2> level = (metal::isfinite(hung.bed.value) ? hung.bed : hung.height) + joint.rise;
     const Dual<2> heaped = spotted.value > 0.0F ? spotted * (dish + sunk) * saturate(1.0F - fixing.distance() * (1.0F / spot)) : Dual<2>();
@@ -122,8 +118,6 @@ inline constexpr constant bool separate_formation<material_drywall> = false;
     const Dual<2> worn = max(hung.surroundings.worn, 0.0F);
     const auto beneath = with<&Surface_surroundings::worn>(hung.surroundings, max(worn - depth, 0.0F));
     const Surface_state papered = face(hung.with<&Surface_state::surroundings>(beneath)).with<&Surface_state::surroundings, &Surface_state::constituent>(hung.surroundings, 0U);
-
-    // --- [FILLER]
 
     const Dual<2> thicker = depth * safe_div(1.0F, joint.thickness);
     const Dried_layer dry = Dried_layer::of(cracks, papered, at, joint.thickness, worn, max(thicker, thinnest));

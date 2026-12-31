@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "flakes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/media.h"
@@ -105,14 +106,6 @@ struct Energy {
     auto alpha() const -> float { return safe_div(luminance(spread), luminance(mirrored), 1.0F); }
 };
 
-static inline auto slant(const float index, const float cosine) -> float { return 1.0F / metal::max(refraction_cosine(cosine, index), FLT_EPSILON); }
-
-static inline auto slant(const float index) -> float { return slant(metal::max(index, 1.0F), Visible_facets::at(0.0F).cosine); }
-
-static inline auto film_of(const shading_surface_properties& surface, const float share) -> Film {
-    return {surface.film_weight * share, {.thickness = surface.film_thickness, .index = surface.film_ior}};
-}
-
 struct Interface {
     float beneath;
     float ambient = 1.0F;
@@ -205,8 +198,6 @@ struct Lacquer {
     auto drawn(const float3 view, const float2 random) const -> float3 { return facets.reflection(view, random); }
 
 private:
-    // --- [MONTE_CARLO_FITS]
-
     static constexpr constant Rational<8U, 4U> freed{
         {{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}},
         {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}
@@ -226,9 +217,7 @@ struct Layer {
     float3 underside = 1.0F;
 
     template <typename... At>
-    auto passed(const float index, const At... cosine) const -> float3 {
-        return metal::powr(tint, float3(0.5F * slant(index, cosine...)));
-    }
+    auto passed(const float index, const At... cosine) const -> float3;
 
     auto own(const float3 turned) const -> Energy {
         if constexpr (Lobe::mirrors == 1U) {
@@ -240,10 +229,6 @@ struct Layer {
 };
 
 // --- [SUBSTRATES]
-
-MEANING("Axis from its parts to the right and down, whose length is the sine of its lean") static inline auto leaned_axis(const float2 lean) -> float3 {
-    return safe_normalize(float3(lean, metal::sqrt(metal::saturate(1.0F - metal::length_squared(lean)))));
-}
 
 struct Flashing {
     float share MEANING("Light from inside the body that leaves in the lobe of its fibers or layers") = 0.0F;
@@ -278,16 +263,9 @@ struct Substance {
 
     auto clear() const -> float { return (1.0F - conducting) * transmitting; }
 
-    auto through(const float cosine) const -> float3 { return metal::exp(-depth * metal::mix(1.0F, slant(index, cosine), walled)); }
+    auto through(const float cosine) const -> float3;
 
-    [[gnu::always_inline]] auto wall(const float cosine) const -> Sheet {
-        return by_reference([&]() __attribute__((always_inline)) {
-            const float3 face = interface(cosine);
-            const float3 distance = depth * metal::mix(1.0F, slant(index, cosine), walled);
-            const auto pane = [&](const float fraction) { return Sheet::clear(face, metal::exp(-fraction * distance)); };
-            return inner.front_glass > 0.0F ? laid_over(pane(inner.front_glass), pane(1.0F - inner.front_glass)) : pane(1.0F);
-        });
-    }
+    [[gnu::always_inline]] auto wall(const float cosine) const -> Sheet;
 
     auto wall_facets(const float added = 0.0F) const -> Hazy_facets { return facets.scaled(crossing_spread(index - 1.0F), added); }
 
@@ -418,10 +396,6 @@ struct Substance {
     }
 };
 
-static inline auto glow_of(const shading_surface_properties& surface) -> shading_fluorescence {
-    return {surface.fluorescence.rgb, surface.fluorescence.a, surface.fluorescence_band.x, surface.fluorescence_band.y * metal::rsqrt(half_height_variance)};
-}
-
 struct Base {
     shading_surface_properties surface;
     metal::float3x3 frame;
@@ -431,94 +405,9 @@ struct Base {
 
     auto glass() const -> Medium<> { return medium_of(tint_depth() * safe_div(1.0F, surface.transmission_depth), metal::saturate(surface.scattering.rgb)); }
 
-    [[gnu::always_inline]] auto substance(const Shading_context& context) const -> Substance {
-        const float thin = surface.thin_wall;
-        const float solid = (1.0F - thin) * fleshy();
-        const bool within = context.within && surface.transmission.a > 0.0F;
-        const bool deep = surface.thickness <= 0.0F && surface.transmission_depth > 0.0F && (1.0F - thin) * surface.transmission.a > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
-        const float thickness = (deep ? 1.0e+6F : surface.thickness) * float(!within && (!context.walked || thin > 0.0F));
-        const float walled = metal::max(thin, float(thickness > 0.0F && !context.walked));
-        const bool dispersed = surface.dispersion * surface.transmission.a * (1.0F - walled) > 0.0F;
-        const Film film = film_of(surface, 1.0F - surface.film_on_coat);
-        const bool inside = metal::abs(film.layer.index - surface.ior) < 0.01F;
-        const Interface interface = Interface::of(surface, inside ? Film{} : film, context, within, dispersed);
-        const float3 detail = hidden + tangent_covariance(context.variance, frame);
-        const float ratio = surface.ior / context.ior;
-        const float4 indices = dispersed ? Interface::bending(refractive_index(surface.ior, surface.dispersion)(interface.light.at) / context.ior) : float4(Interface::bending(ratio));
-        const Sheet leaf = Sheet::leaf(surface.subsurface_radius.a) * (thin * fleshy() * surface.subsurface.rgb);
-        const Sheet body = solid > 0.0F ? flesh().reduced(surface.subsurface_radius.a).sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
-        const Medium medium = glass();
-        const Sheet cloud =
-            thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness, mean_dielectric_fresnel(1.0F / ratio)) : Sheet{};
-        const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
-        const float flashed = flash(context.ior);
-        const float kept = 1.0F - flashed;
-        const float3 diffuse = opaque + leaf.reflected + body.reflected;
-        const float sharpest = metal::max(surface.fuzz_roughness * surface.fuzz_roughness, slimmest_fiber * slimmest_fiber);
-        return {
-            .tint = surface.specular.rgb,
-            .buried = kept * body.reflected * float(context.walked),
-            .flash = flashed * surface.haze.rgb * diffuse,
-            .layers = basis(leaned_axis(surface.haze_lean), float3(1.0F, 0.0F, 0.0F)),
-            .ior = surface.ior,
-            .film = inside ? film : Film{},
-            .body = metal::clamp(diffuse, FLT_MIN, 1.0F),
-            .lie = leaned_axis(surface.fuzz_lean) * metal::sqrt(1.0F - sharpest * sharpest),
-            .deepening = float(metal::any(surface.fuzz_lean != 0.0F)) * surface.fuzz.a * (1.0F - surface.coat.a) * metal::fma(diffuse, float3(0.21F), float3(0.07F)),
-            .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
-            .indices = metal::select(indices, 1.0F / indices, bool4(within)),
-            .conductor = {surface.conductor.rgb, float3(surface.edge)},
-            .opaque = {kept * opaque, surface.diffuse_roughness},
-            .interior = {kept * (leaf.reflected + body.reflected * float(!context.walked)), leaf.transmitted + body.transmitted * float(!context.walked)},
-            .cloud = cloud,
-            .facets =
-                {
-                    .core = Microfacets::rough(surface.roughness, surface.anisotropy, detail),
-                    .broad = Microfacets::rough(surface.haze_roughness, surface.haze_anisotropy, detail),
-                    .haze = surface.haze.rgb * (surface.haze.a * (1.0F - surface.haze_within)),
-                },
-            .interface = interface,
-            .inner = with<&Inner_wall::normal>(context.inner, context.inner.normal * frame),
-            .conducting = surface.conductor.a,
-            .conductance = surface.conductor_weight,
-            .transmitting = surface.transmission.a,
-            .walled = walled,
-            .index = metal::select(Interface::bending(ratio), 1.0F / Interface::bending(ratio), within),
-        };
-    }
+    [[gnu::always_inline]] auto substance(const Shading_context& context) const -> Substance;
 
-    [[gnu::always_inline]] auto operator()(const Shading_context& context) const {
-        const Substance held = substance(context);
-        const float3 view = context.view * frame;
-        const Visible_facets at = held.facets.visible(view);
-        const Visible_facets around = held.facets.visible();
-        const Energy glass = held.crossing(at, view);
-        const Energy usual = held.crossing(around);
-        const Flashing seen = held.flashing(view);
-        const float3 crossing = (1.0F - held.conducting) * held.interface.entered(at);
-        const float3 reach = surface.subsurface_radius.rgb;
-        const float3 spreading = float(metal::any(context.softened != 0.0F)) * (1.0F - surface.thin_wall) * safe_div(reach, float3(metal::max3(reach.x, reach.y, reach.z)));
-        const Energy own{.entering = float(context.walked) * (1.0F - surface.thin_wall) * fleshy() * (1.0F - flash(context.ior)) * crossing, .emitted = surface.emission.rgb * surface.emission.a};
-        return Lobes{
-            .substance = held,
-            .frame = frame,
-            .view = view,
-            .retroreflection = surface.retroreflection,
-            .flash = seen,
-            .remaining = held.flash * safe_div(1.0F - seen.share, 1.0F - held.flashing().share),
-            .glints = context.glints,
-            .body = safe_div(crossing, held.interface.mean_entry(around)),
-            .repeated = held.repeated() * safe_div(at.lost, around.lost),
-            .strayed = {safe_div(glass.upward, usual.upward), glass.downward},
-            .softened = context.softened,
-            .spread = spreading * crossing * held.interior.reflected * seen.spared * held.flashed(0.0F).spared,
-            .entered = crossing,
-            .metamerism = surface.metamerism,
-            .glow = glow_of(surface),
-            .glow_passed = 0.5F * surface.thin_wall,
-            .outgoing = held.energy(at, float3(0.0F), glass, seen) + own,
-        };
-    }
+    [[gnu::always_inline]] auto operator()(const Shading_context& context) const;
 
 private:
     struct Lobes {
@@ -975,6 +864,128 @@ template <typename Lobes>
 Bsdf(Lobes, metal::float3x3, float) -> Bsdf<Lobes>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto slant(const float index, const float cosine) -> float { return 1.0F / metal::max(refraction_cosine(cosine, index), FLT_EPSILON); }
+
+static inline auto slant(const float index) -> float { return slant(metal::max(index, 1.0F), Visible_facets::at(0.0F).cosine); }
+
+static inline auto film_of(const shading_surface_properties& surface, const float share) -> Film {
+    return {surface.film_weight * share, {.thickness = surface.film_thickness, .index = surface.film_ior}};
+}
+
+MEANING("Axis from its parts to the right and down, whose length is the sine of its lean") static inline auto leaned_axis(const float2 lean) -> float3 {
+    return safe_normalize(float3(lean, metal::sqrt(metal::saturate(1.0F - metal::length_squared(lean)))));
+}
+
+static inline auto glow_of(const shading_surface_properties& surface) -> shading_fluorescence {
+    return {surface.fluorescence.rgb, surface.fluorescence.a, surface.fluorescence_band.x, surface.fluorescence_band.y * metal::rsqrt(half_height_variance)};
+}
+
+template <typename Lobe>
+template <typename... At>
+inline auto Layer<Lobe>::passed(const float index, const At... cosine) const -> float3 {
+    return metal::powr(tint, float3(0.5F * slant(index, cosine...)));
+}
+
+inline auto Substance::through(const float cosine) const -> float3 { return metal::exp(-depth * metal::mix(1.0F, slant(index, cosine), walled)); }
+
+[[gnu::always_inline]] inline auto Substance::wall(const float cosine) const -> Sheet {
+    return by_reference([&]() __attribute__((always_inline)) {
+        const float3 face = interface(cosine);
+        const float3 distance = depth * metal::mix(1.0F, slant(index, cosine), walled);
+        const auto pane = [&](const float fraction) { return Sheet::clear(face, metal::exp(-fraction * distance)); };
+        return inner.front_glass > 0.0F ? laid_over(pane(inner.front_glass), pane(1.0F - inner.front_glass)) : pane(1.0F);
+    });
+}
+
+[[gnu::always_inline]] inline auto Base::substance(const Shading_context& context) const -> Substance {
+    const float thin = surface.thin_wall;
+    const float solid = (1.0F - thin) * fleshy();
+    const bool within = context.within && surface.transmission.a > 0.0F;
+    const bool deep = surface.thickness <= 0.0F && surface.transmission_depth > 0.0F && (1.0F - thin) * surface.transmission.a > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
+    const float thickness = (deep ? 1.0e+6F : surface.thickness) * float(!within && (!context.walked || thin > 0.0F));
+    const float walled = metal::max(thin, float(thickness > 0.0F && !context.walked));
+    const bool dispersed = surface.dispersion * surface.transmission.a * (1.0F - walled) > 0.0F;
+    const Film film = film_of(surface, 1.0F - surface.film_on_coat);
+    const bool inside = metal::abs(film.layer.index - surface.ior) < 0.01F;
+    const Interface interface = Interface::of(surface, inside ? Film{} : film, context, within, dispersed);
+    const float3 detail = hidden + tangent_covariance(context.variance, frame);
+    const float ratio = surface.ior / context.ior;
+    const float4 indices = dispersed ? Interface::bending(refractive_index(surface.ior, surface.dispersion)(interface.light.at) / context.ior) : float4(Interface::bending(ratio));
+    const Sheet leaf = Sheet::leaf(surface.subsurface_radius.a) * (thin * fleshy() * surface.subsurface.rgb);
+    const Sheet body = solid > 0.0F ? flesh().reduced(surface.subsurface_radius.a).sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
+    const Medium medium = glass();
+    const Sheet cloud =
+        thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness, mean_dielectric_fresnel(1.0F / ratio)) : Sheet{};
+    const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
+    const float flashed = flash(context.ior);
+    const float kept = 1.0F - flashed;
+    const float3 diffuse = opaque + leaf.reflected + body.reflected;
+    const float sharpest = metal::max(surface.fuzz_roughness * surface.fuzz_roughness, slimmest_fiber * slimmest_fiber);
+    return {
+        .tint = surface.specular.rgb,
+        .buried = kept * body.reflected * float(context.walked),
+        .flash = flashed * surface.haze.rgb * diffuse,
+        .layers = basis(leaned_axis(surface.haze_lean), float3(1.0F, 0.0F, 0.0F)),
+        .ior = surface.ior,
+        .film = inside ? film : Film{},
+        .body = metal::clamp(diffuse, FLT_MIN, 1.0F),
+        .lie = leaned_axis(surface.fuzz_lean) * metal::sqrt(1.0F - sharpest * sharpest),
+        .deepening = float(metal::any(surface.fuzz_lean != 0.0F)) * surface.fuzz.a * (1.0F - surface.coat.a) * metal::fma(diffuse, float3(0.21F), float3(0.07F)),
+        .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
+        .indices = metal::select(indices, 1.0F / indices, bool4(within)),
+        .conductor = {surface.conductor.rgb, float3(surface.edge)},
+        .opaque = {kept * opaque, surface.diffuse_roughness},
+        .interior = {kept * (leaf.reflected + body.reflected * float(!context.walked)), leaf.transmitted + body.transmitted * float(!context.walked)},
+        .cloud = cloud,
+        .facets =
+            {
+                .core = Microfacets::rough(surface.roughness, surface.anisotropy, detail),
+                .broad = Microfacets::rough(surface.haze_roughness, surface.haze_anisotropy, detail),
+                .haze = surface.haze.rgb * (surface.haze.a * (1.0F - surface.haze_within)),
+            },
+        .interface = interface,
+        .inner = with<&Inner_wall::normal>(context.inner, context.inner.normal * frame),
+        .conducting = surface.conductor.a,
+        .conductance = surface.conductor_weight,
+        .transmitting = surface.transmission.a,
+        .walled = walled,
+        .index = metal::select(Interface::bending(ratio), 1.0F / Interface::bending(ratio), within),
+    };
+}
+
+[[gnu::always_inline]] inline auto Base::operator()(const Shading_context& context) const {
+    const Substance held = substance(context);
+    const float3 view = context.view * frame;
+    const Visible_facets at = held.facets.visible(view);
+    const Visible_facets around = held.facets.visible();
+    const Energy glass = held.crossing(at, view);
+    const Energy usual = held.crossing(around);
+    const Flashing seen = held.flashing(view);
+    const float3 crossing = (1.0F - held.conducting) * held.interface.entered(at);
+    const float3 reach = surface.subsurface_radius.rgb;
+    const float3 spreading = float(metal::any(context.softened != 0.0F)) * (1.0F - surface.thin_wall) * safe_div(reach, float3(metal::max3(reach.x, reach.y, reach.z)));
+    const Energy own{.entering = float(context.walked) * (1.0F - surface.thin_wall) * fleshy() * (1.0F - flash(context.ior)) * crossing, .emitted = surface.emission.rgb * surface.emission.a};
+    return Lobes{
+        .substance = held,
+        .frame = frame,
+        .view = view,
+        .retroreflection = surface.retroreflection,
+        .flash = seen,
+        .remaining = held.flash * safe_div(1.0F - seen.share, 1.0F - held.flashing().share),
+        .glints = context.glints,
+        .body = safe_div(crossing, held.interface.mean_entry(around)),
+        .repeated = held.repeated() * safe_div(at.lost, around.lost),
+        .strayed = {safe_div(glass.upward, usual.upward), glass.downward},
+        .softened = context.softened,
+        .spread = spreading * crossing * held.interior.reflected * seen.spared * held.flashed(0.0F).spared,
+        .entered = crossing,
+        .metamerism = surface.metamerism,
+        .glow = glow_of(surface),
+        .glow_passed = 0.5F * surface.thin_wall,
+        .outgoing = held.energy(at, float3(0.0F), glass, seen) + own,
+    };
+}
 
 [[gnu::always_inline]] static inline auto layered(
     const shading_surface_properties& surface, const metal::float3x3 frame, const metal::float3x3 coat_frame, const float3 base_detail = float3(0.0F), const float3 coat_detail = float3(0.0F)) {

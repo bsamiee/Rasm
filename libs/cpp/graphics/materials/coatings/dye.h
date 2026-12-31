@@ -7,6 +7,15 @@
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/random/hash.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
@@ -27,13 +36,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
 } material_dye;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/random/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

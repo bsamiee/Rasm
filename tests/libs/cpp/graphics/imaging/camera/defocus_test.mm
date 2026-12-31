@@ -22,23 +22,17 @@
 
 namespace imaging {
 
+namespace {
+
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::metal::Operation_stage;
 
-namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Spot {
-    double light;
-    double radius;
-};
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t frame = 256U;
 constexpr std::uint32_t middle = frame / 2U;
+
 constexpr imaging_lens_focus portrait{.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F, .tilt = {}, .curvature = 0.0F};
 
 constexpr imaging_defocus round_lens{
@@ -49,6 +43,15 @@ constexpr imaging_defocus round_lens{
     .detail = 16.0F,
     .border = shading_texture_wrap_clamp
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Spot {
+    double light;
+    double radius;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto thin_lens_radius(double distance) -> double {
     const auto focal = double{portrait.focal_length};
@@ -70,6 +73,8 @@ auto spot(std::span<const std::array<float, 4>> pixels, std::uint32_t column, st
     const auto light = total([](double) static { return 1.0; });
     return {.light = light, .radius = std::sqrt(2.0 * total([](double squared) static { return squared; }) / light)};
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto lamps(const Operation_stage& stage, std::initializer_list<std::uint32_t> places, float light) -> id<MTLTexture> {
     return stage.plane([places, light](std::uint32_t x, std::uint32_t y) {

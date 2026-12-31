@@ -45,8 +45,6 @@ auto visited(const effect_population_scatter& population, const graphics::shadin
     const auto levels = graphics::shading::Strata{elements}.levels;
     const auto present = walk.present();
 
-    // --- [CLUSTERS]
-
     const auto widest = clusters.size * graphics::shading::largest(clusters.size_spread, 0.0) * std::exp2(std::abs(clusters.variation.x));
     const auto narrowest = clusters.size * graphics::shading::smallest(clusters.size_spread) * std::exp2(-std::abs(clusters.variation.x));
     const auto most = clusters.gain * graphics::shading::largest(clusters.gain_spread, 0.0) * std::exp2(std::abs(clusters.variation.y));

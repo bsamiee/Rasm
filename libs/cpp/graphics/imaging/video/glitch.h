@@ -35,12 +35,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_layout :
 } imaging_glitch_layout;
 
 #ifdef __METAL_VERSION__
+
 struct Glitch_place {
     float2 block;
     float2 line;
     float2 bend;
     float wraps;
 };
+
 #endif
 
 typedef struct SUBJECT(age) imaging_glitch_settings {
@@ -153,6 +155,8 @@ imaging_glitch_fits(const imaging_glitch_settings* glitch, packed_float2 extent,
 #endif
 
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Read, typename Drag>
 [[gnu::always_inline]] inline auto imaging_glitch_settings::place(const float2 point, const float2 extent, const Read read, const Drag drag) const -> Glitch_place {
@@ -290,4 +294,5 @@ template <typename Tap>
     };
     return moved.wraps > 0.0F || (metal::any(moved.bend != 0.0F) && metal::any(float2(luma, chroma) != 0.0F)) ? bent() : color;
 }
+
 #endif

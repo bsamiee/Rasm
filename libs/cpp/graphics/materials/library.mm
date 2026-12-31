@@ -61,6 +61,8 @@ using graphics::scheduling::Schedule;
 
 namespace graphics::materials {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [LIBRARIES]
 
 auto on_device(const material_library& library) -> std::expected<std::reference_wrapper<const Library>, Failure> {
@@ -285,7 +287,7 @@ auto Program::prepare() const -> std::expected<void, Failure> {
     return library->queue->prepare(made);
 }
 
-// --- [TEXTURES]
+// --- [RESOURCES]
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<Uploaded, Failure> {
     const auto aligned = [](const std::vector<std::byte>& block) static { return scheduling::aligned(block.size(), field_alignment); };

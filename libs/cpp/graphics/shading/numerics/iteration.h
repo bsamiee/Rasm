@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include <metal_stdlib>
 
 #include "data/parameters/parameter.h"
@@ -28,6 +29,14 @@ struct Bisection {
     T after;
 
     auto middle() const -> T { return 0.5F * (before + after); }
+};
+
+template <typename Read>
+struct Crossing {
+    float before;
+    float at;
+    Read read;
+    bool met = false;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -106,14 +115,6 @@ MEANING("The span in which a value stops lying before what is sought, halved a s
         return Bisection<T>{metal::select(held.before, middle, early), metal::select(middle, held.after, early)};
     });
 }
-
-template <typename Read>
-struct Crossing {
-    float before;
-    float at;
-    Read read;
-    bool met = false;
-};
 
 static inline auto gap_left(const float read) -> float { return read; }
 

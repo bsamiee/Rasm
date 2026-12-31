@@ -17,6 +17,10 @@
 #include <stddef.h>
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t {
@@ -26,10 +30,6 @@ enum : uint32_t {
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 // --- [DESIGN]
 
@@ -354,6 +354,8 @@ field_made shading_ornament_cell_build(const shading_ornament_design* design, co
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Border_place {
     Dual<2> along MEANING("Repeats clockwise along the run, whose top lies outward: from the nearest corner where each side has a run of its own, else from the first corner or the top of a ring");
@@ -765,6 +767,7 @@ inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float p
             Dual<2> along MEANING("Way from its middle, clockwise");
             uint number;
         };
+
         const bool boxed = sides == 4U;
         const float angle = math_tau / float(sides);
         const float2 bend = bearing(angle);

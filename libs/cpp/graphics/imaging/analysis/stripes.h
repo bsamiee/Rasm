@@ -83,10 +83,11 @@ typedef struct imaging_stripes {
 } imaging_stripes;
 
 static_assert(sizeof(imaging_course) == 64U && alignof(imaging_course) == 4U && __builtin_offsetof(imaging_course, motion) == 32U);
-static_assert(sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(imaging_stripes) == 116U && alignof(imaging_stripes) == 4U
-              && __builtin_offsetof(imaging_stripes, course) == 52U);
+static_assert(sizeof(imaging_rows) == 40U && sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U);
+static_assert(sizeof(imaging_stripes) == 116U && alignof(imaging_stripes) == 4U && __builtin_offsetof(imaging_stripes, course) == 52U);
 
 #ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Texels of the solved pictures from row to row, where rows crowd at most so many times closer than their spacing") static inline float imaging_stripes_texels(const float closest) {
@@ -218,10 +219,6 @@ struct Stripe_jump {
     int2 added MEANING("Marks and rows the count there is ahead");
 };
 
-static inline auto ruled_offset(const float2 along, const float2 across, const float2 cells) -> float2 {
-    return safe_div(cells.x * float2(across.y, -across.x) + cells.y * float2(-along.y, along.x), float2(wedge(along, across)));
-}
-
 struct Stripe_numbers {
     metal::texture2d<float, metal::access::read> stripes;
     metal::texture2d<float, metal::access::read> waves;
@@ -242,16 +239,22 @@ struct Stripe_numbers {
         return {sense, int2(metal::rint(phases.yx - sense * expected))};
     }
 
-    auto operator()(const int2 mark, const bool ended) const -> int2 {
-        const auto met = [&] {
-            const Stripe_jump jump = beside(ruled_offset(place.along, place.across, float2(mark) - shift - place.cell));
-            return int(jump.sense) * mark + jump.added;
-        };
-        return !ended || metal::is_null_texture(stripes) ? mark : met();
-    }
+    auto operator()(const int2 mark, const bool ended) const -> int2;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto ruled_offset(const float2 along, const float2 across, const float2 cells) -> float2 {
+    return safe_div(cells.x * float2(across.y, -across.x) + cells.y * float2(-along.y, along.x), float2(wedge(along, across)));
+}
+
+inline auto Stripe_numbers::operator()(const int2 mark, const bool ended) const -> int2 {
+    const auto met = [&] {
+        const Stripe_jump jump = beside(ruled_offset(place.along, place.across, float2(mark) - shift - place.cell));
+        return int(jump.sense) * mark + jump.added;
+    };
+    return !ended || metal::is_null_texture(stripes) ? mark : met();
+}
 
 static inline auto stripe_beside(const float2 own, const float2 other, const float sense, const float2 rise) -> float2 {
     const float2 away = sense * other - own - rise;

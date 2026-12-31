@@ -24,18 +24,18 @@ namespace {
 using Catch::Matchers::RangeEquals;
 using test::Tolerance;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+constexpr float inf = std::numeric_limits<float>::infinity();
+constexpr auto borders = magic_enum::enum_values<shading_texture_wrap>();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Filter {
     shading_texture_filter sampling;
     int reach;
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr auto borders = magic_enum::enum_values<shading_texture_wrap>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,6 +79,8 @@ auto filtered(std::span<const float> row, float place, const shading_sample_inpu
     });
     return {value / total, covered / total};
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto sampled_at(std::array<float, 2> point, shading_texture_wrap wrap, Filter filter) -> shading_sample_input {
     return {.point = {point[0], point[1]}, .sampling = filter.sampling, .wrap = wrap, .reach = filter.reach};

@@ -97,6 +97,8 @@ static_assert(sizeof(vector_ramp_stop) == 56U && alignof(vector_ramp_stop) == 4U
 static_assert(sizeof(vector_color_site) == 52U && alignof(vector_color_site) == 4U);
 static_assert(sizeof(vector_mesh_point) == 56U && alignof(vector_mesh_point) == 4U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 static inline bool vector_mesh_drawable(const uint32_t count, const uint32_t columns) {
     return count == 0U || (count <= vector_mesh_point_limit && columns > 1U && columns <= count / 2U && count % columns == 0U && (columns - 1U) * (count / columns - 1U) <= vector_patch_limit);
 }
@@ -110,7 +112,28 @@ static inline uint32_t vector_mesh_boxes(const uint32_t patches, const uint32_t 
 
 static inline bool vector_mixing_perceived(const shading_color_mixing mixing) { return mixing == shading_color_mixing_oklab || mixing == shading_color_mixing_oklch; }
 
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+MEANING("Rows Paint_ramp reads, for a host that draws them without the passes of a drawing. They hold what vector_ramps writes for the same stops, one row for each")
+[[gnu::nothrow]] void vector_ramp_write(const vector_stop* stops, size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Paint_blend {
     shading_color_encoding encoding;
@@ -631,24 +654,5 @@ private:
         return anisotropic(paint.image, at, steps, paint.across, paint.down);
     }
 };
-
-#else
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
-MEANING("Rows Paint_ramp reads, for a host that draws them without the passes of a drawing. They hold what vector_ramps writes for the same stops, one row for each")
-[[gnu::nothrow]] void vector_ramp_write(const vector_stop* stops, size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp);
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

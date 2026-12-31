@@ -18,11 +18,11 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_ground_weather_role : uint32_t {
     effect_ground_weather_role_picture MEANING("The scene after the weather"),
@@ -91,6 +91,7 @@ typedef struct effect_ground_spell {
 } effect_ground_spell;
 
 #ifndef __METAL_VERSION__
+
 typedef struct SUBJECT(form) effect_ground_weather_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
@@ -106,6 +107,7 @@ typedef struct SUBJECT(form) effect_ground_weather_scene {
 } effect_ground_weather_scene;
 
 static_assert(sizeof(effect_ground_weather_scene) == 1256U && __builtin_offsetof(effect_ground_weather_scene, view) == 728U);
+
 #endif
 
 typedef struct effect_ground_weather_frame {
@@ -167,14 +169,6 @@ struct Settled {
 };
 
 struct Ground_weather {
-    effect_ground ground;
-
-    static constexpr constant float viscosity = 1.0e-6F;
-    static constexpr constant float hour = 3.6e6F;
-    static constexpr constant float lowest = -3.0F;
-    static constexpr constant float rising = 2.5F;
-    static constexpr constant float filling = 0.3F;
-
     struct Held {
         float stored MEANING("Filled share of the depth that soaks");
         float face MEANING("Filled share of its uppermost pores");
@@ -183,6 +177,14 @@ struct Ground_weather {
         float film MEANING("Meters of running water");
         float snow MEANING("Meters of water that lie as snow");
     };
+
+    effect_ground ground;
+
+    static constexpr constant float viscosity = 1.0e-6F;
+    static constexpr constant float hour = 3.6e6F;
+    static constexpr constant float lowest = -3.0F;
+    static constexpr constant float rising = 2.5F;
+    static constexpr constant float filling = 0.3F;
 
     template <typename Point>
     static auto uneven(const Point point, const float pitch, const float footprint, const uint seed) -> float {

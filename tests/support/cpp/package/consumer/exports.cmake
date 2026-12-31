@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 4.5)
 
-# --- [INTERFACE] ------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [INTERFACE]
 
 list(TRANSFORM sysroot PREPEND "-isysroot;")
 set(language c-header)
@@ -16,7 +18,7 @@ string(REGEX MATCHALL "\"c:@F@[^\"]+\"" declared "${interface}")
 list(TRANSFORM declared REPLACE "^\"c:@F@(.+)\"$" "\\1")
 list(REMOVE_DUPLICATES declared)
 
-# --- [LIBRARY] --------------------------------------------------------------------------
+# --- [LIBRARY]
 
 set(table --dynamic)
 set(prefix "")
@@ -33,7 +35,7 @@ execute_process(
 string(REPLACE "\n" ";" exported "${exported}")
 list(TRANSFORM exported REPLACE "^${prefix}" "")
 
-# --- [COMPARISON] -----------------------------------------------------------------------
+# --- [COMPARISON]
 
 set(undeclared ${exported})
 set(undefined ${declared})

@@ -6,6 +6,22 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(color) material_marbling_drop {
@@ -78,19 +94,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marbling {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/sheets.h"
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Floating_drop {
     Dual_vector<2, 2> offset MEANING("Way here from its middle");

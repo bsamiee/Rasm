@@ -37,14 +37,20 @@
 #include "graphics/shading/textures.h"
 #include "materials/answers.hxx"
 
-namespace {
-
 using material::compiled;
 using material::design_of;
 using material::finished;
 using material::library;
 using material::made_by;
 using test::material::listed;
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr std::array sites{
+    material_placement{.texel = 1e-4F}, material_placement{.origin = {.x = 0.137F, .y = 0.731F}, .texel = 1e-3F}, material_placement{.origin = {.x = -41.7F, .y = 28.3F}, .texel = 1.0F}
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,24 +73,16 @@ struct Changed {
     test::material::Answer answer;
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array sites{
-    material_placement{.texel = 1e-4F}, material_placement{.origin = {.x = 0.137F, .y = 0.731F}, .texel = 1e-3F}, material_placement{.origin = {.x = -41.7F, .y = 28.3F}, .texel = 1.0F}
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [INTERFACE]
-
 auto stage_named(std::string_view name) -> const material_stage& { return *std::ranges::find(listed(library(), material_library_stages_read), name, &material_stage::name); }
-
-// --- [CONTROLS]
 
 auto ends(std::ranges::sized_range auto values) {
     const auto stride = std::max(1Z, std::ranges::ssize(values) - 1);
     return std::move(values) | std::views::stride(stride);
 }
+
+// --- [CONTROLS]
 
 auto visit_controls(const material_stage& record, const material_node& node, auto accept, std::string_view wanted = {}) -> void {
     const auto visit = [&](this const auto& self, const material_stage& stage, std::span<const std::byte> held, const std::string& prefix, const std::string& field) -> void {

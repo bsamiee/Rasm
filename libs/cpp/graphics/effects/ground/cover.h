@@ -12,13 +12,15 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 enum { effect_ground_cover_group = 32, effect_ground_cover_most_patches = 1U << 16U, effect_ground_cover_most_plants = 64, effect_ground_cover_cycle = 64 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_ground_cover_role : uint32_t {
     effect_ground_cover_role_picture MEANING("Linear light of the scene, which plants are drawn over"),
@@ -63,6 +65,7 @@ typedef struct SUBJECT(form) effect_ground_cover {
 } effect_ground_cover;
 
 #ifndef __METAL_VERSION__
+
 typedef struct SUBJECT(form) effect_ground_cover_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
@@ -77,6 +80,7 @@ typedef struct SUBJECT(form) effect_ground_cover_scene {
 } effect_ground_cover_scene;
 
 static_assert(sizeof(effect_ground_cover_scene) == 840U && __builtin_offsetof(effect_ground_cover_scene, storm) == 20U);
+
 #endif
 
 typedef struct effect_ground_cover_frame {

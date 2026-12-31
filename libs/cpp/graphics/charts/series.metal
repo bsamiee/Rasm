@@ -19,6 +19,8 @@ constexpr constant uint chart_word_bits = uint(sizeof(uint)) * CHAR_BIT;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [BANDS]
+
 struct Band_vertex {
     float4 position [[position]];
     float2 at;
@@ -37,6 +39,177 @@ struct Band_level {
 };
 
 namespace graphics::charts {
+
+struct Band_pixel {
+    float2 across;
+    float center;
+    float height;
+
+    MEANING("Share of its height between two pieces that run from side to side of an interval") auto between(const float2 interval, const float4 upper, const float4 lower) const thread -> float {
+        const auto cut = [&](const float4 piece) { return metal::mix(float2(piece.y), float2(piece.w), metal::saturate((interval - piece.x) / (piece.z - piece.x))); };
+        const auto below = [&](const float2 ends) { return trapezoid_cdf(center + 0.5F * height - metal::min(ends.x, ends.y), float2(height, metal::abs(ends.y - ends.x))); };
+        const auto area = [&](const float2 high, const float2 low) { return metal::abs(below(high) - below(low)); };
+        const float2 first = cut(upper);
+        const float2 last = cut(lower);
+        const float2 apart = first - last;
+        const auto crossed = [&] {
+            const float share = metal::abs(apart.x) / (metal::abs(apart.x) + metal::abs(apart.y));
+            const float met = metal::mix(first.x, first.y, share);
+            return share * area(float2(first.x, met), float2(last.x, met)) + (1.0F - share) * area(float2(met, first.y), float2(met, last.y));
+        };
+        return apart.x * apart.y < 0.0F ? crossed() : area(first, last);
+    }
+
+    auto level(const constant chart_band& band) const thread -> float4 {
+        const float share = chart_value_share(band.frame.up, band.level);
+        return float4(across.x, share, across.y, share);
+    }
+};
+
+struct Band_edge {
+    float4 piece;
+    uint next;
+    bool lifted;
+
+    auto active() const thread -> bool { return piece.x < piece.z; }
+};
+
+MEANING("A line whose joints run one way across the page, read from left to right") struct Band_line {
+    const device vector_joint* joints;
+    uint count;
+    uint first;
+    bool reversed;
+
+    static auto of(const device vector_joint* const all, const uint2 path, const thread chart_frame& frame, const float left) -> Band_line {
+        const device vector_joint* const joints = all + path.x;
+        const auto place = [&](const uint index) { return chart_value_share(frame.across, joints[index].values.x); };
+        const bool reversed = place(0U) > place(path.y - 1U);
+        const uint after = partition_point(0U, path.y, [&](const uint index) { return place(reversed ? path.y - 1U - index : index) <= left; });
+        return {joints, path.y, metal::subsat(after, 1U), reversed};
+    }
+
+    MEANING("The next piece of some width, from the one held to the right side of the pixel") auto after(const Band_edge held, const thread chart_frame& frame, const float2 across) const thread
+        -> Band_edge {
+        const auto read = [&](const uint, const Band_edge last) {
+            const device vector_joint& joint = joints[reversed ? count - 1U - last.next : last.next];
+            const float2 point = coordinates(frame, float2(joint.values.x, joint.values.y));
+            const bool lifted = joint.width < 0.0F;
+            const bool leads = last.next > first && !(reversed ? lifted : last.lifted) && last.piece.z < point.x && point.x > across.x;
+            return Band_edge{float4(leads ? last.piece.zw : point, point), last.next + 1U, lifted};
+        };
+        const auto seeking = [&](const Band_edge last) { return !last.active() && last.piece.z < across.y; };
+        return fold(Steps<~0U>(metal::subsat(count, held.next)), Band_edge{held.piece.zwzw, held.next, held.lifted}, read, seeking);
+    }
+
+    auto entered(const thread chart_frame& frame, const float2 across) const thread -> Band_edge { return after({float4(-INFINITY), first, true}, frame, across); }
+};
+
+struct Band_node {
+    uint base;
+    uint2 prefixes;
+    uint preceding;
+};
+
+struct Band_cursor {
+    uint base;
+    uint mask;
+
+    auto number() const thread -> uint { return base + metal::ctz(mask); }
+
+    auto next() const thread -> Band_cursor { return {base, mask & (mask - 1U)}; }
+};
+
+MEANING("Pieces of a band that pass over a place, in the order of their joints, found by descending over the bits of their numbers") struct Band_visits {
+    const device Band_slot* slots;
+    const device Band_level* levels;
+    uint samples;
+    uint words;
+
+    Band_visits(const device Band_slot* const index, const uint count)
+        : slots(index), levels(reinterpret_cast<const device Band_level*>(index + count)), samples(count), words(1U + (count - 1U) / chart_word_bits) {}
+
+    MEANING("How many starts and ends lie at a key or before it") auto prefixes(const uint key, const uint2 from) const thread -> uint2 {
+        return uint2(
+            partition_point(from.x, samples, [&](const uint at) { return slots[at].keys.x <= key; }), partition_point(from.y, samples, [&](const uint at) { return slots[at].keys.y <= key; }));
+    }
+
+    MEANING("Those of the first starts and ends of a node that lie in its upper half") auto risen(const uint bit, const uint base, const uint2 counts) const thread -> uint2 {
+        const uint2 last = base + metal::max(counts, 1U) - 1U;
+        const device Band_level* const own = levels + size_t(bit) * words;
+        const Band_level starts = own[last.x / chart_word_bits];
+        const Band_level ends = own[last.y / chart_word_bits];
+        const uint2 flags = uint2(starts.flags.x, ends.flags.y) & (uint2(~0U) >> (chart_word_bits - 1U - last % chart_word_bits));
+        return metal::select(uint2(0U), uint2(starts.before.x, ends.before.y) + metal::popcount(flags) - base / 2U, counts > 0U);
+    }
+
+    MEANING("The 32 numbers that hold a sought one, or the sought rank among all that pass") auto leaf(const uint2 counts, const uint sought, const bool numbered) const thread -> Band_node {
+        const uint depth = chart_word_bits - metal::clz(words - 1U);
+        return fold(Steps<chart_word_bits>(depth), Band_node{0U, counts, 0U}, [&](const uint level, const Band_node node) {
+            const uint bit = depth - 1U - level;
+            const uint half_node = chart_word_bits << bit;
+            const uint2 upper = risen(bit, node.base, node.prefixes);
+            const uint2 lower = node.prefixes - upper;
+            const uint passing = lower.x - lower.y;
+            const bool later = numbered ? sought - node.base >= half_node : sought - node.preceding >= passing;
+            return later ? Band_node{node.base + half_node, upper, node.preceding + passing} : Band_node{node.base, lower, node.preceding};
+        });
+    }
+
+    auto passing(const Band_node node) const thread -> uint {
+        const uint begun = node.prefixes.x > 0U ? slots[node.base + node.prefixes.x - 1U].begun.x : 0U;
+        const uint ended = node.prefixes.y > 0U ? slots[node.base + node.prefixes.y - 1U].begun.y : 0U;
+        return begun & ~ended;
+    }
+
+    auto before(const uint2 counts, const uint number) const thread -> uint {
+        const Band_node node = leaf(counts, number, true);
+        return node.preceding + metal::popcount(passing(node) & ((1U << (number - node.base)) - 1U));
+    }
+
+    auto ranked(const uint2 counts, const uint rank) const thread -> Band_cursor {
+        const Band_node node = leaf(counts, rank, false);
+        return fold(Steps<chart_word_bits>(rank - node.preceding), Band_cursor{node.base, passing(node)}, [](const uint, const Band_cursor held) { return held.next(); });
+    }
+
+    MEANING("Greatest share of the pixel any two pieces hold between them, the first above with the first below, or any piece with a level") auto covered(
+        const Band_pixel pixel, const float2 interval, const uint2 counts, const uint separator, const bool fixed, const float4 level) const thread -> float {
+        struct Pair {
+            Band_cursor upper;
+            Band_cursor lower;
+            float greatest;
+        };
+
+        const uint all = counts.x - counts.y;
+        const uint upper = fixed ? all : before(counts, separator);
+        return fold(Steps<~0U>(fixed ? all : metal::min(upper, all - upper)), Pair{{0U, 0U}, {0U, 0U}, 0.0F}, [&](const uint rank, const Pair held) {
+            const Band_cursor a = held.upper.mask != 0U ? held.upper : ranked(counts, rank);
+            const Band_cursor b = fixed || held.lower.mask != 0U ? held.lower : ranked(counts, upper + rank);
+            const float area = pixel.between(interval, float4(slots[a.number()].piece), fixed ? level : float4(slots[b.number()].piece));
+            return Pair{a.next(), fixed ? b : b.next(), metal::max(held.greatest, area)};
+        }).greatest;
+    }
+
+    auto operator()(const Band_pixel pixel, const constant chart_band& band, const uint separator) const thread->float {
+        struct Sweep {
+            uint2 counts;
+            uint left;
+            float area;
+        };
+
+        const bool fixed = band.lower == chart_series_none;
+        const float4 level = fixed ? pixel.level(band) : float4(0.0F);
+        const uint right = ordered_float(pixel.across.y);
+        const auto advanced = [&](const uint, const Sweep held) {
+            const uint2 counts = prefixes(held.left, held.counts);
+            const uint start = counts.x < samples ? slots[counts.x].keys.x : right;
+            const uint end = counts.y < samples ? slots[counts.y].keys.y : right;
+            const uint next = metal::min3(start, end, right);
+            const float2 interval(float_of(held.left), float_of(next));
+            return Sweep{counts, next, held.area + (counts.x > counts.y ? (interval.y - interval.x) * covered(pixel, interval, counts, separator, fixed, level) : 0.0F)};
+        };
+        return fold(Steps<~0U>(2U * samples), Sweep{uint2(0U), ordered_float(pixel.across.x), 0.0F}, advanced, [&](const Sweep held) { return held.left < right; }).area;
+    }
+};
 
 // --- [BUCKETS]
 
@@ -147,6 +320,8 @@ static inline auto sample_at(const device chart_rows& series, const uint row) ->
 
 static inline auto position(const chart_frame frame, const chart_sample sample) -> float2 { return float2(chart_frame_place(frame, sample.across, sample.up)); }
 
+// --- [BUCKETS]
+
 template <typename Read>
 static inline auto reduced(const uint length, const Read read) -> Bucket_sum {
     constexpr uint capacity = 1U << 19U;
@@ -201,32 +376,6 @@ MEANING("First joint and joints of both lines of a band, all 0 where it covers n
     return band.lower != band.upper && upper.y > 1U && (fixed || lower.y > 1U) ? uint4(upper, lower) : uint4(0U);
 }
 
-struct Band_pixel {
-    float2 across;
-    float center;
-    float height;
-
-    MEANING("Share of its height between two pieces that run from side to side of an interval") auto between(const float2 interval, const float4 upper, const float4 lower) const thread -> float {
-        const auto cut = [&](const float4 piece) { return metal::mix(float2(piece.y), float2(piece.w), metal::saturate((interval - piece.x) / (piece.z - piece.x))); };
-        const auto below = [&](const float2 ends) { return trapezoid_cdf(center + 0.5F * height - metal::min(ends.x, ends.y), float2(height, metal::abs(ends.y - ends.x))); };
-        const auto area = [&](const float2 high, const float2 low) { return metal::abs(below(high) - below(low)); };
-        const float2 first = cut(upper);
-        const float2 last = cut(lower);
-        const float2 apart = first - last;
-        const auto crossed = [&] {
-            const float share = metal::abs(apart.x) / (metal::abs(apart.x) + metal::abs(apart.y));
-            const float met = metal::mix(first.x, first.y, share);
-            return share * area(float2(first.x, met), float2(last.x, met)) + (1.0F - share) * area(float2(met, first.y), float2(met, last.y));
-        };
-        return apart.x * apart.y < 0.0F ? crossed() : area(first, last);
-    }
-
-    auto level(const constant chart_band& band) const thread -> float4 {
-        const float share = chart_value_share(band.frame.up, band.level);
-        return float4(across.x, share, across.y, share);
-    }
-};
-
 template <typename Coverage>
 static inline auto band_ink(const Band_vertex input, const device field_knot* const knots, const constant chart_band& settings, const Coverage coverage) -> float4 {
 #pragma METAL fp math_mode(safe)
@@ -257,46 +406,6 @@ static inline auto band_ink(const Band_vertex input, const device field_knot* co
     return area > 0.0F ? drawn() : float4(0.0F);
 }
 
-// --- [ORDERED_BANDS]
-
-struct Band_edge {
-    float4 piece;
-    uint next;
-    bool lifted;
-
-    auto active() const thread -> bool { return piece.x < piece.z; }
-};
-
-MEANING("A line whose joints run one way across the page, read from left to right") struct Band_line {
-    const device vector_joint* joints;
-    uint count;
-    uint first;
-    bool reversed;
-
-    static auto of(const device vector_joint* const all, const uint2 path, const thread chart_frame& frame, const float left) -> Band_line {
-        const device vector_joint* const joints = all + path.x;
-        const auto place = [&](const uint index) { return chart_value_share(frame.across, joints[index].values.x); };
-        const bool reversed = place(0U) > place(path.y - 1U);
-        const uint after = partition_point(0U, path.y, [&](const uint index) { return place(reversed ? path.y - 1U - index : index) <= left; });
-        return {joints, path.y, metal::subsat(after, 1U), reversed};
-    }
-
-    MEANING("The next piece of some width, from the one held to the right side of the pixel") auto after(const Band_edge held, const thread chart_frame& frame, const float2 across) const thread
-        -> Band_edge {
-        const auto read = [&](const uint, const Band_edge last) {
-            const device vector_joint& joint = joints[reversed ? count - 1U - last.next : last.next];
-            const float2 point = coordinates(frame, float2(joint.values.x, joint.values.y));
-            const bool lifted = joint.width < 0.0F;
-            const bool leads = last.next > first && !(reversed ? lifted : last.lifted) && last.piece.z < point.x && point.x > across.x;
-            return Band_edge{float4(leads ? last.piece.zw : point, point), last.next + 1U, lifted};
-        };
-        const auto seeking = [&](const Band_edge last) { return !last.active() && last.piece.z < across.y; };
-        return fold(Steps<~0U>(metal::subsat(count, held.next)), Band_edge{held.piece.zwzw, held.next, held.lifted}, read, seeking);
-    }
-
-    auto entered(const thread chart_frame& frame, const float2 across) const thread -> Band_edge { return after({float4(-INFINITY), first, true}, frame, across); }
-};
-
 static inline auto ordered_band(const Band_pixel pixel, const constant chart_band& band, const device vector_joint* const joints, const uint4 paths) -> float {
     struct Sweep {
         Band_edge upper;
@@ -321,120 +430,11 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
     return fold(Steps<~0U>(upper.count + lower.count), start, merged, [](const Sweep held) { return held.upper.active() && held.lower.active(); }).area;
 }
 
-// --- [VISITS]
-
-struct Band_node {
-    uint base;
-    uint2 prefixes;
-    uint preceding;
-};
-
-struct Band_cursor {
-    uint base;
-    uint mask;
-
-    auto number() const thread -> uint { return base + metal::ctz(mask); }
-
-    auto next() const thread -> Band_cursor { return {base, mask & (mask - 1U)}; }
-};
-
-MEANING("Pieces of a band that pass over a place, in the order of their joints, found by descending over the bits of their numbers") struct Band_visits {
-    const device Band_slot* slots;
-    const device Band_level* levels;
-    uint samples;
-    uint words;
-
-    Band_visits(const device Band_slot* const index, const uint count)
-        : slots(index), levels(reinterpret_cast<const device Band_level*>(index + count)), samples(count), words(1U + (count - 1U) / chart_word_bits) {}
-
-    MEANING("How many starts and ends lie at a key or before it") auto prefixes(const uint key, const uint2 from) const thread -> uint2 {
-        return uint2(
-            partition_point(from.x, samples, [&](const uint at) { return slots[at].keys.x <= key; }), partition_point(from.y, samples, [&](const uint at) { return slots[at].keys.y <= key; }));
-    }
-
-    MEANING("Those of the first starts and ends of a node that lie in its upper half") auto risen(const uint bit, const uint base, const uint2 counts) const thread -> uint2 {
-        const uint2 last = base + metal::max(counts, 1U) - 1U;
-        const device Band_level* const own = levels + size_t(bit) * words;
-        const Band_level starts = own[last.x / chart_word_bits];
-        const Band_level ends = own[last.y / chart_word_bits];
-        const uint2 flags = uint2(starts.flags.x, ends.flags.y) & (uint2(~0U) >> (chart_word_bits - 1U - last % chart_word_bits));
-        return metal::select(uint2(0U), uint2(starts.before.x, ends.before.y) + metal::popcount(flags) - base / 2U, counts > 0U);
-    }
-
-    MEANING("The 32 numbers that hold a sought one, or the sought rank among all that pass") auto leaf(const uint2 counts, const uint sought, const bool numbered) const thread -> Band_node {
-        const uint depth = chart_word_bits - metal::clz(words - 1U);
-        return fold(Steps<chart_word_bits>(depth), Band_node{0U, counts, 0U}, [&](const uint level, const Band_node node) {
-            const uint bit = depth - 1U - level;
-            const uint half_node = chart_word_bits << bit;
-            const uint2 upper = risen(bit, node.base, node.prefixes);
-            const uint2 lower = node.prefixes - upper;
-            const uint passing = lower.x - lower.y;
-            const bool later = numbered ? sought - node.base >= half_node : sought - node.preceding >= passing;
-            return later ? Band_node{node.base + half_node, upper, node.preceding + passing} : Band_node{node.base, lower, node.preceding};
-        });
-    }
-
-    auto passing(const Band_node node) const thread -> uint {
-        const uint begun = node.prefixes.x > 0U ? slots[node.base + node.prefixes.x - 1U].begun.x : 0U;
-        const uint ended = node.prefixes.y > 0U ? slots[node.base + node.prefixes.y - 1U].begun.y : 0U;
-        return begun & ~ended;
-    }
-
-    auto before(const uint2 counts, const uint number) const thread -> uint {
-        const Band_node node = leaf(counts, number, true);
-        return node.preceding + metal::popcount(passing(node) & ((1U << (number - node.base)) - 1U));
-    }
-
-    auto ranked(const uint2 counts, const uint rank) const thread -> Band_cursor {
-        const Band_node node = leaf(counts, rank, false);
-        return fold(Steps<chart_word_bits>(rank - node.preceding), Band_cursor{node.base, passing(node)}, [](const uint, const Band_cursor held) { return held.next(); });
-    }
-
-    MEANING("Greatest share of the pixel any two pieces hold between them, the first above with the first below, or any piece with a level") auto covered(
-        const Band_pixel pixel, const float2 interval, const uint2 counts, const uint separator, const bool fixed, const float4 level) const thread -> float {
-        struct Pair {
-            Band_cursor upper;
-            Band_cursor lower;
-            float greatest;
-        };
-
-        const uint all = counts.x - counts.y;
-        const uint upper = fixed ? all : before(counts, separator);
-        return fold(Steps<~0U>(fixed ? all : metal::min(upper, all - upper)), Pair{{0U, 0U}, {0U, 0U}, 0.0F}, [&](const uint rank, const Pair held) {
-            const Band_cursor a = held.upper.mask != 0U ? held.upper : ranked(counts, rank);
-            const Band_cursor b = fixed || held.lower.mask != 0U ? held.lower : ranked(counts, upper + rank);
-            const float area = pixel.between(interval, float4(slots[a.number()].piece), fixed ? level : float4(slots[b.number()].piece));
-            return Pair{a.next(), fixed ? b : b.next(), metal::max(held.greatest, area)};
-        }).greatest;
-    }
-
-    auto operator()(const Band_pixel pixel, const constant chart_band& band, const uint separator) const thread->float {
-        struct Sweep {
-            uint2 counts;
-            uint left;
-            float area;
-        };
-
-        const bool fixed = band.lower == chart_series_none;
-        const float4 level = fixed ? pixel.level(band) : float4(0.0F);
-        const uint right = ordered_float(pixel.across.y);
-        const auto advanced = [&](const uint, const Sweep held) {
-            const uint2 counts = prefixes(held.left, held.counts);
-            const uint start = counts.x < samples ? slots[counts.x].keys.x : right;
-            const uint end = counts.y < samples ? slots[counts.y].keys.y : right;
-            const uint next = metal::min3(start, end, right);
-            const float2 interval(float_of(held.left), float_of(next));
-            return Sweep{counts, next, held.area + (counts.x > counts.y ? (interval.y - interval.x) * covered(pixel, interval, counts, separator, fixed, level) : 0.0F)};
-        };
-        return fold(Steps<~0U>(2U * samples), Sweep{uint2(0U), ordered_float(pixel.across.x), 0.0F}, advanced, [&](const Sweep held) { return held.left < right; }).area;
-    }
-};
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [REDUCTION]
+// --- [BUCKETS]
 
 [[kernel]] void chart_series_buckets(device chart_bucket* const buckets [[buffer(0)]],
     const device chart_rows* const series [[buffer(1)]],

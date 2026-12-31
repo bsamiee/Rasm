@@ -81,6 +81,23 @@ static inline auto side_steps(const material_set_corner from, const material_set
     return uint(metal::clamp(metal::ceil(length / step), 1.0F, float(field_rows_limit)));
 }
 
+struct Search_frame {
+    int2 lanes;
+    float2 cell;
+    float2 low;
+    int2 square;
+
+    static auto of(const constant material_unit_search& search, const uint2 number) -> Search_frame {
+        return {int2(int(search.across), int(search.up)), float2(search.cell), float2(search.low[search.across], search.low[search.up]), int2(number)};
+    }
+
+    auto center() const -> float2 { return low + (float2(square) + 0.5F) * cell; }
+
+    auto corner(const uint index) const -> float2 { return low + (float2(square) + float2(uint2(index, index >> 1U) & 1U)) * cell; }
+
+    auto holds(const float2 middle) const -> bool { return metal::all(int2(metal::floor((middle - low) / cell)) == square); }
+};
+
 struct Unit_rows {
     device metal::atomic_uint* totals;
     device material_set_unit* units;
@@ -89,7 +106,7 @@ struct Unit_rows {
     const material_units& laid;
     const material_unit_object& wall;
     const constant material_unit_search& search;
-    const struct Search_frame& frame;
+    const Search_frame& frame;
     uint object;
     uint instance;
 
@@ -161,23 +178,6 @@ struct Unit_rows {
         };
         limits.rows.count + inner <= uint(material_corner_trimming) ? listed() : fail();
     }
-};
-
-struct Search_frame {
-    int2 lanes;
-    float2 cell;
-    float2 low;
-    int2 square;
-
-    static auto of(const constant material_unit_search& search, const uint2 number) -> Search_frame {
-        return {int2(int(search.across), int(search.up)), float2(search.cell), float2(search.low[search.across], search.low[search.up]), int2(number)};
-    }
-
-    auto center() const -> float2 { return low + (float2(square) + 0.5F) * cell; }
-
-    auto corner(const uint index) const -> float2 { return low + (float2(square) + float2(uint2(index, index >> 1U) & 1U)) * cell; }
-
-    auto holds(const float2 middle) const -> bool { return metal::all(int2(metal::floor((middle - low) / cell)) == square); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

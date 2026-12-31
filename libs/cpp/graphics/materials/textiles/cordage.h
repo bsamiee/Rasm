@@ -215,7 +215,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(pattern) material_lashing {
 
 #ifdef __METAL_VERSION__
 
-// --- [COURSES]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Cord_form {
     float radius;
@@ -348,18 +348,59 @@ struct Cordage {
     }
 
     [[gnu::always_inline]] auto section(const material_yarn& yarn,
-        material_strand_break breaking,
+        const material_strand_break breaking,
         const Cut_stretch& cut,
         const Yarn_path& own,
-        float thickness,
-        bool concerned,
-        Strand_crown high,
-        float2 heading,
-        float2 point,
-        metal::float2x2 footprint,
-        float slant = 1.0F) const -> Yarn_section;
-    auto missing(material_strand_break breaking, float thickness, float spacing) const -> float;
-    auto dyed(const material_yarn& yarn, float3 own, Cord_frame frame, float2 heading, float2 point, float span) const -> float3;
+        const float thickness,
+        const bool concerned,
+        const Strand_crown high,
+        const float2 heading,
+        const float2 point,
+        const metal::float2x2 footprint,
+        const float slant = 1.0F) const -> Yarn_section {
+        return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
+            const float pixel = footprint_width(footprint);
+            const Dual<2> along = slant != 1.0F ? own.along / slant : own.along;
+            const bool mended = cut.mended();
+            const Dual<2> edge = mended ? -cut.apart : cut.strands > 0U && cut.length > 0.0F ? abs(along - cut.place.x) - 0.5F * cut.length : cut.apart;
+            const Dual<2> opened = mended || concerned ? edge : Dual<2>(0x1p20F);
+            const bool rubbing = worn && !mended;
+            const auto told = [&]() __attribute__((always_inline)) -> Strand_state {
+                const float share = lognormal(wear.spread, normal_quantile(unit_draws(pcg(uint3(own.key, 0U, 12U))).x));
+                const float4 draw = unit_draws(pcg(uint4(own.key, high.key, 1U, 12U)));
+                const auto parted = [&]() -> Dual<2> {
+                    const float2 crest = point + heading * (high.place - along.value);
+                    const auto there = with<&Surface_location::point>(at, float3(crest, at.point.z));
+                    const float lost = metal::max(rubbed.value - wear.depth(at).value, 0.0F) + wear.depth(there).value;
+                    const bool through = breaking.strength > 0.0F && lost * share - metal::max(crown.x - high.top, 0.0F) > breaking.strength * thickness;
+                    const bool snapped = draw.x < -expm1(-wear.breaks(there).value * high.spacing);
+                    return through || snapped ? abs(along - high.place) - breaking.recoil * (0.5F + draw.y) : Dual<2>(0x1p20F);
+                };
+                const Dual<2> apart = min(opened, rubbing && high.spacing > 0.0F ? parted() : Dual<2>(0x1p20F));
+                const Dual<2> left = rubbing ? limit(point, share, metal::max(high.top - crown.x, 0.0F)) : Dual<2>(0x1p20F);
+                const float fray = breaking.fray * float(opened.value > apart.value || cut.cord == 0U);
+                const auto ended = [&]() __attribute__((always_inline)) {
+                    const float across = own.across.value * metal::sqrt(own.flatness.value) / own.radius.value;
+                    return with<&Strand_state::limit>(with<&material_strand_break::fray>(breaking, fray).ended(apart, across, own.key, metal::sign(along.value - high.place), pixel), left);
+                };
+                return apart.value < fray + pixel ? by_reference(ended) : Strand_state{.limit = left};
+            };
+            return (rubbing || opened.value < breaking.fray + pixel ? by_reference(told) : Strand_state{}).section(yarn, own, thickness, footprint);
+        });
+    }
+
+    auto missing(const material_strand_break breaking, const float thickness, const float spacing) const -> float {
+        const float reserve = breaking.strength * rubbed.value > 0.0F ? metal::log(breaking.strength * thickness / rubbed.value) : INFINITY;
+        const float through = wear.spread > 0.0F ? normal_survival(reserve / wear.spread + 0.5F * wear.spread) : float(reserve < 0.0F);
+        const auto gone = [&] { return (1.0F - (1.0F - through) * metal::exp(-wear.breaks(at).value * spacing)) * metal::saturate(2.0F * breaking.recoil / spacing); };
+        return worn && spacing > 0.0F ? gone() : 0.0F;
+    }
+
+    auto dyed(const material_yarn& yarn, const float3 own, const Cord_frame frame, const float2 heading, const float2 point, const float span) const -> float3 {
+        const float2 aside(-frame.heading.y, frame.heading.x);
+        const auto counted = [&] { return (repeating(yarn.dyeing.steps(1.0F), Pattern_period(float2(frame.round, 0.0F))).inverse * float2(frame.along, frame.number + 0.5F)).x; };
+        return yarn.dyeing(own, yarn.dyeing.stretches.count > 0U ? counted() : 0.0F, at, point - aside * frame.across, metal::float2x2(heading, aside * frame.pitch), frame.number, span, seed);
+    }
 
     MEANING("Strings a cord along a path over what already lies there") [[gnu::always_inline]] auto strung(
         const Cloth_sample& below, const uint named, const Cut_stretch& cut, const Cord_path& path, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample;
@@ -455,65 +496,6 @@ static inline auto stacked(const Cloth_sample& first, const Cloth_sample& second
         return first * (1.0F - (1.0F - upper) * second.area()) + second * (1.0F - upper * first.area());
     };
     return first.cover > 0.0F && second.cover > 0.0F ? met() : first + second;
-}
-
-// --- [WEAR]
-
-[[gnu::always_inline]] inline auto Cordage::section(const material_yarn& yarn,
-    const material_strand_break breaking,
-    const Cut_stretch& cut,
-    const Yarn_path& own,
-    const float thickness,
-    const bool concerned,
-    const Strand_crown high,
-    const float2 heading,
-    const float2 point,
-    const metal::float2x2 footprint,
-    const float slant) const -> Yarn_section {
-    return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
-        const float pixel = footprint_width(footprint);
-        const Dual<2> along = slant != 1.0F ? own.along / slant : own.along;
-        const bool mended = cut.mended();
-        const Dual<2> edge = mended ? -cut.apart : cut.strands > 0U && cut.length > 0.0F ? abs(along - cut.place.x) - 0.5F * cut.length : cut.apart;
-        const Dual<2> opened = mended || concerned ? edge : Dual<2>(0x1p20F);
-        const bool rubbing = worn && !mended;
-        const auto told = [&]() __attribute__((always_inline)) -> Strand_state {
-            const float share = lognormal(wear.spread, normal_quantile(unit_draws(pcg(uint3(own.key, 0U, 12U))).x));
-            const float4 draw = unit_draws(pcg(uint4(own.key, high.key, 1U, 12U)));
-            const auto parted = [&]() -> Dual<2> {
-                const float2 crest = point + heading * (high.place - along.value);
-                const auto there = with<&Surface_location::point>(at, float3(crest, at.point.z));
-                const float lost = metal::max(rubbed.value - wear.depth(at).value, 0.0F) + wear.depth(there).value;
-                const bool through = breaking.strength > 0.0F && lost * share - metal::max(crown.x - high.top, 0.0F) > breaking.strength * thickness;
-                const bool snapped = draw.x < -expm1(-wear.breaks(there).value * high.spacing);
-                return through || snapped ? abs(along - high.place) - breaking.recoil * (0.5F + draw.y) : Dual<2>(0x1p20F);
-            };
-            const Dual<2> apart = min(opened, rubbing && high.spacing > 0.0F ? parted() : Dual<2>(0x1p20F));
-            const Dual<2> left = rubbing ? limit(point, share, metal::max(high.top - crown.x, 0.0F)) : Dual<2>(0x1p20F);
-            const float fray = breaking.fray * float(opened.value > apart.value || cut.cord == 0U);
-            const auto ended = [&]() __attribute__((always_inline)) {
-                const float across = own.across.value * metal::sqrt(own.flatness.value) / own.radius.value;
-                return with<&Strand_state::limit>(with<&material_strand_break::fray>(breaking, fray).ended(apart, across, own.key, metal::sign(along.value - high.place), pixel), left);
-            };
-            return apart.value < fray + pixel ? by_reference(ended) : Strand_state{.limit = left};
-        };
-        return (rubbing || opened.value < breaking.fray + pixel ? by_reference(told) : Strand_state{}).section(yarn, own, thickness, footprint);
-    });
-}
-
-inline auto Cordage::missing(const material_strand_break breaking, const float thickness, const float spacing) const -> float {
-    const float reserve = breaking.strength * rubbed.value > 0.0F ? metal::log(breaking.strength * thickness / rubbed.value) : INFINITY;
-    const float through = wear.spread > 0.0F ? normal_survival(reserve / wear.spread + 0.5F * wear.spread) : float(reserve < 0.0F);
-    const auto gone = [&] { return (1.0F - (1.0F - through) * metal::exp(-wear.breaks(at).value * spacing)) * metal::saturate(2.0F * breaking.recoil / spacing); };
-    return worn && spacing > 0.0F ? gone() : 0.0F;
-}
-
-// --- [DYES]
-
-inline auto Cordage::dyed(const material_yarn& yarn, const float3 own, const Cord_frame frame, const float2 heading, const float2 point, const float span) const -> float3 {
-    const float2 aside(-frame.heading.y, frame.heading.x);
-    const auto counted = [&] { return (repeating(yarn.dyeing.steps(1.0F), Pattern_period(float2(frame.round, 0.0F))).inverse * float2(frame.along, frame.number + 0.5F)).x; };
-    return yarn.dyeing(own, yarn.dyeing.stretches.count > 0U ? counted() : 0.0F, at, point - aside * frame.across, metal::float2x2(heading, aside * frame.pitch), frame.number, span, seed);
 }
 
 // --- [CORDS]

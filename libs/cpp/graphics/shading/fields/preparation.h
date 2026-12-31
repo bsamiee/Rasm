@@ -72,9 +72,9 @@ static_assert(sizeof(field_grid) == 112U && alignof(field_grid) == 4U && sizeof(
 static_assert(sizeof(field_output) == 16U && alignof(field_output) == 8U);
 static_assert(sizeof(field_distribution) == 16U + 4U * field_distribution_bins && __builtin_offsetof(field_distribution, bins) == 16U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
 extern "C" {
@@ -88,13 +88,19 @@ extern "C" {
 
 #else
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool fields_are_sparse [[function_constant(40)]];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Field_volume_output {
     metal::texture3d<float, metal::access::write> texture;
     field_texel holds;
     field_lane lane;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto prepared_texel(const field_texel holds, const field_lane lane, const Field_sample found) -> float4 {
     const Dual<2> level = found.lane(lane);

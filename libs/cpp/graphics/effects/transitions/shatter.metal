@@ -302,6 +302,8 @@ struct Contact {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [LABELS]
+
 [[kernel]] void effect_shatter_labels(device effect_transition_label* const bodies [[buffer(0)]], device uint* const lines [[buffer(1)]], const metal::texture2d<float> image [[texture(0)]]) {
     const uint row = grid_index().x;
     const auto word = [](device uint& value) { return reinterpret_cast<device metal::atomic_uint*>(&value); };
@@ -346,6 +348,8 @@ struct Contact {
     starts[row + 1U] > index&& row < image.get_height() ? labels.runs(row, part) : void();
 }
 
+// --- [PIECES]
+
 [[kernel]] void effect_shatter_counts(device uint* const counts [[buffer(0)]],
     const device effect_transition_scene& scene [[buffer(1)]],
     const device effect_transition_shatter& settings [[buffer(2)]],
@@ -369,6 +373,8 @@ struct Contact {
     const Broken_pane pane = Broken_pane::of(scene, settings, density, grid.extent);
     released(shards, poses, index, pane, pane.part(formed ? places[index] : 0U), grid, formed, false);
 }
+
+// --- [MOTION]
 
 [[kernel]] void effect_shatter_step(device effect_transition_shard_pose* const moved [[buffer(0)]],
     const device effect_transition_shard_pose* const poses [[buffer(1)]],

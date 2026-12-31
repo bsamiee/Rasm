@@ -9,6 +9,7 @@
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/shapes.h"
@@ -99,6 +100,33 @@ typedef struct SUBJECT(form) chart_cells {
     uint32_t reserved;
 } chart_cells;
 
+static_assert(sizeof(chart_lattice) == 100U && alignof(chart_lattice) == 4U);
+static_assert(sizeof(chart_isolines) == 52U && alignof(chart_isolines) == 4U);
+static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 200U && __builtin_offsetof(chart_scaled, ranks) == 328U);
+static_assert(__builtin_offsetof(chart_scaled, tones) == 392U && __builtin_offsetof(chart_scaled, hatch) == 428U);
+static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
+
+#ifndef __METAL_VERSION__
+
+typedef struct chart_run {
+    shading_value_scale scale;
+    uint32_t count;
+    float merged;
+    float share;
+} chart_run;
+
+typedef struct chart_scaled_drawing {
+    chart_scaled scaled;
+    uint32_t ranks MEANING("Values in the table of a ranked scale, which the plan makes from the picture. Read for no other scale") USUAL(64.0F, 1024.0F);
+    uint32_t width MEANING("Columns in the underlying picture, including any outside the selection");
+    const field_knot* _Nullable knots MEANING("Knots its colors read rows of");
+    size_t knot_count;
+} chart_scaled_drawing;
+
+static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alignof(chart_scaled_drawing) == 8U && __builtin_offsetof(chart_scaled_drawing, width) == sizeof(chart_scaled) + 4U);
+
+#endif
+
 // --- [BINS]
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_bins_role : uint32_t {
@@ -138,24 +166,13 @@ typedef struct SUBJECT(form) chart_binning {
     chart_statistic statistic MEANING("What the picture of the cells holds");
 } chart_binning;
 
-static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
-static_assert(sizeof(chart_lattice) == 100U && alignof(chart_lattice) == 4U);
-static_assert(sizeof(chart_isolines) == 52U && alignof(chart_isolines) == 4U);
-static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 200U && __builtin_offsetof(chart_scaled, ranks) == 328U);
-static_assert(__builtin_offsetof(chart_scaled, tones) == 392U && __builtin_offsetof(chart_scaled, hatch) == 428U);
 static_assert(sizeof(chart_bin) == 16U && alignof(chart_bin) == 4U);
-static_assert(sizeof(chart_binning) == 936U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, lattice) == 816U);
 static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
+static_assert(sizeof(chart_binning) == 936U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, lattice) == 816U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CELLS]
-
-#ifdef __METAL_VERSION__
-#define CHART_BINS const device chart_bin* const
-#else
-#define CHART_BINS const chart_bin* _Nonnull const
-#endif
 
 MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up") static inline packed_float2 chart_lattice_cell(
     const chart_lattice lattice, const float across, const float up) {
@@ -189,6 +206,12 @@ MEANING("Number of the cell a pair of values falls into, counted row after row. 
     return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
 }
 
+#ifdef __METAL_VERSION__
+#define CHART_BINS const device chart_bin* const
+#else
+#define CHART_BINS const chart_bin* _Nonnull const
+#endif
+
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
 #endif
@@ -219,8 +242,10 @@ MEMBER(chart_lattice, rows(self:in:across:up:)) static inline float chart_lattic
     return cell != 0xFFFFFFFFU ? chart_lattice_counted(lattice, bins, cell) : 0.0F;
 }
 
-MEANING("Share by which a cell of so many rows stands in for its marks") MEMBER(chart_crowding, share(self:ofRows:)) static inline float chart_handover_share(
-    const chart_crowding crowding, const float rows) {
+#undef CHART_BINS
+
+MEANING("Share by which a cell of so many rows stands in for its marks")
+MEMBER(chart_crowding, share(self:ofRows:)) static inline float chart_handover_share(const chart_crowding crowding, const float rows) {
     const float start = crowding.handover.x;
     const float width = crowding.handover.y - start;
     const float share = width > 0.0F ? shading_value_scale_clipped((rows - start) / width) : rows > start ? 1.0F : 0.0F;
@@ -285,23 +310,9 @@ chart_lattice_distance(const chart_lattice lattice, const chart_frame frame, con
     return chart_lattice_edge(lattice, frame, right, down, STATIC_CAST(float, column), STATIC_CAST(float, row), shown, edge).distance;
 }
 
-#undef CHART_BINS
-
 #ifndef __METAL_VERSION__
 
 // --- [LATTICES]
-
-MEANING("Bytes of the bins and their categories, 0 for a lattice too large to plan") PROPERTY(chart_binning, size) static inline size_t chart_bins_size(const chart_binning binning) {
-    const bool valid = binning.lattice.columns <= UINT16_MAX && binning.lattice.rows <= UINT16_MAX && binning.category.knots <= chart_most_categories;
-    return valid ? STATIC_CAST(size_t, binning.lattice.columns) * STATIC_CAST(size_t, binning.lattice.rows) * (sizeof(chart_bin) + STATIC_CAST(size_t, binning.category.knots) * sizeof(uint32_t)) : 0U;
-}
-
-typedef struct chart_run {
-    shading_value_scale scale;
-    uint32_t count;
-    float merged;
-    float share;
-} chart_run;
 
 MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") MEMBER(chart_scaled, init(_:columns:rows:width:height:)) static inline chart_scaled
 chart_scaled_over(const shading_value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
@@ -375,17 +386,12 @@ chart_lattice_seen(const chart_lattice lattice) {
     return seen;
 }
 
+MEANING("Bytes of the bins and their categories, 0 for a lattice too large to plan") PROPERTY(chart_binning, size) static inline size_t chart_bins_size(const chart_binning binning) {
+    const bool valid = binning.lattice.columns <= UINT16_MAX && binning.lattice.rows <= UINT16_MAX && binning.category.knots <= chart_most_categories;
+    return valid ? STATIC_CAST(size_t, binning.lattice.columns) * STATIC_CAST(size_t, binning.lattice.rows) * (sizeof(chart_bin) + STATIC_CAST(size_t, binning.category.knots) * sizeof(uint32_t)) : 0U;
+}
+
 // --- [PLANS]
-
-typedef struct chart_scaled_drawing {
-    chart_scaled scaled;
-    uint32_t ranks MEANING("Values in the table of a ranked scale, which the plan makes from the picture. Read for no other scale") USUAL(64.0F, 1024.0F);
-    uint32_t width MEANING("Columns in the underlying picture, including any outside the selection");
-    const field_knot* _Nullable knots MEANING("Knots its colors read rows of");
-    size_t knot_count;
-} chart_scaled_drawing;
-
-static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alignof(chart_scaled_drawing) == 8U && __builtin_offsetof(chart_scaled_drawing, width) == sizeof(chart_scaled) + 4U);
 
 [[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t chart_scaled_plan(
     const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -397,6 +403,7 @@ static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alig
 }
 #endif
 #else
+
 namespace graphics::charts {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -481,4 +488,5 @@ static inline auto merged(const chart_lattice lattice, const uint2 cell, const R
 }
 
 }
+
 #endif

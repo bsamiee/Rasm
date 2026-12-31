@@ -14,6 +14,7 @@
 #include "metal/image.hxx"
 
 namespace imaging {
+
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,6 +22,8 @@ namespace {
 constexpr auto spans(imaging_measure measure, float low, float high) -> imaging_spans {
     return {.measure = measure, .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}, .low = low, .high = high, .share = 1.0F};
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto line_keys(std::span<const std::array<float, 4>> line, const imaging_spans& settings) -> std::vector<std::array<float, 4>> {
     return with_image(line.size(), 1, [&](const Image& image) {

@@ -9,6 +9,10 @@
 #include "graphics/shading/primitives.h"
 #include "paths.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float edge_clearance MEANING("Pixels beside an outline at which a side of it is looked at") = 0x1p-7F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [SAMPLES]
@@ -439,9 +443,7 @@ struct Tile_region {
     }
 };
 
-// --- [EDGES]
-
-constexpr constant float edge_clearance MEANING("Pixels beside an outline at which a side of it is looked at") = 0x1p-7F;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto left_of(const Quadratic_curve arc, const float t) -> float2 {
     const float2 along = arc.velocity(t);

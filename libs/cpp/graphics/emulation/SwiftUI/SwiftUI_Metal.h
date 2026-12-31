@@ -4,6 +4,8 @@
 
 namespace SwiftUI {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Layer {
     metal::texture2d<half> tex;
     float2 info[5];

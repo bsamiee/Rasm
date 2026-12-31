@@ -10,6 +10,19 @@
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) material_photovoltaic_constituent : uint32_t {
@@ -80,17 +93,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
 } material_photovoltaic;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

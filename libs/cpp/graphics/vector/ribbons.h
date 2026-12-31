@@ -2,11 +2,16 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #ifndef __METAL_VERSION__
 #include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_ribbons,
@@ -46,10 +51,6 @@ MEANING("Choices of a pipeline. One left out is false") typedef enum __attribute
     vector_ribbon_constant_colored MEANING("Multiply paint by the straight RGBA of the four joint values, including values stated at the two ends"),
     vector_ribbon_constant_ranged MEANING("Object groups take their part of the work from ranges in place of one whole ribbon each, as rows too long for one group need")
 } vector_ribbon_constant;
-
-enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct vector_joint {
     packed_float3 position MEANING("Place in the model, or on the page with a third number of 0");
@@ -116,8 +117,8 @@ MEANING("Draw of consecutive ranges, whose first 12 bytes are its indirect argum
 
 static_assert(sizeof(vector_joint) == 32U && alignof(vector_joint) == 4U && __builtin_offsetof(vector_joint, values) == 16U);
 static_assert(sizeof(vector_ribbon_path) == 12U && sizeof(vector_ribbon_end) == 24U && alignof(vector_ribbon_end) == 4U);
+static_assert(sizeof(vector_sketch) == 36U && alignof(vector_sketch) == 4U);
+static_assert(sizeof(vector_ribbon_view) == 84U && alignof(vector_ribbon_view) == 4U && __builtin_offsetof(vector_ribbon_view, extent) == 64U);
 static_assert(sizeof(vector_ribbon) == 80U && alignof(vector_ribbon) == 4U && __builtin_offsetof(vector_ribbon, stroke) == 52U);
 static_assert(sizeof(vector_ribbon_range) == 8U && alignof(vector_ribbon_range) == 4U && __builtin_offsetof(vector_ribbon_range, first_group) == 4U);
 static_assert(sizeof(vector_ribbon_dispatch) == 16U && alignof(vector_ribbon_dispatch) == 4U && __builtin_offsetof(vector_ribbon_dispatch, first_range) == 12U);
-static_assert(sizeof(vector_sketch) == 36U && alignof(vector_sketch) == 4U);
-static_assert(sizeof(vector_ribbon_view) == 84U && alignof(vector_ribbon_view) == 4U && __builtin_offsetof(vector_ribbon_view, extent) == 64U);

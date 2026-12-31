@@ -5,6 +5,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "clay_forming.h"
 #include "graphics/materials/layouts/units.h"
@@ -66,6 +67,8 @@ typedef struct SUBJECT(pattern) material_motif {
 static_assert(sizeof(material_piece_selection) == 16U && sizeof(material_cut_tile) == 12U && sizeof(material_motif_panel) == 16U);
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tile_frame {
     static constexpr constant float3 down = float3(1.0F, -1.0F, 1.0F);

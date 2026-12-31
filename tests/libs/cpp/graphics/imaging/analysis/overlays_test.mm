@@ -23,6 +23,7 @@ constexpr std::array subject{0.75F, 0.25F, 0.5F, 1.0F};
 constexpr std::array red{1.0F, 0.0F, 0.0F, 1.0F};
 constexpr std::array blue{0.0F, 0.0F, 1.0F, 1.0F};
 constexpr std::array green{0.0F, 1.0F, 0.0F, 1.0F};
+
 constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}};
 
 constexpr float hatch_pitch = 4.0F;

@@ -1,28 +1,7 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/primitives.h"
+#ifndef __METAL_VERSION__
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <uint Side, typename Sample>
-[[gnu::always_inline]] static inline auto spread_sum(const int2 first, const Sample sample) -> float4 {
-    return fold(Steps<Side * Side>(), float4(0.0F), [&](const uint index, const float4 held) { return held + sample(first + int2(uint2(index % Side, index / Side))); });
-}
-
-template <typename Sample>
-[[gnu::always_inline]] static inline auto spread_from(const float2 center, const Sample sample) -> float4 {
-    const float2 at = center - 0.5F;
-    const float2 share = metal::fract(at);
-    const float4 sum = spread_sum<2U>(int2(0), [&](const int2 corner) {
-        const float2 weight = metal::select(1.0F - share, share, corner != 0);
-        return weight.x * weight.y * sample(int2(metal::floor(at)) + corner);
-    });
-    return float4(safe_div(sum.xyz, float3(sum.w)), sum.w);
-}
-
-#else
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -107,4 +86,28 @@ inline auto downsampled(
 }
 
 #pragma clang assume_nonnull end
+
+#else
+
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <uint Side, typename Sample>
+[[gnu::always_inline]] static inline auto spread_sum(const int2 first, const Sample sample) -> float4 {
+    return fold(Steps<Side * Side>(), float4(0.0F), [&](const uint index, const float4 held) { return held + sample(first + int2(uint2(index % Side, index / Side))); });
+}
+
+template <typename Sample>
+[[gnu::always_inline]] static inline auto spread_from(const float2 center, const Sample sample) -> float4 {
+    const float2 at = center - 0.5F;
+    const float2 share = metal::fract(at);
+    const float4 sum = spread_sum<2U>(int2(0), [&](const int2 corner) {
+        const float2 weight = metal::select(1.0F - share, share, corner != 0);
+        return weight.x * weight.y * sample(int2(metal::floor(at)) + corner);
+    });
+    return float4(safe_div(sum.xyz, float3(sum.w)), sum.w);
+}
+
 #endif

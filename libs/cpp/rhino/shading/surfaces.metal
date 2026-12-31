@@ -16,6 +16,21 @@
 #include "surfaces.h"
 #include "surfaces.hxx"
 
+using graphics::shading::basis;
+using graphics::shading::clip_to_ndc;
+using graphics::shading::Environment;
+using graphics::shading::Light;
+using graphics::shading::Lit;
+using graphics::shading::Lit_surface;
+using graphics::shading::Mirror_lobe;
+using graphics::shading::octahedral_position;
+using graphics::shading::on_screen;
+using graphics::shading::Received;
+using graphics::shading::sample_position;
+using graphics::shading::Seen_lamp;
+using graphics::shading::Surroundings;
+using graphics::shading::Tangent_plane;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant metal::uint4 first_channels [[function_constant(rhino::shading::channels_constant)]];
@@ -39,64 +54,13 @@ struct Surface_varying {
 
 namespace {
 
-using graphics::shading::basis;
-using graphics::shading::clip_to_ndc;
-using graphics::shading::Environment;
-using graphics::shading::Light;
-using graphics::shading::Lit;
-using graphics::shading::Lit_surface;
-using graphics::shading::Mirror_lobe;
-using graphics::shading::octahedral_position;
-using graphics::shading::on_screen;
-using graphics::shading::Received;
-using graphics::shading::sample_position;
-using graphics::shading::Seen_lamp;
-using graphics::shading::Surroundings;
-using graphics::shading::Tangent_plane;
-
 // --- [GEOMETRY]
-
-auto from_eye(const device rhino::shading::Instance& instance, constant rhino::shading::Projection& projection, const float3 position) -> float3 {
-#pragma METAL fp math_mode(safe)
-    const float3 away = (float3(instance.origin) - float3(projection.eye)) + (float3(instance.rest) - float3(projection.rest));
-    return transform(instance.axes) * position + away;
-}
-
-auto placed_normal(const packed_float3x3 stated, const float3 normal) -> float3 {
-    const metal::float3x3 axes = transform(stated);
-    const metal::float3x3 cofactor(metal::cross(axes[1], axes[2]), metal::cross(axes[2], axes[0]), metal::cross(axes[0], axes[1]));
-    return metal::copysign(1.0F, metal::dot(axes[0], cofactor[0])) * (cofactor * normal);
-}
-
-auto placed_material(const device rhino::shading::Part& part, const uint index, const float3 position) -> float3 {
-    return transform(part.material_axes) * (part.coordinates != nullptr ? float3(part.coordinates[index]) : position) + float3(part.material_origin);
-}
-
-auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * safe_div(1.0F, metal::determinant(held)); }
-
-auto facing_plane(const float3 outward, const float3 stated, const metal::float2x3 eye, const metal::float2x2 material) -> Tangent_plane {
-    const float3 smooth = safe_normalize(stated);
-    const float3 normal = metal::any(smooth != 0.0F) ? smooth : safe_normalize(outward);
-    const metal::float2x3 axes = eye * inverted(material);
-    const auto flat = [&](const float3 axis) { return axis - metal::dot(axis, normal) * normal; };
-    return {flat(axes[0]), flat(axes[1]), normal};
-}
 
 struct Barycentric {
     float2 weight;
     metal::float2x2 step;
 
-    static auto of(const metal::float3x4 corners, const float2 pixel, const float2 size) -> Barycentric {
-        const float2 ndc = clip_to_ndc(pixel, size);
-        const auto away = [&](const float4 clip) { return clip.xy - ndc * clip.w; };
-        const float4 across = corners[1] - corners[0];
-        const float4 down = corners[2] - corners[0];
-        const metal::float2x2 edges(away(across), away(down));
-        const metal::float2x2 inverse = inverted(edges);
-        const float2 weight = -(inverse * away(corners[0]));
-        const float distance = corners[0].w + metal::dot(weight, float2(across.w, down.w));
-        return {weight, metal::float2x2(inverse[0] * (2.0F * distance / size.x), inverse[1] * (-2.0F * distance / size.y))};
-    }
+    static auto of(const metal::float3x4 corners, const float2 pixel, const float2 size) -> Barycentric;
 
     auto at(const metal::float3x3 corners) const -> float3 { return corners[0] + weight.x * (corners[1] - corners[0]) + weight.y * (corners[2] - corners[0]); }
 
@@ -154,6 +118,44 @@ struct Shown_texel {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * safe_div(1.0F, metal::determinant(held)); }
+
+auto Barycentric::of(const metal::float3x4 corners, const float2 pixel, const float2 size) -> Barycentric {
+    const float2 ndc = clip_to_ndc(pixel, size);
+    const auto away = [&](const float4 clip) { return clip.xy - ndc * clip.w; };
+    const float4 across = corners[1] - corners[0];
+    const float4 down = corners[2] - corners[0];
+    const metal::float2x2 edges(away(across), away(down));
+    const metal::float2x2 inverse = inverted(edges);
+    const float2 weight = -(inverse * away(corners[0]));
+    const float distance = corners[0].w + metal::dot(weight, float2(across.w, down.w));
+    return {weight, metal::float2x2(inverse[0] * (2.0F * distance / size.x), inverse[1] * (-2.0F * distance / size.y))};
+}
+
+auto from_eye(const device rhino::shading::Instance& instance, constant rhino::shading::Projection& projection, const float3 position) -> float3 {
+#pragma METAL fp math_mode(safe)
+    const float3 away = (float3(instance.origin) - float3(projection.eye)) + (float3(instance.rest) - float3(projection.rest));
+    return transform(instance.axes) * position + away;
+}
+
+auto placed_normal(const packed_float3x3 stated, const float3 normal) -> float3 {
+    const metal::float3x3 axes = transform(stated);
+    const metal::float3x3 cofactor(metal::cross(axes[1], axes[2]), metal::cross(axes[2], axes[0]), metal::cross(axes[0], axes[1]));
+    return metal::copysign(1.0F, metal::dot(axes[0], cofactor[0])) * (cofactor * normal);
+}
+
+auto placed_material(const device rhino::shading::Part& part, const uint index, const float3 position) -> float3 {
+    return transform(part.material_axes) * (part.coordinates != nullptr ? float3(part.coordinates[index]) : position) + float3(part.material_origin);
+}
+
+auto facing_plane(const float3 outward, const float3 stated, const metal::float2x3 eye, const metal::float2x2 material) -> Tangent_plane {
+    const float3 smooth = safe_normalize(stated);
+    const float3 normal = metal::any(smooth != 0.0F) ? smooth : safe_normalize(outward);
+    const metal::float2x3 axes = eye * inverted(material);
+    const auto flat = [&](const float3 axis) { return axis - metal::dot(axis, normal) * normal; };
+    return {flat(axes[0]), flat(axes[1]), normal};
+}
 
 auto is_clipped(constant rhino::shading::Camera& camera, const uint planes, const float3 eye) -> bool {
     const auto cut = [&](const uint, const uint2 held) {

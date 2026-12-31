@@ -30,15 +30,12 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t list_components = 64U;
-constexpr double lift = 12.5;
-constexpr double value_shift = 1.25;
 constexpr std::uint32_t shared_programs = 16U;
 
+constexpr double lift = 12.5;
+constexpr double value_shift = 1.25;
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-constexpr auto operation(rhino_operation_kind kind, std::uint32_t component = 0U) noexcept -> rhino_operation { return {.component = component, .kind = kind}; }
-
-constexpr auto constant(double value) noexcept -> rhino_operation { return {.constant = value, .kind = rhino_operation_kind_constant}; }
 
 struct Bounds_pair {
     ON_BoundingBox updated;
@@ -52,25 +49,18 @@ struct Values_case {
     std::ranges::minmax_result<double> expected_restored;
 };
 
-struct Shared_program {
-    std::uint32_t current;
-    std::uint32_t initial;
-    double scale;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    auto operations() const -> std::array<rhino_operation, 7> {
-        return {
-            operation(rhino_operation_kind_component, current),
-            operation(rhino_operation_kind_initial, initial),
-            operation(rhino_operation_kind_add),
-            constant(scale),
-            operation(rhino_operation_kind_multiply),
-            operation(rhino_operation_kind_requested, current),
-            operation(rhino_operation_kind_minimum)
-        };
-    }
+auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
+    rhino_bounding_box bounds{};
+    return rhino_display_list_bounds_read(&session, list, 0U, {}, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
+}
 
-    auto coordinate(std::span<const double> values) const -> double { return std::fmin((values[current] + values[initial]) * scale, values[current]); }
-};
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr auto operation(rhino_operation_kind kind, std::uint32_t component = 0U) noexcept -> rhino_operation { return {.component = component, .kind = kind}; }
+
+constexpr auto constant(double value) noexcept -> rhino_operation { return {.constant = value, .kind = rhino_operation_kind_constant}; }
 
 struct Placement_tree {
     static constexpr double root = 1.0;
@@ -104,14 +94,25 @@ struct Placement_tree {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Shared_program {
+    std::uint32_t current;
+    std::uint32_t initial;
+    double scale;
 
-auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
-    rhino_bounding_box bounds{};
-    return rhino_display_list_bounds_read(&session, list, 0U, {}, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
-}
+    auto operations() const -> std::array<rhino_operation, 7> {
+        return {
+            operation(rhino_operation_kind_component, current),
+            operation(rhino_operation_kind_initial, initial),
+            operation(rhino_operation_kind_add),
+            constant(scale),
+            operation(rhino_operation_kind_multiply),
+            operation(rhino_operation_kind_requested, current),
+            operation(rhino_operation_kind_minimum)
+        };
+    }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+    auto coordinate(std::span<const double> values) const -> double { return std::fmin((values[current] + values[initial]) * scale, values[current]); }
+};
 
 auto placement_tree(std::uint32_t count, std::mt19937& engine, bool reversed, std::optional<double> factor = {}) -> Placement_tree {
     return {.components = generate_rows(count, [&](std::uint32_t) { return std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine); }), .reversed = reversed, .factor = factor};

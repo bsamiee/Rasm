@@ -97,6 +97,8 @@ struct Caption {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [EVALUATIONS]
+
 constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
 
 auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> covers, std::span<const Panel_footprint> panels, const View& view) -> void;

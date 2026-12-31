@@ -17,9 +17,11 @@
 #include "shapes.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_scatter_levels = 16, shading_scatter_layers = 16, shading_scatter_visits = 256 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) shading_scatter_attitude {
     packed_float3 turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Heading in the plane, tilt out of it and spin about the element's own axis") USUAL(-3.1415927F, 3.1415927F)
@@ -154,8 +156,6 @@ struct Facing {
         return upright() ? 1.0F : metal::max(metal::length(central_difference(distance, offset, 0.5F * pixel)) / pixel, 1.0F);
     }
 };
-
-// --- [SCATTER]
 
 struct Scatter {
     static constexpr constant uint strata_limit = uint(shading_scatter_levels + 1) * uint(shading_scatter_layers);

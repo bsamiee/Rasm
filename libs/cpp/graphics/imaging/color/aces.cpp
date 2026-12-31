@@ -21,6 +21,7 @@ namespace {
 
 constexpr auto reference = double{imaging_aces_reference};
 constexpr auto hues = double{imaging_aces_hues};
+
 constexpr shading_color_gamut acescg{
     .to_xyz =
         {.c0 = {.x = 0.6624541811F, .y = 0.2722287168F, .z = -0.0055746495F},
@@ -32,6 +33,7 @@ constexpr shading_color_gamut acescg{
         .c2 = {.x = -0.2364246952F, .y = 0.0167563477F, .z = 0.9883948585F}
     }
 };
+
 constexpr shading_color_gamut cones{
     .to_xyz = {.c0 = {.x = 4.804610951F, .y = 1.0F, .z = -0.04092219F}, .c1 = {.x = -1.627259704F, .y = 1.0F, .z = -0.054915069F}, .c2 = {.x = -0.696F, .y = 1.0F, .z = -8.304F}},
     .from_xyz = {

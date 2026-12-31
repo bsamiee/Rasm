@@ -37,11 +37,33 @@ typedef struct imaging_iris_closing {
 static_assert(sizeof(imaging_iris) == 36U && alignof(imaging_iris) == 4U && __builtin_offsetof(imaging_iris, skew) == 24U);
 static_assert(sizeof(imaging_iris_stop) == 12U && sizeof(imaging_iris_closing) == 148U && alignof(imaging_iris_closing) == 4U);
 
+#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
+
+typedef struct imaging_iris_boundary {
+    imaging_iris iris;
+    float sector MEANING("Turn from one blade to the next, 0 for a round opening");
+    float phase MEANING("Angle of the first corner");
+    float curvature;
+    float scale;
+    int32_t nearby MEANING("Blades on each side of a direction that can bound it there, 0 where all of them stand evenly");
+
+#ifdef __METAL_VERSION__
+    auto apothem() const -> float { return scale / (1.0F + curvature); }
+
+    auto area() const -> float;
+    auto operator()(float angle) const -> float;
+    auto outline(float2 point) const -> float2;
+#endif
+} imaging_iris_boundary;
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STOPS]
 
 #ifndef __METAL_VERSION__
+
 MEANING("Distance from the middle to a corner of an opening as large as a circle of radius 1") static inline float imaging_iris_circumradius(const int32_t blades, const float roundness) {
     const float count = STATIC_CAST(float, blades > 3 ? blades : 3);
     const float half_turn = 3.14159265F / count;
@@ -68,28 +90,12 @@ MEANING("The opening of a lens closed to this f-number. Its shape and turn pass 
     iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
     return iris;
 }
+
 #endif
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 
 // --- [BOUNDARIES]
-
-typedef struct imaging_iris_boundary {
-    imaging_iris iris;
-    float sector MEANING("Turn from one blade to the next, 0 for a round opening");
-    float phase MEANING("Angle of the first corner");
-    float curvature;
-    float scale;
-    int32_t nearby MEANING("Blades on each side of a direction that can bound it there, 0 where all of them stand evenly");
-
-#ifdef __METAL_VERSION__
-    auto apothem() const -> float { return scale / (1.0F + curvature); }
-
-    auto area() const -> float;
-    auto operator()(float angle) const -> float;
-    auto outline(float2 point) const -> float2;
-#endif
-} imaging_iris_boundary;
 
 static inline int32_t imaging_iris_blades(const imaging_iris iris) { return iris.blades > 3 ? iris.blades : 3; }
 
@@ -201,10 +207,16 @@ MEANING("The rim of an opening, ready to be measured in any direction") static i
     };
     return boundary;
 }
+
 #endif
 
 #ifdef __METAL_VERSION__
+
 #include "graphics/shading/numerics/iteration.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [BOUNDARIES]
 
 inline auto imaging_iris_boundary::operator()(const float angle) const -> float { return imaging_iris_rim(*this, angle); }
 
@@ -227,7 +239,7 @@ inline auto imaging_iris_boundary::area() const -> float {
     return (nearby > 0 ? uneven() : M_PI_F) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
 }
 
-// --- [AREAS]
+// --- [GEOMETRY]
 
 MEANING("Area of the opening over the square of its radius. Even blades hold as much as a circle, as their circumradius is worked out for that") static inline auto iris_area(const imaging_iris iris)
     -> float {
@@ -326,4 +338,5 @@ static inline auto iris_disc_mass(const T radius, const float4 box) -> T {
     };
     return quadrant(box) + quadrant(float4(-box.z, box.y, -box.x, box.w)) + quadrant(float4(box.x, -box.w, box.z, -box.y)) + quadrant(-box.zwxy);
 }
+
 #endif

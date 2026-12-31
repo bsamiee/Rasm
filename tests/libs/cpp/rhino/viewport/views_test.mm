@@ -20,9 +20,9 @@
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
 
-namespace {
-
 // --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
 
 constexpr auto whole = test::nul_split_text(1UZ);
 constexpr auto truncated = test::nul_split_text(3UZ);

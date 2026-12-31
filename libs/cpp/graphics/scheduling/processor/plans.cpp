@@ -129,8 +129,6 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
 
 }
 
-// --- [SHAPES]
-
 auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape {
     const auto [scalar, lanes] = emulation::layout_of(resource.format).value_or(emulation::Texel_layout{});
     return {
@@ -143,8 +141,6 @@ auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape {
         .levels = std::max(resource.levels, 1U)
     };
 }
-
-// --- [PLANS]
 
 auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers) -> std::expected<void, Failure> {
     std::deque<emulation::Raster> rasters;

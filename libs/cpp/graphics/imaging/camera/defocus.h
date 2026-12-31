@@ -99,28 +99,7 @@ static_assert(sizeof(imaging_defocus) == sizeof(imaging_lens) + 60U && alignof(i
 static_assert(sizeof(imaging_defocus_level) == 56U && alignof(imaging_defocus_level) == 4U && __builtin_offsetof(imaging_defocus_level, origin) == 40U);
 static_assert(sizeof(imaging_defocus_shapes) == 32U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, columns) == 24U);
 
-#ifdef __METAL_VERSION__
-
-// --- [OCCLUSION]
-
-struct Pupil_light {
-    float4 light;
-    float4 share;
-
-    auto operator+(const Pupil_light other) const -> Pupil_light { return {light + other.light, share + other.share}; }
-
-    auto within(const float4 taken) const -> Pupil_light {
-        constexpr float rounding = 1.0F + 0x1p-6F;
-        const float4 room = metal::saturate(safe_div(1.0F - rounding * taken, share));
-        return {room * light, room * share};
-    }
-
-    auto over(const Pupil_light behind) const -> Pupil_light { return *this + behind.within(share); }
-
-    auto filling() const -> Pupil_light { return {safe_div(light, share), float4(share > 0.0F)}; }
-};
-
-#else
+#ifndef __METAL_VERSION__
 
 typedef struct imaging_defocus_shot {
     const void* _Nullable fields
@@ -143,7 +122,46 @@ MEANING("Farthest the opening reaches in any color, over the radius of the blur"
     return imaging_lens_reach(pupil) * (warm > cold ? warm : cold);
 }
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]]
+MEANING("Passes that blur a scene as its lens would, from a depth, from radii, from fields, or from one radius for the whole picture, or that draw a sheet of the shapes its points take")
+size_t imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Pupil_light {
+    float4 light;
+    float4 share;
+
+    auto operator+(const Pupil_light other) const -> Pupil_light { return {light + other.light, share + other.share}; }
+
+    auto within(const float4 taken) const -> Pupil_light {
+        constexpr float rounding = 1.0F + 0x1p-6F;
+        const float4 room = metal::saturate(safe_div(1.0F - rounding * taken, share));
+        return {room * light, room * share};
+    }
+
+    auto over(const Pupil_light behind) const -> Pupil_light { return *this + behind.within(share); }
+
+    auto filling() const -> Pupil_light { return {safe_div(light, share), float4(share > 0.0F)}; }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RADIUS]
 
@@ -196,23 +214,5 @@ template <typename Tap, typename Radius>
     };
     return texels > 1.0F ? gathered() : center;
 }
-#else
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
-// --- [PLANS]
-
-[[gnu::nothrow]]
-MEANING("Passes that blur a scene as its lens would, from a depth, from radii, from fields, or from one radius for the whole picture, or that draw a sheet of the shapes its points take") size_t
-imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
 #endif

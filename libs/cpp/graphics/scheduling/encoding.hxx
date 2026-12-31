@@ -186,19 +186,15 @@ struct Work {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto kernels_of(std::span<const Pass> passes) -> std::vector<Kernel>;
-
 auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel>;
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Pass& pass) -> std::expected<Work, Failure>;
-
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Step& step) -> std::expected<Work, Failure>;
 
 auto time_of(std::span<const Work> works, bool preparing = false) -> Demand;
-
 auto demand(std::span<const Work> works) -> Demand;
 
 auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<Lending, Failure>;
-
 auto fitted(std::span<const Step> steps, const scheduling_attachments& pass, bool earlier) -> std::vector<Step>;
 
 }

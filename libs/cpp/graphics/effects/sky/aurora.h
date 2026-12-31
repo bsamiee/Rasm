@@ -13,15 +13,15 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { effect_aurora_curtain_limit = 16, effect_aurora_sample_limit = 512, effect_aurora_reading_limit = 8, effect_aurora_lowest = 80000, effect_aurora_highest = 600000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef struct SUBJECT(light) effect_aurora_electrons {
     float flux PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, __FLT_MAX__, "Energy they bring down, which sets the light") USUAL(0.001F, 0.1F);

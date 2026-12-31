@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
@@ -8,6 +9,10 @@
 #include "numerics/iteration.h"
 #else
 #include <stdint.h> // IWYU pragma: export
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,10 +32,6 @@ CONSTANT float math_tau = 6.283185307179586F;
 CONSTANT float shading_standard_gravity = 9.80665F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::read> shading_texture_table;
@@ -64,6 +65,8 @@ static_assert(sizeof(shading_texture_volume) == 8U && alignof(shading_texture_vo
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ray {
     float3 origin;

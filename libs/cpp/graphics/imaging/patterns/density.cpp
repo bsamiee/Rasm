@@ -46,8 +46,6 @@ auto planned(const imaging_density& density, const scheduling_request& request) 
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_density, imaging_density, density)
 
 }

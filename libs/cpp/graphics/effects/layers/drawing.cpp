@@ -62,6 +62,11 @@ using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto unbounded = std::numeric_limits<float>::infinity();
+constexpr auto steepest_noise = 2.85F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Rows {
@@ -167,9 +172,6 @@ struct Crossing {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIGURES]
-
-constexpr auto unbounded = std::numeric_limits<float>::infinity();
-constexpr auto steepest_noise = 2.85F;
 
 auto steepest_rib(std::span<const field_section_corner> corners) -> float {
     return std::ranges::fold_left(std::views::indices(corners.size()), 0.0F, [&](float held, std::size_t index) {
@@ -585,6 +587,8 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 }
 
 }
+
+// --- [INTERFACE]
 
 extern "C" auto effect_layer_reach_of(const effect_layer* layer, float width, float height) noexcept -> effect_layer_reach {
     auto reach = styles_reach(*layer, Rows::of(*layer), width, height, true);

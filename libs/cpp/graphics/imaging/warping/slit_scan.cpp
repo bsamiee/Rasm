@@ -72,8 +72,6 @@ auto planned(const imaging_slit_scan& scan, const scheduling_request& request) -
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_slit_scan, imaging_slit_scan, scan)
 
 }

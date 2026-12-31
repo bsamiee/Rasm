@@ -133,4 +133,5 @@ struct Glyph_grid {
 
     auto covers(const float2 cell) const -> bool { return metal::all(cell >= 0.0F && cell < float2(count)); }
 };
+
 #endif

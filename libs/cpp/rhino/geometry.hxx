@@ -133,6 +133,10 @@ auto check(const Geometry& geometry) -> std::expected<Geometry, Rhino_error> {
 
 inline auto point_of(const rhino_point& point) -> std::expected<ON_3dPoint, Rhino_error> { return check(std::bit_cast<ON_3dPoint>(point)); }
 
+inline auto bounding_box_of(const rhino_bounding_box& box) -> std::expected<ON_BoundingBox, Rhino_error> { return check(std::bit_cast<ON_BoundingBox>(box)); }
+
+inline auto line_of(const rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
+
 inline auto plane_of(const rhino_plane& plane) -> std::expected<ON_Plane, Rhino_error> {
     ON_Plane decoded;
     decoded.origin = std::bit_cast<ON_3dPoint>(plane.origin);
@@ -141,27 +145,6 @@ inline auto plane_of(const rhino_plane& plane) -> std::expected<ON_Plane, Rhino_
     decoded.zaxis = std::bit_cast<ON_3dVector>(plane.zaxis);
     return decoded.UpdateEquation() && decoded.IsValid() ? std::expected<ON_Plane, Rhino_error>{decoded} : std::unexpected{Rhino_error::invalid};
 }
-
-inline auto plane_record(const ON_Plane& plane) -> rhino_plane {
-    const auto& equation = plane.plane_equation;
-    return rhino_plane{
-        .origin = std::bit_cast<rhino_point>(plane.origin),
-        .xaxis = std::bit_cast<rhino_vector>(plane.xaxis),
-        .yaxis = std::bit_cast<rhino_vector>(plane.yaxis),
-        .zaxis = std::bit_cast<rhino_vector>(plane.zaxis),
-        .equation = {equation.x, equation.y, equation.z, equation.d}
-    };
-}
-
-inline auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
-
-inline auto circle_record(const ON_Circle& circle) -> rhino_circle { return {.plane = plane_record(circle.plane), .radius = circle.radius}; }
-
-inline auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
-
-inline auto bounding_box_of(const rhino_bounding_box& box) -> std::expected<ON_BoundingBox, Rhino_error> { return check(std::bit_cast<ON_BoundingBox>(box)); }
-
-inline auto line_of(const rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
 
 inline auto circle_of(const rhino_plane& plane, double radius) -> std::expected<ON_Circle, Rhino_error> {
     return plane_of(plane).and_then([radius](const ON_Plane& decoded) { return check(ON_Circle{decoded, radius}); });
@@ -195,6 +178,23 @@ inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cyli
         });
     });
 }
+
+inline auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
+
+inline auto plane_record(const ON_Plane& plane) -> rhino_plane {
+    const auto& equation = plane.plane_equation;
+    return rhino_plane{
+        .origin = std::bit_cast<rhino_point>(plane.origin),
+        .xaxis = std::bit_cast<rhino_vector>(plane.xaxis),
+        .yaxis = std::bit_cast<rhino_vector>(plane.yaxis),
+        .zaxis = std::bit_cast<rhino_vector>(plane.zaxis),
+        .equation = {equation.x, equation.y, equation.z, equation.d}
+    };
+}
+
+inline auto circle_record(const ON_Circle& circle) -> rhino_circle { return {.plane = plane_record(circle.plane), .radius = circle.radius}; }
+
+inline auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
 
 // --- [OBJECTS]
 

@@ -56,9 +56,7 @@ MEANING("The same for a sample of a signal, as a frame of film, turned at a pace
 }
 
 #ifndef __METAL_VERSION__
-
 MEANING("Place of a moment in the turns of that wandering") static inline int64_t shading_drift_place(const double seconds, const float pace) {
     return STATIC_CAST(int64_t, 4294967296.0 * seconds * STATIC_CAST(double, pace));
 }
-
 #endif

@@ -4,8 +4,12 @@
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant float pitch = 0.8F;
 constexpr constant float anisotropy = 0.01F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Front {
     Grid grid;
@@ -65,7 +69,7 @@ struct Front {
 
 }
 
-// --- [ENTRY_POINTS]
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void simulation_crystal_seed(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> height [[texture(1)]],

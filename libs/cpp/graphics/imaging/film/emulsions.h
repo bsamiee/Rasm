@@ -125,8 +125,6 @@ static_assert(sizeof(imaging_film_spread) == 28U && sizeof(imaging_film_halo) ==
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PUBLISHED_LAWS]
-
 MEANING("Development given against the published one, from its time, temperature, agitation and push") static inline float imaging_film_dose(
     const imaging_film_developer published, const imaging_film_development development) {
     const float seconds = development.seconds > 0.0F ? development.seconds / published.seconds : 1.0F;
@@ -212,7 +210,7 @@ template <typename Texels>
 struct Film_table {
     Texels texels;
 
-    // --- [VALUES]
+    // --- [FIELDS]
 
     template <typename Value, size_t Offset>
     [[gnu::always_inline]] auto field(const uint base = 0U) const -> Value {

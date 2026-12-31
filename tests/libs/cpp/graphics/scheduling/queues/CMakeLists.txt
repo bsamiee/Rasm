@@ -6,10 +6,10 @@ include(metallib)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [CASES]
+
 add_metal_suite(${PROJECT_NAME} LIBRARIES rasm-scheduling)
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-test_package(rasm-graphics CLIENT client.c client_host.m client_host.h FRAMEWORKS Foundation Metal NEEDED CoreGraphics)
-test_package(rasm-scheduling)
 
 # --- [LAYOUTS]
 
@@ -28,3 +28,8 @@ foreach(layout IN ITEMS current moved)
     target_metallib(${PROJECT_NAME}-${layout} SOURCES "${folder}/layout.metal")
     target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}-${layout})
 endforeach()
+
+# --- [PACKAGES]
+
+test_package(rasm-graphics CLIENT client.c client_host.m client_host.h FRAMEWORKS Foundation Metal NEEDED CoreGraphics)
+test_package(rasm-scheduling)

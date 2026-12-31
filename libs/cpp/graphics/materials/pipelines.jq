@@ -1,4 +1,6 @@
-# --- [SPECIALIZATIONS] -----------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SPECIALIZATIONS]
 
 def constant($index; $value):
     {id_type: "FunctionConstantIndex", id: {data: $index},
@@ -17,7 +19,7 @@ def entry:
     elif .name | IN("material_traced", "material_shaded") then {name, links: ["#material_opening", "#material_relief_opening"]}
     else {name} end;
 
-# --- [PIPELINES] -----------------------------------------------------------------------
+# --- [PIPELINES]
 
 def declaration:
     capture("^MATERIAL_(?<kind>STAGE|LOSS|BREAK|SPAN|SPACINGS)\\((?<name>material_\\w+)"),
@@ -30,7 +32,7 @@ def pipeline:
     {compute_function_descriptor: (if .constants then "fnd:\(.label // .name)" else "#\(.name)" end), options: {shader_reflection: "BindingInfo"}}
     + (if .links then {static_linking_descriptor: {function_descriptors: .links}} else {} end);
 
-# --- [ENTRY_POINT] ---------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 ($timings | split("\n")[1:] | map(select(length > 0) | split("\t") | select((.[1] | tonumber) > 3) | {key: .[0], value: (.[2] | tonumber)}) | from_entries) as $counts
 | [inputs | declaration | entry | select($counts[.name] != null)

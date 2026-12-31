@@ -260,6 +260,8 @@ auto shaped(const imaging_defocus_shot& shot, const scheduling_request& request)
     });
 }
 
+// --- [PLANS]
+
 auto planned(imaging_defocus_shot shot, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto whole = whole_of(shot, request);
     shot.defocus.lens = imaging_lens_stopped(shot.defocus.lens, whole.x, whole.y);

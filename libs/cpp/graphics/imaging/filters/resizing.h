@@ -67,13 +67,14 @@ typedef struct SUBJECT(quality) imaging_resizing {
 static_assert(sizeof(imaging_resampling) == 16U && alignof(imaging_resampling) == 4U);
 static_assert(sizeof(imaging_resizing) == 96U && alignof(imaging_resizing) == 4U && __builtin_offsetof(imaging_resizing, shrinking) == 40U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]]
 MEANING("Passes that bring a picture to any size. A window of the result holds the same bits as the whole of it, drawn from the texels imaging_resizing_source names. The plan of a result "
-        "that is turned or mirrored says that all of the picture decides it, as those texels lie elsewhere than the window")
-size_t imaging_resizing_plan(const imaging_resizing* _Nonnull resizing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+        "that is turned or mirrored says that all of the picture decides it, as those texels lie elsewhere than the window") size_t
+imaging_resizing_plan(const imaging_resizing* _Nonnull resizing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Texels of the picture given that a part of the result reads, by the origin and the whole of the record and the pixels of the part. It lies elsewhere than the part where the "
                          "result is turned or "

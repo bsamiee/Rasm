@@ -139,8 +139,6 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
     return down ? resized_along(first, axes[1]) : first;
 }
 
-// --- [INTERFACE]
-
 extern "C" auto imaging_resizing_source(const imaging_resizing* resizing, std::uint32_t width, std::uint32_t height) noexcept -> shading_sample_region {
     const auto [across, down] = axes_of(*resizing, plane(scheduling_format_any, width, height));
     const bool transposed = across.transposed != 0U;

@@ -26,6 +26,8 @@ static_assert(sizeof(effect_billows) == 16U && alignof(effect_billows) == 4U);
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Lobe {
     float height;
     float vigor;

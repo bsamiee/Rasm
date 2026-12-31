@@ -13,6 +13,25 @@
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/composition.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/textures.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) material_bark_part : uint32_t { material_bark_part_scale, material_bark_part_break, material_bark_part_wood } material_bark_part;
@@ -159,22 +178,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/composition.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/textures.h"
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Split_bark {
     Dual<2> opening MEANING("Meters a furrow opens on average") = 0.0F;
@@ -510,8 +514,6 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
 
     const Surface_location stem = metal::transpose(rotation(down)) * held.stock;
 
-    // --- [STEM]
-
     const auto place = stem.coordinates();
     const Dual<2> above = trunk.foot - place[0];
     const Dual<2> thick = trunk.at(above);
@@ -523,8 +525,6 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         return wound.healed(found, place, held.period.on(stem), trunk, thick.value, branch(branch(seed, scarred), index));
     });
     const Healing healing = scar.healing;
-
-    // --- [FURROWS]
 
     const Surface_location grown = Surface_location::of(scar.point, stem.outward, stem.sides);
     const Split_bark parting = since.value > 0.0F && furrows.active() ? trunk.split(furrows, thick, since) : Split_bark{};
@@ -544,8 +544,6 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const Dual<2> reached = groove.sunk + worn;
     const auto below = [&](const float share) { return worn.value * trunk.inner > 0.0F ? positive_share(reached - (thickness + trunk.inner * share)) : Dual<2>(); };
     const Dual<2> living = below(0.25F);
-
-    // --- [LAYERS]
 
     const auto point = seated.coordinates();
     const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
@@ -567,8 +565,6 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         const Dual<2> share = arrived(faces.first[next].radius, faces.first[next].changing, next);
         return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{prior.over, next, share} : prior;
     });
-
-    // --- [FACES]
 
     const Surface_state bed = held.with<&Surface_state::stock>(seated);
     const float pulled = string.coverage * string.draw;
@@ -622,8 +618,6 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     };
     const Faced dressed = fold(Steps<2U>(change.under == change.over ? 1U : 2U), Faced{bed, 0.0F, 0.0F, 1.0F, INFINITY}, faced);
 
-    // --- [BREAKS]
-
     const Dual<2> kept = 1.0F - living;
     const Dual<2> bare = either(either(groove.open, dressed.broken), either(healing.cork, either(ring * rings.torn, living)));
     const auto torn = [&]() __attribute__((always_inline)) {
@@ -641,8 +635,6 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         return blended(exposed, inside.with<&Surface_state::constituent>(uint(material_bark_part_wood)), wooded);
     };
     const Surface_state opened = wooded.value > 0.0F ? wooden() : exposed;
-
-    // --- [SURFACE]
 
     return opened
         .with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::age>(held.stock,

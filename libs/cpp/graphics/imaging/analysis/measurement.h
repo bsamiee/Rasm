@@ -233,6 +233,7 @@ typedef struct imaging_part {
 } imaging_part;
 
 #ifndef __METAL_VERSION__
+
 typedef struct imaging_ranks {
     const float* _Nonnull shares MEANING("Shares of the ranked pixels, from 0 for the least to 1 for the greatest. The ranks of a band name their places here");
     size_t count PARAMETER(parameter_unit_one, 1, imaging_ranks_limit, "Shares in the list");
@@ -264,18 +265,21 @@ typedef struct imaging_measurement {
     uint32_t samples MEANING("Most pixels the quantities, a palette and ranks in lanes are taken of, spread evenly over the picture, 0 for all. A picture and its parts take the same ones");
     imaging_part part MEANING("Place of a part of a picture too large to hold. Its stream holds one picture. Each part, in any order, is asked for the same and answers for all of them so far");
 } imaging_measurement;
+
 #endif
 
 static_assert(sizeof(imaging_measured) == 140U && alignof(imaging_measured) == 4U);
 static_assert(sizeof(imaging_followed) == 24U && alignof(imaging_followed) == 4U);
-static_assert(__builtin_offsetof(imaging_palette, gamut) == 12U && sizeof(imaging_tiles) == 16U && sizeof(imaging_patches) == 88U && alignof(imaging_patches) == 4U);
-static_assert(sizeof(imaging_running_sum) == 12U && alignof(imaging_running_sum) == 4U && sizeof(imaging_part) == 32U);
+static_assert(__builtin_offsetof(imaging_palette, gamut) == 12U);
 static_assert(sizeof(imaging_scope_levels) == 16U && sizeof(imaging_scope) == 240U && alignof(imaging_scope) == 4U && __builtin_offsetof(imaging_scope, pixels) == 100U);
 static_assert(sizeof(imaging_scope_mark) == 60U && sizeof(imaging_scope_drawing) == 344U && alignof(imaging_scope_drawing) == 4U);
+static_assert(sizeof(imaging_tiles) == 16U && sizeof(imaging_patches) == 88U && alignof(imaging_patches) == 4U);
+static_assert(sizeof(imaging_running_sum) == 12U && alignof(imaging_running_sum) == 4U && sizeof(imaging_part) == 32U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
+
 [[gnu::nothrow]]
 MEANING("Passes that answer what a picture holds: readings and their course over time, ranks, scores, a palette, a scope, the tones of tiles, the patches of a chart and a digest. Only the "
         "roles asked for are worked out. A part of a picture answers all but its course over time, scores, tones of tiles and sums that run along a line. A palette and ranks in lanes then need "
@@ -289,8 +293,6 @@ MEANING("Role of the drawing, the counts or the cells of a scope, by its place a
 }
 
 static inline uint32_t imaging_scope_bytes(const imaging_scope* _Nonnull scope) { return scope->columns * scope->rows * scope->planes * 4U; }
-
-// --- [MARKS]
 
 static inline imaging_scope_mark imaging_scope_line(const packed_float3 from, const packed_float3 to, const float first_place, const float last_place, const float width, const packed_float4 ink) {
     const imaging_scope_mark mark = {.from = from, .to = to, .from_place = {first_place, first_place}, .to_place = {last_place, last_place}, .width = width, .ink = ink};

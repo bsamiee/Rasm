@@ -43,7 +43,6 @@ typedef struct ROLE(join, 0.3F) SUBJECT(joints) material_mounting {
 } material_mounting;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/composition.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/shapes.h"
@@ -53,6 +52,8 @@ typedef struct ROLE(join, 0.3F) SUBJECT(joints) material_mounting {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sheet_rest {
     Dual<2> parted MEANING("Share of the texel where the sheet does not touch") = 0.0F;

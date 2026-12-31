@@ -25,8 +25,6 @@ enum { imaging_region_constant_meshed, imaging_region_constant_repeats, imaging_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [REGIONS]
-
 typedef struct imaging_region_rule {
     float low MEANING("Least value inside a region");
     float high MEANING("Greatest value inside a region");
@@ -48,7 +46,6 @@ typedef struct imaging_region {
     uint32_t key MEANING("First texel, which names the region from run to run. Its column lies in the low 16 bits and its row above them");
     uint32_t endless MEANING("Axes along which the region meets itself around the tile, 1 across and 2 down. Along these its center is that of its texels on the tile. 0 on a mesh");
 #ifdef __METAL_VERSION__
-
     MEANING("A place of the surface rolled out flat about the center: meters along the axis and across it. The chord to it says how far the surface turned, as a point runs on over the edges of a "
             "coarse mesh where the normal of its faces jumps") auto laid(const Surface_location& at) const -> Surface_location;
 #endif

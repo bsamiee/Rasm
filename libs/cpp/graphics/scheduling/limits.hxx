@@ -70,8 +70,6 @@ auto finite(Control_name control, const Record& record) -> std::expected<void, s
     return finite(control, std::bit_cast<std::array<float, sizeof(Record) / sizeof(float)>>(record), 0U);
 }
 
-// --- [STATED_IN_HEADERS]
-
 template <std::ranges::input_range Limits>
 auto kept_within(std::span<const std::byte> record, Limits&& limits, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return data::outcomes::each(std::forward<Limits>(limits), [&](const graphics::shading::Limit& limit) {

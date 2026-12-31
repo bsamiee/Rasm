@@ -73,25 +73,7 @@ static_assert(sizeof(effect_transition_shard_grid) == 40U && alignof(effect_tran
 
 #ifdef __METAL_VERSION__
 
-// --- [MOTION]
-
-static inline auto quaternion_about(const float3 turn) -> float4 {
-    const float angle = metal::length(turn);
-    return float4(turn * safe_div(metal::sin(0.5F * angle), angle, 0.5F), metal::cos(0.5F * angle));
-}
-
-static inline auto flown(const effect_transition_shard_pose pose, const float fall, const float time) -> effect_transition_shard_pose {
-    const float3 pull(0.0F, fall * time, 0.0F);
-    const float4 turned = graphics::shading::quaternion_product(quaternion_about(time * float3(pose.spin)), float4(pose.attitude));
-    return {packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, packed_quaternion(metal::normalize(turned))};
-}
-
-static inline auto pane_thickness(const effect_transition_scene& scene) -> float {
-    constexpr float thinnest = 0x1p-10F;
-    return metal::max(scene.stock.thickness, thinnest * short_side(scene));
-}
-
-static inline auto pane_wall(const effect_transition_scene& scene, const effect_transition_shatter& settings) -> float { return -settings.depth - pane_thickness(scene); }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Shutter_sample {
     float share;
@@ -111,24 +93,9 @@ struct Shard_instance {
         const uint index,
         const effect_transition_scene& scene,
         const effect_transition_shard_grid grid,
-        const float2 moments) -> Shard_instance {
-        const device effect_transition_shard* const shard = shards + index;
-        const float loose = scene.timing.progress * grid.duration - shard->release;
-        const float2 flights = metal::max(loose + moments, 0.0F) - metal::max(grid.stand - shard->release, 0.0F);
-        const float duration = flights.y - flights.x;
-        return {
-            .shard = shard,
-            .pose = flown(poses[index], shard->fall, 0.5F * (flights.x + flights.y)),
-            .thickness = pane_thickness(scene),
-            .loose = duration > 0.0F ? metal::max(loose + moments.x, 0.0F) + 0.5F * duration : loose + 0.5F * (moments.x + moments.y),
-            .half_time = 0.5F * duration,
-            .still = metal::max(moments.y - moments.x - duration, 0.0F)
-        };
-    }
+        const float2 moments) -> Shard_instance;
 
-    auto after(const float time) const -> Shard_instance {
-        return with<&Shard_instance::pose, &Shard_instance::loose, &Shard_instance::half_time, &Shard_instance::still>(*this, flown(pose, shard->fall, time), loose + time, 0.0F, 0.0F);
-    }
+    auto after(const float time) const -> Shard_instance;
 
     auto laid(const float3 point) const -> float3 { return graphics::shading::inverse_rotated(float4(pose.attitude), point); }
 
@@ -213,8 +180,6 @@ struct Shard_instance {
     auto source(const float3 point, const uint) const -> float2 { return float2(shard->home) + laid(point - float3(pose.position)).xy; }
 };
 
-// --- [VISIBILITY]
-
 struct Shard_pane {
     enum : uint { least_taps = effect_transition_shatter::least_taps, visits = effect_transition_shatter::visits, lanes = effect_transition_limit_lanes };
 
@@ -247,121 +212,176 @@ struct Shard_pane {
     uint lane;
 
     template <typename Pictures>
-    [[gnu::always_inline]] auto shown(const Transition_location at, const Eye_ray sight, const Shard_instance piece, const Solid_hit hit, const Pictures& pictures) const -> float4 {
-        const effect_transition_stock& stock = scene.stock;
-        const Traced<Shard_instance> found{piece, hit, sight.at(-hit.near)};
-        const device effect_transition_shard& shard = *piece.shard;
-        const bool faced = hit.face < 2U;
-        const float2 origin(settings.cracks.center);
-        const float2 pane = piece.source(found.point, hit.face);
-        const float opening = piece.loose > 0.0F ? 1.0F : ramp(at.progress * grid.duration - grid.pace * metal::distance(pane, origin), grid.pace * at.step().y);
-        const float3 rim = fold(Steps<effect_transition_limit_corners>(shard.corners), float3(0.0F, 0.0F, INFINITY), [&](const uint side, const float3 held) {
-            const float4 edge = piece.edge(side);
-            const float inside = edge.z - metal::dot(edge.xy, pane - float2(shard.home));
-            return inside < held.z && edge.w > 0.0F ? float3(edge.xy, inside) : held;
-        });
-        const auto chipped_width = [&] {
-            const float scale = metal::max(stock.fiber, at.step().y);
-            const float noise = fbm(pane / scale, {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F}, scene.frame.seed, at.step().y / scale);
-            return metal::max(stock.bevel + stock.raggedness * metal::clamp(noise, -1.0F, 1.0F), 0.0F);
-        };
-        const float width = stock.raggedness > 0.0F && rim.z < stock.bevel + stock.raggedness ? chipped_width() : stock.bevel;
-        const float chipped = opening * ramp(width - rim.z, width) * float(width > 0.0F && faced);
-        const float2 lean = 2.0F * settings.settle * opening * (unit_draws(shard.body, 1U).xy - 0.5F);
-        const float3 surface = faced ? metal::normalize(hit.normal + piece.turned(float3(rim.xy * chipped + lean, 0.0F))) : hit.normal;
-        const auto refracted = [&] {
-            constexpr float edge_on = 0.2F;
-            const float2 bend = (stock.ior - 1.0F) * (surface.xy - hit.normal.xy) * (found.point.z - pane_wall(scene, settings));
-            const float2 slab = piece.thickness * (1.0F - 1.0F / stock.ior) * hit.normal.xy;
-            const float4 beyond = pictures.second(at.frame_uv(sight.at(pane_wall(scene, settings)).xy - bend - slab));
-            return beyond.rgb * metal::powr(metal::max(stock.edge.rgb, FLT_EPSILON), 1.0F / metal::max(metal::abs(hit.normal.z), edge_on));
-        };
-        const float through = faced ? stock.clarity * opening : 0.0F;
-        const float whitened = faced ? stock.edge.a * chipped * metal::saturate(width / at.step().y) : 1.0F;
-        const float3 clear = through > 0.0F ? through * refracted() : float3(0.0F);
-        const Sheet_view seen{
-            .normal = surface,
-            .ways = metal::float2x3(piece.turned(float3(1.0F, 0.0F, 0.0F)), piece.turned(float3(0.0F, 1.0F, 0.0F))),
-            .toward = sight.toward(),
-            .coat = float4(metal::mix(clear, stock.edge.rgb, whitened), 1.0F - (1.0F - through) * (1.0F - whitened)),
-            .reverse = hit.face == 1U
-        };
-        const Sheet_layer sheet = printed(at, sight, found, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
-        return float4(sheet.color.rgb, 1.0F - sheet.passing.a);
-    }
+    [[gnu::always_inline]] auto shown(const Transition_location at, const Eye_ray sight, const Shard_instance piece, const Solid_hit hit, const Pictures& pictures) const -> float4;
 
     template <typename Pictures>
-    auto laid(const Transition_location at, const uint slot, const Laid prior, const Pictures& pictures) const -> Laid {
-        const float wall = pane_wall(scene, settings);
-        const Eye_ray sight = Eye_ray::through(scene, at);
-        const Ray falling{float3(sight.point, 0.0F), -sight.rising()};
-        const float2 moments = (at.exposed() - scene.timing.progress) * grid.duration;
-        const Shard_instance piece = Shard_instance::at(shards, poses, layers[slot].index, scene, grid, moments);
-        const auto crossed = [&]() -> Shown {
-            const Shutter_sample span = piece.crossing_span(falling, at.lens.x);
-            const auto sampled = [&]() -> Shown {
-                const Shard_instance sample = span.time != 0.0F ? piece.after(span.time) : piece;
-                const Solid_hit hit = sample.cut(falling);
-                const bool outside = hit.face < 2U || grid.pieces != 0U || (sample.shard->cracked >> (hit.face - 2U) & 1U) != 0U;
-                const bool visible = outside && hit.far > hit.near && 1.0F + sight.perspective * hit.near > 0.0F && hit.near < metal::min(-wall, prior.opaque);
-                return visible ? Shown{span.share * shown(at, sight, sample, hit, pictures), hit.near} : Shown{};
-            };
-            return span.share > 0.0F ? sampled() : Shown{};
-        };
-        const Solid_bounds bounds = piece.bounds();
-        const Shown own = -bounds.center.z - bounds.radius < prior.opaque && bounds.passed(falling).margin >= 0.0F ? crossed() : Shown{};
-        layers[slot].color = packed_float4(own.color);
-        layers[slot].depth = own.depth;
-        const float opaque = own.color.a >= 1.0F ? own.depth : prior.opaque;
-        const auto cast = [&] {
-            const float footprint = at.step().y * (1.0F - sight.perspective * wall);
-            return shaded([&](const float none, const auto step) { return step(piece, none); }, Lamp::leaving(scene, at.progress), sight.at(wall), footprint);
-        };
-        return {scene.light.shadow > 0.0F && opaque == INFINITY ? metal::max(prior.shade, cast()) : prior.shade, opaque};
-    }
+    auto laid(const Transition_location at, const uint slot, const Laid prior, const Pictures& pictures) const -> Laid;
 
     template <typename Pictures>
-    auto drawn(const Transition_location at, const Pictures& pictures) const -> float4 {
-        const uint words = (grid.count + lanes - 1U) / lanes;
-        const uint2 tile = uint2(metal::floor(at.uv * at.extent + grid.origin)) / uint(effect_transition_limit_tile);
-        const uint mask = lane < words ? tiles[(tile.y * grid.across + tile.x) * words + lane] : 0U;
-        const auto [first, count] = simd_ranked(metal::popcount(mask));
-        fold(Steps<lanes>(metal::popcount(mask)), mask, [&, first = first](const uint offset, const uint rest) {
-            layers[first + offset].index = lane * lanes + metal::ctz(rest);
-            return rest & (rest - 1U);
-        });
-        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const Steps<most_words> rounds((count + lanes - 1U) / lanes);
-        const Laid seen = fold(rounds, Laid{}, [&, count = count](const uint round, const Laid held) {
-            const uint slot = round * lanes + lane;
-            const Laid own = slot < count ? laid(at, slot, held, pictures) : held;
-            return Laid{own.shade, metal::simd_min(own.opaque)};
-        });
-        const auto nearer = [&, count = count](const uint, const Stack held) {
-            const uint own = fold(rounds, lane, [&](const uint round, const uint best) {
-                const uint slot = round * lanes + lane;
-                return slot < count && layers[slot].depth < layers[best].depth ? slot : best;
-            });
-            const float depth = own < count ? layers[own].depth : INFINITY;
-            const float nearest = metal::simd_min(depth);
-            const uint slot = metal::simd_min(depth == nearest ? own : UINT_MAX);
-            const auto over = [&] {
-                const float4 color = metal::simd_shuffle(own == slot ? float4(layers[own].color) : float4(0.0F), ushort(slot % lanes));
-                own == slot ? void(layers[own].depth = INFINITY) : void();
-                const uint body = shards[layers[slot].index].body;
-                const float before = body == held.body ? held.before : held.color.a;
-                return Stack{held.color + metal::min(1.0F - before, safe_div(1.0F - held.color.a, color.a, 1.0F)) * color, body, before};
-            };
-            return nearest < INFINITY ? over() : with<&Stack::more>(held, false);
-        };
-        const Stack stack = fold(Steps<effect_transition_limit_shards>(count), Stack{}, nearer, [](const Stack held) { return held.more && held.color.a < 1.0F; });
-        const float2 behind = Eye_ray::through(scene, at).at(pane_wall(scene, settings)).xy;
-        const float4 background = metal::simd_broadcast_first(metal::simd_is_first() ? pictures.second(at.frame_uv(behind)) : float4(0.0F));
-        return source_over(bared(scene, at, background, metal::simd_max(seen.shade)), stack.color);
-    }
+    auto drawn(const Transition_location at, const Pictures& pictures) const -> float4;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [MOTION]
+
+static inline auto quaternion_about(const float3 turn) -> float4 {
+    const float angle = metal::length(turn);
+    return float4(turn * safe_div(metal::sin(0.5F * angle), angle, 0.5F), metal::cos(0.5F * angle));
+}
+
+static inline auto flown(const effect_transition_shard_pose pose, const float fall, const float time) -> effect_transition_shard_pose {
+    const float3 pull(0.0F, fall * time, 0.0F);
+    const float4 turned = graphics::shading::quaternion_product(quaternion_about(time * float3(pose.spin)), float4(pose.attitude));
+    return {packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, packed_quaternion(metal::normalize(turned))};
+}
+
+static inline auto pane_thickness(const effect_transition_scene& scene) -> float {
+    constexpr float thinnest = 0x1p-10F;
+    return metal::max(scene.stock.thickness, thinnest * short_side(scene));
+}
+
+static inline auto pane_wall(const effect_transition_scene& scene, const effect_transition_shatter& settings) -> float { return -settings.depth - pane_thickness(scene); }
+
+inline auto Shard_instance::at(const device effect_transition_shard* const shards,
+    const device effect_transition_shard_pose* const poses,
+    const uint index,
+    const effect_transition_scene& scene,
+    const effect_transition_shard_grid grid,
+    const float2 moments) -> Shard_instance {
+    const device effect_transition_shard* const shard = shards + index;
+    const float loose = scene.timing.progress * grid.duration - shard->release;
+    const float2 flights = metal::max(loose + moments, 0.0F) - metal::max(grid.stand - shard->release, 0.0F);
+    const float duration = flights.y - flights.x;
+    return {
+        .shard = shard,
+        .pose = flown(poses[index], shard->fall, 0.5F * (flights.x + flights.y)),
+        .thickness = pane_thickness(scene),
+        .loose = duration > 0.0F ? metal::max(loose + moments.x, 0.0F) + 0.5F * duration : loose + 0.5F * (moments.x + moments.y),
+        .half_time = 0.5F * duration,
+        .still = metal::max(moments.y - moments.x - duration, 0.0F)
+    };
+}
+
+inline auto Shard_instance::after(const float time) const -> Shard_instance {
+    return with<&Shard_instance::pose, &Shard_instance::loose, &Shard_instance::half_time, &Shard_instance::still>(*this, flown(pose, shard->fall, time), loose + time, 0.0F, 0.0F);
+}
+
+// --- [VISIBILITY]
+
+template <typename Pictures>
+[[gnu::always_inline]] inline auto Shard_pane::shown(const Transition_location at, const Eye_ray sight, const Shard_instance piece, const Solid_hit hit, const Pictures& pictures) const -> float4 {
+    const effect_transition_stock& stock = scene.stock;
+    const Traced<Shard_instance> found{piece, hit, sight.at(-hit.near)};
+    const device effect_transition_shard& shard = *piece.shard;
+    const bool faced = hit.face < 2U;
+    const float2 origin(settings.cracks.center);
+    const float2 pane = piece.source(found.point, hit.face);
+    const float opening = piece.loose > 0.0F ? 1.0F : ramp(at.progress * grid.duration - grid.pace * metal::distance(pane, origin), grid.pace * at.step().y);
+    const float3 rim = fold(Steps<effect_transition_limit_corners>(shard.corners), float3(0.0F, 0.0F, INFINITY), [&](const uint side, const float3 held) {
+        const float4 edge = piece.edge(side);
+        const float inside = edge.z - metal::dot(edge.xy, pane - float2(shard.home));
+        return inside < held.z && edge.w > 0.0F ? float3(edge.xy, inside) : held;
+    });
+    const auto chipped_width = [&] {
+        const float scale = metal::max(stock.fiber, at.step().y);
+        const float noise = fbm(pane / scale, {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F}, scene.frame.seed, at.step().y / scale);
+        return metal::max(stock.bevel + stock.raggedness * metal::clamp(noise, -1.0F, 1.0F), 0.0F);
+    };
+    const float width = stock.raggedness > 0.0F && rim.z < stock.bevel + stock.raggedness ? chipped_width() : stock.bevel;
+    const float chipped = opening * ramp(width - rim.z, width) * float(width > 0.0F && faced);
+    const float2 lean = 2.0F * settings.settle * opening * (unit_draws(shard.body, 1U).xy - 0.5F);
+    const float3 surface = faced ? metal::normalize(hit.normal + piece.turned(float3(rim.xy * chipped + lean, 0.0F))) : hit.normal;
+    const auto refracted = [&] {
+        constexpr float edge_on = 0.2F;
+        const float2 bend = (stock.ior - 1.0F) * (surface.xy - hit.normal.xy) * (found.point.z - pane_wall(scene, settings));
+        const float2 slab = piece.thickness * (1.0F - 1.0F / stock.ior) * hit.normal.xy;
+        const float4 beyond = pictures.second(at.frame_uv(sight.at(pane_wall(scene, settings)).xy - bend - slab));
+        return beyond.rgb * metal::powr(metal::max(stock.edge.rgb, FLT_EPSILON), 1.0F / metal::max(metal::abs(hit.normal.z), edge_on));
+    };
+    const float through = faced ? stock.clarity * opening : 0.0F;
+    const float whitened = faced ? stock.edge.a * chipped * metal::saturate(width / at.step().y) : 1.0F;
+    const float3 clear = through > 0.0F ? through * refracted() : float3(0.0F);
+    const Sheet_view seen{
+        .normal = surface,
+        .ways = metal::float2x3(piece.turned(float3(1.0F, 0.0F, 0.0F)), piece.turned(float3(0.0F, 1.0F, 0.0F))),
+        .toward = sight.toward(),
+        .coat = float4(metal::mix(clear, stock.edge.rgb, whitened), 1.0F - (1.0F - through) * (1.0F - whitened)),
+        .reverse = hit.face == 1U
+    };
+    const Sheet_layer sheet = printed(at, sight, found, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
+    return float4(sheet.color.rgb, 1.0F - sheet.passing.a);
+}
+
+template <typename Pictures>
+inline auto Shard_pane::laid(const Transition_location at, const uint slot, const Laid prior, const Pictures& pictures) const -> Laid {
+    const float wall = pane_wall(scene, settings);
+    const Eye_ray sight = Eye_ray::through(scene, at);
+    const Ray falling{float3(sight.point, 0.0F), -sight.rising()};
+    const float2 moments = (at.exposed() - scene.timing.progress) * grid.duration;
+    const Shard_instance piece = Shard_instance::at(shards, poses, layers[slot].index, scene, grid, moments);
+    const auto crossed = [&]() -> Shown {
+        const Shutter_sample span = piece.crossing_span(falling, at.lens.x);
+        const auto sampled = [&]() -> Shown {
+            const Shard_instance sample = span.time != 0.0F ? piece.after(span.time) : piece;
+            const Solid_hit hit = sample.cut(falling);
+            const bool outside = hit.face < 2U || grid.pieces != 0U || (sample.shard->cracked >> (hit.face - 2U) & 1U) != 0U;
+            const bool visible = outside && hit.far > hit.near && 1.0F + sight.perspective * hit.near > 0.0F && hit.near < metal::min(-wall, prior.opaque);
+            return visible ? Shown{span.share * shown(at, sight, sample, hit, pictures), hit.near} : Shown{};
+        };
+        return span.share > 0.0F ? sampled() : Shown{};
+    };
+    const Solid_bounds bounds = piece.bounds();
+    const Shown own = -bounds.center.z - bounds.radius < prior.opaque && bounds.passed(falling).margin >= 0.0F ? crossed() : Shown{};
+    layers[slot].color = packed_float4(own.color);
+    layers[slot].depth = own.depth;
+    const float opaque = own.color.a >= 1.0F ? own.depth : prior.opaque;
+    const auto cast = [&] {
+        const float footprint = at.step().y * (1.0F - sight.perspective * wall);
+        return shaded([&](const float none, const auto step) { return step(piece, none); }, Lamp::leaving(scene, at.progress), sight.at(wall), footprint);
+    };
+    return {scene.light.shadow > 0.0F && opaque == INFINITY ? metal::max(prior.shade, cast()) : prior.shade, opaque};
+}
+
+template <typename Pictures>
+inline auto Shard_pane::drawn(const Transition_location at, const Pictures& pictures) const -> float4 {
+    const uint words = (grid.count + lanes - 1U) / lanes;
+    const uint2 tile = uint2(metal::floor(at.uv * at.extent + grid.origin)) / uint(effect_transition_limit_tile);
+    const uint mask = lane < words ? tiles[(tile.y * grid.across + tile.x) * words + lane] : 0U;
+    const auto [first, count] = simd_ranked(metal::popcount(mask));
+    fold(Steps<lanes>(metal::popcount(mask)), mask, [&, first = first](const uint offset, const uint rest) {
+        layers[first + offset].index = lane * lanes + metal::ctz(rest);
+        return rest & (rest - 1U);
+    });
+    metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const Steps<most_words> rounds((count + lanes - 1U) / lanes);
+    const Laid seen = fold(rounds, Laid{}, [&, count = count](const uint round, const Laid held) {
+        const uint slot = round * lanes + lane;
+        const Laid own = slot < count ? laid(at, slot, held, pictures) : held;
+        return Laid{own.shade, metal::simd_min(own.opaque)};
+    });
+    const auto nearer = [&, count = count](const uint, const Stack held) {
+        const uint own = fold(rounds, lane, [&](const uint round, const uint best) {
+            const uint slot = round * lanes + lane;
+            return slot < count && layers[slot].depth < layers[best].depth ? slot : best;
+        });
+        const float depth = own < count ? layers[own].depth : INFINITY;
+        const float nearest = metal::simd_min(depth);
+        const uint slot = metal::simd_min(depth == nearest ? own : UINT_MAX);
+        const auto over = [&] {
+            const float4 color = metal::simd_shuffle(own == slot ? float4(layers[own].color) : float4(0.0F), ushort(slot % lanes));
+            own == slot ? void(layers[own].depth = INFINITY) : void();
+            const uint body = shards[layers[slot].index].body;
+            const float before = body == held.body ? held.before : held.color.a;
+            return Stack{held.color + metal::min(1.0F - before, safe_div(1.0F - held.color.a, color.a, 1.0F)) * color, body, before};
+        };
+        return nearest < INFINITY ? over() : with<&Stack::more>(held, false);
+    };
+    const Stack stack = fold(Steps<effect_transition_limit_shards>(count), Stack{}, nearer, [](const Stack held) { return held.more && held.color.a < 1.0F; });
+    const float2 behind = Eye_ray::through(scene, at).at(pane_wall(scene, settings)).xy;
+    const float4 background = metal::simd_broadcast_first(metal::simd_is_first() ? pictures.second(at.frame_uv(behind)) : float4(0.0F));
+    return source_over(bared(scene, at, background, metal::simd_max(seen.shade)), stack.color);
+}
 
 template <typename Pictures>
 [[gnu::always_inline]] static inline auto drawn(const effect_transition_scene&, const Shard_pane& pane, const Transition_location at, const Pictures pictures) -> float4 {

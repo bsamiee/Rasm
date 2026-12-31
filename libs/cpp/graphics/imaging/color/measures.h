@@ -60,12 +60,7 @@ static_assert(sizeof(imaging_measures) == 16U && alignof(imaging_measures) == 4U
 
 #ifdef __METAL_VERSION__
 
-// --- [COLORFULNESS]
-
-static inline auto colorfulness(const float3 chroma) -> float {
-    const float3 magnitude = metal::abs(chroma);
-    return magnitude.r + magnitude.g + magnitude.b;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Relative_colorfulness {
     static constexpr constant float knee = 0.15F;
@@ -75,14 +70,25 @@ struct Relative_colorfulness {
 
     static auto brightness(const float luma) -> float { return metal::saturate((luma - 0.001F) / 0.009F); }
 
-    static auto of(const float3 rgb, const float luma) -> float {
-        const float distance = colorfulness(rgb - luma);
-        const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
-        return metal::mix(distance * low_gain, bright, brightness(luma));
-    }
+    static auto of(float3 rgb, float luma) -> float;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COLORFULNESS]
+
+static inline auto colorfulness(const float3 chroma) -> float {
+    const float3 magnitude = metal::abs(chroma);
+    return magnitude.r + magnitude.g + magnitude.b;
+}
+
+inline auto Relative_colorfulness::of(const float3 rgb, const float luma) -> float {
+    const float distance = colorfulness(rgb - luma);
+    const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
+    return metal::mix(distance * low_gain, bright, brightness(luma));
+}
+
+// --- [LIGHT]
 
 template <typename T>
 static inline auto light_stops(const T light) -> T {

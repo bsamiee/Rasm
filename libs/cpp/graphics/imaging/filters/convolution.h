@@ -33,6 +33,8 @@ enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SPREADS]
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_convolution_role : uint32_t {
     imaging_convolution_role_scene MEANING("Picture whose light spreads, linear and premultiplied"),
     imaging_convolution_role_spread MEANING("Where the light of one pixel lands, in red, green and blue. Each lane counts by its share of its own sum"),
@@ -54,6 +56,28 @@ typedef struct SUBJECT(quality) imaging_convolution {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that light that leaves its pixel");
     imaging_convolution_lanes lanes;
 } imaging_convolution;
+
+typedef struct imaging_convolution_tiles {
+    uint32_t hop_across MEANING("Pixels one tile adds to the picture. The rest of its samples overlap the tile before");
+    uint32_t hop_down;
+    uint32_t blocks_across MEANING("Blocks the spread is cut into, each as wide as a hop. One block holds all of it");
+    uint32_t blocks_down;
+    uint32_t partner MEANING("Tiles between the two that share one transform, as its real and its imaginary part");
+    uint32_t pairs MEANING("Transforms kept for a row of tiles, which starts as many tiles before the picture as the spread reaches");
+    uint32_t rows_held MEANING("Rows of tiles kept at a time, each in the place of the one that many rows before it");
+    uint32_t first_row MEANING("First row of tiles this pass makes, from the first one the spread reaches");
+} imaging_convolution_tiles;
+
+typedef struct imaging_fourier_lines {
+    uint32_t first MEANING("First line of the buffer, counted in lines");
+    float sense MEANING("1 into frequencies, -1 back, without a scale");
+} imaging_fourier_lines;
+
+static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
+static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
+static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
+
+// --- [RESTORING]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_role : uint32_t {
     imaging_deconvolution_role_picture MEANING("The blurred picture in linear light, premultiplied"),
@@ -109,21 +133,11 @@ typedef struct imaging_area_step {
     float momentum MEANING("Share of the round before that goes on");
 } imaging_area_step;
 
-typedef struct imaging_convolution_tiles {
-    uint32_t hop_across MEANING("Pixels one tile adds to the picture. The rest of its samples overlap the tile before");
-    uint32_t hop_down;
-    uint32_t blocks_across MEANING("Blocks the spread is cut into, each as wide as a hop. One block holds all of it");
-    uint32_t blocks_down;
-    uint32_t partner MEANING("Tiles between the two that share one transform, as its real and its imaginary part");
-    uint32_t pairs MEANING("Transforms kept for a row of tiles, which starts as many tiles before the picture as the spread reaches");
-    uint32_t rows_held MEANING("Rows of tiles kept at a time, each in the place of the one that many rows before it");
-    uint32_t first_row MEANING("First row of tiles this pass makes, from the first one the spread reaches");
-} imaging_convolution_tiles;
+static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restoring_filter) == 4U);
+static_assert(sizeof(imaging_deconvolution) == 76U && alignof(imaging_deconvolution) == 4U);
+static_assert(sizeof(imaging_area_step) == 8U && alignof(imaging_area_step) == 4U);
 
-typedef struct imaging_fourier_lines {
-    uint32_t first MEANING("First line of the buffer, counted in lines");
-    float sense MEANING("1 into frequencies, -1 back, without a scale");
-} imaging_fourier_lines;
+// --- [CORRELATION]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_joining : uint32_t {
     imaging_correlation_joining_sum MEANING("Sum of all filters in all four lanes, of either sign"),
@@ -146,27 +160,7 @@ typedef struct imaging_correlation_window {
     shading_texture_wrap down;
 } imaging_correlation_window;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_detail_role : uint32_t {
-    imaging_detail_role_picture MEANING("Picture that holds the detail, in linear light, premultiplied"),
-    imaging_detail_role_reference MEANING("The whole picture without its detail, at any size"),
-    imaging_detail_role_estimate MEANING("What became of the reference and takes the detail back, the same way"),
-    imaging_detail_role_restored
-} imaging_detail_role;
-
-typedef struct SUBJECT(quality) imaging_detail {
-    uint32_t denoised MEANING("1 to weigh the detail against its neighbors before it is put back");
-    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
-} imaging_detail;
-
-static_assert(sizeof(imaging_detail) == 20U && alignof(imaging_detail) == 4U);
 static_assert(sizeof(imaging_correlation_filter) == 16U && sizeof(imaging_correlation_window) == 32U && alignof(imaging_correlation_window) == 4U);
-static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
-static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
-static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
-static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restoring_filter) == 4U);
-static_assert(sizeof(imaging_area_step) == 8U && alignof(imaging_area_step) == 4U);
-static_assert(sizeof(imaging_deconvolution) == 76U && alignof(imaging_deconvolution) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -182,6 +176,27 @@ typedef struct imaging_correlation {
     shading_texture_wrap across MEANING("What lies beyond the sides of the picture");
     shading_texture_wrap down;
 } imaging_correlation;
+
+#endif
+
+// --- [DETAIL]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_detail_role : uint32_t {
+    imaging_detail_role_picture MEANING("Picture that holds the detail, in linear light, premultiplied"),
+    imaging_detail_role_reference MEANING("The whole picture without its detail, at any size"),
+    imaging_detail_role_estimate MEANING("What became of the reference and takes the detail back, the same way"),
+    imaging_detail_role_restored
+} imaging_detail_role;
+
+typedef struct SUBJECT(quality) imaging_detail {
+    uint32_t denoised MEANING("1 to weigh the detail against its neighbors before it is put back");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
+} imaging_detail;
+
+static_assert(sizeof(imaging_detail) == 20U && alignof(imaging_detail) == 4U);
+
+#ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

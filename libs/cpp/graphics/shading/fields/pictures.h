@@ -93,6 +93,8 @@ static_assert(sizeof(field_picture) == 128U && alignof(field_picture) == 8U && _
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Picture_place {
     float2 at MEANING("Share of its width and height");
     metal::float2x2 steps;

@@ -108,6 +108,8 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_buffing {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Follicle_relief {
     Dual<2> along;
     Dual<2> across;

@@ -17,15 +17,15 @@
 #include "graphics/shading/light/sources.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { effect_lightning_fork_limit = 63, effect_lightning_stroke_limit = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef struct SUBJECT(form) effect_lightning_channel {
     float width PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the bright core, for a way that states none") USUAL(0.02F, 2.0F);
@@ -125,6 +125,8 @@ effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, shading_
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lightning {
     struct Passing {
@@ -229,10 +231,13 @@ struct Lightning {
     auto over(const float4 base, const float3 shone) const -> float4 { return lit_over(float4(base.rgb * drawing.brightening, base.a), shone); }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::always_inline]] static inline auto drawn(const thread effect_lightning_drawing& record, const Site at) -> float4 {
     const Lightning bolt{record, at.payload};
     const auto through = [&](const float across) { return Ray{float3(at.position - at.bounds.xy + float2(across, 0.0F), 1.0F), float3(0.0F, 0.0F, -1.0F)}; };
     const metal::float2x3 seen = bolt.seen(through(0.0F), through(at.pixel()));
     return at.shown(bolt.over(at.linear(at.color), at.light(0U).rgb * seen[0] + at.light(1U).rgb * seen[1]));
 }
+
 #endif

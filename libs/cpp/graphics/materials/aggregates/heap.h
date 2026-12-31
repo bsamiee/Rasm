@@ -175,10 +175,6 @@ struct Heap {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto guided(const material_guide guide, const float3 middle, const float breadth, const float otherwise) -> float {
-    return guide.stated() ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
-}
-
 // --- [PIECE]
 
 inline auto material_piece::reach(const float beyond) const -> Heap_reach {
@@ -237,6 +233,10 @@ inline auto material_piece::broken(const Heaped piece, const Surface_location& o
 }
 
 // --- [HEAP]
+
+static inline auto guided(const material_guide guide, const float3 middle, const float breadth, const float otherwise) -> float {
+    return guide.stated() ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
+}
 
 inline auto material_heap::model(const Heap_reach reach) const -> Boolean_model {
     const bool sprung = blades > 1U;

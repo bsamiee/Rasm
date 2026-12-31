@@ -40,6 +40,8 @@ constexpr packed_float3 nitrogen_light{.x = 3.449e-1F, .y = -6.66e-2F, .z = 4.10
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CURTAINS]
+
 auto drawing_of(const effect_aurora& aurora, const scheduling_request& request) -> effect_aurora_drawing {
     const auto& axis = aurora.axis;
     const auto& curtains = aurora.curtains;

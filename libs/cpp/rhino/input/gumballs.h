@@ -19,7 +19,6 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef int32_t rhino_gumball_scale_mode;
-
 typedef int32_t rhino_gumball_mode;
 
 // --- [FRAMES]

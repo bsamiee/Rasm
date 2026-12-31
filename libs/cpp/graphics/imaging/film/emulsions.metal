@@ -444,8 +444,6 @@ template <uint Count, typename Value, typename Make>
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
 
-// --- [SPREAD]
-
 template <uint Count, typename Profile>
 [[gnu::always_inline]] static inline auto film_convolution(threadgroup float4 (&weights)[Count], const Worker worker, const Profile profile) {
     constexpr float texel_variance = 1.0F / 12.0F;
@@ -669,7 +667,7 @@ template <uint Count, typename Profile>
     return apply_picture_grain(color, float2(position + part.xy), picture.grain, picture.chroma, picture.scan);
 }
 
-// --- [PRINTING_AND_PROJECTION]
+// --- [PRINTING]
 
 [[host_name("imaging_film_printing")]] [[kernel]] void film_printing(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> dyes [[texture(1)]],
@@ -686,6 +684,8 @@ template <uint Count, typename Profile>
     const uint2 at = grid_position();
     output.write(float4(Film_table{table}.transmitted(frame.stage, dyes.read(at)), 1.0F), at);
 }
+
+// --- [PROJECTION]
 
 [[host_name("imaging_film_projection")]] [[kernel]] void film_projection(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> light [[texture(1)]],

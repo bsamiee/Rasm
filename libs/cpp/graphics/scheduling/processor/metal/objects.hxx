@@ -84,7 +84,6 @@ struct MTLTextureSwizzleChannels {
 };
 
 typedef NSUInteger MTLTextureUsage;
-
 typedef NSUInteger MTLResourceOptions;
 
 // --- [OPTIONS]
@@ -184,9 +183,7 @@ private:
 class NSObject {
 public:
     NSObject() = default;
-
     NSObject(NSObject&&) = delete;
-
     virtual ~NSObject();
 };
 
@@ -332,6 +329,8 @@ class MTL4CommandBuffer final : public NSObject {};
 class MTL4ComputeCommandEncoder final : public NSObject {};
 
 #pragma clang attribute pop
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture>;
 

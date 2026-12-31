@@ -19,14 +19,6 @@
 
 enum : uint32_t { viewport_section_curve_vertices MEANING("Vertices drawn for each triangle of a mesh whose cut is filled by its curve") = 12U };
 
-typedef enum viewport_section_constant : uint32_t {
-    viewport_section_constant_notched MEANING("True for a section whose cut is notched, which is then taken away pixel by pixel. A box is clipped before that"),
-    viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut"),
-    viewport_section_constant_selected MEANING("True when the instance list selects bodies by index")
-} viewport_section_constant;
-
-enum : uint32_t { viewport_most_layers = 4U };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [BODIES]
@@ -89,6 +81,9 @@ typedef struct viewport_body {
 #endif
 } viewport_body;
 
+static_assert(sizeof(viewport_body) == 136U && alignof(viewport_body) == 8U);
+static_assert(__builtin_offsetof(viewport_body, x) == 56U && __builtin_offsetof(viewport_body, object) == 104U && __builtin_offsetof(viewport_body, fill) == 120U);
+
 // --- [SECTIONS]
 
 typedef struct viewport_section {
@@ -96,6 +91,14 @@ typedef struct viewport_section {
     viewport_cut cut;
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from a plane within which a face counts as lying in it") USUAL(0.0F, 0.001F);
 } viewport_section;
+
+static_assert(sizeof(viewport_section) == 460U && alignof(viewport_section) == 4U && __builtin_offsetof(viewport_section, cut) == 160U);
+
+typedef enum viewport_section_constant : uint32_t {
+    viewport_section_constant_notched MEANING("True for a section whose cut is notched, which is then taken away pixel by pixel. A box is clipped before that"),
+    viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut"),
+    viewport_section_constant_selected MEANING("True when the instance list selects bodies by index")
+} viewport_section_constant;
 
 // --- [DRAWS]
 
@@ -122,7 +125,11 @@ typedef struct viewport_batch {
     viewport_batch_flags work;
 } viewport_batch;
 
+static_assert(sizeof(viewport_batch) == 16U && alignof(viewport_batch) == 4U);
+
 // --- [LAYERS]
+
+enum : uint32_t { viewport_most_layers = 4U };
 
 typedef struct viewport_layers {
     packed_float4 tint MEANING("Multiplies the color and the opacity of every surface");
@@ -142,6 +149,8 @@ typedef struct viewport_layers {
     uint32_t colors MEANING("Colors bound by the number of a material, linear with their opacity apart. 0 for white");
 } viewport_layers;
 
+static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U && __builtin_offsetof(viewport_layers, facing) == 16U);
+
 #ifndef __METAL_VERSION__
 typedef struct viewport_model {
     viewport_section section;
@@ -155,14 +164,11 @@ typedef struct viewport_model {
 } viewport_model;
 #endif
 
-static_assert(sizeof(viewport_body) == 136U && alignof(viewport_body) == 8U);
-static_assert(__builtin_offsetof(viewport_body, x) == 56U && __builtin_offsetof(viewport_body, object) == 104U && __builtin_offsetof(viewport_body, fill) == 120U);
-static_assert(sizeof(viewport_section) == 460U && alignof(viewport_section) == 4U && __builtin_offsetof(viewport_section, cut) == 160U);
-static_assert(sizeof(viewport_batch) == 16U && alignof(viewport_batch) == 4U);
-static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U && __builtin_offsetof(viewport_layers, facing) == 16U);
-
 #ifdef __METAL_VERSION__
+
 namespace graphics::viewport {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Placement {
     metal::float3x3 axes;
@@ -219,4 +225,5 @@ struct Crossing {
 };
 
 }
+
 #endif

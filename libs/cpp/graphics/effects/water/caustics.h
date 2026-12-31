@@ -74,6 +74,8 @@ static_assert(sizeof(effect_light_net) == 44U && alignof(effect_light_net) == 4U
 
 #else
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_caustics& record, const Layer_site<Layer> at) -> float4 {
     const float2 raw = at.site.centered();

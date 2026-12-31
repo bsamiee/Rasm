@@ -80,6 +80,8 @@ static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [INTERFACE]
+
 [[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") mesh_status mesh_interface_verify(uint64_t digest);
 
 [[gnu::nothrow]] const char* mesh_status_describe(mesh_status status);

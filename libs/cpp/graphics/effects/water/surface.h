@@ -15,7 +15,7 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum {
     effect_water_most_bands = 6,
@@ -27,6 +27,8 @@ enum {
     effect_water_foam_half_life = 8192,
     effect_water_foam_gone = 65535
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -163,6 +165,8 @@ size_t effect_water_plan(const effect_water_scene* _Nonnull scene, const schedul
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Water_relief {
     metal::float2x4 planes MEANING("Displacement and shear, then the slope and the stretch along x and along z, as the bands hold them");
 
@@ -291,8 +295,6 @@ struct Water_window {
         const float2 beside = metal::abs(place - float2(held.center));
         return uint(metal::ceil(metal::max(metal::log2(2.0F * metal::max(beside.x, beside.y) / held.size), 0.0F)));
     }
-
-    // --- [CELLS]
 
     auto place(const uint2 cell, const uint ring, const uint side) const -> float2 { return float2(held.center) + ((float2(cell) + 0.5F) / float(side) - 0.5F) * size(ring); }
 

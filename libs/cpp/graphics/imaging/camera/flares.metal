@@ -12,11 +12,9 @@
 constant bool reflections_stated [[function_constant(imaging_flare_constant_reflections)]];
 constant bool cylindrical_stated [[function_constant(imaging_flare_constant_cylindrical)]];
 
-static inline auto cylindrical() -> bool { return is_function_constant_defined(cylindrical_stated) && cylindrical_stated; }
+namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-namespace {
 
 struct Row {
     enum Lane : uint { height, slope, stop, stop_slope, rim, rim_slope, light, spherical, coma, coma_growth, growth, astigmatism, distortion, rims, blades, count };
@@ -62,7 +60,14 @@ struct Lamp_sample {
     float inside;
 };
 
+struct Lit_place {
+    float4 light;
+    metal::float2x4 grain MEANING("Part of the pupil along each axis whose light falls there");
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto cylindrical() -> bool { return is_function_constant_defined(cylindrical_stated) && cylindrical_stated; }
 
 inline auto dotted(const metal::float2x4 left, const metal::float2x4 right) -> float4 { return left[0] * right[0] + left[1] * right[1]; }
 
@@ -164,8 +169,6 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             Clip_pair blades;
         };
 
-        // --- [NEAR_THE_AXIS]
-
         metal::array<Passing, 2> passing;
         each(axes, [&](const uint own) {
             const Reflection_path through{lens, at, count, count, int(own)};
@@ -227,8 +230,6 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             const float2 height = safe_div(clips.xz, float2(mean(pupils[own][0])));
             return float4(height, clips.yw - height * mean(pupils[own][1])).xzyw;
         };
-
-        // --- [BENDS]
 
         constexpr float farthest = 0.2F;
         const auto walked = [&](const uint own, const float held) {
@@ -345,11 +346,6 @@ struct Ghost {
     }
 };
 
-struct Lit_place {
-    float4 light;
-    metal::float2x4 grain MEANING("Part of the pupil along each axis whose light falls there");
-};
-
 struct Pupil_clip {
     metal::float2x4 height;
     metal::float2x4 slope;
@@ -437,8 +433,6 @@ struct Lens_reflections {
             };
             const uint crossings = returns(0U) || (cylindrical() && returns(1U)) ? 3U : 1U;
 
-            // --- [OPENING]
-
             const auto admitted = [&](const metal::float2x4 pupil, const metal::float2x4 grain, const metal::float2x4 turning) {
                 const auto softness = [&](const thread Pupil_clip& clip) {
                     const metal::float2x4 blur =
@@ -469,8 +463,6 @@ struct Lens_reflections {
                 return metal::any(entered > 0.0F) ? passed(entered) : float4(0.0F);
             };
 
-            // --- [PLACES]
-
             const float corner = iris.circumradius / metal::min(iris.squeeze, 1.0F);
             const auto ends = [&](const int way) {
                 const auto narrowed = [&](const uint crossing, const metal::float2x4 held) {
@@ -496,8 +488,6 @@ struct Lens_reflections {
                 return cylindrical() ? by_axis([&](const int way) { return metal::clamp(pupil[way], center[way] - 1.25F * span[way], center[way] + 1.25F * span[way]); })
                                      : scaled(1.25F * metal::rsqrt(metal::max(dotted(pupil, pupil), 1.5625F)), pupil);
             };
-
-            // --- [LIGHT]
 
             const auto even = [&](const metal::float2x4 missed, const metal::float4x4 slope) {
                 const float4 narrow = pixel * (metal::abs(ghost.size[0]) + pixel);

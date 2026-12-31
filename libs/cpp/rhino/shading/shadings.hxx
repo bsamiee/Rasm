@@ -18,8 +18,8 @@ namespace rhino::shading {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Engine;
-struct Shading;
 struct Shaded_view;
+struct Shading;
 struct Visibility;
 
 class Shadings {
@@ -43,8 +43,6 @@ private:
 };
 
 }
-
-// --- [SNAPSHOTS]
 
 struct rhino_shading_snapshot {
     std::shared_ptr<rhino::shading::Engine> engine;

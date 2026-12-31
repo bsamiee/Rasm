@@ -88,6 +88,8 @@ static_assert(sizeof(field_pressing) == 64U && alignof(field_pressing) == 8U && 
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 // --- [SECTIONS]
 
 struct Crowned_shape {
@@ -276,6 +278,16 @@ struct Drawn_section {
         }
     };
 
+    struct Cursor {
+        field_section_corner own;
+        field_section_corner next;
+        Flank ahead;
+        float2 before;
+        float turn;
+        float left;
+        Bend made{float2(0.0F), float2(-INFINITY, 0.0F), float2(0.0F), float2(0.0F), 0.0F};
+    };
+
     static auto of(const Corners listed, const uint count, const float period, const bool doubled, const bool joined) -> Drawn_section {
         const auto place = [&](const uint index) { return listed(index).place; };
         const float2 ends = Rising && period > 0.0F ? float2(0.0F, period) : float2(place(0U), place(count - 1U));
@@ -295,7 +307,7 @@ struct Drawn_section {
 
     auto wraps() const -> bool { return period > 0.0F || joined; }
 
-    // --- [CORNERS]
+    // --- [BENDS]
 
     auto corner(const int index) const -> field_section_corner {
         constexpr float level = 0x1p10F;
@@ -330,16 +342,6 @@ struct Drawn_section {
         const float2 point(own.place, own.height);
         return {point - reach * before, point + reach * after, before, after, safe_div(turn, reach)};
     }
-
-    struct Cursor {
-        field_section_corner own;
-        field_section_corner next;
-        Flank ahead;
-        float2 before;
-        float turn;
-        float left;
-        Bend made{float2(0.0F), float2(-INFINITY, 0.0F), float2(0.0F), float2(0.0F), 0.0F};
-    };
 
     [[gnu::always_inline]] auto step(const Cursor& held, const int far_index) const -> Cursor {
         const field_section_corner far = corner(far_index);

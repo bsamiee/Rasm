@@ -23,11 +23,11 @@
 
 namespace imaging {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
 using test::metal::Operation_stage;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto matte(const Operation_stage& stage, std::span<const std::byte> chain, std::initializer_list<id<MTLTexture>> pictures, imaging_selection_role first = imaging_selection_role_followed) {
     return stage.picture<float>(imaging_selection_plan, imaging_selection{.fields = chain.data()}, imaging_selection_role_matte, test::metal::supplied(first, pictures));

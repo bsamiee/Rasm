@@ -31,12 +31,41 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array star{Extent{.width = 513U, .height = 513U}};
-constexpr shading_random_seed specks{.seed = 7, .draw = 1024U, .stream = 1U};
 constexpr auto card = gray(0.18F);
 constexpr auto ground = Texel::of(0.5F, 0.25F, 1.0F);
+constexpr shading_random_seed specks{.seed = 7, .draw = 1024U, .stream = 1U};
+constexpr std::array star{Extent{.width = 513U, .height = 513U}};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto projection(Extent extent) -> shading_camera_lens { return {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}}; }
+
+auto exposure(std::int64_t taps) -> imaging_motion_blur {
+    return {.shutter = {.seconds = 0.5F}, .light = {0.0F, 1.0F}, .discontinuity = 0.5F, .reach = 0.1F, .taps = static_cast<std::uint32_t>(taps)};
+}
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
+
+auto hand_over_ground(Extent extent, std::int64_t limit) -> Work {
+    const auto meters = [extent](std::uint32_t x, std::uint32_t y) {
+        const auto across = 2.0F * static_cast<float>(x) / static_cast<float>(extent.width) - 1.0F;
+        const auto down = 2.0F * static_cast<float>(y) / static_cast<float>(extent.height) - 1.0F;
+        const bool hand = std::hypot(across, down - 0.5F) < 0.25F;
+        return Texel::of(hand ? 0.5F : down > 0.01F ? 1.5F / down : 60000.0F, 0.0F, 0.0F);
+    };
+    auto defocus = imaging_defocus_portrait;
+    defocus.lens = {
+        .projection = projection(extent), .focus = imaging_defocus_portrait.lens.focus, .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}
+    };
+    defocus.limit = 0.01F * static_cast<float>(limit);
+    defocus.highlight_detail = 0.0F;
+    return preserved({imaging_defocus_plan, imaging_defocus_shot{.defocus = defocus}},
+        imaging_defocus_role_scene,
+        imaging_defocus_role_picture,
+        ground,
+        0.02F,
+        Given{.role = imaging_defocus_role_depth, .content = meters});
+}
 
 auto watchmaker(Extent extent, std::int64_t detail, float sharp) -> Work {
     const auto [width, height] = extent;
@@ -71,54 +100,6 @@ auto watchmaker(Extent extent, std::int64_t detail, float sharp) -> Work {
     };
 }
 
-auto projection(Extent extent) -> shading_camera_lens { return {.kind = shading_camera_projection_rectilinear, .width = extent.width, .height = extent.height, .size = {2.0F, 2.0F}}; }
-
-auto hand_over_ground(Extent extent, std::int64_t limit) -> Work {
-    const auto meters = [extent](std::uint32_t x, std::uint32_t y) {
-        const auto across = 2.0F * static_cast<float>(x) / static_cast<float>(extent.width) - 1.0F;
-        const auto down = 2.0F * static_cast<float>(y) / static_cast<float>(extent.height) - 1.0F;
-        const bool hand = std::hypot(across, down - 0.5F) < 0.25F;
-        return Texel::of(hand ? 0.5F : down > 0.01F ? 1.5F / down : 60000.0F, 0.0F, 0.0F);
-    };
-    auto defocus = imaging_defocus_portrait;
-    defocus.lens = {
-        .projection = projection(extent), .focus = imaging_defocus_portrait.lens.focus, .pupil = {.iris = {.blades = 9, .roundness = 0.5F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.5F}
-    };
-    defocus.limit = 0.01F * static_cast<float>(limit);
-    defocus.highlight_detail = 0.0F;
-    return preserved({imaging_defocus_plan, imaging_defocus_shot{.defocus = defocus}},
-        imaging_defocus_role_scene,
-        imaging_defocus_role_picture,
-        ground,
-        0.02F,
-        Given{.role = imaging_defocus_role_depth, .content = meters});
-}
-
-auto starred(Extent) -> Work {
-    return {
-        .plan =
-            {imaging_diffraction_plan,
-                imaging_diffraction{
-                    .iris = {.blades = 6, .rotation = 0.2F, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
-                    .glass = {.dust = 0.1F, .speck = 0.05F, .seed = specks},
-                    .radius = 0.003F,
-                    .scale = 1000.0F,
-                    .dispersion = 1.0F,
-                    .gamut = shading_color_gamut_rec709
-                }},
-        .given = {},
-        .wanted = imaging_diffraction_role_picture,
-        .expected = [](std::span<const Texel> texels) static {
-            const auto light = mean_of(texels) * static_cast<double>(texels.size());
-            return light > 0.9 && light < 1.03;
-        }
-    };
-}
-
-auto exposure(std::int64_t taps) -> imaging_motion_blur {
-    return {.shutter = {.seconds = 0.5F}, .light = {0.0F, 1.0F}, .discontinuity = 0.5F, .reach = 0.1F, .taps = static_cast<std::uint32_t>(taps)};
-}
-
 auto walkers(Extent extent, std::int64_t taps) -> Work {
     const auto [width, height] = extent;
     const auto walks = [width, height](std::uint32_t x, std::uint32_t y) { return y > height / 3U && 8U * x / width % 2U == 1U; };
@@ -148,6 +129,27 @@ auto panned(Extent extent, std::int64_t taps) -> Work {
         imaging_motion_blur_role_scene,
         imaging_motion_blur_role_picture,
         ground);
+}
+
+auto starred(Extent) -> Work {
+    return {
+        .plan =
+            {imaging_diffraction_plan,
+                imaging_diffraction{
+                    .iris = {.blades = 6, .rotation = 0.2F, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
+                    .glass = {.dust = 0.1F, .speck = 0.05F, .seed = specks},
+                    .radius = 0.003F,
+                    .scale = 1000.0F,
+                    .dispersion = 1.0F,
+                    .gamut = shading_color_gamut_rec709
+                }},
+        .given = {},
+        .wanted = imaging_diffraction_role_picture,
+        .expected = [](std::span<const Texel> texels) static {
+            const auto light = mean_of(texels) * static_cast<double>(texels.size());
+            return light > 0.9 && light < 1.03;
+        }
+    };
 }
 
 auto glowing(Extent, std::int64_t percent) -> Work {

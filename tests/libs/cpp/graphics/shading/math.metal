@@ -13,7 +13,128 @@
 
 constant uint probe_case [[function_constant(0)]];
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Limb_picture {
+    uint side;
+    float width MEANING("Texels from one side of the limb to the other");
+
+    auto get_width(const uint level = 0U) const -> uint { return side >> level; }
+
+    auto get_height(const uint level = 0U) const -> uint { return side >> level; }
+
+    auto get_num_mip_levels() const -> uint { return metal::ctz(side) + 1U; }
+
+    auto read(const uint2 at, const uint level = 0U) const -> float4 {
+        const float texel = float(1U << level);
+        const float from = float(at.x) * texel - 0.5F * float(side);
+        const float to = from + texel;
+        return float4(0.5F * (to * metal::abs(to) - from * metal::abs(from)) / texel - 0.5F * width);
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto projected(const shading_camera_lens lens, const float3 view) -> float4 {
+    const float2 onto = image_point(lens, view);
+    return float4(onto, view_depth(lens, view), float(present(onto)));
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [CAMERAS]
+
+[[kernel]] void distortion_probe(device metal::float4x4* output [[buffer(0)]],
+    const device shading_camera_distortion* lenses [[buffer(1)]],
+    const device packed_float2* points [[buffer(2)]],
+    uint index [[thread_position_in_grid]]) {
+    const auto lens = lenses[index];
+    const packed_float2 point = points[index];
+    const auto warped = shading_camera_distorted(lens, point);
+    const auto restored = shading_camera_undistorted(lens, point);
+    const auto observed = [](const packed_float2 result) {
+        const float2 mapped(result);
+        return float4(mapped, float(present(mapped)), 0.0F);
+    };
+    output[index] = metal::float4x4(observed(warped), observed(restored), observed(shading_camera_undistorted(lens, warped)), observed(shading_camera_distorted(lens, restored)));
+}
+
+[[kernel]] void projection_probe(
+    device metal::float2x4* output [[buffer(0)]], const device shading_camera_lens* lenses [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const auto lens = lenses[index];
+    const float2 pixel = float2(points[index]);
+    const float3 heading = direction(lens, pixel);
+    output[index] = metal::float2x4(float4(heading, float(present(heading))), projected(lens, view_point(lens, pixel, 2.5F)));
+}
+
+[[kernel]] void projected_probe(
+    device packed_float4* output [[buffer(0)]], const device packed_float4* views [[buffer(1)]], constant shading_camera_lens& lens [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(projected(lens, float4(views[index]).xyz));
+}
+
+[[kernel]] void rotate_probe(
+    device packed_float4* output [[buffer(0)]], const device packed_float4* points [[buffer(1)]], constant packed_quaternion& turn [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(rotated(float4(turn), float4(points[index]).xyz), 0.0F);
+}
+
+// --- [COLOR]
+
+[[kernel]] void association_probe(device metal::float3x4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float4 stored = float4(inputs[index]);
+    const half4 straight = unpremultiply(half4(stored));
+    output[index] = metal::float3x4(float4(straight), float4(premultiply(straight)), associated(unpremultiply(stored)));
+}
+
+[[kernel]] void two_flux_probe(device packed_float2* output [[buffer(0)]], const device packed_float3* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float3 film = films[index];
+    output[index] = packed_float2(kubelka_munk_reflectance(film.x, film.y, film.z), kubelka_munk_transmittance(film.x, film.y));
+}
+
+[[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_mix_input held = mixes[index];
+    output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);
+}
+
+[[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    output[index] = packed_float4(oklch_mix(float4(item.from), float4(item.to), item.amount));
+}
+
+[[kernel]] void quantized_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    constexpr uint draws = 1U << 12U;
+    const float3 code(inputs[index][0]);
+    const auto light = [](const float3 stored) { return srgb_decoded(stored); };
+    const float level = light(code).x;
+    const float strayed =
+        fold(Steps<draws>(), 0.0F, [&](const uint draw, const float held) { return held + (light(quantized(code, inputs[index][1], (float(draw) + 0.5F) / float(draws) - 0.5F, light)).x - level); });
+    output[index] = packed_float2(level, strayed / float(draws));
+}
+
+[[kernel]] void spectral_probe(device metal::float3x4* output [[buffer(0)]], const device shading_optical_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float3 lines(shading_fraunhofer_wavelengths);
+    const shading_optical_index curve = curves[index];
+    const float middle = curve({float4(lines.y), 0.0F}).x;
+    const auto ramp = [&](const float length) { return metal::saturate(0.75F + 5.0F * (middle - curve({float4(length), 0.0F}).x)); };
+    const auto colored = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
+    const auto neutral = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
+    output[index] = metal::float3x4(curve({lines.zyxx, 0.0F}), colored, neutral);
+}
+
+[[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, Band_spectrum::reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+}
+
+[[kernel]] void shown_probe(device packed_float4* output [[buffer(0)]], const device shading_shown_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_shown_input input = inputs[index];
+    const Band_spectrum body = Band_spectrum::loaded(input.bands);
+    const float3 color = body.color();
+    output[index] = packed_float4(input.light(color, mean_level(color) * body.metamerism()), 1.0F);
+}
+
+[[kernel]] void fluorescence_probe(device packed_float4* output [[buffer(0)]], const device shading_lamp_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_lamp_input input = inputs[index];
+    output[index] = packed_float4(input.lamp.fluoresced(input.body, float3(input.radiance)), 1.0F);
+}
 
 // --- [FIELDS]
 
@@ -40,24 +161,6 @@ constant uint probe_case [[function_constant(0)]];
     const Shape_sample<float> drawn = Shape_program{records, program}(points[index].x, points[index].y);
     output[index] = packed_float3(drawn.distance, drawn.width, shape_coverage(drawn, 0.0F, 1.0F));
 }
-
-struct Limb_picture {
-    uint side;
-    float width MEANING("Texels from one side of the limb to the other");
-
-    auto get_width(const uint level = 0U) const -> uint { return side >> level; }
-
-    auto get_height(const uint level = 0U) const -> uint { return side >> level; }
-
-    auto get_num_mip_levels() const -> uint { return metal::ctz(side) + 1U; }
-
-    auto read(const uint2 at, const uint level = 0U) const -> float4 {
-        const float texel = float(1U << level);
-        const float from = float(at.x) * texel - 0.5F * float(side);
-        const float to = from + texel;
-        return float4(0.5F * (to * metal::abs(to) - from * metal::abs(from)) / texel - 0.5F * width);
-    }
-};
 
 [[kernel]] void traced_probe(device packed_float2* output [[buffer(0)]],
     const device packed_float2* rows [[buffer(1)]],
@@ -112,131 +215,6 @@ struct Limb_picture {
         return held.joined(Shape_contour::around(disc.xy, disc.z), disc.w);
     });
     output[index] = packed_float2(joined.contour().distance, joined.mixed());
-}
-
-[[kernel]] void exponential_probe(device packed_float2* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float2(-expm1(-depths[index]), exprel(-depths[index]));
-}
-
-// --- [CAMERAS]
-
-[[kernel]] void distortion_probe(device metal::float4x4* output [[buffer(0)]],
-    const device shading_camera_distortion* lenses [[buffer(1)]],
-    const device packed_float2* points [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
-    const auto lens = lenses[index];
-    const packed_float2 point = points[index];
-    const auto warped = shading_camera_distorted(lens, point);
-    const auto restored = shading_camera_undistorted(lens, point);
-    const auto observed = [](const packed_float2 result) {
-        const float2 mapped(result);
-        return float4(mapped, float(present(mapped)), 0.0F);
-    };
-    output[index] = metal::float4x4(observed(warped), observed(restored), observed(shading_camera_undistorted(lens, warped)), observed(shading_camera_distorted(lens, restored)));
-}
-
-static inline auto projected(const shading_camera_lens lens, const float3 view) -> float4 {
-    const float2 onto = image_point(lens, view);
-    return float4(onto, view_depth(lens, view), float(present(onto)));
-}
-
-[[kernel]] void projection_probe(
-    device metal::float2x4* output [[buffer(0)]], const device shading_camera_lens* lenses [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const auto lens = lenses[index];
-    const float2 pixel = float2(points[index]);
-    const float3 heading = direction(lens, pixel);
-    output[index] = metal::float2x4(float4(heading, float(present(heading))), projected(lens, view_point(lens, pixel, 2.5F)));
-}
-
-[[kernel]] void projected_probe(
-    device packed_float4* output [[buffer(0)]], const device packed_float4* views [[buffer(1)]], constant shading_camera_lens& lens [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float4(projected(lens, float4(views[index]).xyz));
-}
-
-[[kernel]] void rotate_probe(
-    device packed_float4* output [[buffer(0)]], const device packed_float4* points [[buffer(1)]], constant packed_quaternion& turn [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float4(rotated(float4(turn), float4(points[index]).xyz), 0.0F);
-}
-
-// --- [COLOR]
-
-[[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
-    const device shading_sample_input* descriptors [[buffer(1)]],
-    metal::texture2d<float, metal::access::read> image [[texture(0)]],
-    uint index [[thread_position_in_grid]]) {
-    const auto item = descriptors[index];
-    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap, shading_sample_case(probe_case) == shading_sample_case_associated};
-    output[index] = packed_float4(sampled(image, float2(item.point), filter));
-}
-
-[[kernel]] void association_probe(device metal::float3x4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float4 stored = float4(inputs[index]);
-    const half4 straight = unpremultiply(half4(stored));
-    output[index] = metal::float3x4(float4(straight), float4(premultiply(straight)), associated(unpremultiply(stored)));
-}
-
-[[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    output[index] = packed_float4(oklch_mix(float4(item.from), float4(item.to), item.amount));
-}
-
-[[kernel]] void neighbor_probe(device metal::array<float4, 9>* output [[buffer(0)]],
-    const device packed_int2* places [[buffer(1)]],
-    metal::texture2d<float, metal::access::read> image [[texture(0)]],
-    uint index [[thread_position_in_grid]]) {
-    const int2 place(places[index]);
-    output[index] = clamped_window(image, place, clamped(image, place));
-}
-
-[[kernel]] void area_probe(device packed_float4* output [[buffer(0)]],
-    const device packed_float4* boxes [[buffer(1)]],
-    metal::texture2d<float, metal::access::read> image [[texture(0)]],
-    uint index [[thread_position_in_grid]]) {
-    const float4 box(boxes[index]);
-    output[index] = packed_float4(area_average(image, box.xy, box.zw));
-}
-
-// --- [NOISE]
-
-[[kernel]] void hash_probe(device packed_float4* output [[buffer(0)]], constant uint& seed [[buffer(1)]], uint2 grid [[threads_per_grid]], uint2 cell [[thread_position_in_grid]]) {
-    output[cell.y * grid.x + cell.x] = packed_float4(unit_draws([&]() -> uint4 {
-        switch (shading_hash_case(probe_case)) {
-        case shading_hash_case_three_words:
-            return uint4(pcg(uint3(cell, seed)), pcg(uint3(cell, seed + 1U)).x);
-        case shading_hash_case_four_words:
-            return pcg(uint4(cell, seed, 1U));
-        case shading_hash_case_plane:
-            return hashed(int2(cell), seed);
-        case shading_hash_case_volume:
-            return hashed(int3(int2(cell), -7), seed);
-        case shading_hash_case_four_axes:
-            return hashed(int4(int2(cell), -7, 11), seed);
-        }
-    }()));
-}
-
-[[kernel]] void quantile_probe(device packed_float3* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float p = inputs[index];
-    output[index] = packed_float3(normal_quantile(p), normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p), erfinv(2.0F * p - 1.0F));
-}
-
-[[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = unit_draws(uint2(words[index], 0U)).x;
-}
-
-[[kernel]] void sequence_probe(device packed_float2* output [[buffer(0)]], constant packed_uint3& block [[buffer(1)]], uint3 grid [[threads_per_grid]], uint3 at [[thread_position_in_grid]]) {
-    const auto sequence = sample_sequence(grid.yz * block.x + at.yz, block.y, block.z, grid.x);
-    output[(at.z * grid.y + at.y) * grid.x + at.x] = packed_float2(sequence(at.x).square);
-}
-
-[[kernel]] void quantized_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    constexpr uint draws = 1U << 12U;
-    const float3 code(inputs[index][0]);
-    const auto light = [](const float3 stored) { return srgb_decoded(stored); };
-    const float level = light(code).x;
-    const float strayed =
-        fold(Steps<draws>(), 0.0F, [&](const uint draw, const float held) { return held + (light(quantized(code, inputs[index][1], (float(draw) + 0.5F) / float(draws) - 0.5F, light)).x - level); });
-    output[index] = packed_float2(level, strayed / float(draws));
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -302,40 +280,68 @@ static inline auto projected(const shading_camera_lens lens, const float3 view) 
     output[index] = graphics::shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
 }
 
-// --- [OPTICS]
+// --- [NUMERICS]
 
-[[kernel]] void spectral_probe(device metal::float3x4* output [[buffer(0)]], const device shading_optical_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float3 lines(shading_fraunhofer_wavelengths);
-    const shading_optical_index curve = curves[index];
-    const float middle = curve({float4(lines.y), 0.0F}).x;
-    const auto ramp = [&](const float length) { return metal::saturate(0.75F + 5.0F * (middle - curve({float4(length), 0.0F}).x)); };
-    const auto colored = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
-    const auto neutral = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
-    output[index] = metal::float3x4(curve({lines.zyxx, 0.0F}), colored, neutral);
+[[kernel]] void exponential_probe(device packed_float2* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float2(-expm1(-depths[index]), exprel(-depths[index]));
 }
 
-[[kernel]] void two_flux_probe(device packed_float2* output [[buffer(0)]], const device packed_float3* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float3 film = films[index];
-    output[index] = packed_float2(kubelka_munk_reflectance(film.x, film.y, film.z), kubelka_munk_transmittance(film.x, film.y));
+[[kernel]] void quantile_probe(device packed_float3* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float p = inputs[index];
+    output[index] = packed_float3(normal_quantile(p), normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p), erfinv(2.0F * p - 1.0F));
 }
 
-[[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float4(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, Band_spectrum::reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+// --- [RANDOM]
+
+[[kernel]] void hash_probe(device packed_float4* output [[buffer(0)]], constant uint& seed [[buffer(1)]], uint2 grid [[threads_per_grid]], uint2 cell [[thread_position_in_grid]]) {
+    output[cell.y * grid.x + cell.x] = packed_float4(unit_draws([&]() -> uint4 {
+        switch (shading_hash_case(probe_case)) {
+        case shading_hash_case_three_words:
+            return uint4(pcg(uint3(cell, seed)), pcg(uint3(cell, seed + 1U)).x);
+        case shading_hash_case_four_words:
+            return pcg(uint4(cell, seed, 1U));
+        case shading_hash_case_plane:
+            return hashed(int2(cell), seed);
+        case shading_hash_case_volume:
+            return hashed(int3(int2(cell), -7), seed);
+        case shading_hash_case_four_axes:
+            return hashed(int4(int2(cell), -7, 11), seed);
+        }
+    }()));
 }
 
-[[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const shading_mix_input held = mixes[index];
-    output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);
+[[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = unit_draws(uint2(words[index], 0U)).x;
 }
 
-[[kernel]] void shown_probe(device packed_float4* output [[buffer(0)]], const device shading_shown_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const shading_shown_input input = inputs[index];
-    const Band_spectrum body = Band_spectrum::loaded(input.bands);
-    const float3 color = body.color();
-    output[index] = packed_float4(input.light(color, mean_level(color) * body.metamerism()), 1.0F);
+[[kernel]] void sequence_probe(device packed_float2* output [[buffer(0)]], constant packed_uint3& block [[buffer(1)]], uint3 grid [[threads_per_grid]], uint3 at [[thread_position_in_grid]]) {
+    const auto sequence = sample_sequence(grid.yz * block.x + at.yz, block.y, block.z, grid.x);
+    output[(at.z * grid.y + at.y) * grid.x + at.x] = packed_float2(sequence(at.x).square);
 }
 
-[[kernel]] void fluorescence_probe(device packed_float4* output [[buffer(0)]], const device shading_lamp_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const shading_lamp_input input = inputs[index];
-    output[index] = packed_float4(input.lamp.fluoresced(input.body, float3(input.radiance)), 1.0F);
+// --- [TEXTURES]
+
+[[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
+    const device shading_sample_input* descriptors [[buffer(1)]],
+    metal::texture2d<float, metal::access::read> image [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
+    const auto item = descriptors[index];
+    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap, shading_sample_case(probe_case) == shading_sample_case_associated};
+    output[index] = packed_float4(sampled(image, float2(item.point), filter));
+}
+
+[[kernel]] void neighbor_probe(device metal::array<float4, 9>* output [[buffer(0)]],
+    const device packed_int2* places [[buffer(1)]],
+    metal::texture2d<float, metal::access::read> image [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
+    const int2 place(places[index]);
+    output[index] = clamped_window(image, place, clamped(image, place));
+}
+
+[[kernel]] void area_probe(device packed_float4* output [[buffer(0)]],
+    const device packed_float4* boxes [[buffer(1)]],
+    metal::texture2d<float, metal::access::read> image [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
+    const float4 box(boxes[index]);
+    output[index] = packed_float4(area_average(image, box.xy, box.zw));
 }

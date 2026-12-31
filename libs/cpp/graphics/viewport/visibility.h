@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/visibility.h"
 #include "view.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
@@ -14,14 +15,6 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum : uint32_t {
-    viewport_shadow_most_samples = 48U,
-    viewport_exposure_most_rays MEANING("Rays or suns of one pass") = 8U,
-    viewport_exposure_most_total MEANING("Rays or suns a plan takes, over as many passes as they need") = 4096U
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,6 +32,8 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_occlusion_role
     viewport_occlusion_role_bounced MEANING("Light that arrives from other surfaces, with coverage"),
     viewport_occlusion_role_picture MEANING("The scene darkened. Without a scene, the share hidden and its coverage")
 } viewport_occlusion_role;
+
+enum : uint32_t { viewport_shadow_most_samples = 48U };
 
 typedef struct SUBJECT(light) viewport_shadow {
     shading_camera_view camera;
@@ -92,6 +87,8 @@ typedef struct viewport_sun {
     float light MEANING("Hours it stands there or the energy it sends in them, divided by the passes that repeat it");
 } viewport_sun;
 
+enum : uint32_t { viewport_exposure_most_total MEANING("Rays or suns a plan takes, over as many passes as they need") = 4096U };
+
 typedef struct SUBJECT(light) viewport_exposure {
     shading_camera_view camera;
     packed_float3 up MEANING("Unit direction away from the ground, below which neither sun nor sky sends light");
@@ -117,7 +114,9 @@ static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
 static_assert(sizeof(viewport_exposure) == 216U && alignof(viewport_exposure) == 4U);
 static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { viewport_exposure_most_rays MEANING("Rays or suns of one pass") = 8U };
 
 PRESET(viewport_occlusion, standard) = {
     .occlusion = {.radius = 0.6F, .thickness = 0.15F, .power = 1.2F, .slices = 2U, .steps = 6U}, .filter = {.smoothing = 0.4F, .normal_power = 8.0F, .stride = 1.0F, .pixel = 1.0F}
@@ -150,7 +149,10 @@ PRESET(viewport_reflection, ground) = {
 PRESET(viewport_exposure, standard) = {.up = {0.0F, 0.0F, 1.0F}, .reading = viewport_exposure_reading_received, .rim = 1.0F, .rays = 1U, .lift = 0.01F, .reach = 1000.0F, .mask = 255U};
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::viewport {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Mip_grid {
     uint2 base;
@@ -213,4 +215,5 @@ struct Exposure_textures {
 };
 
 }
+
 #endif

@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "data/parameters/parameter.h"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/camera.h"
@@ -9,19 +10,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto seen_wide(const metal::texture2d<float> picture, const metal::sampler by, const float2 place, const float texels, const uint reads = 32U) -> float4 {
-    const uint last = picture.get_num_mip_levels() - 1U;
-    const float held = metal::exp2(float(last));
-    const auto read = [&](const float2 at) { return picture.sample(by, at, metal::level(metal::log2(metal::clamp(texels, 1.0F, held)))); };
-    const auto gathered = [&] {
-        const float2 deviation = 0.5F * metal::sqrt(texels * texels - held * held) / float2(texture_extent(picture));
-        return graphics::imaging::gathered(read, place, metal::float2x2(float2(deviation.x, 0.0F), float2(0.0F, deviation.y)), reads, 0.0F);
-    };
-    return texels > held && metal::any(texture_extent(picture, last) > 1U) ? gathered() : read(place);
-}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,17 +58,30 @@ struct Scene_picture {
 
     static auto holds(const float2 place) -> bool { return present(place) && metal::all(place > 0.0F && place < 1.0F); }
 
-    auto shown(const float2 place, const float width, const float pixel) const -> float4 {
-        const auto blurred = [&] {
-            const float texel = pixel * (seen.camera.lens.size.x / float(light.get_width())) / (view.camera.lens.size.x / float(view.camera.lens.width));
-            const float widest = float(metal::max(light.get_width(), light.get_height()));
-            return seen_wide(light, edge_trilinear, place, safe_div(width, texel, width > 0.0F ? widest : 0.0F));
-        };
-        return metal::is_null_texture(light) ? float4(0.0F) : blurred();
-    }
+    auto shown(const float2 place, const float width, const float pixel) const -> float4;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto seen_wide(const metal::texture2d<float> picture, const metal::sampler by, const float2 place, const float texels, const uint reads = 32U) -> float4 {
+    const uint last = picture.get_num_mip_levels() - 1U;
+    const float held = metal::exp2(float(last));
+    const auto read = [&](const float2 at) { return picture.sample(by, at, metal::level(metal::log2(metal::clamp(texels, 1.0F, held)))); };
+    const auto gathered = [&] {
+        const float2 deviation = 0.5F * metal::sqrt(texels * texels - held * held) / float2(texture_extent(picture));
+        return graphics::imaging::gathered(read, place, metal::float2x2(float2(deviation.x, 0.0F), float2(0.0F, deviation.y)), reads, 0.0F);
+    };
+    return texels > held && metal::any(texture_extent(picture, last) > 1U) ? gathered() : read(place);
+}
+
+inline auto Scene_picture::shown(const float2 place, const float width, const float pixel) const -> float4 {
+    const auto blurred = [&] {
+        const float texel = pixel * (seen.camera.lens.size.x / float(light.get_width())) / (view.camera.lens.size.x / float(view.camera.lens.width));
+        const float widest = float(metal::max(light.get_width(), light.get_height()));
+        return seen_wide(light, edge_trilinear, place, safe_div(width, texel, width > 0.0F ? widest : 0.0F));
+    };
+    return metal::is_null_texture(light) ? float4(0.0F) : blurred();
+}
 
 static inline auto reflected(const Scene_picture& picture,
     const constant shading_light_environment& around,

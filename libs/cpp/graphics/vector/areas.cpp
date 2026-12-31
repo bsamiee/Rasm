@@ -45,33 +45,10 @@ using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [CROSSINGS]
-
 struct Crossing {
     double along;
     int winding;
 };
-
-auto crossing(const Quadratic& edge, double height) -> Crossing {
-    const bool rises = edge.end.y > edge.start.y;
-    const auto slope = edge.control.y - edge.start.y;
-    const auto bend = edge.start.y - 2 * edge.control.y + edge.end.y;
-    const auto rest = edge.start.y - height;
-    const auto root = slope + std::copysign(std::sqrt(std::max(slope * slope - bend * rest, 0.0)), rises ? 1.0 : -1.0);
-    const bool spans = edge.low().y <= height && height < edge.high().y;
-    return {.along = edge.at(std::abs(root) > 0 ? std::clamp(-rest / root, 0.0, 1.0) : 0.0).x, .winding = spans ? (rises ? -1 : 1) : 0};
-}
-
-auto filled(int winding, vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? winding % 2 != 0 : winding != 0; }
-
-auto finest_of(std::span<const vector_curve> curves) -> double {
-    constexpr auto rounding = 0x1p-22;
-    return rounding * std::ranges::fold_left(curves, 0.0, [](double most, const vector_curve& curve) static {
-        return std::ranges::fold_left(Cubic::of(curve).controls, most, [](double held, simd_double2 at) static { return std::max(held, simd_reduce_max(simd_abs(at))); });
-    });
-}
-
-// --- [AREAS]
 
 class Edges {
 public:
@@ -86,6 +63,10 @@ public:
     }
 
 private:
+    std::vector<Quadratic> sorted_;
+    std::vector<double> highest_;
+    double most_;
+
     static auto rising(std::vector<Quadratic> edges) -> std::vector<Quadratic> {
         std::ranges::sort(edges, {}, [](const Quadratic& edge) static { return edge.low().y; });
         return edges;
@@ -107,11 +88,88 @@ private:
         };
         return first < last && low <= highest_[middle] ? own() : held;
     }
-
-    std::vector<Quadratic> sorted_;
-    std::vector<double> highest_;
-    double most_;
 };
+
+enum class Lane : std::uint8_t { row, turn, drift, start, end, bow, along, across, length, path, joint };
+
+struct Interval {
+    double low;
+    double high;
+
+    auto length() const -> double { return high - low; }
+
+    auto cut(const Interval& other) const -> Interval { return {.low = std::max(low, other.low), .high = std::min(high, other.high)}; }
+};
+
+struct Ruled_line {
+    simd_double2 origin;
+    simd_double2 heading;
+
+    auto place(simd_double2 point) const -> simd_double2 {
+        const auto away = point - origin;
+        return {simd_dot(heading, away), heading.x * away.y - heading.y * away.x};
+    }
+
+    auto place(const Quadratic& edge) const -> Quadratic { return {.start = place(edge.start), .control = place(edge.control), .end = place(edge.end)}; }
+
+    auto at(double along) const -> simd_double2 { return origin + along * heading; }
+};
+
+struct Bent_line {
+    Ruled_line line;
+    Interval drawn;
+    double height;
+
+    auto at(double along) const -> simd_double2 {
+        const auto share = (along - drawn.low) / drawn.length();
+        return line.at(along) + 4 * height * share * (1 - share) * simd_double2{-line.heading.y, line.heading.x};
+    }
+
+    auto control(double from, double to) const -> simd_double2 {
+        const auto share = (from - drawn.low) / drawn.length();
+        const auto rise = 4 * height * (1 - 2 * share) / drawn.length();
+        return at(from) + 0.5 * (to - from) * (line.heading + rise * simd_double2{-line.heading.y, line.heading.x});
+    }
+};
+
+struct Dash {
+    Interval piece;
+    bool dot;
+};
+
+struct Strand {
+    std::vector<Bent_line> lines;
+    std::uint32_t seed;
+};
+
+struct Loose_stroke {
+    Interval piece;
+    double beside;
+    std::uint32_t seed;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto crossing(const Quadratic& edge, double height) -> Crossing {
+    const bool rises = edge.end.y > edge.start.y;
+    const auto slope = edge.control.y - edge.start.y;
+    const auto bend = edge.start.y - 2 * edge.control.y + edge.end.y;
+    const auto rest = edge.start.y - height;
+    const auto root = slope + std::copysign(std::sqrt(std::max(slope * slope - bend * rest, 0.0)), rises ? 1.0 : -1.0);
+    const bool spans = edge.low().y <= height && height < edge.high().y;
+    return {.along = edge.at(std::abs(root) > 0 ? std::clamp(-rest / root, 0.0, 1.0) : 0.0).x, .winding = spans ? (rises ? -1 : 1) : 0};
+}
+
+auto filled(int winding, vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? winding % 2 != 0 : winding != 0; }
+
+auto finest_of(std::span<const vector_curve> curves) -> double {
+    constexpr auto rounding = 0x1p-22;
+    return rounding * std::ranges::fold_left(curves, 0.0, [](double most, const vector_curve& curve) static {
+        return std::ranges::fold_left(Cubic::of(curve).controls, most, [](double held, simd_double2 at) static { return std::max(held, simd_reduce_max(simd_abs(at))); });
+    });
+}
+
+// --- [AREAS]
 
 struct Exposure {
     std::reference_wrapper<const Edges> edges;
@@ -172,8 +230,6 @@ struct Exposure {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     const auto origin = edges.empty() ? simd_double2{0, 0} : edges.front().start;
     const auto moments = std::ranges::fold_left(edges, std::pair<graphics::shading::Vector3, graphics::shading::Vector3>{}, [&](const auto& sum, const Quadratic& edge) {
@@ -232,64 +288,6 @@ auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, 
 
 // --- [HATCHES]
 
-enum class Lane : std::uint8_t { row, turn, drift, start, end, bow, along, across, length, path, joint };
-
-struct Interval {
-    double low;
-    double high;
-
-    auto length() const -> double { return high - low; }
-
-    auto cut(const Interval& other) const -> Interval { return {.low = std::max(low, other.low), .high = std::min(high, other.high)}; }
-};
-
-struct Ruled_line {
-    simd_double2 origin;
-    simd_double2 heading;
-
-    auto place(simd_double2 point) const -> simd_double2 {
-        const auto away = point - origin;
-        return {simd_dot(heading, away), heading.x * away.y - heading.y * away.x};
-    }
-
-    auto place(const Quadratic& edge) const -> Quadratic { return {.start = place(edge.start), .control = place(edge.control), .end = place(edge.end)}; }
-
-    auto at(double along) const -> simd_double2 { return origin + along * heading; }
-};
-
-struct Bent_line {
-    Ruled_line line;
-    Interval drawn;
-    double height;
-
-    auto at(double along) const -> simd_double2 {
-        const auto share = (along - drawn.low) / drawn.length();
-        return line.at(along) + 4 * height * share * (1 - share) * simd_double2{-line.heading.y, line.heading.x};
-    }
-
-    auto control(double from, double to) const -> simd_double2 {
-        const auto share = (from - drawn.low) / drawn.length();
-        const auto rise = 4 * height * (1 - 2 * share) / drawn.length();
-        return at(from) + 0.5 * (to - from) * (line.heading + rise * simd_double2{-line.heading.y, line.heading.x});
-    }
-};
-
-struct Dash {
-    Interval piece;
-    bool dot;
-};
-
-struct Strand {
-    std::vector<Bent_line> lines;
-    std::uint32_t seed;
-};
-
-struct Loose_stroke {
-    Interval piece;
-    double beside;
-    std::uint32_t seed;
-};
-
 auto inside(std::span<const Quadratic> outline, const Ruled_line& line, vector_fill_rule rule) -> std::vector<Interval> {
     const auto reaches = [](const Quadratic& edge) static { return std::min({edge.start.y, edge.control.y, edge.end.y}) <= 0 && std::max({edge.start.y, edge.control.y, edge.end.y}) >= 0; };
     auto met = outline
@@ -343,8 +341,6 @@ struct Hatcher {
         return std::max(rows, (reach.x + rows * std::abs(double{hatch.family.shift})) / pattern.period + 1);
     }
 
-    // --- [PIECES]
-
     auto dashes(const Interval& drawn, double phase) const -> std::vector<Interval> {
         const auto& [starts, whole] = pattern;
         const auto lengths = std::span{hatch.family.lengths}.first(hatch.family.dashes);
@@ -380,8 +376,6 @@ struct Hatcher {
             return stroke.piece.low < stroke.piece.high;
         }) | std::ranges::to<std::vector>();
     }
-
-    // --- [PATHS]
 
     static auto follow(Path_record& made, const Bent_line& line, double from, double to) -> void {
         const std::array bent{packed(line.control(from, to)), packed(line.at(to))};
@@ -427,8 +421,6 @@ struct Hatcher {
         const auto drawn = static_cast<std::uint32_t>(made.verbs.size() - before);
         made.paths.append_range(std::views::repeat(vector_path{.verb_count = drawn, .sample_count = 0U, .seed = seed}, drawn > 0U ? 1 : 0));
     }
-
-    // --- [ROWS]
 
     auto line_at(double number, double middle) const -> Ruled_line {
         const auto row = row_of(number);
@@ -534,6 +526,8 @@ auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, ve
 }
 
 }
+
+// --- [INTERFACE]
 
 extern "C" auto vector_paths_areas(
     const vector_paths* paths, vector_fill_rule rule, float flatness, vector_area* _Nullable areas, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept

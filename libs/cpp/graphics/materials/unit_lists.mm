@@ -70,6 +70,10 @@ using graphics::scheduling::Schedule;
 namespace graphics::materials {
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto none = std::numeric_limits<float>::infinity();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Shown_stage {
@@ -253,8 +257,6 @@ struct Bound_layout {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto none = std::numeric_limits<float>::infinity();
 
 // --- [OUTLINES]
 
@@ -461,7 +463,7 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
     };
 }
 
-// --- [RECORDS]
+// --- [STAGES]
 
 auto shown(const Graph& graph, std::size_t node_number) -> std::vector<Shown_stage> {
     struct Reached {
@@ -674,7 +676,7 @@ auto append_corners(std::vector<material_set_corner>& made, Shape& shape, std::s
     std::ranges::for_each(std::views::enumerate(std::views::concat(std::span{&shape.outline, 1UZ}, shape.holes)), written);
 }
 
-// --- [SEARCHES]
+// --- [LISTINGS]
 
 auto reason_of(material_unit_listing listing) -> std::string_view {
     switch (listing) {

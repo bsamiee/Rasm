@@ -6,11 +6,15 @@
 
 #pragma clang assume_nonnull begin
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 @protocol GPUQueueAssociations <NSObject>
 @property (nonatomic, readonly) NSMutableData* schedulingClock;
 @property (nonatomic, readonly) NSMutableArray<NSMutableData*>* schedulingCachesV3;
 @property (nonatomic, readonly) NSMutableData* schedulingCacheSweep;
 @end
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 CF_EXTERN_C_BEGIN
 

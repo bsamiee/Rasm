@@ -12,6 +12,10 @@ enum listing_measurements : __int128 {
 #include <stdlib.h>
 #include <string.h>
 
+#if __has_include("graphics/shading/fields/paths.h")
+#include "graphics/shading/fields/paths.h"
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #define NUMBER(number) stated((double)(number));
@@ -25,8 +29,6 @@ enum listing_measurements : __int128 {
 static void stated(const double number) { isfinite(number) ? printf("%.*g\n", DBL_DECIMAL_DIG, number) : puts("null"); }
 
 #if __has_include("graphics/shading/fields/paths.h")
-#include "graphics/shading/fields/paths.h"
-
 #define PATH(text, place, stops) refused |= unread(text, place) && (stops);
 
 static bool unread(const char* const path, const char* const place) {

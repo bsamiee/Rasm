@@ -18,36 +18,7 @@ constexpr constant metal::array<float2, 8> places_above{
     {float2(0.0F, -0.04F), float2(0.0F, -0.09F), float2(0.0F, -0.16F), float2(0.0F, -0.25F), float2(0.0F, -0.38F), float2(0.0F, -0.55F), float2(-0.06F, -0.12F), float2(0.06F, -0.12F)}
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto risen(const float2 ramp, const float level) -> float { return smootherstep(ramp.x, ramp.y, level); }
-
-inline auto marked(const metal::texture2d<float> matte, const float2 share) -> float { return sampled_or(matte, share, float4(0.5F)).r; }
-
-// --- [COLOR]
-
-inline auto sky_color(const float4 texel) -> float3 {
-    const float3 positive = metal::max(texel.rgb, 0.0F);
-    const float peak = metal::max3(positive.r, positive.g, positive.b);
-    const float alpha = association(texel.a);
-    constexpr float room = 0.5F;
-    const float eased = peak > alpha ? (1.0F + room - room * room * alpha / (peak - (1.0F - room) * alpha)) / peak : 1.0F / alpha;
-    return present(eased * positive, texel.a > 0.0F && present(texel));
-}
-
-inline auto sky_lab(const float3 rgb) -> float3 { return present(rgb) ? rgb_to_oklab(rgb) : rgb; }
-
-inline auto local_gradient(const metal::texture2d<float, metal::access::read> frame, const int2 position, const float3 center, const int step) -> float {
-    const auto change = [&](const int2 axis) __attribute__((always_inline)) {
-        const auto seen = [&](const int2 way) {
-            const float3 lab = sky_lab(sky_color(clamped(frame, position + way)));
-            return present(lab) ? lab : center;
-        };
-        const float3 rise = seen(axis) - seen(-axis);
-        return metal::abs(rise.x) + 2.0F * metal::length(rise.yz);
-    };
-    return change(int2(step, 0)) + change(int2(0, step));
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sky_mode {
     float3 mean;
@@ -93,6 +64,35 @@ struct Sky_mode {
         return !night && mean.z < -0.018F && white && lab.x >= target - 0.04F ? metal::min(direct, clouded()) : direct;
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto risen(const float2 ramp, const float level) -> float { return smootherstep(ramp.x, ramp.y, level); }
+
+inline auto marked(const metal::texture2d<float> matte, const float2 share) -> float { return sampled_or(matte, share, float4(0.5F)).r; }
+
+inline auto sky_color(const float4 texel) -> float3 {
+    const float3 positive = metal::max(texel.rgb, 0.0F);
+    const float peak = metal::max3(positive.r, positive.g, positive.b);
+    const float alpha = association(texel.a);
+    constexpr float room = 0.5F;
+    const float eased = peak > alpha ? (1.0F + room - room * room * alpha / (peak - (1.0F - room) * alpha)) / peak : 1.0F / alpha;
+    return present(eased * positive, texel.a > 0.0F && present(texel));
+}
+
+inline auto sky_lab(const float3 rgb) -> float3 { return present(rgb) ? rgb_to_oklab(rgb) : rgb; }
+
+inline auto local_gradient(const metal::texture2d<float, metal::access::read> frame, const int2 position, const float3 center, const int step) -> float {
+    const auto change = [&](const int2 axis) __attribute__((always_inline)) {
+        const auto seen = [&](const int2 way) {
+            const float3 lab = sky_lab(sky_color(clamped(frame, position + way)));
+            return present(lab) ? lab : center;
+        };
+        const float3 rise = seen(axis) - seen(-axis);
+        return metal::abs(rise.x) + 2.0F * metal::length(rise.yz);
+    };
+    return change(int2(step, 0)) + change(int2(0, step));
+}
 
 }
 

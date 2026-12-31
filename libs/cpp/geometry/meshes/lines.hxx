@@ -45,10 +45,14 @@ struct Lines {
     }
 };
 
+}
+
+struct mesh_lines : geometry::meshes::Lines {};
+
+namespace geometry::meshes {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto strung(std::span<const Piece> pieces, const Progress& progress) -> std::expected<std::unique_ptr<mesh_lines>, mesh_status>;
 
 }
-
-struct mesh_lines : geometry::meshes::Lines {};

@@ -47,33 +47,6 @@ static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
 
 namespace {
 
-// --- [READINGS]
-
-template <typename Compared>
-inline auto reading_of(const imaging_measured& settings, const float4 color, const Compared compared) -> float4 {
-    const auto read = [&] {
-        switch (settings.reading) {
-        case imaging_reading_measures:
-            return measured(settings.measures, settings.light, color);
-        case imaging_reading_turns: {
-            const float4 held = measured(settings.measures, settings.light, color);
-            return float4(bearing_pi(2.0F * held.x), held.zw);
-        }
-        case imaging_reading_clipping: {
-            const bool3 clipped = color.rgb < settings.limits[0] || color.rgb >= settings.limits[1];
-            return float4(float3(clipped), float(metal::any(clipped)));
-        }
-        case imaging_reading_difference:
-        case imaging_reading_errors:
-        case imaging_reading_slope:
-            return compared();
-        }
-    };
-    const float4 value = read();
-    const bool4 scaled(bool2(settings.reading != imaging_reading_turns), bool2(true));
-    return settings.stops == 0U ? value : metal::select(value, metal::log2(metal::max(value, settings.floor)), scaled && !metal::isnan(value));
-}
-
 struct Measured_pixel {
     float4 value;
     float weight;
@@ -129,9 +102,7 @@ struct Measured_picture {
         return float4(steepness * rise, steepness * steepness, metal::max(metal::abs(rise.x), metal::abs(rise.y)));
     }
 
-    auto lanes(const float4 color, const uint2 at) const -> float4 {
-        return reading_of(settings, color, [&] { return settings.reading == imaging_reading_slope ? slope(at) : difference(color.rgb, at); });
-    }
+    auto lanes(const float4 color, const uint2 at) const -> float4;
 
     auto band() const -> float2 {
         switch (settings.band) {
@@ -291,6 +262,35 @@ static_assert(sizeof(Measured_part) == part_rows * sizeof(uint4));
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READINGS]
+
+template <typename Compared>
+inline auto reading_of(const imaging_measured& settings, const float4 color, const Compared compared) -> float4 {
+    const auto read = [&] {
+        switch (settings.reading) {
+        case imaging_reading_measures:
+            return measured(settings.measures, settings.light, color);
+        case imaging_reading_turns: {
+            const float4 held = measured(settings.measures, settings.light, color);
+            return float4(bearing_pi(2.0F * held.x), held.zw);
+        }
+        case imaging_reading_clipping: {
+            const bool3 clipped = color.rgb < settings.limits[0] || color.rgb >= settings.limits[1];
+            return float4(float3(clipped), float(metal::any(clipped)));
+        }
+        case imaging_reading_difference:
+        case imaging_reading_errors:
+        case imaging_reading_slope:
+            return compared();
+        }
+    };
+    const float4 value = read();
+    const bool4 scaled(bool2(settings.reading != imaging_reading_turns), bool2(true));
+    return settings.stops == 0U ? value : metal::select(value, metal::log2(metal::max(value, settings.floor)), scaled && !metal::isnan(value));
+}
+
+inline auto Measured_picture::lanes(const float4 color, const uint2 at) const -> float4 {
+    return reading_of(settings, color, [&] { return settings.reading == imaging_reading_slope ? slope(at) : difference(color.rgb, at); });
+}
 
 inline auto last_tile(coherent(device) device metal::atomic_uint* const handed, threadgroup bool& last, const uint index, const bool leads, const uint count) -> bool {
     index == 0U ? void(last = leads && metal::atomic_fetch_add_explicit(handed, 1U, metal::memory_order_acq_rel, metal::mem_flags::mem_device) + 1U == count) : void();

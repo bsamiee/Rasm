@@ -26,6 +26,11 @@ namespace {
 using Catch::Matchers::WithinAbs;
 using test::metal::Operation_stage;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr std::uint32_t frame_width = 256;
+constexpr std::uint32_t frame_height = 48;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Walker {
@@ -35,16 +40,7 @@ struct Walker {
     double light;
 };
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-constexpr std::uint32_t frame_width = 256;
-constexpr std::uint32_t frame_height = 48;
-constexpr std::array walkers{Walker{.place = 90.0, .speed = 120.0, .distance = 3.0, .light = 0.2}, Walker{.place = 150.0, .speed = -100.0, .distance = 5.0, .light = 0.5}};
-
-auto street(double x, double moment) -> Walker {
-    const auto found = std::ranges::find_if(walkers, [&](const Walker& walker) { return std::abs(x - walker.place - walker.speed * moment) < 8.0; });
-    return found != walkers.end() ? *found : Walker{.place = x, .speed = 0.0, .distance = 12.0, .light = 1.0};
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto exposing(const imaging_shutter& shutter) -> imaging_motion_blur {
     return {
@@ -71,6 +67,15 @@ auto exposed(const imaging_shutter& shutter, double delay, auto sample) -> doubl
 auto gray(double light) -> std::array<float, 4> {
     const auto lane = static_cast<float>(light);
     return {lane, lane, lane, 1.0F};
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr std::array walkers{Walker{.place = 90.0, .speed = 120.0, .distance = 3.0, .light = 0.2}, Walker{.place = 150.0, .speed = -100.0, .distance = 5.0, .light = 0.5}};
+
+auto street(double x, double moment) -> Walker {
+    const auto found = std::ranges::find_if(walkers, [&](const Walker& walker) { return std::abs(x - walker.place - walker.speed * moment) < 8.0; });
+    return found != walkers.end() ? *found : Walker{.place = x, .speed = 0.0, .distance = 12.0, .light = 1.0};
 }
 
 }

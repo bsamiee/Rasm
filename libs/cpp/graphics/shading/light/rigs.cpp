@@ -26,6 +26,8 @@ using graphics::shading::unpacked;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PLACEMENT]
+
 auto directions(float azimuth, float elevation) -> simd_float3x3 {
     const auto sin_a = std::sin(azimuth);
     const auto cos_a = std::cos(azimuth);

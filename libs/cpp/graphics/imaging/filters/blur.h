@@ -91,6 +91,11 @@ typedef struct SUBJECT(form) imaging_path_blur {
 #endif
 } imaging_path_blur;
 
+static_assert(sizeof(imaging_blur) == 32U + sizeof(imaging_lens_pupil) && alignof(imaging_blur) == 4U);
+static_assert(__builtin_offsetof(imaging_blur, pupil) == 20U && __builtin_offsetof(imaging_blur, highlights) == 20U + sizeof(imaging_lens_pupil));
+static_assert(sizeof(imaging_path_blur) == 76U && alignof(imaging_path_blur) == 4U);
+static_assert(__builtin_offsetof(imaging_path_blur, shutter) == 32U && __builtin_offsetof(imaging_path_blur, softness) == 60U && __builtin_offsetof(imaging_path_blur, edge) == 72U);
+
 // --- [PICTURES]
 
 typedef struct SUBJECT(form) imaging_blur_frame {
@@ -118,10 +123,6 @@ typedef struct imaging_blur_walk {
     float reach MEANING("Exposures the pass covers, 1 for the whole path");
 } imaging_blur_walk;
 
-static_assert(sizeof(imaging_blur) == 32U + sizeof(imaging_lens_pupil) && alignof(imaging_blur) == 4U);
-static_assert(__builtin_offsetof(imaging_blur, pupil) == 20U && __builtin_offsetof(imaging_blur, highlights) == 20U + sizeof(imaging_lens_pupil));
-static_assert(sizeof(imaging_path_blur) == 76U && alignof(imaging_path_blur) == 4U);
-static_assert(__builtin_offsetof(imaging_path_blur, shutter) == 32U && __builtin_offsetof(imaging_path_blur, softness) == 60U && __builtin_offsetof(imaging_path_blur, edge) == 72U);
 static_assert(sizeof(imaging_blur_frame) == 12U && sizeof(imaging_blur_walk) == 16U);
 static_assert(sizeof(imaging_blur_work) == 44U + sizeof(imaging_lens_pupil) && sizeof(imaging_path_blur_work) == 120U);
 
@@ -170,8 +171,6 @@ static inline float imaging_blur_octave(const float variance, const float reads,
 
 #ifndef __METAL_VERSION__
 
-// --- [PLANS]
-
 [[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t imaging_blur_plan(
     const imaging_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -181,9 +180,11 @@ static inline float imaging_blur_octave(const float variance, const float reads,
 #ifdef __cplusplus
 }
 #endif
+
 #endif
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::imaging {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -194,8 +195,6 @@ constexpr constant float narrowest_variance = 0.02F;
 constexpr constant float faintest = 1e-4F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [PLACES]
 
 struct Site {
     float4 bounds;
@@ -208,28 +207,6 @@ struct Corners {
     float4 share;
     float4 tint = float4(1.0F);
 };
-
-static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap {
-    switch (edge) {
-    case imaging_blur_edge_transparent:
-    case imaging_blur_edge_normalize:
-    case imaging_blur_edge_layer:
-        return shading_texture_wrap_transparent_black;
-    case imaging_blur_edge_clamp:
-        return shading_texture_wrap_clamp;
-    case imaging_blur_edge_periodic:
-        return shading_texture_wrap_periodic;
-    case imaging_blur_edge_mirror:
-        return shading_texture_wrap_mirror;
-    }
-}
-
-static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == shading_texture_wrap_transparent_black; }
-
-static inline auto read_wrapped(const metal::texture2d<float> picture, const float2 share, const float level, const imaging_blur_edge edge) -> float4 {
-    const shading_texture_wrap wrap = bounded(edge) ? shading_texture_wrap_clamp : wrap_of(edge);
-    return trilinear(picture, share * float2(texture_extent(picture)), level, wrap, wrap);
-}
 
 struct Overlapping_levels {
     metal::texture2d<float> picture;
@@ -248,8 +225,28 @@ struct Overlapping_levels {
         return (cell * cell - finest * finest) * (imaging_downsample_variance / 3.0F);
     }
 
-    auto operator()(const float2 at, const uint level) const -> float4 { return read_wrapped(picture, at / extent, float(level), edge); }
+    auto operator()(const float2 at, const uint level) const -> float4;
 };
+
+template <typename Read>
+struct One_level {
+    Read read;
+    float2 extent;
+    float2 pixels;
+
+    auto top() const -> float { return 0.0F; }
+
+    auto size(const uint) const -> float2 { return pixels; }
+
+    auto texel_size(const uint) const -> float2 { return extent / pixels; }
+
+    auto held(const uint) const -> float2 { return float2(0.0F); }
+
+    auto operator()(const float2 at, const uint) const -> float4 { return read(at); }
+};
+
+template <typename Read>
+One_level(Read, float2, float2) -> One_level<Read>;
 
 struct Streamline {
     static constexpr constant uint most_steps = 32U;
@@ -295,6 +292,30 @@ struct Streamline {
 
 // --- [EDGES]
 
+static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap {
+    switch (edge) {
+    case imaging_blur_edge_transparent:
+    case imaging_blur_edge_normalize:
+    case imaging_blur_edge_layer:
+        return shading_texture_wrap_transparent_black;
+    case imaging_blur_edge_clamp:
+        return shading_texture_wrap_clamp;
+    case imaging_blur_edge_periodic:
+        return shading_texture_wrap_periodic;
+    case imaging_blur_edge_mirror:
+        return shading_texture_wrap_mirror;
+    }
+}
+
+static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == shading_texture_wrap_transparent_black; }
+
+static inline auto read_wrapped(const metal::texture2d<float> picture, const float2 share, const float level, const imaging_blur_edge edge) -> float4 {
+    const shading_texture_wrap wrap = bounded(edge) ? shading_texture_wrap_clamp : wrap_of(edge);
+    return trilinear(picture, share * float2(texture_extent(picture)), level, wrap, wrap);
+}
+
+inline auto Overlapping_levels::operator()(const float2 at, const uint level) const -> float4 { return read_wrapped(picture, at / extent, float(level), edge); }
+
 template <typename Place>
 [[gnu::always_inline]] static inline auto inside(const Place site, const float2 at) -> float {
     const float2 shown = metal::saturate(0.5F + metal::min(at - site.bounds.xy, site.bounds.xy + site.bounds.zw - at) / site.pitch);
@@ -303,7 +324,7 @@ template <typename Place>
 
 static inline auto kept(const float4 mean, const float coverage) -> float4 { return mean * safe_div(coverage, mean.a); }
 
-// --- [WEIGHING]
+// --- [WEIGHTS]
 
 static inline auto entered(const float4 color, const float steadiness, const float highlights) -> float4 {
     const float4 raised = highlights > 0.0F ? highlights_raised(color, highlights) : color;
@@ -536,30 +557,9 @@ template <typename Place, typename Picture, typename Flow>
     return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
 }
 
-template <typename Read>
-struct One_level {
-    Read read;
-    float2 extent;
-    float2 pixels;
-
-    auto top() const -> float { return 0.0F; }
-
-    auto size(const uint) const -> float2 { return pixels; }
-
-    auto texel_size(const uint) const -> float2 { return extent / pixels; }
-
-    auto held(const uint) const -> float2 { return float2(0.0F); }
-
-    auto operator()(const float2 at, const uint) const -> float4 { return read(at); }
-};
-
-template <typename Read>
-One_level(Read, float2, float2) -> One_level<Read>;
-
 template <typename Place, typename Picture, typename Shape>
 [[gnu::always_inline]] static inline auto view(const imaging_blur record, const Place site, const Picture picture, const Shape shape, const float share) -> float4 {
     const auto weighed = [&](const float2 at) { return entered(picture(site.bounds.xy + at), record.steadiness, record.highlights); };
-
     const One_level level{weighed, site.bounds.zw, metal::max(metal::round(site.bounds.zw / site.pitch), 1.0F)};
     const float4 mean = left(opened(record, site, level, shape, share), record.steadiness, record.highlights);
     return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
@@ -582,4 +582,5 @@ inline auto imaging_path_blur::travelled(const float2 position, const float4 bou
     const float2 outward = distance > 0.0F ? place * (metal::powr(metal::min(distance, 1.0F), order - 1.0F) / metal::max(distance, 1.0F)) : float2(0.0F);
     return float2(travel) + zoom * outward + spin * float2(-outward.y, outward.x);
 }
+
 #endif

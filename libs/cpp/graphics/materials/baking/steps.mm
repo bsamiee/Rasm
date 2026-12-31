@@ -30,6 +30,23 @@ using graphics::scheduling::stopped;
 
 namespace graphics::materials {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Recorder::Submission {
+    Recorder& recorder;
+    Schedule& schedule;
+    std::deque<Task>& taken;
+
+    Submission(Recorder& into [[clang::lifetimebound]], Schedule& through [[clang::lifetimebound]], std::deque<Task>& held [[clang::lifetimebound]])
+        : recorder{into}, schedule{through}, taken{held} {
+        recorder.active_ = this;
+    }
+
+    Submission(const Submission&) = delete;
+
+    ~Submission() { recorder.active_ = nullptr; }
+};
+
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +75,7 @@ auto laid(const Operation& operation, const scheduling_request& request) -> Laid
     return {.storage = std::move(storage), .plan = plan};
 }
 
-// --- [TASKS]
+// --- [SEQUENCING]
 
 auto settle(std::deque<Task>& taken, std::size_t count) -> void {
     std::ranges::for_each(std::views::indices(count), [&](std::size_t) {
@@ -77,21 +94,6 @@ auto repeated(Remains remains, Advance advance) -> std::expected<void, Failure> 
 }
 
 }
-
-struct Recorder::Submission {
-    Recorder& recorder;
-    Schedule& schedule;
-    std::deque<Task>& taken;
-
-    Submission(Recorder& into [[clang::lifetimebound]], Schedule& through [[clang::lifetimebound]], std::deque<Task>& held [[clang::lifetimebound]])
-        : recorder{into}, schedule{through}, taken{held} {
-        recorder.active_ = this;
-    }
-
-    Submission(const Submission&) = delete;
-
-    ~Submission() { recorder.active_ = nullptr; }
-};
 
 // --- [PASSES]
 

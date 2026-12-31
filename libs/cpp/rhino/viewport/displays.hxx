@@ -127,8 +127,6 @@ class Offscreen {
 public:
     auto draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
 
-    auto close() noexcept -> void { pipeline_.reset(); }
-
     auto renderer() const -> std::shared_ptr<RhRdk::Realtime::DisplayMode> { return pipeline_ ? pipeline_->RealtimeDisplayMode() : nullptr; }
 
     auto follows(const CRhinoViewport& source) const -> bool {
@@ -136,6 +134,8 @@ public:
             .transform([this](const CRhinoDisplayPipeline& shown) { return pipeline_ && pipeline_->ClonedFrom() == shown.RuntimeSerialNumber(); })
             .value_or(false);
     }
+
+    auto close() noexcept -> void { pipeline_.reset(); }
 
 private:
     CRhinoViewport target_{};
@@ -212,8 +212,6 @@ class View_render;
 
 struct Settings;
 struct Pipeline;
-
-auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error>;
 
 struct Displays {
     static constexpr std::uint32_t pool_count{4U};
@@ -353,6 +351,8 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
 auto reset_pipelines(std::optional<const CRhinoDoc&> spared = std::nullopt) -> void;
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error>;
 
 // --- [PICKS]
 

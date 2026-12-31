@@ -51,26 +51,7 @@ using test::vector::Outline;
 constexpr std::uint32_t side = 48;
 constexpr simd_double4 box{9.25, 7.5, 33.75, 36.125};
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-auto square(simd_double2 shift = simd_double2{0, 0}) -> Drawing {
-    Drawing drawing{side, side, simd_float4{0, 0, 1, 1}};
-    drawing.draw(Outline::rectangle(box.x, box.y, box.z - box.x, box.w - box.y), drawing.solid({1, 0, 0, 1}));
-    drawing.view.transform.c2 = {.x = static_cast<float>(shift.x), .y = static_cast<float>(shift.y), .z = 1};
-    return drawing;
-}
-
-auto check_square(id<MTLTexture> drawn, simd_double2 shift = simd_double2{0, 0}) -> void {
-    const auto expected = test::metal::sampled(side, side, [=](std::uint32_t x, std::uint32_t y) {
-        const simd_double2 low{static_cast<double>(x), static_cast<double>(y)};
-        const simd_double2 shared = simd_max(simd_min(box.zw + shift, low + 1) - simd_max(box.xy + shift, low), simd_double2{0, 0});
-        const auto area = static_cast<float>(shared.x * shared.y);
-        return std::array{area, 0.0F, 1 - area, 1.0F};
-    });
-    CHECK_THAT(test::metal::texels(drawn) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 2e-3}));
-}
-
-// --- [ROUTES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto on_metal_3(const Canvas& canvas, std::invocable<id<MTLCommandBuffer>> auto encode) -> void {
     const id<MTLCommandQueue> queue = [canvas.device newCommandQueue];
@@ -148,6 +129,25 @@ auto written_4(const Canvas& canvas, vector_picture& picture, id<MTLTexture> out
 
 auto waited(const Canvas&, vector_picture& picture, id<MTLTexture> output) -> void { Canvas::draw(picture, {.color = output}); }
 
+auto check_square(id<MTLTexture> drawn, simd_double2 shift = simd_double2{0, 0}) -> void {
+    const auto expected = test::metal::sampled(side, side, [=](std::uint32_t x, std::uint32_t y) {
+        const simd_double2 low{static_cast<double>(x), static_cast<double>(y)};
+        const simd_double2 shared = simd_max(simd_min(box.zw + shift, low + 1) - simd_max(box.xy + shift, low), simd_double2{0, 0});
+        const auto area = static_cast<float>(shared.x * shared.y);
+        return std::array{area, 0.0F, 1 - area, 1.0F};
+    });
+    CHECK_THAT(test::metal::texels(drawn) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 2e-3}));
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto square(simd_double2 shift = simd_double2{0, 0}) -> Drawing {
+    Drawing drawing{side, side, simd_float4{0, 0, 1, 1}};
+    drawing.draw(Outline::rectangle(box.x, box.y, box.z - box.x, box.w - box.y), drawing.solid({1, 0, 0, 1}));
+    drawing.view.transform.c2 = {.x = static_cast<float>(shift.x), .y = static_cast<float>(shift.y), .z = 1};
+    return drawing;
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A picture has the exact area of its outline in every pixel by every route into a target", "[gpu][vector]") {
@@ -214,7 +214,18 @@ TEST_CASE("New paint shows without a new outline", "[native][gpu][vector]") {
     }
 }
 
-// --- [REFUSALS]
+TEST_CASE("A view cut to a change shows the pixels around it, and none where the change holds nothing", "[vector]") {
+    const auto [bounds, corner, extent] = GENERATE(table<simd_float4, std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>>(
+        {{simd_float4{39, 39, 39, 39}, {38, 38}, {2, 2}},
+            {simd_float4{39, 39, 38, 38}, {0, 0}, {0, 0}},
+            {simd_float4{39, 10, 38, 20}, {0, 0}, {0, 0}},
+            {simd_float4{10, 39, 20, 38}, {0, 0}, {0, 0}}}));
+    const auto cut = vector_view_changed(square().view, {.bounds = bounds});
+    CHECK(std::ranges::equal(cut.extent, extent));
+    CHECK(std::ranges::equal(cut.origin, corner));
+    CHECK(std::ranges::equal(cut.place, corner));
+    CHECK(simd_equal(simd_float2(cut.viewport), simd_float2{side, side}));
+}
 
 TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
     const auto [change, control, row] = GENERATE(table<void (*)(Drawing&), std::string_view, std::uint32_t>(
@@ -241,19 +252,6 @@ TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
     REQUIRE(refusal.control != nullptr);
     CHECK(graphics::scheduling::spelled(refusal.control) == control);
     CHECK(refusal.row == row);
-}
-
-TEST_CASE("A view cut to a change shows the pixels around it, and none where the change holds nothing", "[vector]") {
-    const auto [bounds, corner, extent] = GENERATE(table<simd_float4, std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>>(
-        {{simd_float4{39, 39, 39, 39}, {38, 38}, {2, 2}},
-            {simd_float4{39, 39, 38, 38}, {0, 0}, {0, 0}},
-            {simd_float4{39, 10, 38, 20}, {0, 0}, {0, 0}},
-            {simd_float4{10, 39, 20, 38}, {0, 0}, {0, 0}}}));
-    const auto cut = vector_view_changed(square().view, {.bounds = bounds});
-    CHECK(std::ranges::equal(cut.extent, extent));
-    CHECK(std::ranges::equal(cut.origin, corner));
-    CHECK(std::ranges::equal(cut.place, corner));
-    CHECK(simd_equal(simd_float2(cut.viewport), simd_float2{side, side}));
 }
 
 TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and draws after it", "[native][gpu][vector]") {

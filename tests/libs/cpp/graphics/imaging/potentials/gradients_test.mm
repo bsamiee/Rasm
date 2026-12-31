@@ -18,18 +18,24 @@ using Catch::Matchers::RangeEquals;
 using test::metal::Operation_stage;
 using test::metal::Supplied;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t width = 131U;
 constexpr std::uint32_t height = 97U;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto centered(auto value) {
     return [value](std::uint32_t column, std::uint32_t row) { return value(static_cast<float>(column) + 0.5F, static_cast<float>(row) + 0.5F); };
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 auto solved(const Operation_stage& stage, float load, std::initializer_list<Supplied> supplied) -> std::vector<float> {
     return stage.picture<float>(
         imaging_poisson_plan, imaging_poisson_problem{.load = {load, 0.0F, 0.0F, 0.0F}, .pitch = {1.0F, 1.0F}, .channels = 1U, .cycles = 12U}, imaging_poisson_role_result, supplied);
+}
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -58,6 +64,4 @@ TEST_CASE("a hole filled from another picture keeps its changes and meets the ri
             solved(stage, 0.0F, {{.role = imaging_poisson_role_guide, .object = guide}, {.role = imaging_poisson_role_mask, .object = mask}, {.role = imaging_poisson_role_held, .object = rim}}),
             RangeEquals(expected, [](float found, float stated) static { return std::abs(found - stated) < 0.01F; }));
     });
-}
-
 }

@@ -277,6 +277,8 @@ auto curvature(const float3 center, const Light light) -> float3 {
     output.write(metal::saturate(1.0F - by_place(kept, position, texture_extent(marks), 0.0F)) * marks.read(position), position);
 }
 
+// --- [FRINGES]
+
 [[kernel]] void imaging_fringes_removed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> source [[texture(1)]],
     constant imaging_fringe_removal& parameters [[buffer(0)]]) {
@@ -317,6 +319,8 @@ auto curvature(const float3 center, const Light light) -> float3 {
     };
     output.write(color.a > 0.0F && level > FLT_MIN && settings.amount > 0.0F ? cleaned() : color, position);
 }
+
+// --- [FLICKER]
 
 [[kernel]] void imaging_flicker_removed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

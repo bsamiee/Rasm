@@ -544,9 +544,35 @@ static_assert(std::to_underlying(rhino_render_stage_flags_early) == IRhRdkPostEf
 static_assert(std::to_underlying(rhino_render_stage_flags_tone_mapping) == IRhRdkPostEffectPipeline::CreationFlags_DisableToneMappingPostEffects);
 static_assert(std::to_underlying(rhino_render_stage_flags_late) == IRhRdkPostEffectPipeline::CreationFlags_DisableLatePostEffects);
 static_assert(std::to_underlying(rhino_render_stage_flags_gamma) == IRhRdkPostEffectPipeline::CreationFlags_DisableGamma);
-
 static_assert(matching_flags<rhino_effect_histogram_flags, IRhRdkPostEffectPipeline::Histograms>);
 
+}
+
+extern "C" rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels) noexcept {
+    return values::boundary(
+        [session](const rhino_effect_run& spec, const rhino_pixels& output) {
+            return window_of(session).and_then([&](IRhRdkRenderWindow& window) {
+                return build_from(
+                    [&](IRhRdkPostEffectPipeline::ExecuteContexts context, const values::Pixel_buffer& buffer) {
+                        const auto [left, top, width, height] = output.region;
+                        const auto region = ON_4iRect{left, top, left + width, top + height};
+                        const auto histograms = static_cast<IRhRdkPostEffectPipeline::Histograms>(spec.histograms);
+                        const auto disabled = flag_mask<rhino_render_stage_flags> & ~std::to_underlying(spec.stages);
+                        const std::unique_ptr<IRhRdkPostEffectPipeline> pipeline{IRhRdkPostEffectPipeline::New(window, std::bit_cast<ON_UUID>(spec.showing_channel), static_cast<int>(disabled))};
+                        return present(pipeline.get(), values::Rhino_error::missing)
+                            .and_then([&](IRhRdkPostEffectPipeline& held) { return require(held.Execute(region, spec.rendering, context, histograms), values::Rhino_error::declined); })
+                            .and_then([&] { return present(pipeline->GetChannelForRead(std::bit_cast<ON_UUID>(spec.output_channel), 0U), values::Rhino_error::missing); })
+                            .and_then([](const IRhRdkPostEffectPipeline::IChannel& read) static { return present(read.CPU(), values::Rhino_error::unsupported); })
+                            .and_then([&](const IRhRdkRenderWindow::IChannelEx& read) { return transfer_pixels(read, output, buffer); });
+                    },
+                    all(values::flag_set_of(spec.stages), values::flag_set_of(spec.histograms), require(values::fits(output.region, window.Size()), values::Rhino_error::out_of_range)).and_then([&] {
+                        return values::enumerator_of(static_cast<IRhRdkPostEffectPipeline::ExecuteContexts>(spec.context));
+                    }),
+                    values::pixel_buffer(output));
+            });
+        },
+        borrowed(run),
+        borrowed(pixels));
 }
 
 extern "C" rhino_status rhino_post_effect_parameter_write(ON_PostEffects* collection, const rhino_post_effect_parameter* parameter) noexcept {
@@ -585,33 +611,6 @@ extern "C" rhino_status rhino_post_effect_parameters_restore(ON_PostEffects* cur
         borrowed(current),
         borrowed(prior),
         borrowed(applied));
-}
-
-extern "C" rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels) noexcept {
-    return values::boundary(
-        [session](const rhino_effect_run& spec, const rhino_pixels& output) {
-            return window_of(session).and_then([&](IRhRdkRenderWindow& window) {
-                return build_from(
-                    [&](IRhRdkPostEffectPipeline::ExecuteContexts context, const values::Pixel_buffer& buffer) {
-                        const auto [left, top, width, height] = output.region;
-                        const auto region = ON_4iRect{left, top, left + width, top + height};
-                        const auto histograms = static_cast<IRhRdkPostEffectPipeline::Histograms>(spec.histograms);
-                        const auto disabled = flag_mask<rhino_render_stage_flags> & ~std::to_underlying(spec.stages);
-                        const std::unique_ptr<IRhRdkPostEffectPipeline> pipeline{IRhRdkPostEffectPipeline::New(window, std::bit_cast<ON_UUID>(spec.showing_channel), static_cast<int>(disabled))};
-                        return present(pipeline.get(), values::Rhino_error::missing)
-                            .and_then([&](IRhRdkPostEffectPipeline& held) { return require(held.Execute(region, spec.rendering, context, histograms), values::Rhino_error::declined); })
-                            .and_then([&] { return present(pipeline->GetChannelForRead(std::bit_cast<ON_UUID>(spec.output_channel), 0U), values::Rhino_error::missing); })
-                            .and_then([](const IRhRdkPostEffectPipeline::IChannel& read) static { return present(read.CPU(), values::Rhino_error::unsupported); })
-                            .and_then([&](const IRhRdkRenderWindow::IChannelEx& read) { return transfer_pixels(read, output, buffer); });
-                    },
-                    all(values::flag_set_of(spec.stages), values::flag_set_of(spec.histograms), require(values::fits(output.region, window.Size()), values::Rhino_error::out_of_range)).and_then([&] {
-                        return values::enumerator_of(static_cast<IRhRdkPostEffectPipeline::ExecuteContexts>(spec.context));
-                    }),
-                    values::pixel_buffer(output));
-            });
-        },
-        borrowed(run),
-        borrowed(pixels));
 }
 
 extern "C" rhino_status rhino_post_effect_report(IRhRdkPostEffectPipeline* pipeline, int32_t rows, bool* proceed) noexcept {

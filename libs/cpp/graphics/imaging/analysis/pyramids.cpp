@@ -45,8 +45,6 @@ auto planned(const imaging_pyramid& pyramid, const scheduling_request& request) 
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_pyramid, imaging_pyramid, pyramid)
 
 }

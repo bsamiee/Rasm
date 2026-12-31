@@ -44,14 +44,16 @@ constexpr std::array recipes{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto detail(test::metal::Compute_error error) -> std::string { return std::move(error.detail); }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 constexpr auto square(std::uint32_t side, std::uint64_t rows = Region{}.row_mask) -> Region { return {.texel = 1.0F / static_cast<float>(side), .width = side, .row_mask = rows}; }
 
 auto tarnished(std::size_t layers) -> std::string {
     const auto finish = std::views::repeat(std::string_view{"+material_tarnish/fresh"}, layers) | std::views::join;
     return std::views::concat(std::string_view{"material_alloy/copper"}, finish) | std::ranges::to<std::string>();
 }
-
-auto detail(test::metal::Compute_error error) -> std::string { return std::move(error.detail); }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

@@ -211,6 +211,7 @@ static inline auto material_segment_area(const float chord_squared, const float 
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
+
 #pragma clang unsafe_buffer_usage begin
 
 MEANING("Number a name in UTF-8 stands for, as that of a kind, a lot, a joint, a zone or an ending, never 0") static inline uint32_t material_word_number(const char* const name, const size_t size) {
@@ -223,5 +224,6 @@ MEANING("Number a name in UTF-8 stands for, as that of a kind, a lot, a joint, a
 }
 
 #pragma clang unsafe_buffer_usage end
+
 #pragma clang assume_nonnull end
 #endif

@@ -17,9 +17,13 @@
 #include "data/parameters/vectors.h"
 #include "spaces.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+using data::outcomes::borrowed;
 
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [BANDS]
 
 auto matching_at(float wavelength) -> simd_float3 {
     const auto& [shortest, interval, rows] = shading_spectrum_observer_cie_1931;
@@ -40,6 +44,8 @@ auto band_folded(float wavelength, auto init, auto&& step) {
 }
 
 }
+
+// --- [RENDERING]
 
 auto shading_lamp_rendering(shading_lamp lamp) noexcept -> shading_lamp_colors {
     constexpr std::uint32_t steps = shading_spectral_most_wavelengths;
@@ -83,7 +89,6 @@ auto shading_lamp_viewed(shading_viewing_lamp viewing) noexcept -> shading_lamp_
 // --- [FLUORESCENCE]
 
 auto shading_lamp_response(float temperature, std::size_t count, const float* _Nonnull bodies, float* _Nonnull gains, float* _Nullable colors) noexcept -> void {
-    using data::outcomes::borrowed;
     const shading_lamp lamp{.spectrum = temperature > 0.0F ? shading_lamp_spectrum_thermal : shading_lamp_spectrum_color, .temperature = temperature};
     std::ranges::for_each(borrowed(colors), [&](float&) {
         const auto columns = std::bit_cast<std::array<float, sizeof(shading_lamp_colors) / sizeof(float)>>(shading_lamp_rendering(lamp));

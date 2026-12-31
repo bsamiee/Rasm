@@ -1,5 +1,7 @@
 #pragma once
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #ifdef __cplusplus
 extern "C"
 #endif

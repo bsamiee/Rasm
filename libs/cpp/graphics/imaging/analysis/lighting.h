@@ -35,6 +35,7 @@ typedef struct SUBJECT(light) imaging_lighting {
 static_assert(sizeof(imaging_lighting) == 240U && alignof(imaging_lighting) == 4U);
 
 #ifndef __METAL_VERSION__
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_light_role : uint32_t {
     imaging_light_role_scene MEANING("Linear light, premultiplied by its coverage"),
     imaging_light_role_subject MEANING("Share of each pixel that belongs to the subject, in red. Only the subject is read then, and its outline stands in for its shape"),

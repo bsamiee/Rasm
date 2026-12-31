@@ -29,9 +29,25 @@ using graphics::emulation::Image_lane;
 using graphics::emulation::Image_level;
 using graphics::emulation::Image_scalar;
 
-static_assert(std::to_underlying(Image_scalar::float32) == shading_texture_scalar_float32 && std::to_underlying(Image_scalar::unorm8) == shading_texture_scalar_unorm8);
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct By_memory {
+    static auto operator()(const shading_texture_memory& left, const shading_texture_memory& right) -> bool {
+        const auto layout = [](const shading_texture_memory& item) static {
+            return std::tie(item.first, item.row, item.slice, item.width, item.height, item.depth, item.pictures, item.lanes, item.scalar);
+        };
+        return layout(left) < layout(right);
+    }
+};
+
+struct Registry {
+    std::mutex lock{};
+    std::map<shading_texture_memory, std::weak_ptr<MTLTexture>, By_memory> textures{};
+};
+
+static_assert(std::to_underlying(Image_scalar::float32) == shading_texture_scalar_float32 && std::to_underlying(Image_scalar::unorm8) == shading_texture_scalar_unorm8);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,20 +66,6 @@ auto level_of(const shading_texture_memory& memory) -> Image_level {
 }
 
 // --- [REGISTRY]
-
-struct By_memory {
-    static auto operator()(const shading_texture_memory& left, const shading_texture_memory& right) -> bool {
-        const auto layout = [](const shading_texture_memory& item) static {
-            return std::tie(item.first, item.row, item.slice, item.width, item.height, item.depth, item.pictures, item.lanes, item.scalar);
-        };
-        return layout(left) < layout(right);
-    }
-};
-
-struct Registry {
-    std::mutex lock{};
-    std::map<shading_texture_memory, std::weak_ptr<MTLTexture>, By_memory> textures{};
-};
 
 auto registry() -> Registry& {
     [[clang::no_destroy]] static Registry held{};
@@ -115,9 +117,9 @@ auto MTLDevice::shared() -> id<MTLDevice> {
     return device;
 }
 
-MTLLibrary::~MTLLibrary() = default;
-
 MTLComputePipelineState::~MTLComputePipelineState() = default;
+
+MTLLibrary::~MTLLibrary() = default;
 
 MTL4CommandQueue::~MTL4CommandQueue() = default;
 
@@ -152,14 +154,6 @@ MTLTexture::MTLTexture(const shading_texture_memory& stated, std::vector<Image_l
 
 auto MTLTexture::pixelFormat() const -> MTLPixelFormat { return static_cast<MTLPixelFormat>(graphics::emulation::format_of({.scalar = image_.scalar, .lanes = image_.lanes})); }
 
-auto MTLTexture::allocatedSize() const -> std::uint64_t { return std::ranges::fold_left(levels_ | std::views::transform(&Image_level::bytes), std::uint64_t{}, std::plus{}); }
-
-auto MTLTexture::occupied() const -> Occupied {
-    const auto& level = levels_.front();
-    const auto across = std::size_t{level.width} * image_.lanes * graphics::emulation::scalar_size(image_.scalar);
-    return {.first = static_cast<const std::byte*>(level.first), .length = level.occupied(across), .row = level.row, .width = across};
-}
-
 auto MTLTexture::gpuResourceID() -> MTLResourceID {
     std::call_once(pictured_once_, [&] {
         const bool averages = graphics::emulation::with_image_scalar(image_.scalar, []<typename Stored>(Stored, float full) static { return !std::is_integral_v<Stored> || full > 1.0F; });
@@ -171,6 +165,14 @@ auto MTLTexture::gpuResourceID() -> MTLResourceID {
         pictured_.levels = static_cast<std::uint32_t>(pictured_levels_.size());
     });
     return std::bit_cast<MTLResourceID>(&pictured_);
+}
+
+auto MTLTexture::allocatedSize() const -> std::uint64_t { return std::ranges::fold_left(levels_ | std::views::transform(&Image_level::bytes), std::uint64_t{}, std::plus{}); }
+
+auto MTLTexture::occupied() const -> Occupied {
+    const auto& level = levels_.front();
+    const auto across = std::size_t{level.width} * image_.lanes * graphics::emulation::scalar_size(image_.scalar);
+    return {.first = static_cast<const std::byte*>(level.first), .length = level.occupied(across), .row = level.row, .width = across};
 }
 
 auto MTLTexture::view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture> {

@@ -73,6 +73,10 @@ namespace bench {
 
 namespace {
 
+struct Running {
+    static inline constinit const Host* host{};
+};
+
 struct Published {
     std::string_view name;
     Metric metric;
@@ -100,14 +104,6 @@ constexpr std::array published{
     Published{.name = "peak_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::peak_bytes, .per = nullptr},
     Published{.name = "footprint_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::footprint_bytes, .per = nullptr}
 };
-
-struct Running {
-    static inline constinit const Host* host{};
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [HEAP]
 
 struct Heap_meter {
     std::reference_wrapper<const Heap_recorder> recorder;
@@ -166,8 +162,6 @@ struct Heap_meter {
     }
 };
 
-// --- [THREADS]
-
 struct Thread_meter {
     std::function<Counters()> sample{Running::host->thread_counters()};
     std::string_view thermal_state{Running::host->thermal_state()};
@@ -197,16 +191,7 @@ struct Thread_meter {
     }
 };
 
-// --- [RUNNING]
-
-auto contain(std::invocable auto operation, const std::function<void(std::string_view)>& report) -> int try { return std::invoke(operation); } catch (const std::exception& error) {
-    report(error.what());
-    return EXIT_FAILURE;
 }
-
-}
-
-// --- [MEASUREMENT]
 
 struct Measurement::Meter {
     std::optional<Thread_meter> threads;
@@ -222,6 +207,10 @@ struct Measurement::Meter {
         std::ranges::for_each(heap, operation);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [MEASUREMENT]
 
 Measurement::Measurement(benchmark::State& state)
     : state_{state}, meter_{std::make_unique<Meter>(state)} {}
@@ -284,6 +273,15 @@ auto verify(benchmark::State& state, bool holds, std::string_view failure) -> vo
 auto describe(std::string_view owner, const std::map<std::string_view, Metric>& metrics) -> void { benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(metrics)); }
 
 // --- [RUNNING]
+
+namespace {
+
+auto contain(std::invocable auto operation, const std::function<void(std::string_view)>& report) -> int try { return std::invoke(operation); } catch (const std::exception& error) {
+    report(error.what());
+    return EXIT_FAILURE;
+}
+
+}
 
 auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) -> int {
     return contain(

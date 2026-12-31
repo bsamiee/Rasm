@@ -25,6 +25,7 @@ extern "C" {
 #endif
 
 #pragma clang assume_nonnull begin
+
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

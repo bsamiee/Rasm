@@ -69,6 +69,8 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_culm {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Culm_node {
     Dual<2> swell = 0.0F;
     Dual<2> ridge MEANING("Meters the skin swells above the rim") = 0.0F;
@@ -130,8 +132,6 @@ static inline auto arc_offset(const Dual<2> angle, const float origin, const flo
     const auto stem = at.coordinates();
     const Dual<2> angle = turn(stem[1], stem[2]);
 
-    // --- [NODES]
-
     const bool jointed = nodes.spacing * nodes.width > 0.0F;
     const auto paced = [&] {
         const float2 walk = metal::abs(stem[0].slope);
@@ -147,8 +147,6 @@ static inline auto arc_offset(const Dual<2> angle, const float origin, const flo
     const Dual<2> crossing = node.crossing;
     const float2 sway = crossing.value * nodes.sway > 0.0F ? nodes.sway * (2.0F * unit_draws(int4(int2(metal::floor(at.point.yz / nodes.width)), 2, 0), stalk).xy - 1.0F) : float2(0.0F);
 
-    // --- [STRANDS]
-
     const float3 heading = safe_normalize(float3(1.0F, -sway * node.veering));
     const Grain_point grain{length(stem[1], stem[2]), stem[0], stem[1] + crossing * sway.x, stem[2] + crossing * sway.y};
     const Dual<2> bundle = self_affine(grain.coordinates(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(stalk, 3U)).height;
@@ -162,8 +160,6 @@ static inline auto arc_offset(const Dual<2> angle, const float origin, const flo
                                  : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);
     const Dual<2> share = saturate(cut.share) * inside;
-
-    // --- [FACES]
 
     constexpr float membrane = 0.85F;
     constexpr float rind = 0.1F;
@@ -185,8 +181,6 @@ static inline auto arc_offset(const Dual<2> angle, const float origin, const flo
     const Lumen_sample pore = Lumen_sample{open, sunken, lit_depth(sunken, inner_light(strands.diameter, light_spread * fibers.light_depth))}.crossed({crack, crack * metal::min(4.0F * split, wall)});
     const Dual<2> solid = saturate(mix(ground_density * (1.0F + bundle * fibers.contrast), Dual<2>(strand_density), max(share, covered)) * (1.0F / wall_density));
 
-    // --- [COLOR]
-
     const float cloud = fibers.sample_mottle(grain.location(), branch(stalk, 5U));
     const float3 variety = float3(fibers.variety, fibers.soaking, fibers.hue) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xyz);
     const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
@@ -198,8 +192,6 @@ static inline auto arc_offset(const Dual<2> angle, const float origin, const flo
     const float ridged = safe_div(node.ridge.value, metal::max(nodes.rise, nodes.branched_rise));
     const float3 bare = metal::mix(metal::mix(grown(skin), grown(nodes.color), ridged), grown(nodes.scar), metal::max(node.rim.value, node.bud.value));
     const float waxed = node.dust.value * covered.value;
-
-    // --- [SURFACE]
 
     const float mouth = lumen_mouth(metal::length(normal.yz), 1.0F);
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
@@ -215,8 +207,6 @@ static inline auto arc_offset(const Dual<2> angle, const float origin, const flo
             kind,
             mouth,
             1.0F - covered.value});
-
-    // --- [AGE]
 
     const auto spotted = [&]() __attribute__((always_inline)) {
         const Surface_location unrolled = Surface_location::of({{{stem[0], angle * (math_tau * radius), Dual<2>()}}});

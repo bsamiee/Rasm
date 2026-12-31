@@ -97,6 +97,8 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(pattern) material_litter {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Fallen {
     float moisture;
     float age;

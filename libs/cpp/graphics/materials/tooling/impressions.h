@@ -208,6 +208,8 @@ typedef struct ROLE(finish, 0.4F) SUBJECT(relief) material_imprints {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Outline_sample {
     Dual<2> edge MEANING("Meters outside the outline");
     Dual<2> load MEANING("Depth it presses here over the depth of the part that presses deepest");

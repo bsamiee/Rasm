@@ -8,6 +8,10 @@
 #include "graphics/shading/primitives.h"
 #include "sources.h"
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_light_daylight_heights = 9, shading_light_daylight_depths = 6, shading_light_most_dapples = 256, shading_light_rig_added_lamps = 3, shading_light_rig_set_areas = 8 };
@@ -15,10 +19,6 @@ enum { shading_light_daylight_heights = 9, shading_light_daylight_depths = 6, sh
 CONSTANT float shading_light_matte = 1.2337006F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 // --- [LAMPS]
 
@@ -70,6 +70,8 @@ typedef struct MEANING("A card that faces the subject, black to hold light back 
 
 ROWS(shading_light_rig_card);
 
+static_assert(sizeof(shading_light_gel) == 12U && sizeof(shading_light_rig_lamp) == 68U && sizeof(shading_light_rig_card) == 32U);
+
 // --- [SKIES]
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_light_sky_kind : uint32_t {
@@ -114,6 +116,9 @@ typedef struct shading_light_day {
     packed_float3 sky MEANING("Light of the sky alone on a level card");
 } shading_light_day;
 
+static_assert(sizeof(shading_light_sky) == 52U && sizeof(shading_light_daylight) == 68U + sizeof(packed_float3) * 2U * shading_light_daylight_heights * shading_light_daylight_depths
+              && sizeof(shading_light_day) == 24U);
+
 // --- [PICTURES]
 
 typedef struct MEANING("Glow that rises toward the edges of a picture, from a lamp behind the subject") SUBJECT(light) shading_light_rim {
@@ -140,6 +145,8 @@ typedef struct MEANING("Spots of light through leaves or off water, in the color
 } shading_light_dapples;
 
 ROWS(shading_light_dapples);
+
+static_assert(sizeof(shading_light_rim) == 24U && sizeof(shading_light_blinds) == 8U && sizeof(shading_light_dapples) == 24U);
 
 // --- [RIGS]
 
@@ -179,6 +186,8 @@ typedef struct shading_light_rig_placed {
     uint32_t cards MEANING("Cards written");
 } shading_light_rig_placed;
 
+static_assert(sizeof(shading_light_rig) == 248U && alignof(shading_light_rig) == 8U && __builtin_offsetof(shading_light_rig, lamps) == 128U && __builtin_offsetof(shading_light_rig, tint) == 228U);
+
 // --- [DRAWS]
 
 typedef struct MEANING("Part of a picture a lamp falls in") SUBJECT(light) shading_light_rig_area {
@@ -213,12 +222,6 @@ typedef struct MEANING("Ranges a seed draws a rig from. Its light counts before 
     float blinds_chance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of rigs with blinds");
     float dapples_chance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of rigs with dapples");
 } shading_light_rig_distribution;
-
-static_assert(
-    sizeof(shading_light_gel) == 12U && sizeof(shading_light_rig_lamp) == 68U && sizeof(shading_light_rig_card) == 32U && sizeof(shading_light_sky) == 52U && sizeof(shading_light_rim) == 24U);
-static_assert(sizeof(shading_light_daylight) == 68U + sizeof(packed_float3) * 2U * shading_light_daylight_heights * shading_light_daylight_depths && sizeof(shading_light_day) == 24U
-              && sizeof(shading_light_blinds) == 8U && sizeof(shading_light_dapples) == 24U);
-static_assert(sizeof(shading_light_rig) == 248U && alignof(shading_light_rig) == 8U && __builtin_offsetof(shading_light_rig, lamps) == 128U && __builtin_offsetof(shading_light_rig, tint) == 228U);
 
 #ifndef __METAL_VERSION__
 

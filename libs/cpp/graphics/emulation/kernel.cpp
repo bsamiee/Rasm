@@ -113,7 +113,7 @@ auto dispatch_groups(const Kernel& kernel, const Bindings& bindings, std::uint32
 
 }
 
-// --- [LIBRARIES]
+// --- [KERNELS]
 
 auto Kernel_list::first() const -> std::optional<const Kernel&> { return data::outcomes::borrowed(first_); }
 

@@ -46,6 +46,9 @@ typedef struct SUBJECT(form) vector_pen_sample {
     packed_float4 values MEANING("Four numbers whose meaning the caller gives");
 } vector_pen_sample;
 
+static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 12U && alignof(vector_path) == 4U);
+static_assert(sizeof(vector_pen_sample) == 48U && alignof(vector_pen_sample) == 4U && __builtin_offsetof(vector_pen_sample, values) == 32U);
+
 #ifndef __METAL_VERSION__
 
 typedef struct vector_paths {
@@ -62,6 +65,3 @@ typedef struct vector_paths {
 } vector_paths;
 
 #endif
-
-static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 12U && alignof(vector_path) == 4U);
-static_assert(sizeof(vector_pen_sample) == 48U && alignof(vector_pen_sample) == 4U && __builtin_offsetof(vector_pen_sample, values) == 32U);

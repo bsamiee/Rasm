@@ -28,6 +28,13 @@ enum : uint32_t { imaging_edge_search_limit = 255U, imaging_noise_most_sizes = 1
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_restoration_role : uint32_t {
+    imaging_restoration_role_picture MEANING("Picture in linear light, premultiplied"),
+    imaging_restoration_role_restored
+} imaging_restoration_role;
+
+// --- [NOISE]
+
 typedef struct imaging_noise_profile {
     float shot PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Variance added for each unit of light, from counting photons") USUAL(0.0001F, 0.01F);
     float read PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Variance without light, from the electronics") USUAL(0.0F, 0.0001F);
@@ -45,16 +52,6 @@ typedef struct imaging_noise_reduction {
     float chroma PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Strength on color in deviations of the noise, 0 leaves it alone") USUAL(0.0F, 4.0F);
 } imaging_noise_reduction;
 
-typedef struct imaging_defect_search {
-    imaging_light_weights light;
-    float threshold PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "How far a defect stands beyond its bounds before it counts") USUAL(0.05F, 1.0F);
-    float softness PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Rise over which a mark comes in") USUAL(0.0F, 0.5F);
-    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels around a defect whose texture it is compared with") USUAL(4.0F, 32.0F);
-    float isolation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Times the surrounding texture a defect has to stand out, where 0 takes every spot") USUAL(0.0F, 4.0F);
-    float dark PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which dark defects are marked, dust and dirt on a print");
-    float bright PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which bright defects are marked, scratches and dirt on a negative");
-} imaging_defect_search;
-
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : uint32_t {
     imaging_noise_role_picture MEANING("Picture in linear light, premultiplied"),
     imaging_noise_role_profile MEANING("A row reusable across pictures with the same noise. The first texel holds measured or supplied shot in red and read in green. Each following texel holds "
@@ -68,6 +65,23 @@ typedef struct SUBJECT(quality) imaging_noise {
     imaging_noise_measurement measurement;
     uint32_t levels PARAMETER(parameter_unit_one, 1, imaging_noise_most_sizes, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
 } imaging_noise;
+
+static_assert(sizeof(imaging_noise_profile) == 8U && alignof(imaging_noise_profile) == 4U);
+static_assert(sizeof(imaging_noise_measurement) == 8U && alignof(imaging_noise_measurement) == 4U);
+static_assert(sizeof(imaging_noise_reduction) == 20U && alignof(imaging_noise_reduction) == 4U);
+static_assert(sizeof(imaging_noise) == 32U && alignof(imaging_noise) == 4U);
+
+// --- [DEFECTS]
+
+typedef struct imaging_defect_search {
+    imaging_light_weights light;
+    float threshold PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "How far a defect stands beyond its bounds before it counts") USUAL(0.05F, 1.0F);
+    float softness PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Rise over which a mark comes in") USUAL(0.0F, 0.5F);
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels around a defect whose texture it is compared with") USUAL(4.0F, 32.0F);
+    float isolation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Times the surrounding texture a defect has to stand out, where 0 takes every spot") USUAL(0.0F, 4.0F);
+    float dark PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which dark defects are marked, dust and dirt on a print");
+    float bright PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which bright defects are marked, scratches and dirt on a negative");
+} imaging_defect_search;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : uint32_t {
     imaging_defects_role_picture MEANING("Picture in linear light, premultiplied"),
@@ -86,10 +100,10 @@ typedef struct SUBJECT(quality) imaging_defects {
     float growth PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
 } imaging_defects;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_restoration_role : uint32_t {
-    imaging_restoration_role_picture MEANING("Picture in linear light, premultiplied"),
-    imaging_restoration_role_restored
-} imaging_restoration_role;
+static_assert(sizeof(imaging_defect_search) == 36U && alignof(imaging_defect_search) == 4U);
+static_assert(sizeof(imaging_defects) == 44U && alignof(imaging_defects) == 4U);
+
+// --- [FRINGES]
 
 typedef struct imaging_fringe_removal {
     imaging_light_weights light;
@@ -99,6 +113,10 @@ typedef struct imaging_fringe_removal {
     float hue PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Center of the hues removed in turns, where 0 is red") USUAL(0.0F, 1.0F);
     float width PARAMETER(parameter_unit_one, 0x1p-126F, 0.5F, "Hues removed on each side in turns. 0.5 takes every hue") USUAL(0.05F, 0.5F);
 } imaging_fringe_removal;
+
+static_assert(sizeof(imaging_fringe_removal) == 32U && alignof(imaging_fringe_removal) == 4U);
+
+// --- [FLICKER]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flicker_role : uint32_t {
     imaging_flicker_role_picture MEANING("Picture in linear light, premultiplied"),
@@ -114,6 +132,10 @@ typedef struct imaging_flicker_removal {
     shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
 } imaging_flicker_removal;
 
+static_assert(sizeof(imaging_flicker_removal) == 24U && alignof(imaging_flicker_removal) == 4U);
+
+// --- [ALIASING]
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_role : uint32_t {
     imaging_antialiasing_role_picture,
     imaging_antialiasing_role_kept MEANING("Share of each place that stays as it is, in red, at any size"),
@@ -126,6 +148,10 @@ typedef struct imaging_antialias {
     uint32_t search PARAMETER(parameter_unit_one, 0, imaging_edge_search_limit, "Pixels walked along an edge to find its ends") USUAL(4, 32);
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
 } imaging_antialias;
+
+static_assert(sizeof(imaging_antialias) == 24U && alignof(imaging_antialias) == 4U);
+
+// --- [BANDING]
 
 typedef struct imaging_deband {
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels over which a step between two codes is spread") USUAL(4.0F, 64.0F);
@@ -140,21 +166,13 @@ typedef struct imaging_debanding {
     shading_kernel_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it takes the grain of the whole");
 } imaging_debanding;
 
-static_assert(sizeof(imaging_antialias) == 24U && alignof(imaging_antialias) == 4U);
 static_assert(sizeof(imaging_deband) == 16U && alignof(imaging_deband) == 4U);
 static_assert(sizeof(imaging_debanding) == 256U && alignof(imaging_debanding) == 4U);
-static_assert(sizeof(imaging_noise_profile) == 8U && alignof(imaging_noise_profile) == 4U);
-static_assert(sizeof(imaging_noise_measurement) == 8U && alignof(imaging_noise_measurement) == 4U);
-static_assert(sizeof(imaging_noise_reduction) == 20U && alignof(imaging_noise_reduction) == 4U);
-static_assert(sizeof(imaging_defect_search) == 36U && alignof(imaging_defect_search) == 4U);
-static_assert(sizeof(imaging_noise) == 32U && alignof(imaging_noise) == 4U);
-static_assert(sizeof(imaging_defects) == 44U && alignof(imaging_defects) == 4U);
-static_assert(sizeof(imaging_fringe_removal) == 32U && alignof(imaging_fringe_removal) == 4U);
-static_assert(sizeof(imaging_flicker_removal) == 24U && alignof(imaging_flicker_removal) == 4U);
+
+#ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] size_t imaging_noise_plan(
     const imaging_noise* _Nonnull noise, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -176,13 +194,18 @@ static_assert(sizeof(imaging_flicker_removal) == 24U && alignof(imaging_flicker_
 #ifdef __cplusplus
 }
 #endif
+
 #else
 
-// --- [NOISE]
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
 constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
 constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [NOISE]
 
 static inline auto noise_bounded(const float2 found) -> imaging_noise_profile { return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)}; }
 

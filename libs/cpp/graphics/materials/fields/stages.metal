@@ -34,7 +34,7 @@ struct Bare_surface {
     auto measured(const shading_texture_table, const shading_texture_table, const uint property, const float) const -> Field_sample { return Field_sample(flat_relief(property)); }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[visible, gnu::noinline]] auto material_guide_sample(const device void* const source, const Surface_location& at) -> Field_sample {
     const device field_grid* const grid = static_cast<const device field_grid*>(source);
@@ -43,8 +43,6 @@ struct Bare_surface {
     const Bare_surface host{grid_textures(chain, *grid), site, grid->stretch};
     return fields_sampled<1U>(chain, Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER) SURFACE_FIELDS(SURFACE_FIELD_AFTER)>{}, site, host)[0];
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE("material_fields", kernel, material_fields, void FIELD_KINDS(FIELD_TYPE_AFTER) SURFACE_FIELDS(SURFACE_FIELD_AFTER));
 INSTANTIATE("material_fields_plane", kernel, fields_plane, Bare_surface FIELD_KINDS(FIELD_TYPE_AFTER) SURFACE_FIELDS(SURFACE_FIELD_AFTER));

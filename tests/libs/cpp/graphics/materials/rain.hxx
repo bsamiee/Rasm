@@ -13,7 +13,7 @@
 
 namespace material {
 
-// --- [RAIN] ----------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::string_view pointed_wall = R"({
     "seed": 45,
@@ -28,6 +28,8 @@ constexpr std::string_view pointed_wall = R"({
         "years":{"stage":"field_value","value":140,"unit":"year"}
     }
 })";
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Bake>
 auto rain_on_brick(Bake bake) -> void {

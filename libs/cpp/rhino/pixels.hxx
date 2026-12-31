@@ -73,15 +73,6 @@ constexpr auto layout_of(rhino_pixel_format format) noexcept -> std::expected<Pi
     return std::unexpected{Rhino_error::invalid};
 }
 
-auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error>;
-
-auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error>;
-
-auto read_dib_pixels(const CRhinoDib& dib,
-    const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& read,
-    std::optional<ON_2iSize> size = std::nullopt,
-    std::optional<rhino_pixel_format> layout = std::nullopt) -> std::expected<void, Rhino_error>;
-
 inline auto pixel_buffer(const rhino_pixels& pixels) noexcept -> std::expected<Pixel_buffer, Rhino_error> {
     return data::outcomes::require(pixels.region.width >= 0 && pixels.region.height >= 0 && pixels.pixel_size != 0U, Rhino_error::invalid).and_then([&pixels] {
         const auto rows = static_cast<std::size_t>(pixels.region.height);
@@ -96,5 +87,14 @@ inline auto pixel_buffer(const rhino_pixels& pixels) noexcept -> std::expected<P
 }
 
 inline auto rows_of(const rhino_pixels& pixels) { return pixel_buffer(pixels).transform(&Pixel_buffer::rows); }
+
+auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error>;
+
+auto read_dib_pixels(const CRhinoDib& dib,
+    const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& read,
+    std::optional<ON_2iSize> size = std::nullopt,
+    std::optional<rhino_pixel_format> layout = std::nullopt) -> std::expected<void, Rhino_error>;
+
+auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error>;
 
 }

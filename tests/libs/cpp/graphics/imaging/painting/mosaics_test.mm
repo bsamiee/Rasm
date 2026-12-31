@@ -17,13 +17,13 @@
 
 namespace imaging {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
 using test::metal::Extent;
 using test::metal::Operation_stage;
 using test::metal::Supplied;
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr imaging_mosaic_setting flat{.grout = {.x = 0.1F, .y = 0.2F, .z = 0.3F}, .covering = 1.0F, .metal = 1.0F, .lamp = {.toward = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .ambient = 1.0F}};
 

@@ -37,6 +37,8 @@ static_assert(sizeof(shading_symmetry) == 24U && alignof(shading_symmetry) == 4U
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Pattern_copy {
     metal::float2x2 axes MEANING("Takes a length of the figure to the tile");
     metal::float2x2 inverse MEANING("Takes a length on the tile to the figure");

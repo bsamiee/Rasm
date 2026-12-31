@@ -27,14 +27,14 @@ public:
     auto testCaseStarting(const Catch::TestCaseInfo& info) -> void override { documents_.matches(info) ? kernel_.reset() : acquire(); }
 
 private:
+    Catch::TestSpec documents_ = Catch::TestSpecParser{Catch::ITagAliasRegistry::get()}.parse(test::Headless_document::tags).testSpec();
+    std::optional<test::Geometry_kernel> kernel_;
+
     auto acquire() -> void {
         const auto started =
             kernel_ || RhinoApp().IsHeadless() ? std::expected<void, int>{} : test::Geometry_kernel::open().transform([this](test::Geometry_kernel&& kernel) { kernel_.emplace(std::move(kernel)); });
         *started.or_else([](int status) static -> std::expected<void, int> { Catch::throw_runtime_error(std::format("TL_Begin returned {}", status)); });
     }
-
-    Catch::TestSpec documents_ = Catch::TestSpecParser{Catch::ITagAliasRegistry::get()}.parse(test::Headless_document::tags).testSpec();
-    std::optional<test::Geometry_kernel> kernel_;
 };
 
 }

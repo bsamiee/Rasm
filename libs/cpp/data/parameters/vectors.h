@@ -3,6 +3,8 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
+#include <stdint.h>
+
 #if __STDC_HOSTED__ && __has_include(<simd/base.h>)
 #ifdef __cplusplus
 extern "C++" {
@@ -25,10 +27,15 @@ extern "C++" {
 #ifdef __cplusplus
 }
 #endif
-#elif !__STDC_HOSTED__ || !__has_include(<math.h>)
-#include <stdint.h>
+#endif
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+#if !defined(__METAL_VERSION__) && !(__STDC_HOSTED__ && __has_include(<simd/base.h>))
+#if !__STDC_HOSTED__ || !__has_include(<math.h>)
+
+// --- [FALLBACK]
 
 typedef struct packed_float2 {
     float x;
@@ -73,9 +80,8 @@ typedef struct simd_float4 {
 } simd_float4;
 
 #else
-#include <stdint.h>
 
-// --- [TYPES] ---------------------------------------------------------------------------
+#define VECTOR_WIDTHS(operation, name) operation(name, 2) operation(name, 3) operation(name, 4)
 
 // --- [VECTORS]
 
@@ -119,25 +125,67 @@ VECTOR_TYPES(double, double)
     typedef struct simd_##name##4##x##rows { simd_##name##rows columns[4]; } \
     simd_##name##4##x##rows;
 
-#define VECTOR_WIDTHS(operation, name) operation(name, 2) operation(name, 3) operation(name, 4)
-
 VECTOR_WIDTHS(MATRIX_TYPES, half)
 VECTOR_WIDTHS(MATRIX_TYPES, float)
 VECTOR_WIDTHS(MATRIX_TYPES, double)
 
 #undef MATRIX_TYPES
 
+// --- [QUATERNIONS]
+
+typedef struct simd_quatf {
+    simd_float4 vector;
+} simd_quatf;
+
+#endif
+#endif
+
+// --- [PACKED]
+
+#ifndef __METAL_VERSION__
+typedef struct packed_float3 {
+    float x;
+    float y;
+    float z;
+} packed_float3;
+#endif
+
+typedef packed_float4 packed_quaternion;
+
+typedef struct packed_float3x2 {
+    packed_float2 rows[3];
+} packed_float3x2;
+
+typedef struct packed_float3x3 {
+    packed_float3 c0;
+    packed_float3 c1;
+    packed_float3 c2;
+} packed_float3x3;
+
+typedef struct packed_float4x4 {
+    packed_float4 rows[4];
+} packed_float4x4;
+
+static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
+static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
+static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
+static_assert(sizeof(packed_float3x2) == 24U && alignof(packed_float3x2) == 4U);
+static_assert(sizeof(packed_float3x3) == 36U && alignof(packed_float3x3) == 4U);
+static_assert(sizeof(packed_float4x4) == 64U && alignof(packed_float4x4) == 4U);
+
+#if !defined(__METAL_VERSION__) && __STDC_HOSTED__ && !__has_include(<simd/base.h>) && __has_include(<math.h>)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #define VECTOR_FUNCTION static inline __attribute__((__overloadable__))
-
-// --- [CONSTRUCTION]
 
 #define VECTOR_CONSTRUCT(type, function, parameters, ...) \
     VECTOR_FUNCTION type function parameters { \
         const type made = {__VA_ARGS__}; \
         return made; \
     }
+
+// --- [CONSTRUCTION]
 
 #define VECTOR_CONVERSIONS(from, count) \
     VECTOR_FUNCTION simd_float##count simd_float(simd_##from##count held) { return __builtin_convertvector(held, simd_float##count); } \
@@ -247,10 +295,6 @@ VECTOR_FUNCTION simd_float4x4 simd_mul(simd_float4x4 left, simd_float4x4 right) 
 
 // --- [QUATERNIONS]
 
-typedef struct simd_quatf {
-    simd_float4 vector;
-} simd_quatf;
-
 VECTOR_CONSTRUCT(simd_quatf, simd_quaternion, (simd_float4 xyzw), xyzw)
 
 #undef VECTOR_CONSTRUCT
@@ -263,35 +307,3 @@ VECTOR_FUNCTION simd_float3 simd_act(simd_quatf turn, simd_float3 held) {
 #undef VECTOR_FUNCTION
 
 #endif
-
-typedef struct packed_float3 {
-    float x;
-    float y;
-    float z;
-} packed_float3;
-#endif
-
-// --- [PACKED]
-
-typedef packed_float4 packed_quaternion;
-
-typedef struct packed_float3x2 {
-    packed_float2 rows[3];
-} packed_float3x2;
-
-typedef struct packed_float3x3 {
-    packed_float3 c0;
-    packed_float3 c1;
-    packed_float3 c2;
-} packed_float3x3;
-
-typedef struct packed_float4x4 {
-    packed_float4 rows[4];
-} packed_float4x4;
-
-static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
-static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
-static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
-static_assert(sizeof(packed_float3x2) == 24U && alignof(packed_float3x2) == 4U);
-static_assert(sizeof(packed_float3x3) == 36U && alignof(packed_float3x3) == 4U);
-static_assert(sizeof(packed_float4x4) == 64U && alignof(packed_float4x4) == 4U);

@@ -267,8 +267,9 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
 
 }
 
-SCHEDULING_PLAN(imaging_blur, imaging_blur_work, work)
+// --- [INTERFACE]
 
+SCHEDULING_PLAN(imaging_blur, imaging_blur_work, work)
 SCHEDULING_PLAN(imaging_path_blur, imaging_path_blur_work, work)
 
 }

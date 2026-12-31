@@ -21,17 +21,6 @@ using metal::Compute_failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
-
-template <typename Made, typename... Inputs>
-auto made(void (*destroy)(Made*), std::invocable<Inputs..., Made**, void**> auto create, Inputs... inputs) -> std::expected<std::shared_ptr<Made>, Compute_error> {
-    std::shared_ptr<Made> value;
-    const auto given = answer(create, inputs..., std::out_ptr(value, destroy));
-    return accepted(given).transform([&] { return std::move(value); });
-}
-
-}
-
 auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
     const auto end = [&] -> std::expected<void, Compute_error> {
         metal::report(std::format("{}\n", given.message));
@@ -41,6 +30,17 @@ auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
                                                        : metal::require(given.status == scheduling_status_done,
                                                              given.status == scheduling_status_unsupported ? Compute_failure::feature : Compute_failure::pipeline,
                                                              std::format("material status {}: {}", std::to_underlying(given.status), given.message));
+}
+
+namespace {
+
+template <typename Made, typename... Inputs>
+auto made(void (*destroy)(Made*), std::invocable<Inputs..., Made**, void**> auto create, Inputs... inputs) -> std::expected<std::shared_ptr<Made>, Compute_error> {
+    std::shared_ptr<Made> value;
+    const auto given = answer(create, inputs..., std::out_ptr(value, destroy));
+    return accepted(given).transform([&] { return std::move(value); });
+}
+
 }
 
 // --- [LIBRARY]
@@ -57,7 +57,13 @@ auto Library::open(std::span<const std::filesystem::path> beside) -> std::expect
 
 auto Library::usage() const -> scheduling_usage { return material_library_usage_read(library_.get()); }
 
-// --- [PROGRAMS]
+// --- [RESOURCES]
+
+auto Library::compile(std::string_view text) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
+    return made(material_design_destroy, material_design_read, library_.get(), text.data(), text.size()).and_then([](const auto& held) static {
+        return made(material_program_destroy, material_design_compile, held.get(), nullptr, 0UZ, nullptr);
+    });
+}
 
 auto Library::program(std::string_view name) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
     const auto step = [](auto&& part) static {
@@ -67,12 +73,6 @@ auto Library::program(std::string_view name) const -> std::expected<std::shared_
     };
     auto steps = std::views::split(name, '+') | std::views::transform(step) | std::views::join_with(',');
     return compile(std::format(R"({{"formed": [{}]}})", steps | std::ranges::to<std::string>()));
-}
-
-auto Library::compile(std::string_view text) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
-    return made(material_design_destroy, material_design_read, library_.get(), text.data(), text.size()).and_then([](const auto& held) static {
-        return made(material_program_destroy, material_design_compile, held.get(), nullptr, 0UZ, nullptr);
-    });
 }
 
 auto Library::lighting(const material_light_sources& rig) const -> std::expected<std::shared_ptr<material_lighting>, Compute_error> {
@@ -161,8 +161,6 @@ auto Library::appearance(std::string_view name) const -> std::expected<appearanc
     return program(name).and_then(
         [&](const auto& made) { return data::outcomes::traverse(appearance::texel_scales, [&](int texel) { return window(*made, texel); }).transform(appearance::measured); });
 }
-
-// --- [READING]
 
 auto Baked::color_and_roughness(std::size_t index) const -> std::array<float, 4> {
     const auto lane = [&](std::size_t property) { return at(property, index); };

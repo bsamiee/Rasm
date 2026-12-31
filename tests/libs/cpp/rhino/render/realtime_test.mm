@@ -6,9 +6,9 @@
 #include "rhino/render/realtime.h"
 #include "rhino_host/library_session.hxx"
 
-namespace {
-
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
 
 auto registered(const test::Library_session& library, rhino_text name) -> rhino_status {
     const rhino_realtime_mode mode{.id = test::new_uuid(), .name = name};

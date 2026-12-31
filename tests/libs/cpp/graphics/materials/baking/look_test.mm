@@ -29,6 +29,24 @@ using test::appearance::Window;
 constexpr std::size_t side = 512U;
 constexpr int texel = -9;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto luminance(const std::array<float, 4>& color) -> float { return 0.2126F * color[0] + 0.7152F * color[1] + 0.0722F * color[2]; }
+
+auto moved(const auto& values, auto from) {
+    return std::views::indices(values.size()) | std::views::transform([&](std::size_t at) { return values[from(at)]; }) | std::ranges::to<std::vector>();
+}
+
+auto softened(const std::vector<float>& values) -> std::vector<float> {
+    const auto pass = [](const std::vector<float>& from, std::size_t stride) static {
+        return std::views::indices(from.size()) | std::views::transform([&, stride](std::size_t at) {
+            constexpr std::size_t taps = 5U;
+            return std::ranges::fold_left(std::views::indices(taps), 0.0F, [&](float sum, std::size_t tap) { return sum + from[(at + tap * stride) % from.size()] / float(taps); });
+        }) | std::ranges::to<std::vector>();
+    };
+    return pass(pass(values, 1U), side);
+}
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto drawn(std::size_t x, std::size_t y, std::uint32_t seed) -> float {
@@ -71,24 +89,6 @@ auto wall(std::uint32_t seed) -> Window {
     const auto pixels = std::views::indices(side * side) | std::views::transform(pixel) | std::ranges::to<std::vector>();
     return {.texel = texel, .side = side, .color = pixels | std::views::keys | std::ranges::to<std::vector>(), .height = pixels | std::views::values | std::ranges::to<std::vector>()};
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto softened(const std::vector<float>& values) -> std::vector<float> {
-    const auto pass = [](const std::vector<float>& from, std::size_t stride) static {
-        return std::views::indices(from.size()) | std::views::transform([&, stride](std::size_t at) {
-            constexpr std::size_t taps = 5U;
-            return std::ranges::fold_left(std::views::indices(taps), 0.0F, [&](float sum, std::size_t tap) { return sum + from[(at + tap * stride) % from.size()] / float(taps); });
-        }) | std::ranges::to<std::vector>();
-    };
-    return pass(pass(values, 1U), side);
-}
-
-auto moved(const auto& values, auto from) {
-    return std::views::indices(values.size()) | std::views::transform([&](std::size_t at) { return values[from(at)]; }) | std::ranges::to<std::vector>();
-}
-
-auto luminance(const std::array<float, 4>& color) -> float { return 0.2126F * color[0] + 0.7152F * color[1] + 0.0722F * color[2]; }
 
 }
 

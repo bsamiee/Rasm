@@ -70,10 +70,6 @@ struct Ball {
     float radius{};
 };
 
-struct Unsettled {
-    static constexpr auto operator()(std::size_t, const Shape&, const auto&) noexcept -> std::nullopt_t { return std::nullopt; }
-};
-
 struct Listed_places {
     std::reference_wrapper<const Scene> scene;
     std::span<const mesh_site> sites;
@@ -93,18 +89,10 @@ struct Places {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto places_of(const mesh_places& places [[clang::lifetimebound]], bool surrounded, std::optional<const Scene&> around = {}) -> std::expected<Places, mesh_status>;
-
-auto lies_on(const mesh_atlas& atlas, const Scene& scene, std::uint32_t body) -> bool;
+// --- [WINDOWS]
 
 auto changed_windows(const mesh_atlas& atlas, const std::function<bool(std::span<const std::uint32_t>, const Cell_reach&)>& changed, const Progress& progress)
     -> std::expected<std::vector<mesh_window>, mesh_status>;
-
-auto each_patch(const Charted_places& held, bool bordered, const Progress& progress, const std::function<void(const Patch&)>& visit) -> std::expected<void, mesh_status>;
-
-auto atlas_place(const mesh_atlas& atlas, const Patch& patch, std::size_t texel, const Placed& body [[clang::lifetimebound]]) -> Place;
-
-// --- [WINDOWS]
 
 inline auto index_in(const mesh_window& window, std::uint32_t column, std::uint32_t row) -> std::size_t { return std::size_t{row - window.y} * window.width + (column - window.x); }
 
@@ -113,6 +101,11 @@ auto each_texel(const mesh_window& window, const Visit& visit) -> void {
     std::ranges::for_each(std::views::iota(window.y, window.y + window.height),
         [&](std::uint32_t row) { std::ranges::for_each(std::views::iota(window.x, window.x + window.width), [&](std::uint32_t column) { std::invoke(visit, column, row); }); });
 }
+
+// --- [PATCHES]
+
+auto each_patch(const Charted_places& held, bool bordered, const Progress& progress, const std::function<void(const Patch&)>& visit) -> std::expected<void, mesh_status>;
+auto atlas_place(const mesh_atlas& atlas, const Patch& patch, std::size_t texel, const Placed& body [[clang::lifetimebound]]) -> Place;
 
 // --- [REFINING]
 
@@ -231,6 +224,9 @@ auto refined(const Placed& body, const Patch& patch, const Accuracy& accuracy, s
 
 // --- [PLACES]
 
+auto places_of(const mesh_places& places [[clang::lifetimebound]], bool surrounded, std::optional<const Scene&> around = {}) -> std::expected<Places, mesh_status>;
+auto lies_on(const mesh_atlas& atlas, const Scene& scene, std::uint32_t body) -> bool;
+
 template <typename Prepare>
 auto each_shape(const Places& places, const Progress& progress, const Prepare& prepare) -> std::expected<void, mesh_status> {
     return places.held.visit(data::outcomes::Overloaded{
@@ -262,6 +258,10 @@ auto each_place(const Places& places, const Progress& progress, const Visit& vis
         }
     });
 }
+
+struct Unsettled {
+    static constexpr auto operator()(std::size_t, const Shape&, const auto&) noexcept -> std::nullopt_t { return std::nullopt; }
+};
 
 template <int Lanes, std::invocable<std::size_t, const Surface_point&> Measure, typename Write, typename Settle = Unsettled>
 auto measured(const Places& places, std::span<const Accuracy> layers, const Progress& progress, const Measure& measure, const Write& write, const Settle& settle = {})

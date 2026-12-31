@@ -62,6 +62,79 @@ struct Rows {
     std::size_t depth{};
 };
 
+}
+
+struct Memory::Caches {
+    std::mutex lock{};
+    std::recursive_mutex gate{};
+    Sweep sweep{};
+    std::vector<std::shared_ptr<Entry>> entries{};
+};
+
+struct Queue::State {
+    struct Loaded {
+        std::reference_wrapper<const emulation::Kernel> kernel;
+        std::reference_wrapper<Timings> timings;
+    };
+
+    Memory memory;
+    std::vector<id<MTLLibrary>> libraries;
+    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
+    id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
+    mutable std::mutex lock{};
+    std::map<Kernel, Timings> timings{};
+    scheduling_usage usage{};
+
+    auto named(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const emulation::Kernel&> {
+        const auto lookup = [name](const id<MTLLibrary>& library [[clang::lifetimebound]]) { return library.object()->kernel(name); };
+        auto kernels = libraries | std::views::transform(lookup) | std::views::join;
+        return borrowed(kernels.begin(), kernels.end());
+    }
+
+    auto known(const Kernel& kernel) [[clang::lifetimebound]] -> std::optional<Timings&> {
+        const std::unique_lock held{lock};
+        return data::outcomes::find(timings, kernel);
+    }
+
+    auto find(const Kernel& kernel) [[clang::lifetimebound]] -> std::expected<Loaded, Failure> {
+        const auto code = named(kernel.name);
+        const auto held = [&] -> std::expected<Loaded, Failure> {
+            const std::unique_lock guard{lock};
+            return Loaded{.kernel = *code, .timings = timings.try_emplace(kernel).first->second};
+        };
+        return kernel.raster                               ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
+               : kernel.chain || !kernel.reachable.empty() ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
+               : !code                                     ? failure(Cause::missing, kernel.name + " is no kernel this library was built with, nor one of the libraries it opened")
+                                                           : held();
+    }
+
+    auto spend(double seconds) -> void {
+        const std::unique_lock held{lock};
+        usage = {.longest = std::max(usage.longest, seconds), .seconds = usage.seconds + seconds, .peak = std::max(usage.peak, emulation::Bytes::held())};
+    }
+};
+
+namespace {
+
+class Recorder final : public Schedule {
+public:
+    Recorder(Queue::State& state [[clang::lifetimebound]], const Submission& submission [[clang::lifetimebound]])
+        : state_{state}, submission_{submission} {}
+
+    auto wait() -> std::expected<void, Failure> override { return {}; }
+
+    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override;
+    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override;
+
+private:
+    auto follow(const auto& steps, Portion portion) -> std::expected<void, Failure>;
+    auto take(const Pass& pass) -> std::expected<void, Failure>;
+    auto take(const Step& step) -> std::expected<void, Failure>;
+
+    Queue::State& state_;
+    const Submission& submission_;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PACING]
@@ -169,13 +242,6 @@ auto Kernel::operator<(const Kernel& other) const -> bool { return compare(other
 
 // --- [CACHES]
 
-struct Memory::Caches {
-    std::mutex lock{};
-    std::recursive_mutex gate{};
-    Sweep sweep{};
-    std::vector<std::shared_ptr<Entry>> entries{};
-};
-
 Memory::Registration::Registration(const Memory& memory, Cache cache)
     : caches_{memory.caches}, entry_{std::make_shared<Entry>(cache)} {
     std::ranges::for_each(borrowed(caches_.get()), [&](Caches& list) {
@@ -210,49 +276,6 @@ auto Memory::trim() const -> void {
 }
 
 // --- [QUEUE]
-
-struct Queue::State {
-    struct Loaded {
-        std::reference_wrapper<const emulation::Kernel> kernel;
-        std::reference_wrapper<Timings> timings;
-    };
-
-    Memory memory;
-    std::vector<id<MTLLibrary>> libraries;
-    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
-    id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
-    mutable std::mutex lock{};
-    std::map<Kernel, Timings> timings{};
-    scheduling_usage usage{};
-
-    auto named(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const emulation::Kernel&> {
-        const auto lookup = [name](const id<MTLLibrary>& library [[clang::lifetimebound]]) { return library.object()->kernel(name); };
-        auto kernels = libraries | std::views::transform(lookup) | std::views::join;
-        return borrowed(kernels.begin(), kernels.end());
-    }
-
-    auto known(const Kernel& kernel) [[clang::lifetimebound]] -> std::optional<Timings&> {
-        const std::unique_lock held{lock};
-        return data::outcomes::find(timings, kernel);
-    }
-
-    auto find(const Kernel& kernel) [[clang::lifetimebound]] -> std::expected<Loaded, Failure> {
-        const auto code = named(kernel.name);
-        const auto held = [&] -> std::expected<Loaded, Failure> {
-            const std::unique_lock guard{lock};
-            return Loaded{.kernel = *code, .timings = timings.try_emplace(kernel).first->second};
-        };
-        return kernel.raster                               ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
-               : kernel.chain || !kernel.reachable.empty() ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
-               : !code                                     ? failure(Cause::missing, kernel.name + " is no kernel this library was built with, nor one of the libraries it opened")
-                                                           : held();
-    }
-
-    auto spend(double seconds) -> void {
-        const std::unique_lock held{lock};
-        usage = {.longest = std::max(usage.longest, seconds), .seconds = usage.seconds + seconds, .peak = std::max(usage.peak, emulation::Bytes::held())};
-    }
-};
 
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
     const auto processor = MTLDevice::shared();
@@ -330,67 +353,55 @@ auto Queue::encode(std::span<const Operation>, scheduling_commands& commands) co
 
 namespace {
 
-class Recorder final : public Schedule {
-public:
-    Recorder(Queue::State& state [[clang::lifetimebound]], const Submission& submission [[clang::lifetimebound]])
-        : state_{state}, submission_{submission} {}
+auto Recorder::run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> { return follow(passes, portion); }
 
-    auto wait() -> std::expected<void, Failure> override { return {}; }
+auto Recorder::run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> { return follow(steps, portion); }
 
-    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return follow(passes, portion); }
+auto Recorder::follow(const auto& steps, Portion portion) -> std::expected<void, Failure> {
+    return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return take(step); }); }).transform([&] {
+        std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
+    });
+}
 
-    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return follow(steps, portion); }
+auto Recorder::take(const Pass& pass) -> std::expected<void, Failure> {
+    const auto counts = dispatched_counts(pass);
+    const auto dispatched = [&](const emulation::Kernel& kernel, Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
+        const auto work = work_of(pass, bindings.grid);
+        const auto workers = workers_of(submission_.pace);
+        const auto start = state_.now();
+        auto result = emulation::dispatch(kernel, bindings, workers);
+        const auto elapsed = std::chrono::duration<double>{state_.now() - start}.count();
+        state_.spend(elapsed);
+        return std::move(result)
+            .transform([&] {
+                const auto whole = elapsed * workers / std::max(std::thread::hardware_concurrency(), 1U);
+                known.timing(pass.workload)->update(false, [&](const scheduling_cost& prior) { return scheduling_cost_observe(prior, work, whole); });
+            })
+            .transform_error([](std::string reason) static { return Failure{.cause = Cause::failed, .message = std::move(reason)}; });
+    };
+    const auto run = [&](const Queue::State::Loaded& found) {
+        auto arguments = pass.arguments;
+        return bound(pass, found.kernel, counts, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(found.kernel, found.timings, bindings); });
+    };
+    return std::ranges::contains(counts, 0U) ? std::expected<void, Failure>{} : state_.find(pass.kernel).and_then(run);
+}
 
-private:
-    auto follow(const auto& steps, Portion portion) -> std::expected<void, Failure> {
-        return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return take(step); }); }).transform([&] {
-            std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
-        });
-    }
-
-    auto take(const Pass& pass) -> std::expected<void, Failure> {
-        const auto counts = dispatched_counts(pass);
-        const auto dispatched = [&](const emulation::Kernel& kernel, Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
-            const auto work = work_of(pass, bindings.grid);
-            const auto workers = workers_of(submission_.pace);
-            const auto start = state_.now();
-            auto result = emulation::dispatch(kernel, bindings, workers);
-            const auto elapsed = std::chrono::duration<double>{state_.now() - start}.count();
-            state_.spend(elapsed);
-            return std::move(result)
-                .transform([&] {
-                    const auto whole = elapsed * workers / std::max(std::thread::hardware_concurrency(), 1U);
-                    known.timing(pass.workload)->update(false, [&](const scheduling_cost& prior) { return scheduling_cost_observe(prior, work, whole); });
-                })
-                .transform_error([](std::string reason) static { return Failure{.cause = Cause::failed, .message = std::move(reason)}; });
-        };
-        const auto run = [&](const Queue::State::Loaded& found) {
-            auto arguments = pass.arguments;
-            return bound(pass, found.kernel, counts, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(found.kernel, found.timings, bindings); });
-        };
-        return std::ranges::contains(counts, 0U) ? std::expected<void, Failure>{} : state_.find(pass.kernel).and_then(run);
-    }
-
-    auto take(const Step& step) -> std::expected<void, Failure> {
-        return step.visit<std::expected<void, Failure>>(Overloaded{
-            [&](const Pass& pass) { return take(pass); },
-            [](const Fill& fill) static {
-                std::ranges::fill(bytes_of(fill.range), std::byte{fill.value});
-                return std::expected<void, Failure>{};
-            },
-            [](const Copy& copy) static {
-                copied(copy);
-                return std::expected<void, Failure>{};
-            },
-            [](const One_of<Command, Framework, Mapping, Drawing> auto&) static -> std::expected<void, Failure> {
-                return failure(Cause::unsupported, "a step that draws or encodes commands itself needs a GPU");
-            }
-        });
-    }
-
-    Queue::State& state_;
-    const Submission& submission_;
-};
+auto Recorder::take(const Step& step) -> std::expected<void, Failure> {
+    return step.visit<std::expected<void, Failure>>(Overloaded{
+        [&](const Pass& pass) { return take(pass); },
+        [](const Fill& fill) static {
+            std::ranges::fill(bytes_of(fill.range), std::byte{fill.value});
+            return std::expected<void, Failure>{};
+        },
+        [](const Copy& copy) static {
+            copied(copy);
+            return std::expected<void, Failure>{};
+        },
+        [](const One_of<Command, Framework, Mapping, Drawing> auto&) static -> std::expected<void, Failure> {
+            return failure(Cause::unsupported, "a step that draws or encodes commands itself needs a GPU");
+        }
+    });
+}
 
 }
 
@@ -413,13 +424,9 @@ auto library_of(id<MTLDevice>, const scheduling_shaders& shaders) -> std::expect
 
 // --- [RESOURCES]
 
-auto Mapping::pages_of(id<MTLAllocation>) -> id<MTLHeap> _Nullable { return nil; }
-
 auto Mapping::open(const Memory&, const Shape&, std::span<const scheduling_region>) -> std::expected<Mapping, Failure> { return failure(Cause::unsupported, "A placement sparse texture needs a GPU"); }
 
-auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
-    return first != nil && second != nil && first.object()->occupied().overlaps(second.object()->occupied());
-}
+auto Mapping::pages_of(id<MTLAllocation>) -> id<MTLHeap> _Nullable { return nil; }
 
 auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions) -> std::expected<id<MTLTexture>, Failure> {
     const auto type = shape.texture_type();
@@ -476,6 +483,10 @@ auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions) -> std
 auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable { return std::dynamic_pointer_cast<MTLTexture>(resource.object()); }
 
 auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return std::dynamic_pointer_cast<MTLBuffer>(resource.object()); }
+
+auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
+    return first != nil && second != nil && first.object()->occupied().overlaps(second.object()->occupied());
+}
 
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
     const auto& texture = whole.object();

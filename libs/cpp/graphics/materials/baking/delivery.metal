@@ -8,6 +8,8 @@
 #include "graphics/shading/textures.h"
 #include "region.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool partials_stated [[function_constant(material_partials_constant)]];
 
 namespace {

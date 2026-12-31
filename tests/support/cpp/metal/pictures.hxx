@@ -40,11 +40,6 @@ public:
         resources_[vector_picture_role_drawing] = [device newBufferWithBytes:block.data() length:block.size() options:MTLResourceStorageModeShared];
     }
 
-    auto forget() -> void {
-        counts_ = nil;
-        release();
-    }
-
     auto draw(vector_picture_role role, id<MTLResource> _Nullable target) -> std::expected<void, std::string> {
         constexpr auto most_asks = 8U;
         const bool ready = resources_[vector_picture_role_drawing] != nil && target != nil && (role != vector_picture_role_hits || resources_[vector_picture_role_points] != nil);
@@ -65,8 +60,20 @@ public:
         return draw(vector_picture_role_hits, answers).transform([&] { return buffer_span<const vector_hit>(answers).first(rows) | std::ranges::to<std::vector>(); });
     }
 
+    auto forget() -> void {
+        counts_ = nil;
+        release();
+    }
+
 private:
-    auto release() -> void { std::ranges::fill(std::span{resources_}.subspan(vector_picture_role_levels), nil); }
+    static constexpr auto roles = vector_picture_role_ramps + 1UZ;
+    graphics_session* _Nonnull session_;
+    id<MTLDevice> _Nonnull device_;
+    id<MTLBuffer> _Nullable counts_{};
+    std::vector<vector_view> views_;
+    Extent size_;
+    vector_query query_{};
+    std::array<id<MTLResource>, roles> resources_{};
 
     auto ask(vector_picture_role role) -> std::expected<bool, std::string> {
         const auto given = [&](std::size_t at) { return at != role && resources_[at] != nil; };
@@ -104,14 +111,7 @@ private:
         });
     }
 
-    static constexpr auto roles = vector_picture_role_ramps + 1UZ;
-    graphics_session* _Nonnull session_;
-    id<MTLDevice> _Nonnull device_;
-    id<MTLBuffer> _Nullable counts_{};
-    std::vector<vector_view> views_;
-    Extent size_;
-    vector_query query_{};
-    std::array<id<MTLResource>, roles> resources_{};
+    auto release() -> void { std::ranges::fill(std::span{resources_}.subspan(vector_picture_role_levels), nil); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

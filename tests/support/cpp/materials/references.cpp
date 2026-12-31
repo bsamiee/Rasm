@@ -39,7 +39,18 @@ constexpr std::size_t statistic_count = sizeof(Appearance) / sizeof(float);
 
 static_assert(std::is_trivially_copyable_v<Appearance> && sizeof(Appearance) % sizeof(float) == 0U);
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto Reference_library::reference(const std::string& preset) const -> std::optional<Appearance> {
+    return find(pairings, preset).and_then([&](const Pairing& pairing) {
+        const auto shine = pairing.shine.and_then([&](const std::string& name) { return find(surfaces, name); });
+        return find(surfaces, pairing.look).transform([&](const Appearance& look) { return trusted(look, shine); });
+    });
+}
+
+namespace {
 
 auto statistics_of(const std::vector<std::optional<float>>& row) -> Appearance {
     std::array<float, statistic_count> values{};
@@ -57,13 +68,6 @@ auto row_of(const Appearance& surface) -> std::vector<std::optional<float>> {
     return std::bit_cast<std::array<float, statistic_count>>(surface) | std::views::transform(rounded) | std::ranges::to<std::vector>();
 }
 
-}
-
-auto Reference_library::reference(const std::string& preset) const -> std::optional<Appearance> {
-    return find(pairings, preset).and_then([&](const Pairing& pairing) {
-        const auto shine = pairing.shine.and_then([&](const std::string& name) { return find(surfaces, name); });
-        return find(surfaces, pairing.look).transform([&](const Appearance& look) { return trusted(look, shine); });
-    });
 }
 
 auto read_references(const std::filesystem::path& file) -> std::expected<Reference_library, std::string> {

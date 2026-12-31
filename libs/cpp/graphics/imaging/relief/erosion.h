@@ -11,6 +11,12 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 enum { imaging_erosion_constant_crossings, imaging_erosion_constant_arrivals };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -108,16 +114,16 @@ static_assert(sizeof(imaging_relief_crossing) == 36U && alignof(imaging_relief_c
 static_assert(sizeof(imaging_erosion_storm) == 68U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 172U && alignof(imaging_erosion) == 4U);
 static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
-#ifdef __cplusplus
-extern "C"
-#endif
-    [[gnu::nothrow]] MEANING("Passes that rain and blow on a height field, wear it, carry what they wore and lay it down, a meter of ground alike in every picture. Water fills a hollow and "
-                             "runs on over the lowest place of its rim. What it carries settles where it slackens, and is gone past an open edge, by shedding and with drops off an underside. "
-                             "What lands of them comes back in the supply. A dune that goes far takes a longer travel, as wind moves a small share of the slope of rest at each step")
-    size_t imaging_erosion_plan(const imaging_erosion* _Nonnull erosion, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] MEANING("Passes that rain and blow on a height field, wear it, carry what they wore and lay it down, a meter of ground alike in every picture. Water fills a hollow and "
+                         "runs on over the lowest place of its rim. What it carries settles where it slackens, and is gone past an open edge, by shedding and with drops off an underside. "
+                         "What lands of them comes back in the supply. A dune that goes far takes a longer travel, as wind moves a small share of the slope of rest at each step") size_t
+imaging_erosion_plan(const imaging_erosion* _Nonnull erosion, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

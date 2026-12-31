@@ -104,6 +104,7 @@ auto found_places(Plan& plan, const imaging_picture_repair& settings, Resource s
             Resource places;
             Resource filled;
         };
+
         const auto first = (coarsest - level) * (2U + stride * settings.rounds);
         const auto known_there = sought(search, level, std::ldexp(1.0F, static_cast<int>(level)));
         const auto permitted = sought(search, level, 1.0F);

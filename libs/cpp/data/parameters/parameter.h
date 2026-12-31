@@ -45,6 +45,7 @@
     PARAMETER_CONSTANT MEMBER(record, look) \
     record record##_##look
 #define PRESETS(record, look) PRESET(record, look)[]
+
 #define ANNOTATED(name, ...) DESCRIBED("", name, __VA_ARGS__)
 #define PARAMETER(unit, least, most, meaning) DESCRIBED(meaning, "parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
@@ -73,7 +74,6 @@
 #define STATED_BY(record, member) ANNOTATED("stated_by", #record, #member)
 #define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
 #define SLOT(kind) ANNOTATED("slot", #kind)
-#define UCUM(code) ANNOTATED("ucum", code)
 
 #define PARAMETER_SCALARS(APPLY) \
     APPLY(float32, float) \
@@ -87,7 +87,6 @@
 
 #define PARAMETER_SPELLED(type) #type
 #define PARAMETER_SCALAR(name, type) parameter_scalar_##name ANNOTATED("scalar", PARAMETER_SPELLED(type)),
-
 #define PARAMETER_SIZE(name, type) parameter_size_##name = sizeof(type),
 
 typedef enum parameter_scalar : uint32_t { PARAMETER_SCALARS(PARAMETER_SCALAR) } parameter_scalar;
@@ -111,6 +110,8 @@ typedef enum parameter_subject : uint32_t {
     parameter_subject_motion MEANING("Speed, travel and change in time"),
     parameter_subject_quality MEANING("Steps and samples, which change the cost and leave the look")
 } parameter_subject;
+
+#define UCUM(code) ANNOTATED("ucum", code)
 
 typedef enum parameter_unit : uint32_t {
     parameter_unit_one UCUM("1"),

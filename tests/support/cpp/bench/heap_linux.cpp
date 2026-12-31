@@ -59,6 +59,8 @@ struct Walk {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [ALLOCATIONS]
+
 extern "C" {
 static auto visit_frame(_Unwind_Context* const context, void* const argument) noexcept -> _Unwind_Reason_Code {
     auto& walk = *static_cast<Walk*>(argument);
@@ -102,6 +104,8 @@ static auto release(void* const block) noexcept -> void {
 }
 
 }
+
+// --- [TRACING]
 
 auto bench::attach() noexcept -> void {}
 

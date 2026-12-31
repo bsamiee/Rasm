@@ -28,7 +28,7 @@ using data::outcomes::require;
 
 namespace rhino::widgets {
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto Snap_mark::of(const CRhinoSnapEvent& event) -> std::optional<Snap_mark> {
     const auto source = event.m_bConstructionPointSnap  ? rhino_display_snap_source_construction_point
@@ -37,8 +37,6 @@ auto Snap_mark::of(const CRhinoSnapEvent& event) -> std::optional<Snap_mark> {
                                                         : rhino_display_snap_source_geometry;
     return observed(event) && event.m_snap___point.IsValid() ? std::optional{Snap_mark{.point = event.m_snap___point, .mode = event.m_snap_mode, .source = source}} : std::nullopt;
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [INPUT]
 
@@ -55,36 +53,6 @@ auto modifiers_of(NSEventModifierFlags flags) -> std::uint32_t { return static_c
 auto modifiers() -> std::uint32_t { return modifiers_of(NSEvent.modifierFlags); }
 
 auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
-
-auto ray_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optional<ON_Line> {
-    ON_Line ray;
-    return screen.IsValid() && viewport.VP().GetFrustumLine(screen.x, screen.y, ray) && ray.IsValid() ? std::optional{ray} : std::nullopt;
-}
-
-auto pointer_from(ON_2dPoint screen,
-    const ON_3dPoint& point,
-    const ON_Line& ray,
-    std::optional<const CRhinoGetPoint&> getter,
-    NSEvent* event,
-    Clock::time_point now,
-    std::optional<ON_2dPoint> device,
-    std::optional<double> dpi) -> Pointer {
-    double number = ON_UNSET_VALUE;
-    const bool typed = getter && getter->NumberPreview(&number) && ON_IsValid(number);
-    const NSEventType type = event.type;
-    return {
-        .point = point,
-        .ray = ray,
-        .screen = screen,
-        .snap = getter.and_then([](const CRhinoGetPoint& held) static { return Snap_mark::of(held.SnapEvent()); }),
-        .typed = typed ? std::optional{number} : std::nullopt,
-        .pressure = type == NSEventTypeLeftMouseDragged || type == NSEventTypePressure ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
-        .device = typed ? std::nullopt : device,
-        .dpi = dpi,
-        .at = now,
-        .modifiers = event == nil ? modifiers() : modifiers_of(event.modifierFlags)
-    };
-}
 
 auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
     const ON_2dPoint device{mouse.MousePositionDP()};
@@ -121,7 +89,37 @@ auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_po
         });
 }
 
+auto pointer_from(ON_2dPoint screen,
+    const ON_3dPoint& point,
+    const ON_Line& ray,
+    std::optional<const CRhinoGetPoint&> getter,
+    NSEvent* event,
+    Clock::time_point now,
+    std::optional<ON_2dPoint> device,
+    std::optional<double> dpi) -> Pointer {
+    double number = ON_UNSET_VALUE;
+    const bool typed = getter && getter->NumberPreview(&number) && ON_IsValid(number);
+    const NSEventType type = event.type;
+    return {
+        .point = point,
+        .ray = ray,
+        .screen = screen,
+        .snap = getter.and_then([](const CRhinoGetPoint& held) static { return Snap_mark::of(held.SnapEvent()); }),
+        .typed = typed ? std::optional{number} : std::nullopt,
+        .pressure = type == NSEventTypeLeftMouseDragged || type == NSEventTypePressure ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
+        .device = typed ? std::nullopt : device,
+        .dpi = dpi,
+        .at = now,
+        .modifiers = event == nil ? modifiers() : modifiers_of(event.modifierFlags)
+    };
+}
+
 // --- [PICKING]
+
+auto ray_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optional<ON_Line> {
+    ON_Line ray;
+    return screen.IsValid() && viewport.VP().GetFrustumLine(screen.x, screen.y, ray) && ray.IsValid() ? std::optional{ray} : std::nullopt;
+}
 
 auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_Line> ray) -> std::optional<CRhinoPickContext> {
     return std::move(ray).or_else([&] { return ray_at(viewport, screen); }).and_then([&](const ON_Line& line) {

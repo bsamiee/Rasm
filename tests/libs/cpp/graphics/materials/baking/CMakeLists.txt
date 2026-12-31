@@ -12,4 +12,5 @@ add_metal_suite(
     LISTING
     TIMEOUT 7200
 )
+
 test_package(rasm-materials)

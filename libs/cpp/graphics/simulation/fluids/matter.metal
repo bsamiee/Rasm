@@ -97,28 +97,6 @@ struct Load {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::always_inline]] inline auto supplied(const Fed fed, const float density, const Stained held, const Gas gas) -> Stained {
-    const simulation_fluid_source source = fed.feed.source;
-    const float active = fed.feed.active;
-    const bool toward = source.supply == simulation_supply_toward;
-    const simulation_matter given = source.matter;
-    const simulation_matter_rates rates = source.rates;
-    const float3 color(given.color);
-    const float4 speed(rates.temperature, rates.fuel, rates.smoke, rates.products);
-    const float4 values(given.temperature - (toward ? gas.air.temperature : 0.0F), given.fuel, given.smoke, given.products);
-    const float thin = gas.volume(held.matter);
-    const bool total = source.supply == simulation_supply_total;
-    const float gained = thin * (total ? density / gas.air.density : fed.share);
-    const float4 added = speed * active * float4(fed.share, gained, total ? density : fed.share, gained);
-    const float4 portion = toward ? fed.share * -expm1(-speed * active) : added;
-    const Matter matter = Matter::of((toward ? 1.0F - portion : float4(1.0F)) * held.matter.lanes() + portion * values).bounded();
-    const float4 stain = (toward ? 1.0F - portion.z : 1.0F) * held.stain + float4(portion.z * values.z * color, 0.0F);
-    const float dyed = fed.share * -expm1(-rates.color * active);
-    return {matter, float4(metal::mix(stain.rgb, matter.smoke * color, dyed), stain.a), (toward ? 1.0F - portion.z : 1.0F) * held.travel};
-}
-
 struct Standing {
     Grid fine;
     Gas gas;
@@ -179,6 +157,28 @@ struct Standing {
         return numbers.fuel.mixing * uneven / metal::max(turning, stillest);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] inline auto supplied(const Fed fed, const float density, const Stained held, const Gas gas) -> Stained {
+    const simulation_fluid_source source = fed.feed.source;
+    const float active = fed.feed.active;
+    const bool toward = source.supply == simulation_supply_toward;
+    const simulation_matter given = source.matter;
+    const simulation_matter_rates rates = source.rates;
+    const float3 color(given.color);
+    const float4 speed(rates.temperature, rates.fuel, rates.smoke, rates.products);
+    const float4 values(given.temperature - (toward ? gas.air.temperature : 0.0F), given.fuel, given.smoke, given.products);
+    const float thin = gas.volume(held.matter);
+    const bool total = source.supply == simulation_supply_total;
+    const float gained = thin * (total ? density / gas.air.density : fed.share);
+    const float4 added = speed * active * float4(fed.share, gained, total ? density : fed.share, gained);
+    const float4 portion = toward ? fed.share * -expm1(-speed * active) : added;
+    const Matter matter = Matter::of((toward ? 1.0F - portion : float4(1.0F)) * held.matter.lanes() + portion * values).bounded();
+    const float4 stain = (toward ? 1.0F - portion.z : 1.0F) * held.stain + float4(portion.z * values.z * color, 0.0F);
+    const float dyed = fed.share * -expm1(-rates.color * active);
+    return {matter, float4(metal::mix(stain.rgb, matter.smoke * color, dyed), stain.a), (toward ? 1.0F - portion.z : 1.0F) * held.travel};
+}
 
 }
 

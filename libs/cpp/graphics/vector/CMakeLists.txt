@@ -8,6 +8,7 @@ target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME})
 target_presets(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-parameters rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)
+
 if(TARGET rasm-scheduling)
     add_library(rasm-vector-pictures STATIC picture.mm)
     target_sources(rasm-vector-pictures PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES picture.h)

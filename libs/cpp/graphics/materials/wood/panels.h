@@ -206,8 +206,6 @@ typedef struct ROLE(substance, 0.5F) material_panel {
     const Ply_stack stack = layup.whole();
     const Ply_stack strips = band.whole();
 
-    // --- [DAMP]
-
     const float upright = at.normal().z * at.normal().z;
     const Dual<2> inward = min(max(-held.edge, 0.0F), farthest * metal::max(damp.reach, strips.depth));
     const Dual<2> wet = max(damp.reach > 0.0F ? exp(inward * (-1.0F / damp.reach)) : Dual<2>(), damp.places(at * float3(1.0F, 1.0F, 0.0F)));
@@ -216,16 +214,12 @@ typedef struct ROLE(substance, 0.5F) material_panel {
     const Dual<2> level = middle - (at.along(float3(0.0F, 0.0F, 1.0F)) + middle) / (1.0F + swollen * (1.0F - upright));
     const Dual<2> parting = damp.parting * wet;
 
-    // --- [EDGE]
-
     const metal::float3x3 axes = surface_axes(at);
     const float2 climb = metric_relief(at, inward).slope;
     const float3 across = safe_normalize(axes[0] * climb.x + axes[1] * climb.y);
     const bool edged = band.plies.count > 0U && metal::length_squared(across) > 0.0F;
     const Dual<2> strip = edged ? shape_coverage(inward - strips.depth) : Dual<2>();
     const auto turned = [&] { return Surface_location::of({{{at.along(metal::cross(axes[2], across)), at.along(axes[2]), -inward}}}, -at.outward); };
-
-    // --- [PLIES]
 
     const auto bound = [](const material_constituent adhesive, const Surface_state& beneath) __attribute__((always_inline)) {
         return beneath
@@ -259,8 +253,6 @@ typedef struct ROLE(substance, 0.5F) material_panel {
         return outer ? covered(covered(body, cut, strip), bound(band.adhesive, held), outline_coverage(inward - strips.depth, band.bond)) : cut;
     };
     const Surface_state whole = fold(Steps<2U>(substances.count == 0U ? 0U : strip.value > 0.0F ? 2U : 1U), held, laid);
-
-    // --- [RELIEF]
 
     const auto blistered = [&] {
         const float sheet = layup.laid(0U, stack).ply.thickness;

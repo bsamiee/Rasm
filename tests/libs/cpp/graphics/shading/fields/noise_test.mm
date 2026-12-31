@@ -35,38 +35,7 @@ using Catch::Matchers::WithinAbs;
 
 constexpr float inf = std::numeric_limits<float>::infinity();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto unjittered_voronoi(const shading_noise_input& item) -> double {
-    constexpr std::array places{1UZ, 3UZ, 9UZ, 27UZ, 81UZ};
-    const auto rank =
-        std::size_t(std::ranges::count_if(std::array{item.noise.wavelength.x, item.noise.wavelength.y, item.noise.wavelength.z, item.noise.evolution}, [](float rate) static { return rate > 0; }));
-    const auto exponent = double(item.noise.voronoi.exponent);
-    const double reach = 0.5 + (0.5 * double(item.noise.voronoi.randomness));
-    const std::array point{double(item.point.x), double(item.point.y), double(item.point.z), double(item.point.w)};
-    const auto axes = std::views::indices(rank);
-    const auto power_mean = [&](std::size_t neighbor) {
-        const auto gaps = axes | std::views::transform([&](std::size_t axis) { return std::abs(std::floor(point[axis]) + double(int((neighbor / places[axis]) % 3U) - 1) - point[axis]); });
-        return std::isinf(exponent)
-                   ? std::ranges::max(gaps)
-                   : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank), 1.0 / exponent);
-    };
-    const auto feature = item.noise.voronoi.feature;
-    switch (feature) {
-    case shading_voronoi_feature_f1:
-    case shading_voronoi_feature_f2: {
-        std::array<double, 2> nearest{};
-        std::ranges::partial_sort_copy(std::views::indices(places[rank]) | std::views::transform(power_mean), nearest);
-        return feature == shading_voronoi_feature_f1 ? nearest.front() / reach : nearest.back() / (2.0 * reach);
-    }
-    case shading_voronoi_feature_distance_to_edge:
-        return std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); })) / reach;
-    case shading_voronoi_feature_n_sphere_radius:
-        return 0.5;
-    case shading_voronoi_feature_walls:
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Realised {
     std::array<double, 3> at;
@@ -118,6 +87,8 @@ struct Realised {
         }
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto differentiated(shading_dual_case operation, std::span<const shading_dual, 3> inputs) -> std::array<double, 8> {
     constexpr double reach = 0x1p-12;
@@ -173,6 +144,37 @@ auto differentiated(shading_dual_case operation, std::span<const shading_dual, 3
         spread([&](unsigned draw) { return level(1.0, draw, 0.0, 0.0); }),
         spread([&](unsigned draw) { return sloped(1.0, draw)[0]; }) + spread([&](unsigned draw) { return sloped(1.0, draw)[1]; })
     };
+}
+
+auto unjittered_voronoi(const shading_noise_input& item) -> double {
+    constexpr std::array places{1UZ, 3UZ, 9UZ, 27UZ, 81UZ};
+    const auto rank =
+        std::size_t(std::ranges::count_if(std::array{item.noise.wavelength.x, item.noise.wavelength.y, item.noise.wavelength.z, item.noise.evolution}, [](float rate) static { return rate > 0; }));
+    const auto exponent = double(item.noise.voronoi.exponent);
+    const double reach = 0.5 + (0.5 * double(item.noise.voronoi.randomness));
+    const std::array point{double(item.point.x), double(item.point.y), double(item.point.z), double(item.point.w)};
+    const auto axes = std::views::indices(rank);
+    const auto power_mean = [&](std::size_t neighbor) {
+        const auto gaps = axes | std::views::transform([&](std::size_t axis) { return std::abs(std::floor(point[axis]) + double(int((neighbor / places[axis]) % 3U) - 1) - point[axis]); });
+        return std::isinf(exponent)
+                   ? std::ranges::max(gaps)
+                   : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank), 1.0 / exponent);
+    };
+    const auto feature = item.noise.voronoi.feature;
+    switch (feature) {
+    case shading_voronoi_feature_f1:
+    case shading_voronoi_feature_f2: {
+        std::array<double, 2> nearest{};
+        std::ranges::partial_sort_copy(std::views::indices(places[rank]) | std::views::transform(power_mean), nearest);
+        return feature == shading_voronoi_feature_f1 ? nearest.front() / reach : nearest.back() / (2.0 * reach);
+    }
+    case shading_voronoi_feature_distance_to_edge:
+        return std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); })) / reach;
+    case shading_voronoi_feature_n_sphere_radius:
+        return 0.5;
+    case shading_voronoi_feature_walls:
+        return std::numeric_limits<double>::quiet_NaN();
+    }
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------

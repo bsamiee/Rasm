@@ -47,6 +47,8 @@ using test::metal::checked;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constexpr std::array channels{"reflectance", "height", "roughness"};
+
 constexpr Region first_square{.texel = 0x1p-9F, .width = 32U};
 constexpr Region first_tile{.texel = first_square.texel, .width = first_square.width, .overlap = 0x1p-6F, .tiles = true};
 
@@ -54,12 +56,8 @@ constexpr imaging_relief_erosion rates{
     .storm = {.rain = 0.02F, .film = 0.1F, .fall = 0.002F, .storms = 4.0F},
     .ground = {.travel = 0x1p-5F, .soaking = 1.0F, .repose = 0.6F, .strength = 1.5F, .capacity = 0.1F, .abrasion = 10.0F, .settling = 40.0F}
 };
-
 constexpr imaging_relief_sky_view sky{.radius = 0.05F, .slices = 8U, .steps = 16U};
-
 constexpr material_environment weather{.passes = {.exposure = &sky, .weathering = &rates, .finest = 0.005F}};
-
-constexpr std::array channels{"reflectance", "height", "roughness"};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,33 +70,6 @@ struct Moments {
     simd_double3 mean;
     simd_double3 variance;
 };
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-auto library() -> const Library& {
-    [[clang::no_destroy]] static const Library opened = checked(Library::open(std::array{test::metal::companion_library()}));
-    return opened;
-}
-
-auto cases_of(const material_stage& stage) {
-    const std::string_view other = stage.surfaces == 2U ? R"(, "with": [{"stage": "specimen_ground", "base": "iron"}])" : "";
-    return data::outcomes::borrowed(stage.presets, stage.preset_count) | std::views::transform([name = stage.name, other](const material_preset& preset) {
-        return Case{
-            .name = std::format("{}/{}", name, preset.name),
-            .design = std::format(R"({{"formed": [{{"stage": "specimen_ground", "base": "mineral"}}, {{"stage": "{}", "base": "{}"{}}}]}})", name, preset.name, other)
-        };
-    });
-}
-
-auto each_case(std::invocable<const Case&, material_program&> auto check) -> void {
-    std::ranges::for_each(library().stages(), [&](const material_stage& stage) {
-        DYNAMIC_SECTION(stage.name) {
-            std::ranges::for_each(cases_of(stage), [&](const Case& tried) { check(tried, *checked(library().compile(tried.design))); });
-        }
-    });
-}
-
-auto baked(material_program& program, Region region) -> Baked { return checked(library().bake(program, region)); }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -136,16 +107,43 @@ auto coarsened(const Baked& picture, std::uint32_t block) {
     }) | std::ranges::to<std::vector>();
 }
 
-auto properties(const Baked& picture, std::size_t index) -> simd_float3 {
-    const auto color = picture.color_and_roughness(index);
-    return {color[1], picture.at(material_property_height, index), color[3]};
-}
-
 auto moments(std::span<const simd_double3> values) -> Moments {
     const auto count = double(values.size());
     const auto mean = std::ranges::fold_left(values, simd_double3{}, std::plus{}) / count;
     const auto square = [mean](simd_double3 sum, simd_double3 value) { return sum + (value - mean) * (value - mean); };
     return {.mean = mean, .variance = std::ranges::fold_left(values, simd_double3{}, square) / count};
+}
+
+auto properties(const Baked& picture, std::size_t index) -> simd_float3 {
+    const auto color = picture.color_and_roughness(index);
+    return {color[1], picture.at(material_property_height, index), color[3]};
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto library() -> const Library& {
+    [[clang::no_destroy]] static const Library opened = checked(Library::open(std::array{test::metal::companion_library()}));
+    return opened;
+}
+
+auto baked(material_program& program, Region region) -> Baked { return checked(library().bake(program, region)); }
+
+auto cases_of(const material_stage& stage) {
+    const std::string_view other = stage.surfaces == 2U ? R"(, "with": [{"stage": "specimen_ground", "base": "iron"}])" : "";
+    return data::outcomes::borrowed(stage.presets, stage.preset_count) | std::views::transform([name = stage.name, other](const material_preset& preset) {
+        return Case{
+            .name = std::format("{}/{}", name, preset.name),
+            .design = std::format(R"({{"formed": [{{"stage": "specimen_ground", "base": "mineral"}}, {{"stage": "{}", "base": "{}"{}}}]}})", name, preset.name, other)
+        };
+    });
+}
+
+auto each_case(std::invocable<const Case&, material_program&> auto check) -> void {
+    std::ranges::for_each(library().stages(), [&](const material_stage& stage) {
+        DYNAMIC_SECTION(stage.name) {
+            std::ranges::for_each(cases_of(stage), [&](const Case& tried) { check(tried, *checked(library().compile(tried.design))); });
+        }
+    });
 }
 
 }

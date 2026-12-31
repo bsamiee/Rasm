@@ -25,7 +25,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-// --- [DISPERSION]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto dispersed(Plan& plan, const simulation_shallow_step& frame, Resource state, Resource openness) -> Resource {
     const auto cells = std::to_array(frame.cells);
@@ -51,8 +51,6 @@ auto dispersed(Plan& plan, const simulation_shallow_step& frame, Resource state,
     const auto pressure = plan.run({.function = "simulation_shallow_airy"}, spectrum, {.resources = {waves}, .records = {Record{frame}}});
     return transform(transform(pressure, 1U, true), 0U, true);
 }
-
-// --- [PASSES]
 
 auto planned(const simulation_shallow_step& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto cells = std::to_array(frame.cells);

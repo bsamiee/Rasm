@@ -29,12 +29,6 @@ constexpr constant uint ticks_per_line = 1U << 16U;
 
 enum class Disturbance : uint { camera, receiver, cable, jitter, wow, head_switch, carrier, dropout, hue, count };
 
-static inline auto phasor(const float turns) -> float2 {
-    float cosine;
-    const float sine = metal::fast::sincos(math_tau * (turns - metal::rint(turns)), cosine);
-    return float2(cosine, sine);
-}
-
 // --- [FILTERS]
 
 struct Low_pass {
@@ -78,8 +72,6 @@ struct Filter {
 template <typename Weight>
 Filter(int, int, Weight) -> Filter<Weight>;
 
-static inline auto symmetric(const Low_pass pass) { return Filter{-pass.reach(), pass.reach(), pass}; }
-
 // --- [CLOCK]
 
 struct Scanlines {
@@ -110,7 +102,7 @@ struct Raster_clock {
         return {float4(width(band.luma), width(band.chroma[0]), width(band.chroma[1]), width(band.chroma[0])) / rate, float4(0.0F, float3(band.delay * rate)), metal::max(band.lobes, 1.0F)};
     }
 
-    auto between() const { return symmetric(pass(0.0F, 2.0F)); }
+    auto between() const -> Filter<Low_pass>;
 
     // --- [LINES]
 
@@ -191,11 +183,16 @@ struct Raster_clock {
 
     auto sequential() const -> bool { return signal.standard.carrier.system == imaging_video_color_system_secam && signal.wiring != imaging_video_wiring_component; }
 
-    auto oscillator(const uint turn, const float hertz, const uint line, const float lead) const {
-        return [start = lead + float(turn * uint(order(line))) * 0x1p-32F, step = hertz / rate](const int column) { return phasor(start + step * (float(column) + 0.5F)); };
-    }
+    struct Wave {
+        float start;
+        float step;
 
-    auto oscillator(const float hertz, const uint line) const { return oscillator(uint(metal::fract(hertz * signal.standard.raster.line) * 0x1p32F), hertz, line, 0.0F); }
+        auto operator()(int column) const -> float2;
+    };
+
+    auto oscillator(const uint turn, const float hertz, const uint line, const float lead) const -> Wave { return {lead + float(turn * uint(order(line))) * 0x1p-32F, hertz / rate}; }
+
+    auto oscillator(const float hertz, const uint line) const -> Wave { return oscillator(uint(metal::fract(hertz * signal.standard.raster.line) * 0x1p32F), hertz, line, 0.0F); }
 
     auto axes(const uint line) const {
         const imaging_video_carrier carrier = signal.standard.carrier;
@@ -266,7 +263,126 @@ struct Signal_line {
     }
 };
 
+struct Head_pass {
+    float share;
+    float strength;
+    float lines MEANING("Lines since the pass began");
+    uint number;
+
+    static auto of(const Raster_clock& clock, const imaging_video_transport transport, const uint line, const float driving) -> Head_pass {
+        constexpr float slowest = 0.2F;
+        const uint field = clock.field(line);
+        const uint count = metal::max(transport.passes, 1U);
+        const float lines = float(clock.field_lines(field));
+        const float down = float(clock.within(line)) + 0.5F;
+        const float swing = 0.5F / (metal::max(transport.switch_rate, slowest) * clock.signal.standard.raster.line);
+        const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
+        const float passes = (down + place) * float(count) / lines;
+        const float ended = metal::floor(passes);
+        const uint number = (clock.signal.frame * clock.fields() + field) * count + uint(int(ended));
+        const float away = down / lines - transport.tracking_position;
+        const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
+        const float tracked = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
+        return {passes - ended, number % metal::max(transport.heads, 2U) == 1U ? tracked * (1.0F - transport.clog) : tracked, (passes - ended) * lines / float(count), number};
+    }
+
+    auto error(const imaging_video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
+
+    auto color(const Raster_clock& clock, const imaging_video_transport transport) const -> metal::float2x2 {
+        const float4 draws = unit_draws(hashed(int4(int(number), 0, 1, 0), clock.lasting(Disturbance::hue)));
+        const auto left = [&](const float span) { return metal::exp(-lines / metal::max(span, FLT_EPSILON)); };
+        const float turned = transport.head_hue * normal_quantile(draws.x) * left(transport.head_hue_lines);
+        return rotation(turned) * (1.0F - transport.head_paling * draws.y * left(transport.head_paling_lines));
+    }
+};
+
+struct Oscillators {
+    float phase;
+    float down;
+    float end;
+    uint field;
+    float2 levels;
+    float2 burst;
+    float before MEANING("Mean level of the line before");
+    bool heard MEANING("Whether a field pulse has reached the set");
+
+    static auto resting(const Raster_clock& clock, const imaging_video_receiver receiver, const float before) -> Oscillators {
+        const uint last = clock.fields() - 1U;
+        const float lines = float(clock.field_lines(last));
+        const uint turned = 4U * uint(int(receiver.horizontal_slip * 0x1p30F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
+        return {float(int(turned)) * 0x1p-32F, lines - 1.0F, lines, last, float2(sync_level, 0.0F), clock.burst(), before, false};
+    }
+
+    auto running(const Raster_clock& clock, const imaging_video_receiver receiver) const -> Oscillators {
+        const auto lasting = [&](const float swept) { return float(clock.field_lines(uint(swept))) + receiver.vertical_slip; };
+        const float round = float(clock.signal.standard.raster.lines) + float(clock.fields()) * receiver.vertical_slip;
+        const ulong ticks = ulong(metal::max(round, 1.0F) * float(ticks_per_line));
+        const float passed = float(clock.order(0U) * ticks_per_line % ticks) / float(ticks_per_line);
+        const auto over = [&](const uint, const float2 held) { return float2(held.x - lasting(held.y), held.y + 1.0F); };
+        const float2 free = fold(Steps<imaging_display_field_limit>(clock.fields() - 1U), float2(passed, 0.0F), over, [&](const float2 held) { return held.x >= lasting(held.y); });
+        return heard ? *this : Oscillators{phase, free.x - 1.0F, lasting(free.y), uint(free.y), levels, burst, before, false};
+    }
+
+    static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
+
+    [[gnu::always_inline]] auto followed(const Raster_clock clock, const imaging_video_receiver receiver, const uint line, const float4 pulse, const float2 seen_burst) const -> Oscillators {
+        constexpr float level_lines = 16.0F;
+        constexpr float burst_lines = 8.0F;
+        const float firmness = metal::saturate((pulse.z - pulse.y) / depth(levels));
+        const float2 seen = metal::mix(levels, pulse.yz, firmness / level_lines);
+        const float away = pulse.x - phase;
+        const float next = phase + receiver.horizontal_slip + firmness * (away - metal::rint(away)) / (1.0F + receiver.flywheel);
+        const auto broad = [&](const float mean) { return seen.y - mean > 0.5F * depth(seen); };
+        const float lines = float(clock.field_lines(field));
+        const float place = down + 1.0F;
+        const bool ending = place > 0.5F * lines;
+        const bool locks = (receiver.vertical_flywheel > 0.0F || place > imaging_video_pull_in * lines) && broad(pulse.w) && !broad(before);
+        const float ends = locks ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
+        const uint swept = locks ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
+        const uint following = (swept + 1U) % clock.fields();
+        const bool turned_over = place >= ends;
+        return {
+            next - metal::rint(next),
+            turned_over ? place - ends : place,
+            turned_over ? float(clock.field_lines(following)) + receiver.vertical_slip : ends,
+            turned_over ? following : swept,
+            seen,
+            metal::mix(burst, seen_burst, 1.0F / burst_lines),
+            pulse.w,
+            heard || locks
+        };
+    }
+
+    auto row(const Raster_clock clock, const float roll) const -> int {
+        const float lines = float(clock.field_lines(field));
+        const float place = metal::floor(down + roll * lines + 0.5F);
+        return clock.row(field, int(place - lines * metal::floor(place / lines)));
+    }
+
+    auto color(const Raster_clock& clock, const imaging_video_receiver receiver) const -> float2 {
+        const float2 wanted = clock.burst();
+        const float strength = metal::length(burst);
+        const float share = strength / burst_level;
+        const float gain = receiver.color_gain > 0.0F ? metal::min(1.0F / metal::max(share, FLT_EPSILON), receiver.color_gain) : 1.0F;
+        const float2 turn = rotation(float2(burst.x, -burst.y)) * wanted / metal::max(strength * burst_level, FLT_EPSILON);
+        const bool carried = clock.signal.wiring != imaging_video_wiring_component && !clock.sequential();
+        return carried ? (share < receiver.killer ? float2(0.0F) : gain * (rotation(-receiver.hue) * turn)) : float2(1.0F, 0.0F);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto phasor(const float turns) -> float2 {
+    float cosine;
+    const float sine = metal::fast::sincos(math_tau * (turns - metal::rint(turns)), cosine);
+    return float2(cosine, sine);
+}
+
+inline auto Raster_clock::Wave::operator()(const int column) const -> float2 { return phasor(start + step * (float(column) + 0.5F)); }
+
+static inline auto symmetric(const Low_pass pass) -> Filter<Low_pass> { return Filter{-pass.reach(), pass.reach(), pass}; }
+
+inline auto Raster_clock::between() const -> Filter<Low_pass> { return symmetric(pass(0.0F, 2.0F)); }
 
 // --- [ENCODING]
 
@@ -386,39 +502,6 @@ inline auto decoded(const imaging_video_decoder decoder, const thread Signal_lin
 
 // --- [TAPE]
 
-struct Head_pass {
-    float share;
-    float strength;
-    float lines MEANING("Lines since the pass began");
-    uint number;
-
-    static auto of(const Raster_clock& clock, const imaging_video_transport transport, const uint line, const float driving) -> Head_pass {
-        constexpr float slowest = 0.2F;
-        const uint field = clock.field(line);
-        const uint count = metal::max(transport.passes, 1U);
-        const float lines = float(clock.field_lines(field));
-        const float down = float(clock.within(line)) + 0.5F;
-        const float swing = 0.5F / (metal::max(transport.switch_rate, slowest) * clock.signal.standard.raster.line);
-        const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
-        const float passes = (down + place) * float(count) / lines;
-        const float ended = metal::floor(passes);
-        const uint number = (clock.signal.frame * clock.fields() + field) * count + uint(int(ended));
-        const float away = down / lines - transport.tracking_position;
-        const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
-        const float tracked = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
-        return {passes - ended, number % metal::max(transport.heads, 2U) == 1U ? tracked * (1.0F - transport.clog) : tracked, (passes - ended) * lines / float(count), number};
-    }
-
-    auto error(const imaging_video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
-
-    auto color(const Raster_clock& clock, const imaging_video_transport transport) const -> metal::float2x2 {
-        const float4 draws = unit_draws(hashed(int4(int(number), 0, 1, 0), clock.lasting(Disturbance::hue)));
-        const auto left = [&](const float span) { return metal::exp(-lines / metal::max(span, FLT_EPSILON)); };
-        const float turned = transport.head_hue * normal_quantile(draws.x) * left(transport.head_hue_lines);
-        return rotation(turned) * (1.0F - transport.head_paling * draws.y * left(transport.head_paling_lines));
-    }
-};
-
 static inline auto dropout(const Raster_clock clock, constant imaging_video_tape& tape, const float rate, const int column, const uint line) -> uint {
     constexpr uint bins = 4U;
     constexpr uint bins_per_lifetime = 16U;
@@ -509,80 +592,6 @@ inline auto played(constant imaging_video_tape& tape, const thread Signal_line& 
 }
 
 // --- [SYNCHRONIZING]
-
-struct Oscillators {
-    float phase;
-    float down;
-    float end;
-    uint field;
-    float2 levels;
-    float2 burst;
-    float before MEANING("Mean level of the line before");
-    bool heard MEANING("Whether a field pulse has reached the set");
-
-    static auto resting(const Raster_clock& clock, const imaging_video_receiver receiver, const float before) -> Oscillators {
-        const uint last = clock.fields() - 1U;
-        const float lines = float(clock.field_lines(last));
-        const uint turned = 4U * uint(int(receiver.horizontal_slip * 0x1p30F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
-        return {float(int(turned)) * 0x1p-32F, lines - 1.0F, lines, last, float2(sync_level, 0.0F), clock.burst(), before, false};
-    }
-
-    auto running(const Raster_clock& clock, const imaging_video_receiver receiver) const -> Oscillators {
-        const auto lasting = [&](const float swept) { return float(clock.field_lines(uint(swept))) + receiver.vertical_slip; };
-        const float round = float(clock.signal.standard.raster.lines) + float(clock.fields()) * receiver.vertical_slip;
-        const ulong ticks = ulong(metal::max(round, 1.0F) * float(ticks_per_line));
-        const float passed = float(clock.order(0U) * ticks_per_line % ticks) / float(ticks_per_line);
-        const auto over = [&](const uint, const float2 held) { return float2(held.x - lasting(held.y), held.y + 1.0F); };
-        const float2 free = fold(Steps<imaging_display_field_limit>(clock.fields() - 1U), float2(passed, 0.0F), over, [&](const float2 held) { return held.x >= lasting(held.y); });
-        return heard ? *this : Oscillators{phase, free.x - 1.0F, lasting(free.y), uint(free.y), levels, burst, before, false};
-    }
-
-    static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
-
-    [[gnu::always_inline]] auto followed(const Raster_clock clock, const imaging_video_receiver receiver, const uint line, const float4 pulse, const float2 seen_burst) const -> Oscillators {
-        constexpr float level_lines = 16.0F;
-        constexpr float burst_lines = 8.0F;
-        const float firmness = metal::saturate((pulse.z - pulse.y) / depth(levels));
-        const float2 seen = metal::mix(levels, pulse.yz, firmness / level_lines);
-        const float away = pulse.x - phase;
-        const float next = phase + receiver.horizontal_slip + firmness * (away - metal::rint(away)) / (1.0F + receiver.flywheel);
-        const auto broad = [&](const float mean) { return seen.y - mean > 0.5F * depth(seen); };
-        const float lines = float(clock.field_lines(field));
-        const float place = down + 1.0F;
-        const bool ending = place > 0.5F * lines;
-        const bool locks = (receiver.vertical_flywheel > 0.0F || place > imaging_video_pull_in * lines) && broad(pulse.w) && !broad(before);
-        const float ends = locks ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
-        const uint swept = locks ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
-        const uint following = (swept + 1U) % clock.fields();
-        const bool turned_over = place >= ends;
-        return {
-            next - metal::rint(next),
-            turned_over ? place - ends : place,
-            turned_over ? float(clock.field_lines(following)) + receiver.vertical_slip : ends,
-            turned_over ? following : swept,
-            seen,
-            metal::mix(burst, seen_burst, 1.0F / burst_lines),
-            pulse.w,
-            heard || locks
-        };
-    }
-
-    auto row(const Raster_clock clock, const float roll) const -> int {
-        const float lines = float(clock.field_lines(field));
-        const float place = metal::floor(down + roll * lines + 0.5F);
-        return clock.row(field, int(place - lines * metal::floor(place / lines)));
-    }
-
-    auto color(const Raster_clock& clock, const imaging_video_receiver receiver) const -> float2 {
-        const float2 wanted = clock.burst();
-        const float strength = metal::length(burst);
-        const float share = strength / burst_level;
-        const float gain = receiver.color_gain > 0.0F ? metal::min(1.0F / metal::max(share, FLT_EPSILON), receiver.color_gain) : 1.0F;
-        const float2 turn = rotation(float2(burst.x, -burst.y)) * wanted / metal::max(strength * burst_level, FLT_EPSILON);
-        const bool carried = clock.signal.wiring != imaging_video_wiring_component && !clock.sequential();
-        return carried ? (share < receiver.killer ? float2(0.0F) : gain * (rotation(-receiver.hue) * turn)) : float2(1.0F, 0.0F);
-    }
-};
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto swept(const Raster_clock clock, const imaging_video_receiver receiver, const float along, const float4 drawn, const float4 color, const Read signal)

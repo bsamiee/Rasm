@@ -10,9 +10,9 @@
 #include "textures.h"
 #include "view.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x3 {
     const auto along = [](const uint at) { return float3(uint3(0U, 1U, 2U) == at); };

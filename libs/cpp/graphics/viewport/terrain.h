@@ -11,10 +11,6 @@
 #include "view.h"
 #include "visibility.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum : uint32_t { viewport_terrain_most_steps = 512U };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(form) viewport_water_lines {
@@ -29,14 +25,14 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_water_role : u
     viewport_water_role_field MEANING("Trace with vector_contours at 1, 2 and so on for the lines over the water. Land lies below zero")
 } viewport_water_role;
 
-static_assert(sizeof(viewport_water_lines) == 20U && alignof(viewport_water_lines) == 4U);
-
 typedef struct viewport_hachure {
     packed_float2 place MEANING("Foot of the tick on the contour or ledge, in pixels of the height picture");
     packed_float2 tangent MEANING("Direction along the row there");
     float level MEANING("Height of the contour, or NaN to start at the height of the ledge itself");
     float fall MEANING("Height lost in the requested number of rings, in units of the picture");
 } viewport_hachure;
+
+enum : uint32_t { viewport_terrain_most_steps = 512U };
 
 typedef struct SUBJECT(form) viewport_hachures {
     packed_float2 cell PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Spacing of heights across and down") LANES("across", "down");
@@ -54,8 +50,6 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_hachure_role :
     viewport_hachure_role_paths MEANING("A vector_ribbon_path for each start, empty where the slope ends before a stroke can begin"),
     viewport_hachure_role_joints MEANING("Room for steps + 1 vector_joint rows per start. Values hold distance along the stroke, height and slope across and down")
 } viewport_hachure_role;
-
-static_assert(sizeof(viewport_hachure) == 24U && sizeof(viewport_hachures) == 40U && __builtin_offsetof(viewport_hachures, step) == 28U);
 
 typedef struct viewport_terrain {
     shading_camera_view camera;
@@ -90,5 +84,7 @@ typedef struct viewport_terrain_view {
 static_assert(sizeof(viewport_terrain_view) == 464U && alignof(viewport_terrain_view) == 8U && __builtin_offsetof(viewport_terrain_view, exposure) == 232U);
 #endif
 
+static_assert(sizeof(viewport_water_lines) == 20U && alignof(viewport_water_lines) == 4U);
+static_assert(sizeof(viewport_hachure) == 24U && sizeof(viewport_hachures) == 40U && __builtin_offsetof(viewport_hachures, step) == 28U);
 static_assert(sizeof(viewport_terrain) == 224U && alignof(viewport_terrain) == 4U);
 static_assert(__builtin_offsetof(viewport_terrain, cell) == 196U && __builtin_offsetof(viewport_terrain, identity) == 212U);

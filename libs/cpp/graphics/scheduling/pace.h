@@ -39,7 +39,7 @@ typedef struct scheduling_cost {
 
 static_assert(sizeof(scheduling_pace) == 12U && alignof(scheduling_pace) == 4U && sizeof(scheduling_clock) == 24U && alignof(scheduling_clock) == 8U && sizeof(scheduling_cost) == 40U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(scheduling_pace, shared) = {.command = 0.004F, .share = 0.5F, .timeout = 3.0F};
 PRESET(scheduling_pace, frame) = {.command = 0.008F, .share = 1.0F, .timeout = 1.0F};
@@ -60,7 +60,6 @@ PRESET(scheduling_pace, most) = {.command = 0.1F, .share = 1.0F, .timeout = 60.0
     scheduling_clock* clock, scheduling_pace pace, int64_t entered, int64_t now);
 
 [[gnu::nothrow]] double scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);
-
 [[gnu::nothrow]] uint32_t scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);
 
 [[gnu::nothrow]] MEANING("Seconds the command occupied, estimated from the queue if the GPU gave no plausible duration. An implausible measurement becomes 0") double scheduling_clock_occupied(
@@ -71,11 +70,8 @@ PRESET(scheduling_pace, most) = {.command = 0.1F, .share = 1.0F, .timeout = 60.0
 // --- [COSTS]
 
 [[gnu::nothrow]] double scheduling_cost_estimate(scheduling_cost cost, double work);
-
 [[gnu::nothrow]] uint32_t scheduling_cost_permits(scheduling_cost cost, double work, double seconds);
-
 [[gnu::nothrow]] scheduling_cost scheduling_cost_observe(scheduling_cost cost, double work, double seconds);
-
 [[gnu::nothrow]] scheduling_cost scheduling_cost_scale(scheduling_cost cost, double change, double work);
 
 #pragma clang assume_nonnull end

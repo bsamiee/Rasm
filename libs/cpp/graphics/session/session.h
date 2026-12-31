@@ -3,14 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __OBJC__
-#import <Metal/Metal.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
+
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,10 +21,7 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct REFERENCE graphics_shaders graphics_shaders;
-
 typedef struct REFERENCE graphics_stream graphics_stream;
-
-// --- [OPERATIONS_OF_A_CALL]
 
 typedef struct graphics_resource {
     METAL_OBJECT(MTLResource)
@@ -71,8 +68,6 @@ typedef struct graphics_fault {
     double most;
 } graphics_fault;
 
-// --- [PRESETS]
-
 typedef struct graphics_preset {
     const char* record MEANING("Type of the record, as field_ornament");
     const char* name;
@@ -94,7 +89,7 @@ static_assert(sizeof(graphics_resource) == 32U && sizeof(graphics_submission) ==
 [[gnu::nothrow]] MEANING("Looks shipped for a type of record, in the order their document states them, or of every type for null. Returns their count. Needs no session") size_t graphics_presets_read(
     const char* _Nullable record, const graphics_preset* _Nullable* _Nonnull presets);
 
-// --- [SESSION]
+// --- [SESSIONS]
 
 [[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock. It usually keeps an eighth of the memory the caller allows as it "
                          "opens, and no more than that share of the working set the device recommends") scheduling_status

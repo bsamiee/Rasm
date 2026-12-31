@@ -14,14 +14,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PICTURES]
-
-[[gnu::noinline]] static auto decoded(const float4 texel, const shading_color_pixel stored) -> float4 { return display_decoded(texel, stored); }
-
-static auto value(const metal::texture2d<float> image, const float2 uv, const bool smooth = true) -> float4 {
-    return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(unit_linear, uv) : image.sample(unit_nearest, uv);
-}
-
 struct Picture {
     metal::texture2d<float> image;
     shading_color_pixel stored;
@@ -46,14 +38,7 @@ struct Picture {
 
     auto absent(const float2 uv) const -> bool { return metal::is_null_texture(image) || (windowed && metal::any(metal::saturate(uv) != uv)); }
 
-    auto sampled(const float2 at, const metal::float2x2 steps) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
-        const bool software = stored.encoding.transfer != shading_color_transfer_linear || stored.alpha == shading_color_alpha_straight;
-        const float2 size = float2(texture_extent(image));
-        const auto decode = [&](const float4 texel) { return decoded(texel, stored); };
-        const auto gathered = [&] { return anisotropic(image, at * size, metal::float2x2(steps[0] * size, steps[1] * size), shading_texture_wrap_clamp, shading_texture_wrap_clamp, decode); };
-        return software ? gathered() : decode(image.sample(linear, at, metal::gradient2d(steps[0], steps[1])));
-    }
+    auto sampled(const float2 at, const metal::float2x2 steps) const -> float4;
 
     [[gnu::noinline]] auto operator()(const float2 uv, const metal::float2x2 steps = metal::float2x2(0.0F)) const -> float4 {
         const float2 at = mapped(metal::saturate(uv));
@@ -98,9 +83,8 @@ struct Picture_pair {
 
     auto has_depth(const bool incoming) const -> bool { return !metal::is_null_texture(incoming ? second_depth : first_depth); }
 
-    auto depth(const float2 uv, const bool incoming) const -> float { return value(incoming ? second_depth : first_depth, transition_oriented(uv, first.mirrored), false).x; }
-
-    auto guided(const float2 uv, const bool smooth) const -> float4 { return value(guide, uv, smooth); }
+    auto depth(const float2 uv, const bool incoming) const -> float;
+    auto guided(const float2 uv, const bool smooth) const -> float4;
 };
 
 struct Transition_textures {
@@ -150,6 +134,25 @@ struct Transition_textures {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::noinline]] static auto decoded(const float4 texel, const shading_color_pixel stored) -> float4 { return display_decoded(texel, stored); }
+
+static auto value(const metal::texture2d<float> image, const float2 uv, const bool smooth = true) -> float4 {
+    return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(unit_linear, uv) : image.sample(unit_nearest, uv);
+}
+
+inline auto Picture::sampled(const float2 at, const metal::float2x2 steps) const -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
+    const bool software = stored.encoding.transfer != shading_color_transfer_linear || stored.alpha == shading_color_alpha_straight;
+    const float2 size = float2(texture_extent(image));
+    const auto decode = [&](const float4 texel) { return decoded(texel, stored); };
+    const auto gathered = [&] { return anisotropic(image, at * size, metal::float2x2(steps[0] * size, steps[1] * size), shading_texture_wrap_clamp, shading_texture_wrap_clamp, decode); };
+    return software ? gathered() : decode(image.sample(linear, at, metal::gradient2d(steps[0], steps[1])));
+}
+
+inline auto Picture_pair::depth(const float2 uv, const bool incoming) const -> float { return value(incoming ? second_depth : first_depth, transition_oriented(uv, first.mirrored), false).x; }
+
+inline auto Picture_pair::guided(const float2 uv, const bool smooth) const -> float4 { return value(guide, uv, smooth); }
 
 template <typename Geometry>
 static inline auto written(const Transition_textures textures, const effect_transition_scene& scene, const Geometry& geometry) -> void {

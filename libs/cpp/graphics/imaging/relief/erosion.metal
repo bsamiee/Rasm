@@ -119,6 +119,21 @@ struct Exchange {
     float3 runoff MEANING("Water that leaves to the right and down, and the power it has");
 };
 
+struct Level {
+    metal::array<metal::texture2d<float, metal::access::read>, held_planes> held;
+    Chart_borders borders;
+
+    auto layers(uint2 at) const -> Layers;
+
+    template <typename State, typename Step>
+    [[gnu::always_inline]] auto fold_neighbors(uint2 pixel, const Layers& center, State start, Step step) const -> State;
+
+    MEANING("Covered texels that take what runs off a chart into this texel past it, as far in as a step of the next chart reaches, less what four texels smear") auto landing(
+        uint2 pixel, Covered_texels under) const -> metal::array<Covered_texels, 2>;
+
+    auto exchanged(uint2 pixel, const Layers& center, imaging_relief_crossing arrived) const -> Exchange;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto step_length() -> float { return metal::sqrt(domain->texel_size.x * domain->texel_size.y); }
@@ -163,115 +178,109 @@ auto averaged(const metal::texture2d<float, metal::access::sample> image, const 
     return metal::is_null_texture(image) ? absent : held();
 }
 
-struct Level {
-    metal::array<metal::texture2d<float, metal::access::read>, held_planes> held;
-    Chart_borders borders;
-
-    auto layers(const uint2 at) const -> Layers {
+inline auto Level::layers(const uint2 at) const -> Layers {
 #pragma METAL fp math_mode(safe)
-        const float4 state = held[plane_state].read(at);
-        const float2 rim = held[plane_brim].read(at).xy;
-        const float3 heights = state.x + float3(0.0F, state.y, state.y + process->storm.film * state.z);
-        const float lip = metal::max(rim.x, heights.y);
-        const float brim = rim.y < 0.0F ? heights.y : lip;
-        return {.state = state, .rim = rim, .heights = float3(heights.xy, metal::max(heights.z, brim)), .brim = brim, .lip = lip, .peak = lip + metal::max(rim.y, 0.0F), .ponds = brim > heights.z};
-    }
+    const float4 state = held[plane_state].read(at);
+    const float2 rim = held[plane_brim].read(at).xy;
+    const float3 heights = state.x + float3(0.0F, state.y, state.y + process->storm.film * state.z);
+    const float lip = metal::max(rim.x, heights.y);
+    const float brim = rim.y < 0.0F ? heights.y : lip;
+    return {.state = state, .rim = rim, .heights = float3(heights.xy, metal::max(heights.z, brim)), .brim = brim, .lip = lip, .peak = lip + metal::max(rim.y, 0.0F), .ponds = brim > heights.z};
+}
 
-    template <typename State, typename Step>
-    [[gnu::always_inline]] auto fold_neighbors(const uint2 pixel, const Layers& center, const State start, const Step step) const -> State {
-        constexpr float steepest_floor = 0.25F;
-        const float4 stance = held[plane_stance].read(pixel);
-        const float2 size(domain->texel_size);
-        const bool2 closed = !wraps(*domain, shading_texture_wrap_periodic) && !wraps(*domain, shading_texture_wrap_transparent_black);
-        const uint own = borders.chart(pixel);
-        return fold(Steps<8U>(own != 0U ? 8U : 0U), start, [&](const uint neighbor, const State before) {
-            const uint index = neighbor + uint(neighbor >= 4U);
-            const int2 offset = int2(uint2(index % 3U, index / 3U)) - 1;
-            const int2 beside = texel_index(*domain, int2(pixel) + offset, borders.extent);
-            const uint2 at = uint2(metal::max(beside, 0));
-            const uint chart = metal::all(beside >= 0) ? borders.chart(at) : 0U;
-            const auto met = [&] {
+template <typename State, typename Step>
+[[gnu::always_inline]] inline auto Level::fold_neighbors(const uint2 pixel, const Layers& center, const State start, const Step step) const -> State {
+    constexpr float steepest_floor = 0.25F;
+    const float4 stance = held[plane_stance].read(pixel);
+    const float2 size(domain->texel_size);
+    const bool2 closed = !wraps(*domain, shading_texture_wrap_periodic) && !wraps(*domain, shading_texture_wrap_transparent_black);
+    const uint own = borders.chart(pixel);
+    return fold(Steps<8U>(own != 0U ? 8U : 0U), start, [&](const uint neighbor, const State before) {
+        const uint index = neighbor + uint(neighbor >= 4U);
+        const int2 offset = int2(uint2(index % 3U, index / 3U)) - 1;
+        const int2 beside = texel_index(*domain, int2(pixel) + offset, borders.extent);
+        const uint2 at = uint2(metal::max(beside, 0));
+        const uint chart = metal::all(beside >= 0) ? borders.chart(at) : 0U;
+        const auto met = [&] {
 #pragma METAL fp math_mode(safe)
-                const bool inside = chart != 0U;
-                const float4 beyond = inside ? held[plane_stance].read(at) : stance;
-                const float bed = center.heights.x;
-                const Layers other = inside ? layers(at) : Layers{.state = {}, .rim = {}, .heights = float3(bed), .brim = bed, .lip = bed, .peak = bed, .ponds = false};
-                const float2 across = float2(offset) * size;
-                const float2 reach = across * (0.5F * (stance.w + beyond.w));
-                const float distance = metal::length(reach);
-                const float width = safe_div(size.x * size.y, metal::length_squared(across));
-                const float pulled = 0.5F * metal::dot(reach, stance.xy + beyond.xy);
-                const float upward = 0.5F * (stance.z + beyond.z);
-                const float3 drop = (1.0F + metal::min(stance.z, 0.0F) + metal::min(beyond.z, 0.0F)) * (center.heights - other.heights.yyz) + pulled;
-                const float level_drop = upward * (center.brim - other.brim) + pulled;
-                const float falls = center.ponds ? level_drop : drop.z;
-                const float rises = other.ponds ? -level_drop : -drop.z;
-                const float3 threshold = distance * float3(process->ground.strength, process->ground.repose, 0.0F);
-                const auto over = [&](const float height) { return upward > steepest_floor ? height - pulled / upward : -INFINITY; };
-                return Neighbor{
-                    .at = at,
-                    .inside = inside,
-                    .ratio = beyond.w / stance.w,
-                    .reach = reach / (stance.w * step_length()),
-                    .grade = safe_div(falls, distance),
-                    .bend = width * (other.heights.x - bed),
-                    .outflow = width * metal::max(float3(drop.xy, falls) - threshold, 0.0F),
-                    .inflow = width * metal::max(float3(-drop.xy, rises) - threshold, 0.0F),
-                    .depths = other.state.yzw,
-                    .rising = safe_div(rises, distance),
-                    .spill = over(other.lip + leaning(distance)),
-                    .peak = over(other.peak),
-                };
+            const bool inside = chart != 0U;
+            const float4 beyond = inside ? held[plane_stance].read(at) : stance;
+            const float bed = center.heights.x;
+            const Layers other = inside ? layers(at) : Layers{.state = {}, .rim = {}, .heights = float3(bed), .brim = bed, .lip = bed, .peak = bed, .ponds = false};
+            const float2 across = float2(offset) * size;
+            const float2 reach = across * (0.5F * (stance.w + beyond.w));
+            const float distance = metal::length(reach);
+            const float width = safe_div(size.x * size.y, metal::length_squared(across));
+            const float pulled = 0.5F * metal::dot(reach, stance.xy + beyond.xy);
+            const float upward = 0.5F * (stance.z + beyond.z);
+            const float3 drop = (1.0F + metal::min(stance.z, 0.0F) + metal::min(beyond.z, 0.0F)) * (center.heights - other.heights.yyz) + pulled;
+            const float level_drop = upward * (center.brim - other.brim) + pulled;
+            const float falls = center.ponds ? level_drop : drop.z;
+            const float rises = other.ponds ? -level_drop : -drop.z;
+            const float3 threshold = distance * float3(process->ground.strength, process->ground.repose, 0.0F);
+            const auto over = [&](const float height) { return upward > steepest_floor ? height - pulled / upward : -INFINITY; };
+            return Neighbor{
+                .at = at,
+                .inside = inside,
+                .ratio = beyond.w / stance.w,
+                .reach = reach / (stance.w * step_length()),
+                .grade = safe_div(falls, distance),
+                .bend = width * (other.heights.x - bed),
+                .outflow = width * metal::max(float3(drop.xy, falls) - threshold, 0.0F),
+                .inflow = width * metal::max(float3(-drop.xy, rises) - threshold, 0.0F),
+                .depths = other.state.yzw,
+                .rising = safe_div(rises, distance),
+                .spill = over(other.lip + leaning(distance)),
+                .peak = over(other.peak),
             };
-            const bool open = !metal::any(closed && beside != int2(pixel) + offset);
-            return open && (chart == own || chart == 0U) ? step(met(), before) : before;
-        });
-    }
-
-    MEANING("Covered texels that take what runs off a chart into this texel past it, as far in as a step of the next chart reaches, less what four texels smear") auto landing(
-        const uint2 pixel, const Covered_texels under) const -> metal::array<Covered_texels, 2> {
-        constexpr float smeared = 0.25F;
-        const imaging_continuation there = borders.place(pixel);
-        const uint next = borders.chart(under.closest());
-        const float2 toward =
-            fold_neighbors(pixel, layers(pixel), float2(0.0F), [&](const Neighbor& neighbor, const float2 sum) { return borders.covers(neighbor.at) ? sum + safe_normalize(neighbor.reach) : sum; });
-        const float2 back = safe_normalize(toward) * step_length() / float2(domain->texel_size);
-        const auto met = [&](const float way, const float aside) {
-            const float2 off = back * way + float2(-back.y, back.x) * aside;
-            const float2 point = float2(there.texel) - 0.5F + off.x * float2(there.right) + off.y * float2(there.down);
-            return Covered_texels::around(point, borders.extent, [&](const uint2 at) { return borders.covers(at) && borders.chart(at) == next; });
         };
-        const float border = fold(Steps<4U>(), 0.0F, [&](const uint index, const float before) {
-            const float way = 0.25F * float(index + 1U);
-            return met(way, 0.0F).total() >= 0.5F ? way : before;
-        });
-        const float ratio = held[plane_stance].read(under.closest()).w / held[plane_stance].read(pixel).w;
-        const float pulled = border * metal::saturate(1.0F + smeared - ratio);
-        const metal::array<Covered_texels, 2> spread{{met(pulled, -smeared), met(pulled, smeared)}};
-        return spread[0].total() + spread[1].total() > 0.0F ? spread : metal::array<Covered_texels, 2>{{under, under}};
-    }
+        const bool open = !metal::any(closed && beside != int2(pixel) + offset);
+        return open && (chart == own || chart == 0U) ? step(met(), before) : before;
+    });
+}
 
-    auto exchanged(const uint2 pixel, const Layers& center, const imaging_relief_crossing arrived) const -> Exchange {
-        const float2 whole = held[plane_share].read(pixel).xy;
-        const float2 salts = read_or(held[plane_crust], pixel, float4(0.0F)).xy;
-        const float dose = doses->x / held[plane_stance].read(pixel).w;
-        return fold_neighbors(pixel, center, Exchange{arrived, float4(0.0F), float3(0.0F)}, [&](const Neighbor& neighbor, const Exchange sum) {
-            const auto beside = [&](const uint plane) { return neighbor.inside ? read_or(held[plane], neighbor.at, float4(0.0F)) : float4(0.0F); };
-            const float inner = float(neighbor.inside);
-            const float2 leaving = safe_div(flow(neighbor.outflow, neighbor.grade), whole);
-            const float2 entering = safe_div(flow(neighbor.inflow, neighbor.rising), beside(plane_share).xy) * neighbor.ratio;
-            const float3 sent = center.state.yzw * leaving.xyy;
-            const float3 received = neighbor.depths * entering.xyy * float3(neighbor.ratio, 1.0F, 1.0F);
-            const float4 grains = float4(sum.gain.matter) + (received.x + dose * received.z) * float4(beside(plane_matter).rgb, 1.0F);
-            const float2 dissolved = beside(plane_crust).xy * entering.y - salts * leaving.y;
-            return Exchange{
-                {packed_float4(grains), packed_float3(float3(sum.gain.depths) + (received - sent)), packed_float2(float2(sum.gain.dissolved) + dissolved)},
-                sum.stands + float4(neighbor.outflow.x, inner * neighbor.outflow.z, neighbor.inflow.z, neighbor.bend),
-                sum.runoff + sent.y * float3(neighbor.reach, inner * neighbor.grade)
-            };
-        });
-    }
-};
+inline auto Level::landing(const uint2 pixel, const Covered_texels under) const -> metal::array<Covered_texels, 2> {
+    constexpr float smeared = 0.25F;
+    const imaging_continuation there = borders.place(pixel);
+    const uint next = borders.chart(under.closest());
+    const float2 toward =
+        fold_neighbors(pixel, layers(pixel), float2(0.0F), [&](const Neighbor& neighbor, const float2 sum) { return borders.covers(neighbor.at) ? sum + safe_normalize(neighbor.reach) : sum; });
+    const float2 back = safe_normalize(toward) * step_length() / float2(domain->texel_size);
+    const auto met = [&](const float way, const float aside) {
+        const float2 off = back * way + float2(-back.y, back.x) * aside;
+        const float2 point = float2(there.texel) - 0.5F + off.x * float2(there.right) + off.y * float2(there.down);
+        return Covered_texels::around(point, borders.extent, [&](const uint2 at) { return borders.covers(at) && borders.chart(at) == next; });
+    };
+    const float border = fold(Steps<4U>(), 0.0F, [&](const uint index, const float before) {
+        const float way = 0.25F * float(index + 1U);
+        return met(way, 0.0F).total() >= 0.5F ? way : before;
+    });
+    const float ratio = held[plane_stance].read(under.closest()).w / held[plane_stance].read(pixel).w;
+    const float pulled = border * metal::saturate(1.0F + smeared - ratio);
+    const metal::array<Covered_texels, 2> spread{{met(pulled, -smeared), met(pulled, smeared)}};
+    return spread[0].total() + spread[1].total() > 0.0F ? spread : metal::array<Covered_texels, 2>{{under, under}};
+}
+
+inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imaging_relief_crossing arrived) const -> Exchange {
+    const float2 whole = held[plane_share].read(pixel).xy;
+    const float2 salts = read_or(held[plane_crust], pixel, float4(0.0F)).xy;
+    const float dose = doses->x / held[plane_stance].read(pixel).w;
+    return fold_neighbors(pixel, center, Exchange{arrived, float4(0.0F), float3(0.0F)}, [&](const Neighbor& neighbor, const Exchange sum) {
+        const auto beside = [&](const uint plane) { return neighbor.inside ? read_or(held[plane], neighbor.at, float4(0.0F)) : float4(0.0F); };
+        const float inner = float(neighbor.inside);
+        const float2 leaving = safe_div(flow(neighbor.outflow, neighbor.grade), whole);
+        const float2 entering = safe_div(flow(neighbor.inflow, neighbor.rising), beside(plane_share).xy) * neighbor.ratio;
+        const float3 sent = center.state.yzw * leaving.xyy;
+        const float3 received = neighbor.depths * entering.xyy * float3(neighbor.ratio, 1.0F, 1.0F);
+        const float4 grains = float4(sum.gain.matter) + (received.x + dose * received.z) * float4(beside(plane_matter).rgb, 1.0F);
+        const float2 dissolved = beside(plane_crust).xy * entering.y - salts * leaving.y;
+        return Exchange{
+            {packed_float4(grains), packed_float3(float3(sum.gain.depths) + (received - sent)), packed_float2(float2(sum.gain.dissolved) + dissolved)},
+            sum.stands + float4(neighbor.outflow.x, inner * neighbor.outflow.z, neighbor.inflow.z, neighbor.bend),
+            sum.runoff + sent.y * float3(neighbor.reach, inner * neighbor.grade)
+        };
+    });
+}
 
 }
 
@@ -366,8 +375,6 @@ struct Level {
         return metal::any(heading != 0.0F) ? horizon_slope(sampled, size, search, from, safe_normalize(heading), least) : least;
     };
 
-    // --- [STANCE]
-
     const Chart_borders borders{charts, extent};
     const imaging_continuation place = borders.place(pixel);
     const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], float2(place.texel), extent, absent); };
@@ -381,8 +388,6 @@ struct Level {
     const float area = metal::length(metal::cross(located.dx, located.dy)) / (finest.x * finest.y);
     const float stretch = metal::sqrt((area > 0.0F ? area : 1.0F) * metal::abs(wedge(float2(place.right), float2(place.down))));
     stances.write(float4(Chart_turn::of(float2(place.right), float2(place.down)).vector(stance.xy), stance.z, stretch), pixel);
-
-    // --- [WEATHER]
 
     const float steepness = metal::length(stance.xy);
     const float2 falling = safe_normalize(stance.xy);
@@ -521,8 +526,6 @@ struct Level {
     const float dusted = struck * arriving.y;
     const float3 brought = state.yzw + float3(exchange.gain.depths) + float3(dusted, arriving.x * travel, 0.0F);
 
-    // --- [LOSS]
-
     const float3 wind = read_or(held[plane_wind], pixel, float4(0.0F)).xyz;
     const imaging_continuation place = level.borders.place(texel);
     const float2 before = float2(place.texel) - wind.xy * step_length() / float2(domain->texel_size);
@@ -544,8 +547,6 @@ struct Level {
     const float beaten = struck * bed.beating * arriving.x * yielding * bared;
     const float worn = cut + metal::max(beaten - metal::min(beaten * bed.rounding / (2.0F * travel * travel), limit) * exchange.stands.w, 0.0F);
     const float crumbled = yielding * 2.0F * limit * exchange.stands.x * metal::min(struck, 1.0F);
-
-    // --- [LOAD]
 
     const float wet = metal::saturate(safe_div(carried.y, fallen * travel));
     const float absorbed = run_share(bed.soaking * control(imaging_erosion_role_pores, float4(1.0F)).r, travel);

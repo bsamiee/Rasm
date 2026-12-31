@@ -114,7 +114,6 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 } material_pressing;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
@@ -129,6 +128,8 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Nearest_shape {
     Dual<2> outside MEANING("Meters to its edge, below 0 inside it") = INFINITY;

@@ -12,10 +12,6 @@
 
 CONSTANT uint32_t chain_length_block MEANING("Joints one thread adds up") = 64U;
 
-#ifdef __METAL_VERSION__
-constexpr constant uint chain_restart = 1U << 31U;
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Chain_link {
@@ -36,6 +32,12 @@ struct Chain_count {
 static_assert(sizeof(Chain_link) == 8U && sizeof(Chain_place) == 8U && sizeof(Chain_count) == 8U);
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint chain_restart = 1U << 31U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Path_length {
     float length;

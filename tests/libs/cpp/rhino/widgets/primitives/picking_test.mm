@@ -26,7 +26,7 @@ namespace {
 constexpr test::Top_view top{.port = {240, 120}, .pixels_per_unit = 8.0, .eye = 20.0, .depth = {1.0, 40.0}};
 constexpr double pickbox_radius = 12.0;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& target = ON_3dPoint::Origin, test::Display_list data = {}) -> std::optional<Hit> {
     ON::Begin();

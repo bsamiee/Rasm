@@ -28,11 +28,11 @@
 
 namespace effects {
 
+namespace {
+
 using imaging::Image;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr effect_placement everywhere{
     .mix = 1.0F,
@@ -43,6 +43,8 @@ constexpr effect_placement everywhere{
     .across = shading_texture_wrap_clamp,
     .down = shading_texture_wrap_clamp
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto drawn(const Image& image, std::string effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, std::span<const std::array<_Float16, 4>> colors = {}) {
     const auto palette = colors.empty() ? image.uniform(std::uint64_t{}) : imaging::checked(image.gpu.upload(colors));

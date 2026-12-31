@@ -77,7 +77,6 @@ struct Record_bytes {
     auto operator=(const Record_bytes& other) -> Record_bytes& { return *this = Record_bytes{other}; }
 
     auto operator=(Record_bytes&&) -> Record_bytes& = default;
-
     ~Record_bytes() = default;
 
     std::vector<std::byte> record{};
@@ -232,6 +231,17 @@ struct Catalog {
     auto kept(std::string text) const [[clang::lifetimebound]] -> const std::string&;
 };
 
+struct Library;
+
+}
+
+struct material_library {
+    std::shared_ptr<const graphics::materials::Catalog> catalog;
+    std::shared_ptr<const graphics::materials::Library> state;
+};
+
+namespace graphics::materials {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NAMES]
@@ -377,21 +387,12 @@ auto indexed(const std::string& path, std::size_t index) -> std::string;
 
 auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at = {}, std::optional<const std::string&> place = {}) -> std::vector<Part>;
 
-// --- [COMPARISON]
+// --- [DEFINITIONS]
 
 auto holds(const Definition& definition, const auto& wanted) -> bool {
     return std::ranges::any_of(definition.parameters, wanted) || std::ranges::any_of(definition.parts, [&](const Definition* _Nullable part) { return part != nullptr && holds(*part, wanted); });
 }
 
-// --- [LIBRARIES]
-
-struct Library;
-
 }
-
-struct material_library {
-    std::shared_ptr<const graphics::materials::Catalog> catalog;
-    std::shared_ptr<const graphics::materials::Library> state;
-};
 
 #pragma clang assume_nonnull end

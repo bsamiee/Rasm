@@ -86,6 +86,8 @@ private:
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Glass_pane {
     Surface_location at;
     float2 half_extent;

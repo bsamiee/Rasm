@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
@@ -106,6 +107,8 @@ static_assert(sizeof(material_history) == 104U && alignof(material_history) == 8
 static_assert(sizeof(material_loss_reading) == 20U && alignof(material_loss_reading) == 4U);
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 static_assert(sizeof(Differential) == 12U);
 

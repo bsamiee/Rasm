@@ -60,7 +60,18 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_constant 
     imaging_flare_constant_reflections MEANING("True when the lens contributes reflected light")
 } imaging_flare_constant;
 
-// --- [LAMP]
+typedef struct imaging_flare_part {
+    packed_float2 origin MEANING("First pixel drawn in the whole picture");
+    packed_float2 whole MEANING("Pixels of the whole picture");
+
+#ifdef __METAL_VERSION__
+    auto side() const -> float { return metal::min(whole.x, whole.y); }
+
+    auto placed(const float2 pixel) const -> float2 { return float2(origin) + pixel; }
+#endif
+} imaging_flare_part;
+
+// --- [LAMPS]
 
 typedef struct SUBJECT(light) imaging_lamp {
     imaging_anchor anchor SUPPLIED("Place on the picture, or a target the camera sees");
@@ -71,7 +82,7 @@ typedef struct SUBJECT(light) imaging_lamp {
     float measured PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light read from the scene at its place, where its stated light is then a factor on what is read. 0 outside the frame");
 } imaging_lamp;
 
-// --- [DRAWN_FLARES]
+// --- [FLARES]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_shape : uint32_t {
     imaging_flare_shape_glow,
@@ -149,7 +160,7 @@ typedef struct SUBJECT(light) imaging_flare {
     uint32_t elements SUPPLIED("Rows of imaging_flare_element");
 } imaging_flare;
 
-// --- [GHOSTS_OF_A_PICTURE]
+// --- [GHOSTS]
 
 typedef struct SUBJECT(light) imaging_ghost_copies {
     uint32_t count PARAMETER(parameter_unit_one, 0, imaging_ghost_limit, "Reflections between pairs of faces, each an image of the whole picture. 0 for none") USUAL(0, 8);
@@ -174,17 +185,6 @@ typedef struct SUBJECT(light) imaging_shafts {
     shading_random_seed seed;
 } imaging_shafts;
 
-typedef struct imaging_flare_part {
-    packed_float2 origin MEANING("First pixel drawn in the whole picture");
-    packed_float2 whole MEANING("Pixels of the whole picture");
-
-#ifdef __METAL_VERSION__
-    auto side() const -> float { return metal::min(whole.x, whole.y); }
-
-    auto placed(const float2 pixel) const -> float2 { return float2(origin) + pixel; }
-#endif
-} imaging_flare_part;
-
 static_assert(sizeof(imaging_flare_part) == 16U && alignof(imaging_flare_part) == 4U);
 static_assert(sizeof(imaging_anchor) == 164U && alignof(imaging_anchor) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_element) == 352U && alignof(imaging_flare_element) == 4U);
@@ -197,21 +197,9 @@ static_assert(__builtin_offsetof(imaging_shafts, reach) == 196U && __builtin_off
 
 #ifndef __METAL_VERSION__
 
-#pragma clang assume_nonnull begin
-
-// --- [ELEMENTS]
-
-MEMBER(imaging_flare_element, scaled(self:by:)) static inline imaging_flare_element imaging_flare_element_scaled(imaging_flare_element element, const float size) {
-    element.size *= size;
-    element.width *= size;
-    element.softness *= size;
-    element.pitch *= size;
-    element.offset.x *= size;
-    element.offset.y *= size;
-    return element;
-}
-
 // --- [PLANS]
+
+#pragma clang assume_nonnull begin
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : uint32_t {
     imaging_flare_role_scene MEANING("The whole picture, linear, in which lamps are measured and whose bright light casts shafts and shows in the glass"),
@@ -228,7 +216,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
 } imaging_flare_role;
 
 ROWS(imaging_lamp);
-
 ROWS(imaging_flare_element);
 
 typedef struct SUBJECT(light) imaging_flare_scene {
@@ -247,7 +234,25 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     shading_kernel_origin whole SUPPLIED("Pixels of the whole picture. 0 where all of it is drawn");
 } imaging_flare_scene;
 
+#pragma clang assume_nonnull end
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ELEMENTS]
+
+MEMBER(imaging_flare_element, scaled(self:by:)) static inline imaging_flare_element imaging_flare_element_scaled(imaging_flare_element element, const float size) {
+    element.size *= size;
+    element.width *= size;
+    element.softness *= size;
+    element.pitch *= size;
+    element.offset.x *= size;
+    element.offset.y *= size;
+    return element;
+}
+
+// --- [PLANS]
+
+#pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
     const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -261,23 +266,7 @@ typedef struct SUBJECT(light) imaging_flare_scene {
 
 #ifdef __METAL_VERSION__
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SOURCES]
-
-[[gnu::always_inline]] static inline auto anchor_point(const imaging_anchor anchor) -> float3 {
-    const float4 target = float4(anchor.target);
-    const auto stated = [&](const imaging_anchor_flags flag) { return (uint(anchor.flags) & uint(flag)) != 0U; };
-    const Projected source = stated(imaging_anchor_flags_target) ? camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F)) : Projected{float2(anchor.position), INFINITY};
-    return present(float3(source.point, stated(imaging_anchor_flags_foremost) ? 0.0F : source.depth), present(source.point));
-}
-
-template <typename T>
-static inline auto falloff_power(const T share, const float power) -> T {
-    return metal::select(T(0.0F), power == 0.0F ? T(1.0F) : metal::powr(metal::max(share, T(0.0F)), T(power)), share > 0.0F);
-}
-
-// --- [ELEMENTS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Flare_view {
     imaging_lens_pupil pupil;
@@ -341,6 +330,24 @@ struct Flare_copy {
     float scale;
     float sign;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SOURCES]
+
+[[gnu::always_inline]] static inline auto anchor_point(const imaging_anchor anchor) -> float3 {
+    const float4 target = float4(anchor.target);
+    const auto stated = [&](const imaging_anchor_flags flag) { return (uint(anchor.flags) & uint(flag)) != 0U; };
+    const Projected source = stated(imaging_anchor_flags_target) ? camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F)) : Projected{float2(anchor.position), INFINITY};
+    return present(float3(source.point, stated(imaging_anchor_flags_foremost) ? 0.0F : source.depth), present(source.point));
+}
+
+template <typename T>
+static inline auto falloff_power(const T share, const float power) -> T {
+    return metal::select(T(0.0F), power == 0.0F ? T(1.0F) : metal::powr(metal::max(share, T(0.0F)), T(power)), share > 0.0F);
+}
+
+// --- [ELEMENTS]
 
 static inline auto flare_glow(const thread Flare_view& view, const Flare_copy copy) -> Flare_shade {
     constexpr float half_of_light = 3.0F;
@@ -505,4 +512,5 @@ template <typename Tap>
     };
     return metal::isnan(source.z) ? float4(0.0F) : gathered();
 }
+
 #endif

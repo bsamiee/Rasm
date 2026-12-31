@@ -126,6 +126,8 @@ typedef struct SUBJECT(form) material_formwork {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Lift {
     Dual<2> below MEANING("Meters under the top of the lift");
     Dual<2> above MEANING("Meters over its foot");

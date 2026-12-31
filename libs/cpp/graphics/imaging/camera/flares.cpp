@@ -131,6 +131,8 @@ auto shaded(Plan& plan, const imaging_shafts& shafts, const Seen& seen, Resource
         {.resources = {before, levels > 1U ? downsampled(plan, behind, seen.picture, levels) : behind}, .records = {Record{shafts}, seen.part}, .reach = {Reach{}}});
 }
 
+// --- [PLANS]
+
 auto planned(const imaging_flare_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(scene, request).transform([&] {
         Plan plan{request, imaging_flare_role_light};

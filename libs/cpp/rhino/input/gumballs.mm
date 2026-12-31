@@ -1218,6 +1218,12 @@ public:
     }
 
 private:
+    struct Native_sample {
+        CRhinoGumballFrame frame;
+        rhino_gumball_drag result;
+        widgets::Pointer pointer;
+    };
+
     auto eligible(const CRhinoViewport& viewport) const -> bool {
         const auto serial = viewport.RuntimeSerialNumber();
         return (scope_ == 0U || scope_ == serial) && (!press_ || press_->viewport == serial) && sees(m_dc.BaseGumball(), viewport);
@@ -1275,12 +1281,6 @@ private:
         };
         return result_of(press_->baseline, pose, m_dc.PreTransform(), *press_, subjects_, settings.m_bRelocateGumball, options_.geometry_actions);
     }
-
-    struct Native_sample {
-        CRhinoGumballFrame frame;
-        rhino_gumball_drag result;
-        widgets::Pointer pointer;
-    };
 
     std::span<const CRhinoObjRef> subjects_;
     const Drag_options& options_;

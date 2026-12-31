@@ -78,6 +78,7 @@ private:
     static constexpr constant float smooth_cusps = 0.12F;
     static constexpr constant float focus_gain_blend = 0.3F;
     static constexpr constant float compression_threshold = 0.75F;
+    static constexpr constant uint halvings = FLT_MANT_DIG;
 
     template <typename T>
     static auto cone_response(const T value) -> T {
@@ -243,8 +244,6 @@ private:
         return jm.x <= 0.0F || jm.y <= 0.0F || jm.x > limit_j ? float2(metal::max(jm.x, 0.0F), 0.0F) : compressed();
     }
 
-    static constexpr constant uint halvings = FLT_MANT_DIG;
-
     auto reach_limit(const float hue) const -> float {
         const float achromatic = metal::fast::powr(limit_j / imaging_aces_reference, 1.0F / gamma);
         const float2 direction = hue_axis(hue);
@@ -305,24 +304,28 @@ typedef struct imaging_aces {
 static_assert(sizeof(imaging_aces_rendering) == 380U && alignof(imaging_aces_rendering) == 4U);
 static_assert(sizeof(imaging_aces) == 392U && alignof(imaging_aces) == 8U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::nothrow]]
 MEANING("Rendering for a display whose brightest light is peak in cd/m2 and whose primaries are those of limit under D65. The light it takes is ACEScg. The light it gives has the primaries of "
-        "limit, 1 for 100 cd/m2") imaging_aces_rendering imaging_aces_rendering_for(float peak, shading_color_gamut limit);
+        "limit, 1 for 100 cd/m2") imaging_aces_rendering
+imaging_aces_rendering_for(float peak, shading_color_gamut limit);
 
 #ifdef __cplusplus
 }
 #endif
-
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::always_inline]] inline auto aces_applied(const float3 color, const imaging_aces parameters, const Step_payload payload) -> float3 {
     const Step_texels tables = payload.texels(parameters.tables);
     return parameters.inverted != 0U ? parameters.rendering.rendered<true>(tables, color) : parameters.rendering.rendered<false>(tables, color);
 }
+
 #endif

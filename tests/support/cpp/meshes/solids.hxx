@@ -122,12 +122,6 @@ auto sheet(std::uint32_t columns, std::uint32_t rows, std::regular_invocable<flo
 
 // --- [STAGES]
 
-inline auto listed(const mesh_scene& scene, std::span<const mesh_site> sites) -> mesh_places { return {.scene = &scene, .sites = sites.data(), .count = sites.size()}; }
-
-inline auto charted(const mesh_atlas& atlas, const mesh_window& window, std::optional<const mesh_scene&> scene = {}, float detail = 0.0F) -> mesh_places {
-    return {.scene = scene ? &*scene : nullptr, .atlas = &atlas, .window = window, .detail = detail};
-}
-
 template <typename Held>
 auto created(auto open, auto&&... stated) -> std::expected<std::unique_ptr<Held, Release>, mesh_status> {
     std::unique_ptr<Held, Release> made{};
@@ -157,5 +151,11 @@ inline auto charted(const mesh_shape& shape, std::uint32_t width, std::uint32_t 
         return Chart_sheet{.atlas = std::move(atlas), .pitch = pitch};
     });
 }
+
+inline auto charted(const mesh_atlas& atlas, const mesh_window& window, std::optional<const mesh_scene&> scene = {}, float detail = 0.0F) -> mesh_places {
+    return {.scene = scene ? &*scene : nullptr, .atlas = &atlas, .window = window, .detail = detail};
+}
+
+inline auto listed(const mesh_scene& scene, std::span<const mesh_site> sites) -> mesh_places { return {.scene = &scene, .sites = sites.data(), .count = sites.size()}; }
 
 }

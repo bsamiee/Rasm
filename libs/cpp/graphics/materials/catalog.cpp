@@ -56,10 +56,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [JSON]
-
-auto written(const glz::generic& held) -> std::string { return glz::write_json(held).value_or(std::string{}); }
-
 // --- [PARAMETERS]
 
 auto flags_of(const glz::generic& row) -> std::uint32_t {
@@ -346,6 +342,12 @@ auto Definition::preset(std::string_view wanted) const -> std::optional<const ma
 auto Definition::index(std::string_view wanted) const -> std::optional<std::size_t> {
     const auto found = std::ranges::find(parameters, wanted, [](const material_parameter& held) static { return std::string_view{held.name}; });
     return found != parameters.end() ? std::optional{static_cast<std::size_t>(found - parameters.begin())} : std::nullopt;
+}
+
+namespace {
+
+auto written(const glz::generic& held) -> std::string { return glz::write_json(held).value_or(std::string{}); }
+
 }
 
 auto Catalog::read(const material_source& source) -> std::expected<Listed, Failure> {

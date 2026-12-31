@@ -4,6 +4,8 @@
 
 namespace metal {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 enum class topology { point, line, triangle };
 
 template <typename V, typename P, uint Vertices, uint Primitives, topology Form>

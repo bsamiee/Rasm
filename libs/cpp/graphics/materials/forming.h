@@ -4,6 +4,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/materials/baking/region.h"
@@ -43,9 +44,13 @@ static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool material_is_varied [[function_constant(material_varied_constant)]];
 constant bool material_is_carried [[function_constant(material_carried_constant)]];
 constant uint material_absent [[function_constant(material_absent_constant)]];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <auto Part, typename Stage>
 static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.*Part = {})) {
@@ -247,8 +252,6 @@ template <typename Pages>
     return {own, Field_site(own.location().site(), at.time, at.shutter)};
 }
 
-// --- [STAGES]
-
 template <typename Stage, typename = void>
 inline constexpr constant bool has_contributions = false;
 
@@ -418,7 +421,6 @@ template <typename Record>
 }
 
 #define MATERIAL_SPAN(record) INSTANTIATE(#record "_span", kernel, material_stated_span, record)
-
 #define MATERIAL_STAGE_NAME(stage, ...) #stage
 #define MATERIAL_STAGE(...) INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, material_loss_none, __VA_ARGS__)
 
@@ -429,11 +431,8 @@ template <typename Record>
 #else
 
 #define MATERIAL_STAGE(stage, ...) typedef stage material_formed_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
-
 #define MATERIAL_EVENT(kind, suffix, stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
-
 #define MATERIAL_SPACINGS(record)
-
 #define MATERIAL_SPAN(record)
 
 #endif

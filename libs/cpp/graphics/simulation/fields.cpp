@@ -35,16 +35,9 @@ using data::outcomes::require;
 using scheduling::Failure;
 using scheduling::valid;
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto aligned(std::size_t length) -> std::size_t { return scheduling::aligned(length, field_alignment); }
-
-auto place_of(std::span<const field_picture_slot> known, const field_picture_slot& slot) -> std::size_t {
-    const auto same = [&](const field_picture_slot& other) { return other.texture == slot.texture && other.path == slot.path && other.content == slot.content && other.form == slot.form; };
-    return static_cast<std::size_t>(std::ranges::distance(known.begin(), std::ranges::find_if(known, same)));
-}
-
-}
 
 // --- [FIELDS]
 
@@ -95,7 +88,17 @@ auto graph_of(const simulation_fields& follows, std::span<const field_control> c
     };
 }
 
+auto refusal_of(scheduling::Control_name fields, const field_lowered& lowered) -> scheduling_refusal {
+    return {.control = fields.text, .value = static_cast<double>(lowered.refusal), .least = 0.0, .most = 0.0, .row = lowered.field, .reserved = 0U};
+}
+
 // --- [ROWS]
+
+namespace {
+
+auto aligned(std::size_t length) -> std::size_t { return scheduling::aligned(length, field_alignment); }
+
+}
 
 auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std::uint32_t type) -> std::expected<std::size_t, field_lowered> {
     const auto lower = [&](const field_storage& storage) {
@@ -130,7 +133,14 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
     });
 }
 
+// --- [PICTURES]
+
 namespace {
+
+auto place_of(std::span<const field_picture_slot> known, const field_picture_slot& slot) -> std::size_t {
+    const auto same = [&](const field_picture_slot& other) { return other.texture == slot.texture && other.path == slot.path && other.content == slot.content && other.form == slot.form; };
+    return static_cast<std::size_t>(std::ranges::distance(known.begin(), std::ranges::find_if(known, same)));
+}
 
 auto content_of(const field_picture_slot& slot) -> scheduling_resource {
     switch (slot.form) {
@@ -146,8 +156,6 @@ auto content_of(const field_picture_slot& slot) -> scheduling_resource {
 
 }
 
-// --- [PICTURES]
-
 auto pictures_in(const Rows& rows, std::vector<field_picture_slot> known) -> std::vector<field_picture_slot> {
     std::ranges::for_each(rows.pictures, [&](const Rows::Picture& picture) { known.append_range(std::views::repeat(picture.slot, place_of(known, picture.slot) < known.size() ? 0 : 1)); });
     return known;
@@ -162,12 +170,6 @@ auto Bound_pictures::handles(const Rows& rows, std::size_t record) const -> std:
     return rows.pictures
            | std::views::transform([&](const Rows::Picture& picture) { return scheduling::Handle{.record = record, .offset = picture.offset, .texture = bound_[place_of(known_, picture.slot)]}; })
            | std::ranges::to<std::vector>();
-}
-
-// --- [REFUSALS]
-
-auto refusal_of(scheduling::Control_name fields, const field_lowered& lowered) -> scheduling_refusal {
-    return {.control = fields.text, .value = static_cast<double>(lowered.refusal), .least = 0.0, .most = 0.0, .row = lowered.field, .reserved = 0U};
 }
 
 }

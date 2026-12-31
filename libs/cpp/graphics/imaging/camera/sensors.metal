@@ -91,6 +91,8 @@ inline auto sensor_flicker_share(const imaging_sensor_flicker flicker, const flo
     return cycles > 0.0F ? (lit(opened + seconds) - lit(opened)) / cycles : 1.0F;
 }
 
+// --- [HEAT]
+
 inline auto heat_glow(const float kelvin) -> float { return kelvin > 0.0F ? (metal::exp(heat_rate / heat_reference) - 1.0F) / (metal::exp(metal::min(heat_rate / kelvin, 80.0F)) - 1.0F) : 0.0F; }
 
 inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::log(1.0F + (metal::exp(heat_rate / heat_reference) - 1.0F) / metal::max(glow, 1.0e-20F)); }

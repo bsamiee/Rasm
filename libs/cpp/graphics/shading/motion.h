@@ -4,15 +4,16 @@
 #include "data/parameters/vectors.h"
 #include "primitives.h"
 #include "textures.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shading_motion_field {
     packed_float2 across PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Texels of its own picture, right and down, that a unit of the first lane moves a point");
@@ -29,17 +30,11 @@ typedef struct shading_motion_field {
 static_assert(sizeof(shading_motion_field) == 32U && alignof(shading_motion_field) == 4U);
 static_assert(__builtin_offsetof(shading_motion_field, span) == 16U && __builtin_offsetof(shading_motion_field, fit) == 28U);
 
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-}
-#endif
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(shading_motion_field, frame) = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 1U, .fit = shading_picture_fit_stretched};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SOURCES]
 
 MEANING("Displacements in pixels with their confidence, as optical flow and a renderer write them, to the place each point has some seconds away. Below 0 they lead to an earlier "
         "picture") static inline shading_motion_field
@@ -60,7 +55,12 @@ MEANING("Displacements in clip space, right and up over a picture of so many tex
     return field;
 }
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
+
 #ifdef __METAL_VERSION__
+
 namespace graphics::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -152,4 +152,5 @@ struct Motion_reader {
 };
 
 }
+
 #endif

@@ -40,8 +40,6 @@ auto planned(const imaging_stripes& rows, const scheduling_request& request) -> 
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_stripes, imaging_stripes, rows)
 
 }

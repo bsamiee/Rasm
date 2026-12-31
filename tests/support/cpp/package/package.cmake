@@ -5,7 +5,7 @@ include_guard(GLOBAL)
 function(test_package target)
     cmake_parse_arguments(PARSE_ARGN client "" "" "CLIENT;FRAMEWORKS;NEEDED;RUNTIME")
 
-    # --- [INSTALLED]
+    # --- [BUILD_TREES]
 
     set(pending ${target})
     set(visited "")
@@ -28,7 +28,7 @@ function(test_package target)
     endwhile()
     list(REMOVE_DUPLICATES trees)
 
-    # --- [IMPORTED]
+    # --- [PACKAGE_NAME]
 
     set(package ${target})
     get_target_property(type ${target} TYPE)

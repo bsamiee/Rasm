@@ -12,6 +12,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #else
 #include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -71,6 +73,7 @@ MEANING("Distance to the first dark ring in shorter sides of a picture that is s
 }
 
 #ifndef __METAL_VERSION__
+
 MEANING("The star a lamp in focus becomes behind this lens at its f-number, for a picture so many of its shorter sides high") static inline imaging_diffraction imaging_diffraction_through(
     imaging_diffraction star, const imaging_lens lens, const float height) {
     const imaging_lens stopped = imaging_lens_stopped(lens, 0U, 0U);
@@ -79,19 +82,55 @@ MEANING("The star a lamp in focus becomes behind this lens at its f-number, for 
     star.radius = imaging_diffraction_radius(stopped.focus, height);
     return star;
 }
+
 #endif
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
+
 MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") [[gnu::always_inline]] static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {
     const float cold = star.bands.y < star.bands.z ? star.bands.y : star.bands.z;
     const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : shading_spectrum_samples_visible.shortest;
     return star.radius * star.scale * (1.0F - star.dispersion * (1.0F - shortest / imaging_airy_wavelength));
 }
+
 #endif
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
 
-// --- [VIEWS]
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [ROWS]
+
+#if __STDC_HOSTED__
+
+[[gnu::nothrow]]
+MEANING("Rays and profiles by which a view gathers this star, without steps along them yet") imaging_diffraction_view imaging_diffraction_viewed(const imaging_diffraction* diffraction);
+
+[[gnu::nothrow]]
+MEANING("Writes the rows such a view reads, as many as fit, and answers how many there are. First each profile step by step: the red, green and blue that land there, 1 along all of it, and the "
+        "distance. Then each ray: its direction, its part of the share of the light that leaves, and the number of its profile. Distances count in the unit of reach, as scale does") size_t
+imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable rows, size_t count);
+
+#endif
+
+// --- [PLANS]
+
+[[gnu::nothrow]] MEANING("Passes that draw the star a point becomes as its light bends around the edge of the opening and all that stands in it, as the spread of a convolution") size_t
+imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto diffracted(const imaging_diffraction_view view, const float2 position, const device float4* const rows, const Tap tap) -> float4 {
@@ -111,37 +150,5 @@ template <typename Tap>
     };
     return view.taps > 0U && view.rays > 0U ? starred() : center;
 }
-#endif
 
-#ifndef __METAL_VERSION__
-#include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
-
-// --- [ROWS]
-
-#if __STDC_HOSTED__
-[[gnu::nothrow]]
-MEANING("Rays and profiles by which a view gathers this star, without steps along them yet") imaging_diffraction_view imaging_diffraction_viewed(const imaging_diffraction* diffraction);
-
-[[gnu::nothrow]]
-MEANING("Writes the rows such a view reads, as many as fit, and answers how many there are. First each profile step by step: the red, green and blue that land there, 1 along all of it, and the "
-        "distance. Then each ray: its direction, its part of the share of the light that leaves, and the number of its profile. Distances count in the unit of reach, as scale does") size_t
-imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable rows, size_t count);
-#endif
-
-// --- [PLANS]
-
-[[gnu::nothrow]] MEANING("Passes that draw the star a point becomes as its light bends around the edge of the opening and all that stands in it, as the spread of a convolution") size_t
-imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -22,6 +22,8 @@ static_assert(sizeof(effect_froxels) == 8U && alignof(effect_froxels) == 4U);
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Froxels {
     metal::texture3d<float> light;
     metal::texture3d<float> transmission;

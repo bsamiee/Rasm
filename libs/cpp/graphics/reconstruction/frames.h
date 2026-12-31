@@ -8,6 +8,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
 #include "history.h"
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -96,11 +97,13 @@ typedef struct reconstruction_support {
 static_assert(sizeof(reconstruction_guides) == 56U && sizeof(reconstruction_interval) == 32U);
 static_assert(sizeof(reconstruction_frame) == 304U && alignof(reconstruction_frame) == 8U);
 
-// --- [STREAMS]
+// --- [SCALER]
 
 typedef struct REFERENCE SENDABLE reconstruction_scaler reconstruction_scaler;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCALING]
 
 [[gnu::nothrow]] reconstruction_support reconstruction_support_read(METAL_OBJECT(MTLDevice) device);
 

@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 int main(void) {
     @autoreleasepool {
         constexpr uint32_t values[8] = {1U, 2U, 3U, 4U};

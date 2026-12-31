@@ -17,9 +17,9 @@
 
 #pragma METAL fp math_mode(safe)
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float relative_depth_gap = 0.1F;
 constexpr constant uint shadow_steps = 8U;

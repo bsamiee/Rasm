@@ -30,7 +30,6 @@ auto row_of(Rows& rows, field_graph graph, const field_node& entry, std::size_t 
 auto pictures(const simulation_particle_step& step) -> std::expected<std::vector<field_picture_slot>, scheduling_refusal>;
 
 auto force_layout(const field_node& force) -> Held_lists::Layout;
-
 auto source_layout(const field_node& source) -> Held_lists::Layout;
 
 }

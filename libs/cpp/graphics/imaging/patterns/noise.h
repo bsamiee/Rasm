@@ -2,9 +2,9 @@
 
 #include "graphics/shading/fields/noise.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline float imaging_noise_rate(const field_noise noise) {
     const float across = noise.wavelength.x > 0.0F ? __builtin_fabsf(noise.drift.x) / noise.wavelength.x : 0.0F;
@@ -14,6 +14,8 @@ static inline float imaging_noise_rate(const field_noise noise) {
 }
 
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto noise_at(const field_noise& noise, const Surface_location& place, const float time) -> Dual<2> {
     const float seconds = noise.period > 0.0F ? coordinate_remainder(time, noise.period) : time;

@@ -98,17 +98,17 @@ typedef struct rhino_annotation_display {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_text_mesh_create(const rhino_typeface* typeface, rhino_text text, const rhino_text_mesh_parameters* parameters, rhino_rows mesh);
-
 [[gnu::nothrow]] rhino_status rhino_font_metrics_read(const rhino_typeface* typeface, rhino_rows metrics);
 
-[[gnu::nothrow]] rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names);
-
-[[gnu::nothrow]] rhino_status rhino_dimension_layer_set(uint32_t document, const rhino_uuid* _Nullable next, rhino_uuid* layer);
+[[gnu::nothrow]] rhino_status rhino_text_mesh_create(const rhino_typeface* typeface, rhino_text text, const rhino_text_mesh_parameters* parameters, rhino_rows mesh);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count, int32_t* refused);
+
+[[gnu::nothrow]] rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names);
+
+[[gnu::nothrow]] rhino_status rhino_dimension_layer_set(uint32_t document, const rhino_uuid* _Nullable next, rhino_uuid* layer);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_display_read(const ON_Geometry* annotation, const ON_DimStyle* _Nullable style, double scale, rhino_annotation_display* display);
 

@@ -27,9 +27,9 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr imaging_blur_frame retina{.pixel = 0.5F, .reads = 256U, .primaries = shading_color_primaries_display_p3, .exact = 0U};
-constexpr auto paint = Texel::of(0.5F, 0.25F, 1.0F);
 constexpr std::array layers{Extent{.width = 176U, .height = 88U}, frames.front(), frames.back()};
+constexpr auto paint = Texel::of(0.5F, 0.25F, 1.0F);
+constexpr imaging_blur_frame retina{.pixel = 0.5F, .reads = 256U, .primaries = shading_color_primaries_display_p3, .exact = 0U};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

@@ -68,6 +68,22 @@ using data::outcomes::One_of;
 using data::outcomes::Overloaded;
 using graphics::scheduling::Cause;
 
+namespace graphics::materials {
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto widest_line = 160UZ;
+constexpr auto indentation = 4UZ;
+constexpr auto longest_offer = 12UZ;
+constexpr auto nearest_offers = 5UZ;
+constexpr std::array name_kinds{material_parameter_kind_entry, material_parameter_kind_surface, material_parameter_kind_word};
+
+}
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 template <>
 struct glz::from<glz::JSON, packed_float2> {
     template <auto Opts>
@@ -81,16 +97,6 @@ struct glz::from<glz::JSON, packed_float2> {
 namespace graphics::materials {
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto widest_line = 160UZ;
-constexpr auto indentation = 4UZ;
-constexpr auto longest_offer = 12UZ;
-constexpr auto nearest_offers = 5UZ;
-constexpr std::array name_kinds{material_parameter_kind_entry, material_parameter_kind_surface, material_parameter_kind_word};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
 struct Row {
     std::uint32_t list{};
     std::uint32_t index{};
@@ -101,6 +107,11 @@ struct Row {
 struct Lane {
     std::reference_wrapper<Control> control;
     std::uint32_t index;
+};
+
+struct Laid_response {
+    field_response response;
+    std::size_t list;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -759,8 +770,6 @@ struct Record_decoder {
     Decoder decoder;
     bool listed{};
 
-    // --- [SOURCES]
-
     auto source(Source& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
         const auto* const name = value.get_if<std::string>();
         const auto named = [&] {
@@ -784,8 +793,6 @@ struct Record_decoder {
                : value.is_object() && !held.name.empty() ? refused(material_refusal_unfit, place, std::format("follows {}, which is changed at fields.{}", json_string(held.name), held.name))
                                                          : unfit(value, place, ". A field is its name or an object with a stage");
     }
-
-    // --- [CONTROLS]
 
     auto follow(Control& held, const material_parameter& parameter, const glz::generic::object_t& stated, const std::string& place, std::uint32_t first, std::uint32_t lanes) const
         -> std::expected<void, Refusal> {
@@ -915,8 +922,6 @@ struct Record_decoder {
                                      : unfit(value, place, std::format(", no list of {}", held.size()));
     }
 
-    // --- [SLOTS]
-
     static auto picture(Picture& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
         const auto* const object = value.get_if<glz::generic::object_t>();
         const auto file = [&](const glz::generic& stated, const std::string& at) { return write_text(held.path, stated, at); };
@@ -968,8 +973,6 @@ struct Record_decoder {
         });
     }
 
-    // --- [LISTS]
-
     auto entries(Value& owner, const material_parameter& parameter, const Definition& part, const glz::generic& stated, const std::string& place, std::optional<const Value&> standing) const
         -> std::expected<void, Refusal> {
         const auto drawing = spelled(part, stated, place);
@@ -1014,8 +1017,6 @@ struct Record_decoder {
                                 : unfit(value, place, std::format(", no list of {}", part.name));
         return outcome.and_then([&] { return name_rows(held, place, named); });
     }
-
-    // --- [RECORDS]
 
     auto value(Record& owner, std::size_t index, const glz::generic& stated, const std::string& place, std::optional<const Record&> standing) const -> std::expected<void, Refusal> {
         const auto& parameter = owner.definition->parameters[index];
@@ -1106,8 +1107,6 @@ struct Record_decoder {
         return into.definition != nullptr ? read(*into.definition) : refused(material_refusal_absent, place, "has no stage definition");
     }
 
-    // --- [LOOKS]
-
     auto look(Record& into, const glz::generic& row, const std::string& path, const std::string& place) const -> std::expected<void, Refusal> {
         const auto stated = [&](std::string_view group, const std::string& at) {
             return member(row, group).and_then([&](const glz::generic& held [[clang::lifetimebound]]) { return member(held, at); });
@@ -1177,11 +1176,6 @@ struct Record_decoder {
 auto drawn(const material_parameter& parameter, double value, std::uint32_t seed) -> double {
     return seed != 0U && (parameter.flags & material_parameter_flags_seed) != 0U ? static_cast<double>(static_cast<std::uint32_t>(value) ^ shading_mixed_word(seed)) : value;
 }
-
-struct Laid_response {
-    field_response response;
-    std::size_t list;
-};
 
 struct Writer {
     std::reference_wrapper<const Numbering> numbering;

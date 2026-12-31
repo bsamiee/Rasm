@@ -7,7 +7,6 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
@@ -158,8 +157,6 @@ static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __buil
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PIECES]
-
 struct Mosaic_piece {
     uint number;
     float distance;
@@ -178,8 +175,6 @@ struct Mosaic_piece {
 
     static auto visibility(const float side) -> float { return metal::smoothstep(1.0F, 2.0F, side); }
 };
-
-// --- [SETTING]
 
 struct Set_piece {
     float4 color;
@@ -239,4 +234,5 @@ struct Set_piece {
         return mortar <= 0.0F ? faced() : mortar >= 1.0F ? bedded() : metal::mix(faced(), bedded(), mortar);
     }
 };
+
 #endif

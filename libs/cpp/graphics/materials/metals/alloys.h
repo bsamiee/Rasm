@@ -5,6 +5,11 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/spaces.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(color) material_heat {
@@ -70,9 +75,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 } material_glow;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/spaces.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

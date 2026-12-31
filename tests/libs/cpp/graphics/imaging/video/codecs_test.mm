@@ -21,20 +21,27 @@
 
 namespace imaging {
 
+namespace {
+
 using test::metal::Operation_stage;
 using test::metal::Supplied;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 32U;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto coded(std::uint32_t first, std::uint32_t second, std::uint32_t third) -> std::array<float, 4> {
     return {static_cast<float>(first) / 255, static_cast<float>(second) / 255, static_cast<float>(third) / 255, 1};
 }
 
-// --- [STREAMS]
+auto gray(double code) -> std::array<float, 4> {
+    const auto light = static_cast<float>(code / 255);
+    return {light, light, light, 1.0F};
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto portrait(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return coded(40 + 4 * x + 2 * y, 200 - 3 * x, 90 + 2 * y); }
 
@@ -76,13 +83,6 @@ auto check_each(std::span<const std::array<_Float16, 4>> pixels, double toleranc
         const auto stated = expected(x, y);
         CHECK_THAT(pixel | lanes, Catch::Matchers::RangeEquals(stated | lanes, test::Tolerance{.absolute = tolerance}));
     });
-}
-
-// --- [JPEG]
-
-auto gray(double code) -> std::array<float, 4> {
-    const auto light = static_cast<float>(code / 255);
-    return {light, light, light, 1.0F};
 }
 
 }

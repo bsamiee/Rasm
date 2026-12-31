@@ -31,11 +31,12 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array<std::int64_t, 2> triangles{131'072, 2'097'152};
-constexpr std::int64_t part_triangles = 512;
-constexpr std::array<std::int64_t, 2> sites{65'536, 1'048'576};
 constexpr auto extent = 4.0F;
 constexpr auto shelter = 2.0F;
+
+constexpr std::int64_t part_triangles = 512;
+constexpr std::array<std::int64_t, 2> sites{65'536, 1'048'576};
+constexpr std::array<std::int64_t, 2> triangles{131'072, 2'097'152};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,9 +46,9 @@ struct Ground {
 
     static auto phase(float x) -> float { return 2.0F * std::numbers::pi_v<float> * x / extent; }
 
-    auto slope(float x) const -> float { return -wave * phase(1.0F) * std::sin(phase(x)); }
-
     auto height(float x, float y) const -> float { return rise * y + wave * std::cos(phase(x)); }
+
+    auto slope(float x) const -> float { return -wave * phase(1.0F) * std::sin(phase(x)); }
 
     auto curvature(float x) const -> float {
         const float bend = wave * phase(1.0F) * phase(1.0F) * std::cos(phase(x));
@@ -75,8 +76,6 @@ struct Bake {
     auto column(std::size_t index) const -> float { return extent * (static_cast<float>(index % side) + 0.5F) / static_cast<float>(side); }
 };
 
-constexpr Ground sloped{.rise = 0.25F, .wave = 0.1F};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto cells_of(const benchmark::State& state) -> std::uint32_t { return static_cast<std::uint32_t>(std::lround(std::sqrt(0.5 * static_cast<double>(state.range(0))))); }
@@ -85,6 +84,10 @@ auto mean(std::ranges::sized_range auto&& values) -> double {
     const auto total = std::ranges::fold_left(values, 0.0, [](double sum, auto value) static { return sum + static_cast<double>(value); });
     return total / static_cast<double>(std::ranges::size(values));
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr Ground sloped{.rise = 0.25F, .wave = 0.1F};
 
 auto over_texels(benchmark::State& state, std::span<const test::meshes::Solid> solids, std::int64_t count, const auto& work, double tolerance, const auto& error) -> void {
     const auto side = static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(count))));

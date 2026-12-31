@@ -13,9 +13,9 @@
 #include "marks.h"
 #include "view.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto whole_power(const uint base, const uint exponent) -> uint {
     constexpr uint bits = 7U;

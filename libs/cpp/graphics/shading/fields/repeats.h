@@ -182,25 +182,6 @@ struct Lattice_repeat {
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
-MEANING("Steps between copies of one thing on a tile: the pitch stated as the tile takes it, or the tile itself where none is, 0 on a side that never repeats") static inline auto copy_steps(
-    const Pattern_period period, const float2 pitch) -> float2 {
-    return metal::select(period.length, Lattice_repeat::fitted(period, pitch).pitch, pitch > 0.0F);
-}
-
-MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0") static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> shading_pattern_steps {
-    const bool crossed = pitch.x > 0.0F;
-    return {crossed ? float2(pitch.x, 0.0F) : float2(0.0F, pitch.y), crossed ? float2(0.0F, pitch.y) : float2(0.0F), angle};
-}
-
-MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats") static inline auto wrapped_index(const int index, const int count) -> int {
-    const int left = count > 0 ? index % count : index;
-    return left < 0 && count > 0 ? left + count : left;
-}
-
-static inline auto shared_step(const uint2 steps) -> uint {
-    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
-}
-
 struct Repeating_lattice {
     metal::float2x2 cell MEANING("Its two steps on the tile");
     metal::float2x2 inverse MEANING("Takes a place on the tile to the times each step is taken");
@@ -232,7 +213,7 @@ struct Repeating_lattice {
         return metal::max(widest.x, widest.y) < (1 << 15) ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
     }
 
-    auto count(const int axis) const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0][axis], steps[1][axis]))))); }
+    auto count(const int axis) const -> int;
 
     MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") auto rows() const -> int { return count(1); }
 
@@ -247,7 +228,75 @@ struct Repeating_lattice {
     auto homed(const float2 own) const -> float2 { return own - stated * (period * metal::floor(safe_div(laid * own, period) + 0x1p-14F)); }
 };
 
+struct Lattice_tiling {
+    metal::float2x2 laid MEANING("Takes a place counted in cells to one where whole cells lie from edge to edge of the tile");
+    int2 period MEANING("Cells after which the first axis and the second come round, 0 for never");
+    int slant MEANING("Cells the first axis has moved over each time the second comes round");
+};
+
+struct Strand_guide {
+    Dual<2> along;
+    Dual<2> across;
+    bool closed;
+    float stretch MEANING("Most a regular spacing along it or across may change by to close that tile") = 1.0F;
+    metal::float2x2 tile MEANING("Change of along and across from edge to edge of a repeating tile, to the right and down, 0 for a side that is open") = metal::float2x2(0.0F);
+
+    auto repeats() const -> bool2 { return bool2(metal::any(tile[0] != 0.0F), metal::any(tile[1] != 0.0F)); }
+
+    auto fitted(metal::float2x2 steps) const -> Repeating_lattice;
+
+    [[gnu::always_inline]] auto steered(const Dual<2> offset) const -> Strand_guide { return with<&Strand_guide::across>(*this, across + offset); }
+
+    auto metric() const -> metal::float2x2 { return {along.slope * (closed ? math_tau * across.value : 1.0F), across.slope}; }
+
+    auto location() const -> Surface_location {
+        const Dual_vector<2, 2> point = closed ? bearing_pi(2.0F * along) * across : Dual_vector<2, 2>{{{along, across}}};
+        return Surface_location::of({{{point[0], point[1], Dual<2>()}}}, 1.0F, {{float3(closed ? float2(0.0F) : tile[0], 0.0F), float3(closed ? float2(0.0F) : tile[1], 0.0F)}});
+    }
+
+    auto footprint() const -> Dual_vector<2, 2> {
+        const auto tangent = gradient(along.without_unresolved_variance());
+        const auto x = closed ? tangent * (math_tau * across.without_unresolved_variance()) : tangent;
+        const auto y = gradient(across.without_unresolved_variance());
+        const Dual<2> a = length_squared(x);
+        const Dual<2> b = length_squared(y);
+        const Dual<2> major = sqrt(0.5F * (a + b + length(a - b, 2.0F * dot(x, y))));
+        return {{{major, safe_div(abs(x[0] * y[1] - x[1] * y[0]), major)}}};
+    }
+};
+
+struct Repeating_guide {
+    Strand_guide path;
+    float2 step MEANING("Meters along and across it after which its pattern comes round, as the tile took them");
+    int rows MEANING("Steps across that differ before the tile comes round, 0 where they never do");
+
+    auto row(float index) const -> int;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TILING]
+
+MEANING("Steps between copies of one thing on a tile: the pitch stated as the tile takes it, or the tile itself where none is, 0 on a side that never repeats") static inline auto copy_steps(
+    const Pattern_period period, const float2 pitch) -> float2 {
+    return metal::select(period.length, Lattice_repeat::fitted(period, pitch).pitch, pitch > 0.0F);
+}
+
+MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0") static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> shading_pattern_steps {
+    const bool crossed = pitch.x > 0.0F;
+    return {crossed ? float2(pitch.x, 0.0F) : float2(0.0F, pitch.y), crossed ? float2(0.0F, pitch.y) : float2(0.0F), angle};
+}
+
+MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats") static inline auto wrapped_index(const int index, const int count) -> int {
+    const int left = count > 0 ? index % count : index;
+    return left < 0 && count > 0 ? left + count : left;
+}
+
+static inline auto shared_step(const uint2 steps) -> uint {
+    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
+}
+
+inline auto Repeating_lattice::count(const int axis) const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0][axis], steps[1][axis]))))); }
 
 MEANING("Sides of a tile with each open one, 0, laid square to the other") static inline auto tile_sides(const metal::float2x2 sides) -> metal::float2x2 {
     const bool2 held(metal::any(sides[0] != 0.0F), metal::any(sides[1] != 0.0F));
@@ -293,12 +342,6 @@ MEANING("Two shortest steps between the places two steps reach, one of them 0 wh
         .steps;
 }
 
-struct Lattice_tiling {
-    metal::float2x2 laid MEANING("Takes a place counted in cells to one where whole cells lie from edge to edge of the tile");
-    int2 period MEANING("Cells after which the first axis and the second come round, 0 for never");
-    int slant MEANING("Cells the first axis has moved over each time the second comes round");
-};
-
 MEANING("Whole cells that lie nearest the two sides of a tile, each counted in cells, 0 for an open side") static inline auto lattice_tiling(const metal::float2x2 sides) -> Lattice_tiling {
     struct Shared {
         int2 up;
@@ -318,7 +361,6 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
         const float2 met = whole(tile[1]);
         const float beside = metal::copysign(metal::max(metal::rint(safe_div(metal::length(tile[1]), metal::length(first))), 1.0F), area);
         const float2 second = area == 0.0F || area * wedge(first, met) > 0.0F ? met : beside * float2(-first.y, first.x);
-
         const auto stepped = [](const uint, const Shared held) { return Shared{held.level, held.up - held.up.y / held.level.y * held.level}; };
         const Shared last = fold(Steps<40U>(), Shared{int2(second), int2(first)}, stepped, [](const Shared held) { return held.level.y != 0; });
         const int across = metal::abs(last.level.x) + (last.up.y == 0 ? metal::abs(last.up.x) : 0);
@@ -355,48 +397,13 @@ static inline auto repeating(const shading_pattern_steps steps, const Pattern_pe
 
 // --- [GUIDES]
 
-struct Strand_guide {
-    Dual<2> along;
-    Dual<2> across;
-    bool closed;
-    float stretch MEANING("Most a regular spacing along it or across may change by to close that tile") = 1.0F;
-    metal::float2x2 tile MEANING("Change of along and across from edge to edge of a repeating tile, to the right and down, 0 for a side that is open") = metal::float2x2(0.0F);
+inline auto Strand_guide::fitted(const metal::float2x2 steps) const -> Repeating_lattice {
+    const metal::float2x2 frame = tile_axes(tile);
+    const Repeating_lattice lattice = repeating(inverted(frame) * steps, {float2(metal::length(tile[0]), metal::length(tile[1])), stretch});
+    return with<&Repeating_lattice::cell>(lattice, frame * lattice.cell);
+}
 
-    auto repeats() const -> bool2 { return bool2(metal::any(tile[0] != 0.0F), metal::any(tile[1] != 0.0F)); }
-
-    auto fitted(const metal::float2x2 steps) const -> Repeating_lattice {
-        const metal::float2x2 frame = tile_axes(tile);
-        const Repeating_lattice lattice = repeating(inverted(frame) * steps, {float2(metal::length(tile[0]), metal::length(tile[1])), stretch});
-        return with<&Repeating_lattice::cell>(lattice, frame * lattice.cell);
-    }
-
-    [[gnu::always_inline]] auto steered(const Dual<2> offset) const -> Strand_guide { return with<&Strand_guide::across>(*this, across + offset); }
-
-    auto metric() const -> metal::float2x2 { return {along.slope * (closed ? math_tau * across.value : 1.0F), across.slope}; }
-
-    auto location() const -> Surface_location {
-        const Dual_vector<2, 2> point = closed ? bearing_pi(2.0F * along) * across : Dual_vector<2, 2>{{{along, across}}};
-        return Surface_location::of({{{point[0], point[1], Dual<2>()}}}, 1.0F, {{float3(closed ? float2(0.0F) : tile[0], 0.0F), float3(closed ? float2(0.0F) : tile[1], 0.0F)}});
-    }
-
-    auto footprint() const -> Dual_vector<2, 2> {
-        const auto tangent = gradient(along.without_unresolved_variance());
-        const auto x = closed ? tangent * (math_tau * across.without_unresolved_variance()) : tangent;
-        const auto y = gradient(across.without_unresolved_variance());
-        const Dual<2> a = length_squared(x);
-        const Dual<2> b = length_squared(y);
-        const Dual<2> major = sqrt(0.5F * (a + b + length(a - b, 2.0F * dot(x, y))));
-        return {{{major, safe_div(abs(x[0] * y[1] - x[1] * y[0]), major)}}};
-    }
-};
-
-struct Repeating_guide {
-    Strand_guide path;
-    float2 step MEANING("Meters along and across it after which its pattern comes round, as the tile took them");
-    int rows MEANING("Steps across that differ before the tile comes round, 0 where they never do");
-
-    auto row(const float index) const -> int { return wrapped_index(int(index), rows); }
-};
+inline auto Repeating_guide::row(const float index) const -> int { return wrapped_index(int(index), rows); }
 
 MEANING("Guide along and across two ways in the plane of a place, which closes the tile that place lies on unless nothing repeats") [[gnu::always_inline]] static inline auto straight_guide(
     const Surface_location& at, const metal::float2x2 axes, const Pattern_period period = {}) -> Strand_guide {

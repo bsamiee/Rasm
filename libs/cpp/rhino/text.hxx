@@ -24,7 +24,27 @@
 
 namespace rhino::values {
 
-// --- [TRANSCODING] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class Text_rows {
+public:
+    auto try_units(std::wstring_view text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error>;
+
+    auto try_units(const ON_wString& text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error>;
+
+    auto try_view(const auto& text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error>;
+
+    auto try_view(std::optional<const wchar_t&> text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error>;
+
+    template <typename Text, std::invocable<const Text&> Project = std::identity>
+    auto try_view(const std::optional<Text>& text, Project&& project = {}) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error>;
+
+private:
+    std::vector<ON__UINT32> codepoints_{};
+    std::pmr::monotonic_buffer_resource units_{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto wide_view(const ON_wString& text [[clang::lifetimebound]]) -> std::wstring_view { return std::wstring_view{text.Array(), text.UnsignedLength()}; }
 
@@ -50,42 +70,31 @@ auto transcode_text(std::span<const From> input, Allocate allocate) -> std::expe
         });
 }
 
-// --- [TYPES] ---------------------------------------------------------------------------
+inline auto Text_rows::try_units(std::wstring_view text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
+    const auto stage = [this](std::size_t capacity) {
+        codepoints_.resize(capacity);
+        return std::span{codepoints_};
+    };
+    return transcode_text<&ON_ConvertWideCharToUTF32>(std::span{text}, stage).and_then([this](std::span<const ON__UINT32> codepoints) {
+        return transcode_text<&ON_ConvertUTF32ToUTF16>(
+            codepoints, [this](std::size_t capacity) { return data::outcomes::borrowed(std::pmr::polymorphic_allocator<std::uint16_t>{&units_}.allocate(std::max(capacity, 1UZ)), capacity); });
+    });
+}
 
-class Text_rows {
-public:
-    auto try_units(std::wstring_view text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
-        const auto stage = [this](std::size_t capacity) {
-            codepoints_.resize(capacity);
-            return std::span{codepoints_};
-        };
-        return transcode_text<&ON_ConvertWideCharToUTF32>(std::span{text}, stage).and_then([this](std::span<const ON__UINT32> codepoints) {
-            return transcode_text<&ON_ConvertUTF32ToUTF16>(
-                codepoints, [this](std::size_t capacity) { return data::outcomes::borrowed(std::pmr::polymorphic_allocator<std::uint16_t>{&units_}.allocate(std::max(capacity, 1UZ)), capacity); });
-        });
-    }
+inline auto Text_rows::try_units(const ON_wString& text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> { return try_units(wide_view(text)); }
 
-    auto try_units(const ON_wString& text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> { return try_units(wide_view(text)); }
+auto Text_rows::try_view(const auto& text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
+    return try_units(text).transform([](std::span<const std::uint16_t> held) static noexcept { return rhino_text{.units = held.data(), .count = held.size()}; });
+}
 
-    auto try_view(const auto& text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
-        return try_units(text).transform([](std::span<const std::uint16_t> held) static noexcept { return rhino_text{.units = held.data(), .count = held.size()}; });
-    }
+inline auto Text_rows::try_view(std::optional<const wchar_t&> text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
+    return try_view(text, [](const wchar_t& first) static { return std::wstring_view{&first}; });
+}
 
-    auto try_view(std::optional<const wchar_t&> text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
-        return try_view(text, [](const wchar_t& first) static { return std::wstring_view{&first}; });
-    }
-
-    template <typename Text, std::invocable<const Text&> Project = std::identity>
-    auto try_view(const std::optional<Text>& text, Project&& project = {}) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
-        return text ? try_view(std::invoke(std::forward<Project>(project), *text)) : std::expected<rhino_text, Rhino_error>{std::in_place};
-    }
-
-private:
-    std::vector<ON__UINT32> codepoints_{};
-    std::pmr::monotonic_buffer_resource units_{};
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+template <typename Text, std::invocable<const Text&> Project>
+auto Text_rows::try_view(const std::optional<Text>& text, Project&& project) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
+    return text ? try_view(std::invoke(std::forward<Project>(project), *text)) : std::expected<rhino_text, Rhino_error>{std::in_place};
+}
 
 inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
     return elements_of(text.units, text.count).and_then([](std::span<const std::uint16_t> units) static {

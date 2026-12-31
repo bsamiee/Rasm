@@ -49,8 +49,6 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_kuwahara, imaging_kuwahara, kuwahara)
 
 }

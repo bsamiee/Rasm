@@ -49,6 +49,22 @@ struct Factors {
     MTLBlendFactor destination;
 };
 
+}
+
+struct Pipelines::Compilation {
+    std::mutex lock{};
+    std::condition_variable finished{};
+    std::set<Kernel> pending{};
+    std::map<Kernel, Pipeline> ready{};
+    std::map<Kernel, Failure> refused{};
+    bool unsaved{};
+
+    auto settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built = {}) -> void;
+    auto usable(const Kernel& kernel) const -> std::optional<const Pipeline&>;
+};
+
+namespace {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto file_url(const std::filesystem::path& path) -> NSURL* { return [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:NO relativeToURL:nil]; }
@@ -189,36 +205,29 @@ auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> 
 
 }
 
-struct Pipelines::Compilation {
-    std::mutex lock{};
-    std::condition_variable finished{};
-    std::set<Kernel> pending{};
-    std::map<Kernel, Pipeline> ready{};
-    std::map<Kernel, Failure> refused{};
-    bool unsaved{};
+// --- [COMPILATION]
 
-    auto settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built = {}) -> void {
-        auto checked = std::move(made).and_then([&](Pipeline_state state) -> std::expected<Pipeline_state, Failure> {
-            return reflected(state) ? std::expected<Pipeline_state, Failure>{std::move(state)} : failure(Cause::unsupported, std::format("no binding reflection for '{}'", kernel.name));
-        });
-        {
-            const std::unique_lock held{lock};
-            pending.erase(kernel);
-            unsaved = unsaved || (checked && built);
-            checked ? void(ready.try_emplace(kernel, std::move(*checked), built)) : void(refused.insert_or_assign(kernel, checked.error()));
-        }
-        finished.notify_all();
+auto Pipelines::Compilation::settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built) -> void {
+    auto checked = std::move(made).and_then([&](Pipeline_state state) -> std::expected<Pipeline_state, Failure> {
+        return reflected(state) ? std::expected<Pipeline_state, Failure>{std::move(state)} : failure(Cause::unsupported, std::format("no binding reflection for '{}'", kernel.name));
+    });
+    {
+        const std::unique_lock held{lock};
+        pending.erase(kernel);
+        unsaved = unsaved || (checked && built);
+        checked ? void(ready.try_emplace(kernel, std::move(*checked), built)) : void(refused.insert_or_assign(kernel, checked.error()));
     }
+    finished.notify_all();
+}
 
-    auto usable(const Kernel& kernel) const -> std::optional<const Pipeline&> {
-        const auto stand_in = [&](std::uint32_t index) -> std::optional<const Pipeline&> {
-            auto candidates = ready | std::views::filter([&](const auto& entry) { return draws_as(entry.first, kernel, index); });
-            const auto closest = std::ranges::max_element(candidates, {}, [index](const auto& entry) { return omissions(entry.first, index); });
-            return closest != candidates.end() ? std::optional<const Pipeline&>{closest->second} : std::nullopt;
-        };
-        return data::outcomes::find(ready, kernel).or_else([&] { return kernel.omitted.and_then(stand_in); });
-    }
-};
+auto Pipelines::Compilation::usable(const Kernel& kernel) const -> std::optional<const Pipeline&> {
+    const auto stand_in = [&](std::uint32_t index) -> std::optional<const Pipeline&> {
+        auto candidates = ready | std::views::filter([&](const auto& entry) { return draws_as(entry.first, kernel, index); });
+        const auto closest = std::ranges::max_element(candidates, {}, [index](const auto& entry) { return omissions(entry.first, index); });
+        return closest != candidates.end() ? std::optional<const Pipeline&>{closest->second} : std::nullopt;
+    };
+    return data::outcomes::find(ready, kernel).or_else([&] { return kernel.omitted.and_then(stand_in); });
+}
 
 // --- [KERNELS]
 
@@ -311,6 +320,30 @@ auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expec
 
 // --- [STORAGE]
 
+auto Pipelines::save() -> void {
+    const std::unique_lock saving{saving_};
+    const auto read = [&] {
+        const std::unique_lock held{lock_};
+        return std::exchange(read_archives_, {});
+    }();
+    const bool wanted = [&] {
+        const std::unique_lock compiling{compilation_->lock};
+        return std::exchange(compilation_->unsaved, false);
+    }();
+    std::ranges::for_each(read, [now = std::filesystem::file_time_type::clock::now()](const std::filesystem::path& path) {
+        std::error_code ignored{};
+        std::filesystem::last_write_time(path, now, ignored);
+    });
+    const auto archive = wanted && !folder_.empty() ? store_archive() : std::expected<void, Failure>{};
+    const auto script = wanted && !script_.empty() ? store_script() : std::expected<void, Failure>{};
+    const auto refused = [&](const std::expected<void, Failure>& outcome) {
+        os_log_error(OS_LOG_DEFAULT, "%{public}s", outcome.error().message.c_str());
+        const std::unique_lock compiling{compilation_->lock};
+        compilation_->unsaved = true;
+    };
+    std::ranges::for_each(std::array{archive, script} | std::views::filter([](const std::expected<void, Failure>& outcome) static { return !outcome; }), refused);
+}
+
 auto Pipelines::store_archive() const -> std::expected<void, Failure> {
     const auto name = std::string{text([NSUUID UUID].UUIDString)};
     const auto kept = folder_ / (name + std::string{archive_suffix});
@@ -342,30 +375,6 @@ auto Pipelines::store_script() const -> std::expected<void, Failure> {
     NSData* const script = [compiler_.pipelineDataSetSerializer serializeAsPipelinesScriptWithError:&error];
     const bool written = [script writeToURL:file_url(script_) options:NSDataWritingAtomic error:&error];
     return written ? std::expected<void, Failure>{} : failure(error, std::format("the script of the pipelines was not written to {}", script_.string()));
-}
-
-auto Pipelines::save() -> void {
-    const std::unique_lock saving{saving_};
-    const auto read = [&] {
-        const std::unique_lock held{lock_};
-        return std::exchange(read_archives_, {});
-    }();
-    const bool wanted = [&] {
-        const std::unique_lock compiling{compilation_->lock};
-        return std::exchange(compilation_->unsaved, false);
-    }();
-    std::ranges::for_each(read, [now = std::filesystem::file_time_type::clock::now()](const std::filesystem::path& path) {
-        std::error_code ignored{};
-        std::filesystem::last_write_time(path, now, ignored);
-    });
-    const auto archive = wanted && !folder_.empty() ? store_archive() : std::expected<void, Failure>{};
-    const auto script = wanted && !script_.empty() ? store_script() : std::expected<void, Failure>{};
-    const auto refused = [&](const std::expected<void, Failure>& outcome) {
-        os_log_error(OS_LOG_DEFAULT, "%{public}s", outcome.error().message.c_str());
-        const std::unique_lock compiling{compilation_->lock};
-        compilation_->unsaved = true;
-    };
-    std::ranges::for_each(std::array{archive, script} | std::views::filter([](const std::expected<void, Failure>& outcome) static { return !outcome; }), refused);
 }
 
 // --- [LIBRARIES]
@@ -448,11 +457,6 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
 
 // --- [PIPELINES]
 
-auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipeline&> {
-    const std::unique_lock held{compilation_->lock};
-    return compilation_->usable(kernel);
-}
-
 auto Pipeline::built() const -> Built {
     return state_.visit<Built>(data::outcomes::Overloaded{
         [&](id<MTLComputePipelineState> state) { return Built{.took = built_, .group_threads = state.maxTotalThreadsPerThreadgroup, .group_bytes = state.staticThreadgroupMemoryLength}; },
@@ -460,34 +464,9 @@ auto Pipeline::built() const -> Built {
     });
 }
 
-auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state> {
-    struct Hit {
-        Pipeline_state state;
-        std::optional<std::filesystem::path> owned;
-    };
-
-    const auto dispatched = [&](id<MTL4Archive> stored) {
-        return filled([stored newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) error:nil]).transform([](id<MTLComputePipelineState> state) static {
-            return Pipeline_state{state};
-        });
-    };
-    const auto drawn = [&](id<MTL4Archive> stored) {
-        return filled([stored newRenderPipelineStateWithDescriptor:descriptor error:nil]).and_then([&](id<MTLRenderPipelineState> state) {
-            return completed(state, state.reflection, kernel).transform([](Pipeline_state held) static { return std::optional{std::move(held)}; }).value_or(std::nullopt);
-        });
-    };
-    const auto lookup = [&](const Archive& archive) {
-        return (kernel.raster ? drawn(archive.stored) : dispatched(archive.stored)).and_then([&](Pipeline_state state) {
-            return reflected(state) ? std::optional{Hit{.state = std::move(state), .owned = archive.owned}} : std::nullopt;
-        });
-    };
-    auto hits = archives_ | std::views::transform(lookup) | std::views::join;
-    const auto hit = data::outcomes::borrowed(hits.begin(), hits.end());
-    std::ranges::for_each(hit.and_then(&Hit::owned), [&](const std::filesystem::path& path) {
-        const std::unique_lock held{lock_};
-        read_archives_.insert(path);
-    });
-    return hit.transform([](const Hit& found) static { return found.state; });
+auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipeline&> {
+    const std::unique_lock held{compilation_->lock};
+    return compilation_->usable(kernel);
 }
 
 auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
@@ -653,6 +632,36 @@ auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<M
             descriptor.options = asked;
             return descriptor;
         });
+}
+
+auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state> {
+    struct Hit {
+        Pipeline_state state;
+        std::optional<std::filesystem::path> owned;
+    };
+
+    const auto dispatched = [&](id<MTL4Archive> stored) {
+        return filled([stored newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) error:nil]).transform([](id<MTLComputePipelineState> state) static {
+            return Pipeline_state{state};
+        });
+    };
+    const auto drawn = [&](id<MTL4Archive> stored) {
+        return filled([stored newRenderPipelineStateWithDescriptor:descriptor error:nil]).and_then([&](id<MTLRenderPipelineState> state) {
+            return completed(state, state.reflection, kernel).transform([](Pipeline_state held) static { return std::optional{std::move(held)}; }).value_or(std::nullopt);
+        });
+    };
+    const auto lookup = [&](const Archive& archive) {
+        return (kernel.raster ? drawn(archive.stored) : dispatched(archive.stored)).and_then([&](Pipeline_state state) {
+            return reflected(state) ? std::optional{Hit{.state = std::move(state), .owned = archive.owned}} : std::nullopt;
+        });
+    };
+    auto hits = archives_ | std::views::transform(lookup) | std::views::join;
+    const auto hit = data::outcomes::borrowed(hits.begin(), hits.end());
+    std::ranges::for_each(hit.and_then(&Hit::owned), [&](const std::filesystem::path& path) {
+        const std::unique_lock held{lock_};
+        read_archives_.insert(path);
+    });
+    return hit.transform([](const Hit& found) static { return found.state; });
 }
 
 // --- [INTERFACE]

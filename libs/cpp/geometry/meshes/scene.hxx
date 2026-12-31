@@ -47,6 +47,7 @@ namespace geometry::meshes {
 
 inline constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 inline constexpr mesh_site nowhere{.body = absent, .triangle = 0U, .weights = {}, .coverage = 0.0F};
+
 inline constexpr std::size_t sites_per_task = 256UZ;
 inline constexpr std::size_t items_per_task = 4096UZ;
 
@@ -134,6 +135,23 @@ struct Topology {
     }
 };
 
+struct Entry {
+    std::uint32_t triangle{};
+    std::uint32_t side{};
+    Eigen::Vector3f weights;
+};
+
+struct Walk {
+    std::uint32_t triangle{};
+    Eigen::Vector3f weights;
+    Eigen::Vector3f heading;
+    Eigen::Matrix<float, 3, 2> axes;
+    float left{};
+    std::uint32_t crossings{};
+};
+
+// --- [TRAVERSAL]
+
 struct Bins {
     std::vector<std::size_t> starts;
     std::vector<std::uint32_t> items;
@@ -161,21 +179,6 @@ struct Disjoint_sets {
         const auto [low, high] = std::minmax({root(first), root(second)});
         parents[high] = low;
     }
-};
-
-struct Entry {
-    std::uint32_t triangle{};
-    std::uint32_t side{};
-    Eigen::Vector3f weights;
-};
-
-struct Walk {
-    std::uint32_t triangle{};
-    Eigen::Vector3f weights;
-    Eigen::Vector3f heading;
-    Eigen::Matrix<float, 3, 2> axes;
-    float left{};
-    std::uint32_t crossings{};
 };
 
 // --- [SHAPES]
@@ -233,9 +236,11 @@ struct Shape {
 
     auto rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plane) const -> Rates;
     auto normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const -> Eigen::Vector3f;
+
     auto connect(const Progress& progress) const -> std::expected<void, mesh_status>;
     auto grow(const Progress& progress) const -> std::expected<void, mesh_status>;
     auto name_parts(const Progress& progress) const -> std::expected<void, mesh_status>;
+
     auto way_out(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<Hit>;
 };
 
@@ -282,6 +287,7 @@ struct Scene {
     std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
 
     auto at(const mesh_site& site) const [[clang::lifetimebound]] -> std::optional<Surface_point>;
+
     auto cast(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<Hit>;
     auto blocked(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> bool;
     auto nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint32_t except, float reach) const -> std::optional<Hit>;
@@ -301,14 +307,14 @@ namespace geometry::meshes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [SCENES]
+
 auto moved(const Scene& before, const Scene& after) -> std::vector<Eigen::AlignedBox3f>;
 
 // --- [EDGES]
 
 auto connected(const Shape& shape, const Progress& progress) -> std::expected<Topology, mesh_status>;
-
 auto entered(const Shape& shape, const Entry& from) -> std::optional<Entry>;
-
 auto walked(const Shape& shape, const Walk& start) -> Walk;
 
 template <int Rows>
@@ -334,7 +340,6 @@ auto nearest_on_rim(const Eigen::Matrix<float, Rows, 3>& corners, const Eigen::V
 // --- [TREES]
 
 auto device() -> RTCDeviceTy&;
-
 auto device_outcome() -> std::expected<void, mesh_status>;
 
 auto tree_over(std::span<const std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>> geometries, const Progress& progress)

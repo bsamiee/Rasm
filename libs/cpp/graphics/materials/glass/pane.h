@@ -168,6 +168,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(light) material_fluorescence {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Glass_stack {
     Constituent_mixture body MEANING("Every ply by the way light has through it"){};
     float clouded MEANING("Turns light has lost its way by on one way through the body") = 0.0F;

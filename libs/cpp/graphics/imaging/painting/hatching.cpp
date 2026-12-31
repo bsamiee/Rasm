@@ -96,8 +96,6 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_hatching, imaging_hatching_work, work)
 
 }

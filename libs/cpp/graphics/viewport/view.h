@@ -79,7 +79,10 @@ static inline viewport_identity viewport_identity_unpacked(const simd_uint2 pack
 }
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::viewport {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface {
     float3 position;
@@ -88,27 +91,6 @@ struct Surface {
     float coverage;
     viewport_identity identity;
 };
-
-static inline auto kept(constant viewport_cut& cut, const float3 point, const float tolerance = 0.0F) -> bool {
-    const Steps<viewport_section_most_planes> planes(cut.count);
-    const uint passed = fold(planes, 0U, [&](const uint index, const uint held) { return held + uint(viewport_plane(cut.planes[index]).beyond(point) > -tolerance); });
-    return planes.count == 0U || passed < (cut.notched != 0U ? planes.count : 1U);
-}
-
-template <typename Mark>
-static inline auto facing_planes(const float3 normal, const float sharpness, const Mark& mark) -> float4 {
-    constexpr float least = 1e-3F;
-    const float3 facing = metal::abs(normal);
-    const float peak = metal::max3(facing.x, facing.y, facing.z);
-    const auto blended = [&] {
-        const float3 weight = metal::max(metal::select(float3(0.0F), metal::powr(metal::max(facing / peak, FLT_MIN), float3(sharpness)), facing > 0.0F) - least, 0.0F);
-        const auto at = [&](const uint axis) { return weight[axis] > 0.0F ? mark(axis) * weight[axis] : float4(0.0F); };
-        return (at(0U) + at(1U) + at(2U)) / metal::dot(weight, float3(1.0F));
-    };
-    return sharpness > 0.0F && peak > FLT_MIN ? blended() : mark(facing.x == peak ? 0U : facing.y == peak ? 1U : 2U);
-}
-
-// --- [CAMERA]
 
 struct View {
     metal::float4x4 projection;
@@ -179,16 +161,6 @@ struct View {
         return metal::float2x3(step(screen[0]), step(screen[1]));
     }
 };
-
-static inline auto world_ray(const View& view, const float2 pixel) -> Ray { return view.ray(pixel); }
-
-static inline auto camera_pixel(const View& view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
-
-static inline auto world_point(const View& view, const float2 pixel, const float depth) -> float3 {
-    return view.origin + view.screen * float3(pixel, 1.0F) * metal::mix(1.0F, depth, view.spread) + view.forward * depth;
-}
-
-// --- [SURFACES]
 
 template <typename Sight>
 struct Surfaces {
@@ -262,5 +234,35 @@ struct Surface_textures {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto kept(constant viewport_cut& cut, const float3 point, const float tolerance = 0.0F) -> bool {
+    const Steps<viewport_section_most_planes> planes(cut.count);
+    const uint passed = fold(planes, 0U, [&](const uint index, const uint held) { return held + uint(viewport_plane(cut.planes[index]).beyond(point) > -tolerance); });
+    return planes.count == 0U || passed < (cut.notched != 0U ? planes.count : 1U);
 }
+
+template <typename Mark>
+static inline auto facing_planes(const float3 normal, const float sharpness, const Mark& mark) -> float4 {
+    constexpr float least = 1e-3F;
+    const float3 facing = metal::abs(normal);
+    const float peak = metal::max3(facing.x, facing.y, facing.z);
+    const auto blended = [&] {
+        const float3 weight = metal::max(metal::select(float3(0.0F), metal::powr(metal::max(facing / peak, FLT_MIN), float3(sharpness)), facing > 0.0F) - least, 0.0F);
+        const auto at = [&](const uint axis) { return weight[axis] > 0.0F ? mark(axis) * weight[axis] : float4(0.0F); };
+        return (at(0U) + at(1U) + at(2U)) / metal::dot(weight, float3(1.0F));
+    };
+    return sharpness > 0.0F && peak > FLT_MIN ? blended() : mark(facing.x == peak ? 0U : facing.y == peak ? 1U : 2U);
+}
+
+static inline auto world_ray(const View& view, const float2 pixel) -> Ray { return view.ray(pixel); }
+
+static inline auto camera_pixel(const View& view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
+
+static inline auto world_point(const View& view, const float2 pixel, const float depth) -> float3 {
+    return view.origin + view.screen * float3(pixel, 1.0F) * metal::mix(1.0F, depth, view.spread) + view.forward * depth;
+}
+
+}
+
 #endif

@@ -160,6 +160,8 @@ auto dihedral(const Shape& shape, const Topology& made, const Half_edge& first, 
 
 }
 
+// --- [EDGES]
+
 auto connected(const Shape& shape, const Progress& progress) -> std::expected<Topology, mesh_status> {
     const auto count = shape.triangles.size();
     Topology made{

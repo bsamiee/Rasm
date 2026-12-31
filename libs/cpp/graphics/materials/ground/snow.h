@@ -21,10 +21,6 @@
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float clinging_water MEANING("Share of the volume of melting snow that is water its grains hold against its weight") = 0.045F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -79,6 +75,12 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
 } material_thaw;
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float clinging_water MEANING("Share of the volume of melting snow that is water its grains hold against its weight") = 0.045F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Uneven_depth {
     struct Left {

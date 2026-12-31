@@ -22,7 +22,6 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct REFERENCE SENDABLE material_library material_library;
-
 typedef struct material_node material_node;
 
 // --- [ERRORS]

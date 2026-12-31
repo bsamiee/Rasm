@@ -6,6 +6,22 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/structure/solids.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_ice_layers = 8 };
@@ -51,20 +67,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_ice_candling {
 } material_ice_candling;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/solids.h"
-#include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

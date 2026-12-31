@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
@@ -13,7 +14,6 @@ namespace graphics::shading {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float slimmest_fiber = 0x1p-4F;
-
 constexpr constant float double_crossing = 0.73F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,11 +27,6 @@ struct Bsdf_value {
 
     friend auto operator*(const Bsdf_value a, const float3 share) -> Bsdf_value { return {a.value * share, a.density * luminance(share), a.mirrored * share}; }
 };
-
-MEANING("Variance along the first two axes of a frame, and what the two share") static inline auto tangent_covariance(const metal::float3x3 tensor, const metal::float3x3 frame) -> float3 {
-    const float3 ahead = tensor * frame[0];
-    return float3(metal::dot(frame[0], ahead), metal::dot(frame[1], tensor * frame[1]), metal::dot(frame[1], ahead));
-}
 
 struct Choice {
     bool first;
@@ -54,31 +49,7 @@ struct Mirror_lobe {
     static constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
     static constexpr constant float width_over_quartile MEANING("The square root of 3, as a lobe holds x / sqrt(x² + width²) of its light within x of the middle") = 1.7320508F;
 
-    static auto about(const float3 mirrored, const float3 normal, const metal::float3x3 slopes, const float alpha) -> Mirror_lobe {
-        const float rising = metal::dot(mirrored, normal);
-        const float cosine = metal::saturate(rising);
-        const float slant = 1.0F - cosine;
-        const metal::float3x3 plane = basis(normal, mirrored);
-        const float3 met = tangent_covariance(slopes, plane);
-        const float2 eased = metal::fma(float2(leaning), met.xy, float2(1.0F));
-        const float2 bent(metal::fma(eased.y, 1.0F - met.x, leaning * met.z * met.z), -met.z * (1.0F + leaning));
-        const float3 level = plane * float3(bent * (metal::dot(mirrored, plane[0]) / metal::fma(eased.x, eased.y, -leaning * leaning * met.z * met.z)), 0.0F);
-        const float rise = metal::sqrt(metal::max(1.0F - metal::length_squared(level), narrowest * narrowest));
-        const float3 axis = level + rise * normal;
-        const float3 seen = tangent_covariance(slopes, basis(normal, axis));
-        const float2 spread = metal::min(seen.xy, 1.0F);
-        const float2 widths =
-            metal::max(2.0F * metal::sqrt(spread) / metal::fma(float2(rounding), spread, float2(1.0F)), narrowest) * metal::fma(stretching * metal::sqrt(spread.x), slant * slant, 1.0F);
-        return {
-            .axis = axis,
-            .normal = normal,
-            .along = widths.x / rise,
-            .across = widths.y * rise,
-            .facets = alpha,
-            .cosine = cosine,
-            .correlation = metal::clamp(safe_div(seen.z, metal::sqrt(seen.x * seen.y)), -steepest_moment, steepest_moment)
-        };
-    }
+    static auto about(const float3 mirrored, const float3 normal, const metal::float3x3 slopes, const float alpha) -> Mirror_lobe;
 
     static auto lambertian(const float3 normal) -> Mirror_lobe { return {.axis = normal, .normal = normal, .along = 1.0F, .across = 1.0F, .facets = 1.0F, .cosine = 1.0F, .diffuse = true}; }
 
@@ -192,8 +163,6 @@ struct Mirror_lobe {
     }
 
 private:
-    // --- [LEAST_SQUARES_FITS]
-
     static constexpr constant float rounding = 0.797F;
     static constexpr constant float leaning = 1.0822F;
     static constexpr constant float stretching = 0.2857F;
@@ -210,10 +179,6 @@ struct Visible_facets {
     float3 lost;
     float cosine;
 
-    friend auto operator+(const Visible_facets a, const Visible_facets b) -> Visible_facets { return {a.lost + b.lost, a.cosine + b.cosine}; }
-
-    friend auto operator*(const Visible_facets a, const float3 weight) -> Visible_facets { return {a.lost * weight, a.cosine * luminance(weight)}; }
-
     static auto at(const float cosine, const float alpha) -> Visible_facets {
         const float3 place(metal::saturate(cosine), alpha, 0.0F);
         return {float3(rational(shadowed_share, place)), rational(facet_cosine, place)};
@@ -224,9 +189,11 @@ struct Visible_facets {
         return {float3(rational(mean_shadowed_share, place)), rational(mean_facet_cosine, place)};
     }
 
-private:
-    // --- [MONTE_CARLO_FITS]
+    friend auto operator+(const Visible_facets a, const Visible_facets b) -> Visible_facets { return {a.lost + b.lost, a.cosine + b.cosine}; }
 
+    friend auto operator*(const Visible_facets a, const float3 weight) -> Visible_facets { return {a.lost * weight, a.cosine * luminance(weight)}; }
+
+private:
     static constexpr constant Rational<3U, 5U> shadowed_share{
         {{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}
     };
@@ -240,18 +207,18 @@ private:
 struct Microfacets {
     float3 variance;
 
-    auto tensor(const metal::float3x3 frame) const -> metal::float3x3 {
-        const metal::float2x2 slopes(variance.x, variance.z, variance.z, variance.y);
-        const metal::float2x3 tangent(frame[0], frame[1]);
-        return tangent * slopes * metal::transpose(tangent);
-    }
-
     static auto rough(const float roughness, const float2 moment, const float3 added) -> Microfacets {
         const float alpha = roughness * roughness;
         return Microfacets{alpha * alpha * float3(1.0F + moment.x, 1.0F - moment.x, moment.y)}.widened(added);
     }
 
     static auto rough(const float roughness, const float2 moment = float2(0.0F), const float added = 0.0F) -> Microfacets { return rough(roughness, moment, float3(added, added, 0.0F)); }
+
+    auto tensor(const metal::float3x3 frame) const -> metal::float3x3 {
+        const metal::float2x2 slopes(variance.x, variance.z, variance.z, variance.y);
+        const metal::float2x3 tangent(frame[0], frame[1]);
+        return tangent * slopes * metal::transpose(tangent);
+    }
 
     auto alpha(const float3 direction) const -> float {
         const float2 squared = direction.xy * direction.xy;
@@ -446,6 +413,7 @@ struct Microflakes {
     }
 
 private:
+
     // --- [MONTE_CARLO_FITS]
 
     static constexpr constant Rational<5U, 5U> reflected_share{
@@ -501,6 +469,51 @@ private:
     }
 };
 
+struct Hazy_facets {
+    Microfacets core;
+    Microfacets broad;
+    float3 haze;
+
+    template <typename Value>
+    auto over(const Value& value) const;
+
+    template <typename Value>
+    auto mean(const Value& value) const;
+
+    auto drawn(const float draw) const -> Microfacets { return draw < share() ? broad : core; }
+
+    auto scaled(const float factor, const float added = 0.0F) const -> Hazy_facets { return {core.scaled(factor, added), broad.scaled(factor, added), float3(share())}; }
+
+    template <typename... At>
+    auto visible(const At... at) const -> Visible_facets;
+
+    static auto strayed_energy(const float index, const float alpha, const float cosine) -> float {
+        return index >= 1.0F ? rational(strayed_entering, float3(cosine, alpha, 1.0F / index)) : rational(strayed_leaving, float3(cosine, alpha, index));
+    }
+
+    static auto strayed_energy(const float index, const float alpha) -> float {
+        return index >= 1.0F ? rational(mean_strayed_entering, float3(0.0F, alpha, 1.0F / index)) : rational(mean_strayed_leaving, float3(0.0F, alpha, index));
+    }
+
+private:
+    static constexpr constant Rational<5U, 5U> strayed_entering{
+        {{0.07578F, {0, 1, 0}}, {0.59046F, {0, 3, 0}}, {0.09138F, {1, 3, 0}}, {1.18121F, {0, 3, 2}}, {-1.98756F, {1, 3, 2}}},
+        {{1.0F, {1, 0, 1}}, {1.24723F, {0, 1, 0}}, {1.67224F, {0, 3, 1}}, {3.24314F, {3, 0, 2}}, {-1.03098F, {0, 1, 2}}}
+    };
+    static constexpr constant Rational<4U, 4U> mean_strayed_entering{
+        {{0.09067F, {0, 1, 1}}, {0.36498F, {0, 2, 1}}, {0.10045F, {0, 3, 0}}, {-0.05082F, {0, 1, 3}}}, {{1.0F, {0, 2, 3}}, {0.35328F, {0, 2, 0}}, {4.23288F, {0, 0, 2}}, {-3.30931F, {0, 0, 3}}}
+    };
+    static constexpr constant Rational<7U, 5U> strayed_leaving{
+        {{0.46347F, {3, 3, 0}}, {0.94101F, {0, 2, 2}}, {4.41609F, {1, 2, 1}}, {-5.49765F, {1, 2, 2}}, {0.05836F, {0, 1, 0}}, {-0.0449F, {0, 1, 2}}, {-0.13333F, {3, 1, 1}}},
+        {{1.0F, {0, 1, 0}}, {-0.6566F, {0, 1, 2}}, {0.38614F, {2, 0, 0}}, {1.69402F, {2, 2, 1}}, {0.5769F, {0, 3, 2}}}
+    };
+    static constexpr constant Rational<2U, 6U> mean_strayed_leaving{
+        {{1.45655F, {0, 2, 0}}, {-0.8513F, {0, 2, 2}}}, {{1.0F, {0, 2, 0}}, {5.20752F, {0, 1, 1}}, {-10.8328F, {0, 1, 2}}, {7.04594F, {0, 1, 3}}, {0.61412F, {0, 0, 0}}, {-0.5602F, {0, 0, 1}}}
+    };
+
+    auto share() const -> float { return luminance(haze); }
+};
+
 struct Incidence {
     float3 outside;
     float3 inside;
@@ -545,15 +558,34 @@ Light_response(float3, Value, float4 = float4(0.0F), float = 1.0F, Flash = {}) -
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cosine_response(const float3 color = float3(1.0F), const float4 metamerism = float4(0.0F)) {
-    return Light_response{color, [=](const Incidence at) { return at.density * color; }, metamerism};
+MEANING("Variance along the first two axes of a frame, and what the two share") static inline auto tangent_covariance(const metal::float3x3 tensor, const metal::float3x3 frame) -> float3 {
+    const float3 ahead = tensor * frame[0];
+    return float3(metal::dot(frame[0], ahead), metal::dot(frame[1], tensor * frame[1]), metal::dot(frame[1], ahead));
 }
 
-// --- [FRESNEL_WEIGHTS]
-
-static inline auto chosen(const float draw, const float share) -> Choice {
-    const bool first = draw < share;
-    return {first, metal::min(first ? draw / share : (draw - share) / (1.0F - share), 1.0F - 0x1p-24F)};
+inline auto Mirror_lobe::about(const float3 mirrored, const float3 normal, const metal::float3x3 slopes, const float alpha) -> Mirror_lobe {
+    const float rising = metal::dot(mirrored, normal);
+    const float cosine = metal::saturate(rising);
+    const float slant = 1.0F - cosine;
+    const metal::float3x3 plane = basis(normal, mirrored);
+    const float3 met = tangent_covariance(slopes, plane);
+    const float2 eased = metal::fma(float2(leaning), met.xy, float2(1.0F));
+    const float2 bent(metal::fma(eased.y, 1.0F - met.x, leaning * met.z * met.z), -met.z * (1.0F + leaning));
+    const float3 level = plane * float3(bent * (metal::dot(mirrored, plane[0]) / metal::fma(eased.x, eased.y, -leaning * leaning * met.z * met.z)), 0.0F);
+    const float rise = metal::sqrt(metal::max(1.0F - metal::length_squared(level), narrowest * narrowest));
+    const float3 axis = level + rise * normal;
+    const float3 seen = tangent_covariance(slopes, basis(normal, axis));
+    const float2 spread = metal::min(seen.xy, 1.0F);
+    const float2 widths = metal::max(2.0F * metal::sqrt(spread) / metal::fma(float2(rounding), spread, float2(1.0F)), narrowest) * metal::fma(stretching * metal::sqrt(spread.x), slant * slant, 1.0F);
+    return {
+        .axis = axis,
+        .normal = normal,
+        .along = widths.x / rise,
+        .across = widths.y * rise,
+        .facets = alpha,
+        .cosine = cosine,
+        .correlation = metal::clamp(safe_div(seen.z, metal::sqrt(seen.x * seen.y)), -steepest_moment, steepest_moment)
+    };
 }
 
 template <typename Share, typename First, typename Second>
@@ -562,65 +594,36 @@ static inline auto mixed(const Share share, const First& first, const Second& se
     return (metal::any(float3(part) < 1.0F) ? first() : decltype(first()){}) * (1.0F - part) + (metal::any(float3(part) > 0.0F) ? second() : decltype(first()){}) * part;
 }
 
+template <typename Value>
+inline auto Hazy_facets::over(const Value& value) const {
+    return mixed(haze, [&] { return value(core); }, [&] { return value(broad); });
+}
+
+template <typename Value>
+inline auto Hazy_facets::mean(const Value& value) const {
+    return mixed(share(), [&] { return value(core); }, [&] { return value(broad); });
+}
+
+template <typename... At>
+inline auto Hazy_facets::visible(const At... at) const -> Visible_facets {
+    return over([&](const Microfacets lobe) { return lobe.visible(at...); });
+}
+
+static inline auto cosine_response(const float3 color = float3(1.0F), const float4 metamerism = float4(0.0F)) {
+    return Light_response{color, [=](const Incidence at) { return at.density * color; }, metamerism};
+}
+
+static inline auto chosen(const float draw, const float share) -> Choice {
+    const bool first = draw < share;
+    return {first, metal::min(first ? draw / share : (draw - share) / (1.0F - share), 1.0F - 0x1p-24F)};
+}
+
 template <typename Source>
 static inline auto contribution(const float3 share, const Source& source) -> float3 {
     return metal::any(share != 0.0F) ? share * source() : float3(0.0F);
 }
 
 static inline auto crossing_spread(const float bend) -> float { return double_crossing * bend * bend; }
-
-struct Hazy_facets {
-    Microfacets core;
-    Microfacets broad;
-    float3 haze;
-
-    template <typename Value>
-    auto over(const Value& value) const {
-        return mixed(haze, [&] { return value(core); }, [&] { return value(broad); });
-    }
-
-    template <typename Value>
-    auto mean(const Value& value) const {
-        return mixed(share(), [&] { return value(core); }, [&] { return value(broad); });
-    }
-
-    auto drawn(const float draw) const -> Microfacets { return draw < share() ? broad : core; }
-
-    auto scaled(const float factor, const float added = 0.0F) const -> Hazy_facets { return {core.scaled(factor, added), broad.scaled(factor, added), float3(share())}; }
-
-    template <typename... At>
-    auto visible(const At... at) const -> Visible_facets {
-        return over([&](const Microfacets lobe) { return lobe.visible(at...); });
-    }
-
-    static auto strayed_energy(const float index, const float alpha, const float cosine) -> float {
-        return index >= 1.0F ? rational(strayed_entering, float3(cosine, alpha, 1.0F / index)) : rational(strayed_leaving, float3(cosine, alpha, index));
-    }
-
-    static auto strayed_energy(const float index, const float alpha) -> float {
-        return index >= 1.0F ? rational(mean_strayed_entering, float3(0.0F, alpha, 1.0F / index)) : rational(mean_strayed_leaving, float3(0.0F, alpha, index));
-    }
-
-private:
-    // --- [MONTE_CARLO_FITS]
-
-    static constexpr constant Rational<5U, 5U> strayed_entering{
-        {{0.07578F, {0, 1, 0}}, {0.59046F, {0, 3, 0}}, {0.09138F, {1, 3, 0}}, {1.18121F, {0, 3, 2}}, {-1.98756F, {1, 3, 2}}},
-        {{1.0F, {1, 0, 1}}, {1.24723F, {0, 1, 0}}, {1.67224F, {0, 3, 1}}, {3.24314F, {3, 0, 2}}, {-1.03098F, {0, 1, 2}}}
-    };
-    static constexpr constant Rational<4U, 4U> mean_strayed_entering{
-        {{0.09067F, {0, 1, 1}}, {0.36498F, {0, 2, 1}}, {0.10045F, {0, 3, 0}}, {-0.05082F, {0, 1, 3}}}, {{1.0F, {0, 2, 3}}, {0.35328F, {0, 2, 0}}, {4.23288F, {0, 0, 2}}, {-3.30931F, {0, 0, 3}}}
-    };
-    static constexpr constant Rational<7U, 5U> strayed_leaving{
-        {{0.46347F, {3, 3, 0}}, {0.94101F, {0, 2, 2}}, {4.41609F, {1, 2, 1}}, {-5.49765F, {1, 2, 2}}, {0.05836F, {0, 1, 0}}, {-0.0449F, {0, 1, 2}}, {-0.13333F, {3, 1, 1}}},
-        {{1.0F, {0, 1, 0}}, {-0.6566F, {0, 1, 2}}, {0.38614F, {2, 0, 0}}, {1.69402F, {2, 2, 1}}, {0.5769F, {0, 3, 2}}}
-    };
-    static constexpr constant Rational<2U, 6U> mean_strayed_leaving{
-        {{1.45655F, {0, 2, 0}}, {-0.8513F, {0, 2, 2}}}, {{1.0F, {0, 2, 0}}, {5.20752F, {0, 1, 1}}, {-10.8328F, {0, 1, 2}}, {7.04594F, {0, 1, 3}}, {0.61412F, {0, 0, 0}}, {-0.5602F, {0, 0, 1}}}
-    };
-
-    auto share() const -> float { return luminance(haze); }
-};
 
 }
 

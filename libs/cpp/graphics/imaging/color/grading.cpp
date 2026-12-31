@@ -18,6 +18,10 @@ namespace graphics::imaging {
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto least = 0.01F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Span {
@@ -46,8 +50,6 @@ struct Zone {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto least = 0.01F;
 
 constexpr auto span_of(const imaging_grading_style style) -> Span {
     return style == imaging_grading_style_linear ? Span{.bottom = -5.5F, .pivot = 0.0F, .steepest = 6.5F, .top = 7.5F} : Span{.bottom = 0.0F, .pivot = 0.4F, .steepest = 1.0F, .top = 1.0F};

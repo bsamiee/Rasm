@@ -37,8 +37,6 @@ auto planned(const effect_flame_picture& flame, const scheduling_request& reques
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(effect_flame_picture, effect_flame_picture, flame)
 
 }

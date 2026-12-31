@@ -315,11 +315,11 @@ private:
     std::map<Placed, Formed_chain> evened_{};
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto forms(const Forming_step& step) -> bool { return step.work == Forming_work::loss || step.work == Forming_work::stage; }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto Forming_plan::before(std::size_t node) const -> std::size_t {
     return static_cast<std::size_t>(std::ranges::find_if(steps, [=](const Forming_step& step) { return forms(step) && step.node >= node; }) - steps.begin());

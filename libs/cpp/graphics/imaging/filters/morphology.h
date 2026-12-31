@@ -52,9 +52,10 @@ typedef struct imaging_extremum_line {
 static_assert(sizeof(imaging_extremum) == 16U && alignof(imaging_extremum) == 4U);
 static_assert(sizeof(imaging_extremum_line) == 12U && alignof(imaging_extremum_line) == 4U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Passes that give each pixel the greatest or the least value around it") size_t imaging_extremum_plan(
     const imaging_extremum* _Nonnull extremum, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

@@ -4,7 +4,24 @@
 #include "graphics/simulation/domain.h"
 #include "reaction.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant uint reaction_model [[function_constant(simulation_reaction_constant_model)]];
+
+namespace {
+
+constexpr constant uint tile_side = simulation_reaction_tile;
+constexpr constant uint rings = simulation_reaction_rings;
+constexpr constant uint padded = simulation_reaction_padded;
+constexpr constant uint padded_cells = padded * padded;
+constexpr constant uint most_reach = 6U;
+constexpr constant float start_share = 0.3F;
+
+static_assert(padded == tile_side + 2U * rings);
+
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Reaction_ground {
     half4 links;
@@ -16,19 +33,6 @@ struct Reaction_ground {
 static_assert(sizeof(Reaction_ground) == 16U);
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant uint tile_side = simulation_reaction_tile;
-constexpr constant uint rings = simulation_reaction_rings;
-constexpr constant uint padded = simulation_reaction_padded;
-constexpr constant uint padded_cells = padded * padded;
-constexpr constant uint most_reach = 6U;
-constexpr constant float start_share = 0.3F;
-
-static_assert(padded == tile_side + 2U * rings);
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tile {
     const threadgroup Reaction_ground* ground;
@@ -61,8 +65,6 @@ struct Tile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MODELS]
-
 static inline auto resting() -> float2 { return float2(0.0F, reaction_model == simulation_reaction_model_gray_scott ? 1.0F : 0.0F); }
 
 template <typename Distance>
@@ -75,8 +77,6 @@ static inline auto arrival(const float4 held, const float2 amounts, constant sim
     return passes ? crossed() : held.w < 0.0F && leg.steps > 0U ? float2(leg.start + leg.duration, held.w) : held.zw;
 }
 
-// --- [GROUND]
-
 static inline auto spread_links(const float2 cell, const float2 grain, const float stretch) -> float4 {
     const float length = metal::length(grain);
     const float2 along = length > 0.0F ? grain / length : float2(0.0F);
@@ -87,8 +87,6 @@ static inline auto spread_links(const float2 cell, const float2 grain, const flo
     const float shared = metal::min(metal::max(least / 3.0F, metal::abs(crossed)), least);
     return float4(straight - shared, 0.5F * (shared + crossed), 0.5F * (shared - crossed));
 }
-
-// --- [FRONT]
 
 static inline auto traveled(const metal::texture3d<float, metal::access::read> before, const Grid grid, const int3 cell) -> float {
     const auto distances = collected<8U>([&](const uint index) { return grid.beside(cell, int3(surrounding_step(index), 0), -1.0F, [&](const int3 at) { return before.read(uint3(at)).w; }); });

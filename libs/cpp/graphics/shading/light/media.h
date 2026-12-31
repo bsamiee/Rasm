@@ -9,22 +9,11 @@
 #include "optics.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-namespace graphics::shading {
-
-constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
-constexpr constant float two_stream_scattering = 0.75F;
-
-}
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [PHASE_PARAMETERS]
 
@@ -47,6 +36,8 @@ typedef struct SUBJECT(light) shading_medium_phase {
     MEANING("Cosine of a turn drawn as often as the medium sends light there") auto cosine(const float2 draw) const -> float;
 #endif
 } shading_medium_phase;
+
+static_assert(sizeof(shading_medium_phase) == 20U && alignof(shading_medium_phase) == 4U);
 
 // --- [MEDIUM_PARAMETERS]
 
@@ -103,7 +94,6 @@ typedef struct SUBJECT(light) shading_medium_settings {
     };
 } shading_medium_settings;
 
-static_assert(sizeof(shading_medium_phase) == 20U && alignof(shading_medium_phase) == 4U);
 static_assert(
     sizeof(shading_medium) == 24U && sizeof(shading_medium_tint) == 28U && sizeof(shading_medium_free_path) == 24U && sizeof(shading_medium_droplets) == 28U && sizeof(shading_medium_smoke) == 20U);
 static_assert(sizeof(shading_medium_settings) == 64U && alignof(shading_medium_settings) == 4U);
@@ -114,18 +104,15 @@ static_assert(__builtin_offsetof(shading_medium_settings, emission) == 24U && __
 #endif
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::shading {
 
-// --- [PHASE_FUNCTIONS]
+// --- [VALUES] --------------------------------------------------------------------------
 
-template <typename T>
-static inline auto draine(const float cosine, const T asymmetry, const float alpha) -> T {
-    const T lean = metal::abs(asymmetry);
-    const T squared = asymmetry * asymmetry;
-    const T away = metal::max(1.0F - cosine * metal::copysign(T(1.0F), asymmetry), T(0.0F));
-    const T axis = metal::max(metal::fma(2.0F * lean, away, (1.0F - lean) * (1.0F - lean)), T(FLT_EPSILON * FLT_EPSILON));
-    return isotropic_phase * (1.0F - squared) * metal::fma(alpha, cosine * cosine, 1.0F) / ((1.0F + alpha * (1.0F + 2.0F * squared) / 3.0F) * axis * metal::sqrt(axis));
-}
+constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
+constexpr constant float two_stream_scattering = 0.75F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tabulated_phase {
     shading_texture_table table;
@@ -147,47 +134,9 @@ struct Tabulated_phase {
     }
 };
 
-static inline auto droplet_phase(const float diameter) -> shading_medium_phase {
-    const float d = diameter * 1e6F;
-    const auto molecular = [&] { return float4(13.8F * d * d, 1.1456F * d * metal::sin(9.29044F * d), 250.0F, 0.252977F - 312.983F * metal::powr(d, 4.3F)); };
-    const auto aerosol = [&] {
-        const float log_d = metal::log(d);
-        const float turn = (log_d - 0.238604F) * (log_d + 1.00667F) / (0.507522F - 0.15677F * log_d);
-        const float lean = 1.19692F * metal::cos(turn) + 1.37932F * log_d + 0.0625835F;
-        return float4(0.862F - 0.143F * log_d * log_d, 0.379685F * metal::cos(lean) + 0.344213F, 250.0F, 0.146209F * metal::cos(3.38707F * log_d + 2.11193F) + 0.316072F + 0.0778917F * log_d);
-    };
-    const auto mist = [&] {
-        const float log_d = metal::log(d);
-        const float double_log = metal::log(log_d);
-        return float4(0.0604931F * double_log + 0.940256F,
-            0.500411F - 0.081287F / (metal::tan(log_d) - 2.0F * log_d + 1.27551F),
-            7.30354F * log_d + 6.31675F,
-            0.026914F * (log_d - metal::cos(5.68947F * (double_log - 0.0292149F))) + 0.3764F);
-    };
-    const auto fog = [&] {
-        constexpr float4 scale(-0.0990567F, -2.20679F, -8.29288F, -0.599085F);
-        constexpr float4 shift(-1.67154F, 3.91029F, 5.52825F, -0.641583F);
-        constexpr float4 level(0.0F, -0.428934F, 3.62489F, -0.665888F);
-        return metal::exp(scale / (d + shift) + level);
-    };
-    const float4 fit = d <= 0.1F ? molecular() : d < 1.5F ? aerosol() : d < 5.0F ? mist() : fog();
-    return {{fit.x, 0.0F}, {fit.y, fit.z}, fit.w};
-}
-
-// --- [OPTICAL_COEFFICIENTS]
-
-template <int N>
-static inline auto channel_mean(const metal::vec<float, N> spectrum) -> float {
-    return metal::dot(spectrum, metal::vec<float, N>(1.0F / float(N)));
-}
-
 struct Sheet {
     float3 reflected;
     float3 transmitted;
-
-    friend auto operator+(const Sheet a, const Sheet b) -> Sheet { return {a.reflected + b.reflected, a.transmitted + b.transmitted}; }
-
-    friend auto operator*(const Sheet a, const float3 share) -> Sheet { return {a.reflected * share, a.transmitted * share}; }
 
     static auto clear(const float3 face, const float3 passed) -> Sheet {
         const float3 entering = 1.0F - face;
@@ -197,6 +146,10 @@ struct Sheet {
     }
 
     static auto leaf(const float asymmetry) -> Sheet { return {float3(0.5F * (1.0F - asymmetry)), float3(0.5F * (1.0F + asymmetry))}; }
+
+    friend auto operator+(const Sheet a, const Sheet b) -> Sheet { return {a.reflected + b.reflected, a.transmitted + b.transmitted}; }
+
+    friend auto operator*(const Sheet a, const float3 share) -> Sheet { return {a.reflected * share, a.transmitted * share}; }
 
     MEANING("What matter sends back and lets through once a face on both its sides keeps that share in, by its light alike on both and against each other, leaving out a direct beam. A share below 0 "
             "takes the faces off") auto
@@ -259,11 +212,7 @@ struct Medium {
 
     MEANING("Weight a body of it has as a clear one. All of it while light still comes straight through, as its scattering is counted on the way, and less for a dense one, which its flesh lights as "
             "well") auto
-    clearness(const float asymmetry, const float thickness) const -> float {
-        constexpr float faintest = 0.05F;
-        const float turns = (1.0F - asymmetry) * channel_mean(scattering);
-        return thickness > 0.0F ? metal::min(metal::exp(-turns * thickness) / faintest, 1.0F) : float(turns <= 0.0F);
-    }
+    clearness(const float asymmetry, const float thickness) const -> float;
 
     MEANING("Light it turns aside, over what it stops, of which its faces keep that share in. A fit to followed light: turned once it leaves where it lies steep enough and meets no more matter, back "
             "out from one free path deep at most, turned often it goes by the law of two streams") auto
@@ -315,6 +264,22 @@ struct Free_path {
         return safe_div(medium.scattering * kept, metal::vec<float, N>(metal::dot(share, medium.extinction() * kept)));
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [OPTICAL_COEFFICIENTS]
+
+template <int N>
+static inline auto channel_mean(const metal::vec<float, N> spectrum) -> float {
+    return metal::dot(spectrum, metal::vec<float, N>(1.0F / float(N)));
+}
+
+template <int N>
+inline auto Medium<N>::clearness(const float asymmetry, const float thickness) const -> float {
+    constexpr float faintest = 0.05F;
+    const float turns = (1.0F - asymmetry) * channel_mean(scattering);
+    return thickness > 0.0F ? metal::min(metal::exp(-turns * thickness) / faintest, 1.0F) : float(turns <= 0.0F);
+}
 
 template <int N>
 inline auto Medium<N>::free_path(const metal::vec<float, N> carried, const float2 random) const -> Free_path<N> {
@@ -393,6 +358,44 @@ static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
     return with<&Medium<>::emission>(read(), float3(medium.emission));
 }
 
+// --- [PHASE_FUNCTIONS]
+
+template <typename T>
+static inline auto draine(const float cosine, const T asymmetry, const float alpha) -> T {
+    const T lean = metal::abs(asymmetry);
+    const T squared = asymmetry * asymmetry;
+    const T away = metal::max(1.0F - cosine * metal::copysign(T(1.0F), asymmetry), T(0.0F));
+    const T axis = metal::max(metal::fma(2.0F * lean, away, (1.0F - lean) * (1.0F - lean)), T(FLT_EPSILON * FLT_EPSILON));
+    return isotropic_phase * (1.0F - squared) * metal::fma(alpha, cosine * cosine, 1.0F) / ((1.0F + alpha * (1.0F + 2.0F * squared) / 3.0F) * axis * metal::sqrt(axis));
+}
+
+static inline auto droplet_phase(const float diameter) -> shading_medium_phase {
+    const float d = diameter * 1e6F;
+    const auto molecular = [&] { return float4(13.8F * d * d, 1.1456F * d * metal::sin(9.29044F * d), 250.0F, 0.252977F - 312.983F * metal::powr(d, 4.3F)); };
+    const auto aerosol = [&] {
+        const float log_d = metal::log(d);
+        const float turn = (log_d - 0.238604F) * (log_d + 1.00667F) / (0.507522F - 0.15677F * log_d);
+        const float lean = 1.19692F * metal::cos(turn) + 1.37932F * log_d + 0.0625835F;
+        return float4(0.862F - 0.143F * log_d * log_d, 0.379685F * metal::cos(lean) + 0.344213F, 250.0F, 0.146209F * metal::cos(3.38707F * log_d + 2.11193F) + 0.316072F + 0.0778917F * log_d);
+    };
+    const auto mist = [&] {
+        const float log_d = metal::log(d);
+        const float double_log = metal::log(log_d);
+        return float4(0.0604931F * double_log + 0.940256F,
+            0.500411F - 0.081287F / (metal::tan(log_d) - 2.0F * log_d + 1.27551F),
+            7.30354F * log_d + 6.31675F,
+            0.026914F * (log_d - metal::cos(5.68947F * (double_log - 0.0292149F))) + 0.3764F);
+    };
+    const auto fog = [&] {
+        constexpr float4 scale(-0.0990567F, -2.20679F, -8.29288F, -0.599085F);
+        constexpr float4 shift(-1.67154F, 3.91029F, 5.52825F, -0.641583F);
+        constexpr float4 level(0.0F, -0.428934F, 3.62489F, -0.665888F);
+        return metal::exp(scale / (d + shift) + level);
+    };
+    const float4 fit = d <= 0.1F ? molecular() : d < 1.5F ? aerosol() : d < 5.0F ? mist() : fog();
+    return {{fit.x, 0.0F}, {fit.y, fit.z}, fit.w};
+}
+
 static inline auto phase_of(const shading_medium_settings parameters) -> shading_medium_phase {
     return parameters.code == shading_medium_form_droplets ? droplet_phase(parameters.droplets.diameter) : parameters.phase;
 }
@@ -429,4 +432,5 @@ inline auto shading_medium_phase::asymmetry() const -> float {
 }
 
 inline auto shading_medium_phase::cosine(const float2 draw) const -> float { return (draw.x < share ? second : first).cosine(draw.y); }
+
 #endif

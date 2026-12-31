@@ -137,26 +137,6 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
         .and_then([&] { return build_from(copy, pixel_buffer(from), pixel_buffer(into)); });
 }
 
-auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error> {
-    return present(dib.IsAllocated() ? dib.BitmapInfo() : nullptr, Rhino_error::missing)
-        .and_then([&](const BITMAPINFO& info) {
-            return present(info.bmiHeader.biBitCount == rgba_depth && info.bmiHeader.biHeight > 0 ? dib_layout(dib.ComponentOrder()) : std::nullopt, Rhino_error::unsupported);
-        })
-        .and_then([&](rhino_pixel_format native) {
-            std::expected<void, Rhino_error> result{std::unexpect, Rhino_error::missing};
-            const auto stride = dib.ScanWidth();
-            auto deliver = [&](CRhinoDib::Pixel& pixel) {
-                result = unpooled_catch(outcome_of, [&] {
-                    return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(dib_pixels(storage.bytes, storage.bottom_up, native)); });
-                });
-                return false;
-            };
-            static_cast<void>(
-                dib.ProcessPixels([](CRhinoDib::Pixel& pixel, void* _Nonnull context) static { return std::invoke(*static_cast<const decltype(deliver)* _Nonnull>(context), pixel); }, &deliver));
-            return result;
-        });
-}
-
 auto read_dib_pixels(const CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& read, std::optional<ON_2iSize> size, std::optional<rhino_pixel_format> layout)
     -> std::expected<void, Rhino_error> {
     const auto deliver = [&](const rhino_pixels& block) {
@@ -201,6 +181,26 @@ auto read_dib_pixels(const CRhinoDib& dib, const std::function<std::expected<voi
         };
         return source.depth >= rgb_depth ? read_packed(dib, source) : promote();
     });
+}
+
+auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error> {
+    return present(dib.IsAllocated() ? dib.BitmapInfo() : nullptr, Rhino_error::missing)
+        .and_then([&](const BITMAPINFO& info) {
+            return present(info.bmiHeader.biBitCount == rgba_depth && info.bmiHeader.biHeight > 0 ? dib_layout(dib.ComponentOrder()) : std::nullopt, Rhino_error::unsupported);
+        })
+        .and_then([&](rhino_pixel_format native) {
+            std::expected<void, Rhino_error> result{std::unexpect, Rhino_error::missing};
+            const auto stride = dib.ScanWidth();
+            auto deliver = [&](CRhinoDib::Pixel& pixel) {
+                result = unpooled_catch(outcome_of, [&] {
+                    return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(dib_pixels(storage.bytes, storage.bottom_up, native)); });
+                });
+                return false;
+            };
+            static_cast<void>(
+                dib.ProcessPixels([](CRhinoDib::Pixel& pixel, void* _Nonnull context) static { return std::invoke(*static_cast<const decltype(deliver)* _Nonnull>(context), pixel); }, &deliver));
+            return result;
+        });
 }
 
 }

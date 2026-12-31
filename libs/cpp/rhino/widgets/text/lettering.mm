@@ -68,12 +68,27 @@ struct Glyph_atlas {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COORDINATES]
+// --- [DRAWING]
 
 auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
     const double cosine = std::cos(angle);
     const double sine = std::sin(angle);
     return ON_Xform{ON_3dPoint{at}, ON_3dVector{cosine, -sine, 0.0}, ON_3dVector{-sine, -cosine, 0.0}, ON_3dVector::ZAxis};
+}
+
+auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox {
+    const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
+    return ON_BoundingBox{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
+}
+
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
+    const auto placed = [xform = text_xform_of(at, angle)](ON_BoundingBox box) {
+        box.Transform(xform);
+        return box;
+    };
+    const auto field = [&](const Line& line) { return Field{.component = line.field.first, .format = line.format, .box = placed(line.box), .accelerator = line.accelerator}; };
+    auto fields = run.lines | std::views::filter([](const Line& line) static { return line.field.count != 0U; }) | std::views::transform(field);
+    return {.at = at, .angle = angle, .box = placed(plate_of(run, row, dpi)), .fields = std::ranges::to<std::vector>(fields)};
 }
 
 // --- [GLYPHS]
@@ -345,23 +360,6 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
         anchor.glyphs.empty() ? underlines(run.lines | std::views::filter(&Line::refused) | std::views::transform(plain_underline)) : underlines(anchor.underlines);
     };
     std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& ink) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
-}
-
-// --- [DRAWING]
-
-auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox {
-    const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
-    return ON_BoundingBox{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
-}
-
-auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
-    const auto placed = [xform = text_xform_of(at, angle)](ON_BoundingBox box) {
-        box.Transform(xform);
-        return box;
-    };
-    const auto field = [&](const Line& line) { return Field{.component = line.field.first, .format = line.format, .box = placed(line.box), .accelerator = line.accelerator}; };
-    auto fields = run.lines | std::views::filter([](const Line& line) static { return line.field.count != 0U; }) | std::views::transform(field);
-    return {.at = at, .angle = angle, .box = placed(plate_of(run, row, dpi)), .fields = std::ranges::to<std::vector>(fields)};
 }
 
 }

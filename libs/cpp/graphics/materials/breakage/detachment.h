@@ -71,58 +71,6 @@ struct Sheet_roll {
     }
 };
 
-[[gnu::noinline]] inline auto material_sheet_curl::turned(
-    const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed, const thread Dual<2>* border) const -> Sheet_roll {
-    const float bend = metal::max(radius, 0.5F) * thickness;
-    const float freed = length * thickness * (relaxation > 0.0F ? years / (years + relaxation) : 1.0F);
-    const auto curled = [&]() __attribute__((always_inline)) {
-        const float2 toward = safe_normalize(slope_field(at, *border).value());
-        const float facing = metal::mix(1.0F, metal::saturate(metal::dot(toward, bearing(direction))), bias);
-        const float density = sizes.most / spacing;
-        const float share = -expm1(-M_PI_F * density * density);
-        const Dual<2> loosened = sizes.level(held, at, seed, 1.0F - metal::saturate(raggedness)) + normal_quantile(share);
-        const Dual<2> tip = smoothstep(-1.0F, 1.0F, loosened) * (facing * metal::min(freed, sizes.most));
-        const Dual<2> returned = tip - bend * sin(min(tip / bend, M_PI_2_F));
-        const Dual<2> hinge = *border - returned;
-        const Sheet_roll strip = Sheet_roll::arc(hinge, bend, tip);
-        return Sheet_roll{strip.lip * shape_coverage(-hinge), strip.share, strip.rise, returned.value > 0.0F ? hinge : Dual<2>(INFINITY)};
-    };
-    const auto torn = [&]() __attribute__((always_inline)) {
-        const auto lifted = [&](const Sheet_roll before, const Boolean_element<2> place) __attribute__((always_inline)) {
-            const float turn = direction + (1.0F - bias) * M_PI_F * (2.0F * place.draw.y - 1.0F);
-            const float2 heading = bearing(turn);
-            const auto local = metal::transpose(rotation(heading)) * place.local;
-            const float reach = metal::min(freed, 0.76F * place.radius);
-            const float breadth = metal::mix(0.28F, 0.58F, place.draw.z);
-            const Dual<2> side = local[1] * place.radius;
-            const Dual<2> side2 = squared(side);
-            const Dual<2> across2 = squared(local[1] / breadth);
-            const Dual<2> fold_line = (local[0] + across2 * (0.12F * (place.draw.w - 0.5F))) * place.radius;
-            const auto rough_edge = [&] {
-                const float fringe = metal::min(0.05F * breadth * place.radius, 0.25F * reach);
-                return metal::min(raggedness, 1.0F) * fringe * min(max(rough(at.moved(float3(heading, 0.0F), -fold_line), reach, brownian, place.words.x), -1.0F), 1.0F);
-            };
-            const Dual<2> torn_edge = raggedness > 0.0F ? rough_edge() : Dual<2>();
-            const Dual<2> tip = min((1.0F - across2 * (0.65F + 0.35F * place.draw.x)) * reach + torn_edge, reach);
-            const Dual<2> edge = (abs(local[1]) - breadth) * place.radius - torn_edge * saturate(abs(fold_line) / reach);
-            const Dual<2> missing = max(0.19F * reach - torn_edge, 0.0F);
-            const Dual<2> opened = sqrt(squared(fold_line + reach) + side2) - missing;
-            const Dual<2> torn_at = reach - sqrt(max(squared(missing) - side2, 0.0F));
-            const Dual<2> outside = min(opened, max(max(fold_line, edge), -fold_line - tip));
-            const Sheet_roll strip = Sheet_roll::arc(fold_line, bend, min(tip, torn_at));
-            const Dual<2> inside = shape_coverage(edge);
-            return before.joined({strip.lip * inside * shape_coverage(-fold_line), strip.share * inside.value, strip.rise, outside});
-        };
-        const auto merged = [](const Sheet_roll before, const Sheet_roll found, const Boolean_level level) {
-            return before.joined({found.lip * level.seen, found.share * level.seen, found.rise, found.outside});
-        };
-        return sizes.scattered<boolean_layer_visits>(held, at, spacing, 0.0F, seed, Sheet_roll{}, lifted, merged);
-    };
-    const bool near = border == nullptr || (metal::isfinite(border->value) && border->value >= -at.footprint());
-    const auto released = [&] { return border == nullptr ? torn() : curled(); };
-    return near && freed > 0.0F && radius * sizes.most * spacing > 0.0F ? released() : Sheet_roll{};
-}
-
 struct Layer_hold {
     Dual<2> thickness MEANING("Thickness here over the mean of the layer") = 1.0F;
     Dual<2> rate MEANING("How much faster the layer lets go here, for what it alone knows") = 1.0F;
@@ -242,6 +190,60 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SHEET_CURL]
+
+[[gnu::noinline]] inline auto material_sheet_curl::turned(
+    const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed, const thread Dual<2>* border) const -> Sheet_roll {
+    const float bend = metal::max(radius, 0.5F) * thickness;
+    const float freed = length * thickness * (relaxation > 0.0F ? years / (years + relaxation) : 1.0F);
+    const auto curled = [&]() __attribute__((always_inline)) {
+        const float2 toward = safe_normalize(slope_field(at, *border).value());
+        const float facing = metal::mix(1.0F, metal::saturate(metal::dot(toward, bearing(direction))), bias);
+        const float density = sizes.most / spacing;
+        const float share = -expm1(-M_PI_F * density * density);
+        const Dual<2> loosened = sizes.level(held, at, seed, 1.0F - metal::saturate(raggedness)) + normal_quantile(share);
+        const Dual<2> tip = smoothstep(-1.0F, 1.0F, loosened) * (facing * metal::min(freed, sizes.most));
+        const Dual<2> returned = tip - bend * sin(min(tip / bend, M_PI_2_F));
+        const Dual<2> hinge = *border - returned;
+        const Sheet_roll strip = Sheet_roll::arc(hinge, bend, tip);
+        return Sheet_roll{strip.lip * shape_coverage(-hinge), strip.share, strip.rise, returned.value > 0.0F ? hinge : Dual<2>(INFINITY)};
+    };
+    const auto torn = [&]() __attribute__((always_inline)) {
+        const auto lifted = [&](const Sheet_roll before, const Boolean_element<2> place) __attribute__((always_inline)) {
+            const float turn = direction + (1.0F - bias) * M_PI_F * (2.0F * place.draw.y - 1.0F);
+            const float2 heading = bearing(turn);
+            const auto local = metal::transpose(rotation(heading)) * place.local;
+            const float reach = metal::min(freed, 0.76F * place.radius);
+            const float breadth = metal::mix(0.28F, 0.58F, place.draw.z);
+            const Dual<2> side = local[1] * place.radius;
+            const Dual<2> side2 = squared(side);
+            const Dual<2> across2 = squared(local[1] / breadth);
+            const Dual<2> fold_line = (local[0] + across2 * (0.12F * (place.draw.w - 0.5F))) * place.radius;
+            const auto rough_edge = [&] {
+                const float fringe = metal::min(0.05F * breadth * place.radius, 0.25F * reach);
+                return metal::min(raggedness, 1.0F) * fringe * min(max(rough(at.moved(float3(heading, 0.0F), -fold_line), reach, brownian, place.words.x), -1.0F), 1.0F);
+            };
+            const Dual<2> torn_edge = raggedness > 0.0F ? rough_edge() : Dual<2>();
+            const Dual<2> tip = min((1.0F - across2 * (0.65F + 0.35F * place.draw.x)) * reach + torn_edge, reach);
+            const Dual<2> edge = (abs(local[1]) - breadth) * place.radius - torn_edge * saturate(abs(fold_line) / reach);
+            const Dual<2> missing = max(0.19F * reach - torn_edge, 0.0F);
+            const Dual<2> opened = sqrt(squared(fold_line + reach) + side2) - missing;
+            const Dual<2> torn_at = reach - sqrt(max(squared(missing) - side2, 0.0F));
+            const Dual<2> outside = min(opened, max(max(fold_line, edge), -fold_line - tip));
+            const Sheet_roll strip = Sheet_roll::arc(fold_line, bend, min(tip, torn_at));
+            const Dual<2> inside = shape_coverage(edge);
+            return before.joined({strip.lip * inside * shape_coverage(-fold_line), strip.share * inside.value, strip.rise, outside});
+        };
+        const auto merged = [](const Sheet_roll before, const Sheet_roll found, const Boolean_level level) {
+            return before.joined({found.lip * level.seen, found.share * level.seen, found.rise, found.outside});
+        };
+        return sizes.scattered<boolean_layer_visits>(held, at, spacing, 0.0F, seed, Sheet_roll{}, lifted, merged);
+    };
+    const bool near = border == nullptr || (metal::isfinite(border->value) && border->value >= -at.footprint());
+    const auto released = [&] { return border == nullptr ? torn() : curled(); };
+    return near && freed > 0.0F && radius * sizes.most * spacing > 0.0F ? released() : Sheet_roll{};
+}
 
 // --- [BLISTERS]
 

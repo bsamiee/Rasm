@@ -77,7 +77,6 @@ MEANING("Height water stands at after that time, for a wet year above 0 and a dr
 }
 
 #ifdef __METAL_VERSION__
-
 #include "fronts.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"

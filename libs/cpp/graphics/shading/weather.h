@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -20,6 +21,22 @@ CONSTANT float shading_weather_wind_height = 10.0F;
 CONSTANT float shading_weather_surface_layer = 100.0F;
 CONSTANT float shading_weather_air_heat_capacity = 1004.0F;
 CONSTANT float shading_weather_trace = 0.05F;
+
+#if defined(__METAL_VERSION__) || (defined(__cplusplus) && __STDC_HOSTED__)
+
+namespace graphics::shading::rain {
+
+CONSTANT float wavelength = 0.053F;
+CONSTANT float spreading = 0.18F;
+CONSTANT float half_width = 0.5F * wavelength;
+CONSTANT uint32_t landings = 8U;
+CONSTANT float life = 1.0F - 1.0F / float(landings);
+CONSTANT float reach = half_width + spreading * life + 3.0F * half_width;
+CONSTANT float widest = 0.008F;
+
+}
+
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -96,11 +113,30 @@ typedef struct shading_weather_approach {
     float spread MEANING("Deviation of that distance over its mean, as small drops drift farther and gusts carry all");
 } shading_weather_approach;
 
+// --- [RINGS]
+
+typedef struct shading_weather_rings {
+    float least;
+    float mean_excess;
+    float chance;
+    float gain;
+    float crowd;
+    float hidden;
+    uint32_t seed;
+#if defined(__METAL_VERSION__) || (defined(__cplusplus) && __STDC_HOSTED__)
+    static auto of(shading_weather_precipitation fall) -> shading_weather_rings;
+#endif
+#ifdef __METAL_VERSION__
+    auto operator()(float2 point, float time, float footprint = 0.0F) const -> Dual<2>;
+#endif
+} shading_weather_rings;
+
 static_assert(sizeof(shading_weather_wind) == 32U && alignof(shading_weather_wind) == 4U && __builtin_offsetof(shading_weather_wind, gust_length) == 20U);
 static_assert(sizeof(shading_weather_level) == 24U && alignof(shading_weather_level) == 4U && __builtin_offsetof(shading_weather_level, wind) == 12U);
 static_assert(sizeof(shading_weather_precipitation) == 20U && alignof(shading_weather_precipitation) == 4U);
 static_assert(sizeof(shading_weather_spell) == 72U && __builtin_offsetof(shading_weather_spell, seconds) == 52U && sizeof(shading_weather_storm) == 580U && alignof(shading_weather_storm) == 4U);
 static_assert(sizeof(shading_weather_drops) == 8U && sizeof(shading_weather_pace) == 8U && sizeof(shading_weather_approach) == 12U);
+static_assert(sizeof(shading_weather_rings) == 28U && alignof(shading_weather_rings) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -317,36 +353,7 @@ inline auto shading_weather_wind::operator()(const float3 point, const float tim
 
 // --- [RINGS]
 
-typedef struct shading_weather_rings {
-    float least;
-    float mean_excess;
-    float chance;
-    float gain;
-    float crowd;
-    float hidden;
-    uint32_t seed;
 #if defined(__METAL_VERSION__) || (defined(__cplusplus) && __STDC_HOSTED__)
-    static auto of(shading_weather_precipitation fall) -> shading_weather_rings;
-#endif
-#ifdef __METAL_VERSION__
-    auto operator()(float2 point, float time, float footprint = 0.0F) const -> Dual<2>;
-#endif
-} shading_weather_rings;
-
-static_assert(sizeof(shading_weather_rings) == 28U && alignof(shading_weather_rings) == 4U);
-
-#if defined(__METAL_VERSION__) || (defined(__cplusplus) && __STDC_HOSTED__)
-namespace graphics::shading::rain {
-
-CONSTANT float wavelength = 0.053F;
-CONSTANT float spreading = 0.18F;
-CONSTANT float half_width = 0.5F * wavelength;
-CONSTANT uint32_t landings = 8U;
-CONSTANT float life = 1.0F - 1.0F / float(landings);
-CONSTANT float reach = half_width + spreading * life + 3.0F * half_width;
-CONSTANT float widest = 0.008F;
-
-}
 
 inline auto shading_weather_rings::of(const shading_weather_precipitation fall) -> shading_weather_rings {
     using graphics::shading::rain::landings;
@@ -392,9 +399,11 @@ inline auto shading_weather_rings::of(const shading_weather_precipitation fall) 
     const float variance = raised * struck.x;
     return {smallest, 1.0F / drops.slope, SCALAR(fmin)(arrivals / float(landings), 1.0F), SCALAR(sqrt)(raised / packet), SCALAR(sqrt)(SCALAR(fdim)(variance, raised * struck.y)), variance, fall.seed};
 }
+
 #endif
 
 #ifdef __METAL_VERSION__
+
 inline auto shading_weather_rings::operator()(const float2 point, const float time, const float footprint) const -> Dual<2> {
     using graphics::shading::rain::half_width;
     using graphics::shading::rain::landings;

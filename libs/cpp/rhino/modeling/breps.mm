@@ -50,6 +50,16 @@ namespace rhino::modeling {
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto crossing_kinds = values::Correspondence{
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rhino_surface_crossing_kind_transverse},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rhino_surface_crossing_kind_tangent},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rhino_surface_crossing_kind_overlap},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rhino_surface_crossing_kind_transverse_point},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rhino_surface_crossing_kind_tangent_point}
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Reparameterized_surface final : public ON_SurfaceProxy {
@@ -788,14 +798,6 @@ extern "C" rhino_status rhino_unroll_create(const ON_Geometry* source,
 // --- [CROSSINGS]
 
 namespace {
-
-constexpr auto crossing_kinds = values::Correspondence{
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rhino_surface_crossing_kind_transverse},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rhino_surface_crossing_kind_tangent},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rhino_surface_crossing_kind_overlap},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rhino_surface_crossing_kind_transverse_point},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rhino_surface_crossing_kind_tangent_point}
-};
 
 auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& curves) -> rhino_surface_crossing {
     const bool curved = event.IsCurveEvent() || event.IsOverlapEvent();

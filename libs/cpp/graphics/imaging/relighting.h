@@ -63,12 +63,13 @@ typedef struct imaging_rig_glow {
     packed_float3 light;
 } imaging_rig_glow;
 
-static_assert(sizeof(imaging_rig_glow) == 24U && alignof(imaging_rig_glow) == 4U);
 static_assert(sizeof(imaging_relighting_lamp) == 128U && alignof(imaging_relighting_lamp) == 8U && __builtin_offsetof(imaging_relighting_lamp, range) == 112U);
 static_assert(sizeof(imaging_relighting) == 224U && alignof(imaging_relighting) == 4U && __builtin_offsetof(imaging_relighting, level) == 160U);
 static_assert(sizeof(imaging_present_light) == 12U && alignof(imaging_present_light) == 4U);
+static_assert(sizeof(imaging_rig_glow) == 24U && alignof(imaging_rig_glow) == 4U);
 
 #if defined(__cplusplus) || defined(__METAL_VERSION__)
+
 namespace graphics::imaging {
 
 struct Light_estimate {
@@ -81,6 +82,7 @@ struct Light_estimate {
 static_assert(sizeof(Light_estimate) == 36U && alignof(Light_estimate) == 4U);
 
 }
+
 #endif
 
 #ifndef __METAL_VERSION__
@@ -130,18 +132,7 @@ MEANING("Light of a rig as a picture without a subject: what a surface shows tha
 
 #else
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SUBSTANCES]
-
-static inline auto substance(const float3 color) -> float3 {
-    const float3 lab = rgb_to_oklab(metal::max(color, 0.0F));
-    return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
-}
-
-static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float { return gaussian_weight(metal::length_squared(first.yz - second.yz), likeness); }
-
-// --- [SURFACES]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Depth_neighbors {
     float2 before;
@@ -169,5 +160,14 @@ struct Depth_neighbors {
         return metal::all(crossed == 0.0F) ? facing : metal::faceforward(-crossed, facing, crossed);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto substance(const float3 color) -> float3 {
+    const float3 lab = rgb_to_oklab(metal::max(color, 0.0F));
+    return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
+}
+
+static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float { return gaussian_weight(metal::length_squared(first.yz - second.yz), likeness); }
 
 #endif

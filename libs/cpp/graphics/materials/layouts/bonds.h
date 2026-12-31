@@ -146,13 +146,6 @@ typedef struct material_bond_mark {
 
 ROWS(material_bond_mark);
 
-#ifndef __METAL_VERSION__
-MEANING("Middle of a drawing cell as a fraction of its span, from the left or from the top. A host reads the picture or stroke here once and gives material_bond_mark rows in reading "
-        "order") static inline float material_cell_middle(const uint32_t index, const uint32_t count) {
-    return (STATIC_CAST(float, index) + 0.5F) / STATIC_CAST(float, count);
-}
-#endif
-
 typedef struct SUBJECT(pattern) material_bond_drawing {
     material_bond_letter_rows letters MEANING("Pieces the letters of the drawing stand for");
     material_bond_mark_rows marks MEANING("Places as the drawing is seen, from its top course down and each course from left to right");
@@ -217,8 +210,6 @@ typedef struct SUBJECT(pattern) material_tiling {
     shading_symmetry symmetry MEANING("Turns and reflections that lay the outlines again within the repeat");
 } material_tiling;
 
-static inline bool material_interlocking(const material_tiling tiling) { return tiling.outlines.count == 0U && (tiling.scatter.x > 0.0F || tiling.scatter.y > 0.0F); }
-
 // --- [BONDS]
 
 typedef struct material_bond {
@@ -246,7 +237,20 @@ static_assert(sizeof(material_unit_kind) == 56U && sizeof(material_joint_width) 
 static_assert(sizeof(material_division) == 160U && sizeof(material_tile_outline) == 88U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
               && sizeof(material_bond) == 176U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+MEANING("Middle of a drawing cell as a fraction of its span, from the left or from the top. A host reads the picture or stroke here once and gives material_bond_mark rows in reading "
+        "order") static inline float material_cell_middle(const uint32_t index, const uint32_t count) {
+    return (STATIC_CAST(float, index) + 0.5F) / STATIC_CAST(float, count);
+}
+#endif
+
+static inline bool material_interlocking(const material_tiling tiling) { return tiling.outlines.count == 0U && (tiling.scatter.x > 0.0F || tiling.scatter.y > 0.0F); }
+
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tile_outline {
     material_tile_outline row;

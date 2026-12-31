@@ -12,11 +12,11 @@
 #include "graphics/shading/textures.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::sample> shading_texture_picture;
@@ -102,7 +102,7 @@ static_assert(sizeof(shading_light) == 112U && alignof(shading_light) == 8U);
 static_assert(__builtin_offsetof(shading_light, center) == 32U && __builtin_offsetof(shading_light, radiance) == 80U);
 static_assert(sizeof(shading_light_environment) == 48U && __builtin_offsetof(shading_light_environment, gain) == 32U);
 
-// --- [PRESETS]
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(shading_light_studio, photographic) = {
     .sky = {0.39F, 0.47F, 0.59F},
@@ -149,9 +149,16 @@ shading_light_facing(const shading_light_shape shape, const packed_float3 center
 #endif
 
 #ifdef __METAL_VERSION__
+
 namespace graphics::shading {
 
-// --- [LIGHT_SAMPLES]
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant metal::sampler anisotropic_clamped(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
+constexpr constant uint map_taps = 4U;
+constexpr constant float map_reach = 2.0F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Light_sample {
     float3 direction;
@@ -162,56 +169,6 @@ struct Light_sample {
 
     static auto absent(const float3 direction) -> Light_sample { return {direction, float3(0.0F), INFINITY, 0.0F}; }
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant metal::sampler anisotropic_clamped(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [OCTAHEDRAL_MAP]
-
-static inline auto octahedral_position(const float3 direction) -> float2 {
-    const float3 size = metal::abs(direction);
-    const float radius = metal::length(direction.xy) / metal::sqrt(1.0F + size.z);
-    const float eighth = metal::atan(safe_div(metal::min(size.x, size.y), metal::max(size.x, size.y))) * (2.0F * M_1_PI_F);
-    const float turn = (size.x < size.y ? 1.0F - eighth : eighth) * radius;
-    const float2 above(radius - turn, turn);
-    return 0.5F * metal::copysign(direction.z < 0.0F ? 1.0F - above.yx : above, direction.xy) + 0.5F;
-}
-
-static inline auto octahedral_direction(const float2 position) -> float3 {
-    const float2 centered = 2.0F * position - 1.0F;
-    const float2 size = metal::abs(centered);
-    const float fold = 1.0F - size.x - size.y;
-    const float radius = 1.0F - metal::abs(fold);
-    const float turn = 0.25F * (safe_div(size.y - size.x, radius) + 1.0F);
-    const float squared = radius * radius;
-    return float3(metal::copysign(bearing_pi(turn), centered) * radius * metal::sqrt(2.0F - squared), metal::copysign(1.0F - squared, fold));
-}
-
-static inline auto octahedral_wrapped(const float2 position) -> float2 {
-    const auto mirrored = [](const float along, const float beside) {
-        const float inside = metal::saturate(along);
-        return along == inside ? float2(along, beside) : float2(2.0F * inside - along, 1.0F - beside);
-    };
-    const float2 across = mirrored(position.x, position.y);
-    return mirrored(across.y, across.x).yx;
-}
-
-constexpr constant uint map_taps = 4U;
-constexpr constant float map_reach = 2.0F;
-
-template <typename Radiance>
-static inline auto integrate_environment_texel(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
-    constexpr float center_weight = map_taps * map_taps / (map_reach * map_reach);
-    return fold(Steps<4U * map_taps * map_taps>(), float4(0.0F), [&](const uint tap, const float4 sum) {
-        const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
-        const float2 beside = 1.0F - metal::abs(offset) / map_reach;
-        const float3 light = metal::max(radiance(octahedral_wrapped((sample_position(texel) + offset) / size)), 0.0F);
-        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * luminance(light) / (map_reach * map_reach));
-    }) / center_weight;
-}
 
 // --- [ENVIRONMENT]
 
@@ -293,10 +250,7 @@ struct Environment {
 
     // --- [FILTERED]
 
-    auto radiance(const float3 direction, const float solid_angle = 0.0F) const -> float3 {
-        const float covered = solid_angle * isotropic_share * float(held.radiance.get_width()) * float(held.radiance.get_height());
-        return float3(held.gain) * held.radiance.sample(edge_trilinear, octahedral_position(inward(direction)), metal::level(0.5F * metal::log2(metal::max(covered, 1.0F)))).rgb;
-    }
+    auto radiance(const float3 direction, const float solid_angle = 0.0F) const -> float3;
 
     auto reflected(const float3 direction, const float roughness) const -> float3 {
         const uint roughest = held.filtered.get_num_mip_levels() - 2U;
@@ -316,36 +270,14 @@ struct Environment {
 
     // --- [SAMPLING]
 
-    auto found(const float3, const float3 direction) const -> Light_sample { return shone(direction, octahedral_position(inward(direction))); }
-
-    auto sample(const float3, const float2 random) const -> Light_sample {
-        struct Descent {
-            int2 cell;
-            float2 random;
-        };
-
-        const auto split = [](const float2 weight, const float draw) { return chosen(draw, safe_div(weight.x, weight.x + weight.y, 0.5F)); };
-        const Steps<most_halvings> steps(held.radiance.get_num_mip_levels() - 1U);
-        const Descent reached = fold(steps, Descent{int2(0), random}, [&](const uint step, const Descent at) {
-            const uint level = steps.count - 1U - step;
-            const auto [north_west, north_east] = held.radiance.block_read<2, 1>(2 * at.cell, int2(0), level);
-            const auto [south_west, south_east] = held.radiance.block_read<2, 1>(2 * at.cell, int2(0, 1), level);
-            const Choice across = split(float2(north_west.a + south_west.a, north_east.a + south_east.a), at.random.x);
-            const Choice down = split(across.first ? float2(north_west.a, south_west.a) : float2(north_east.a, south_east.a), at.random.y);
-            return Descent{2 * at.cell + int2(!across.first, !down.first), float2(across.rest, down.rest)};
-        });
-        const float2 at = (float2(reached.cell) + reached.random) / float2(texture_extent(held.radiance));
-        return shone(outward(octahedral_direction(at)), at);
-    }
+    auto found(const float3, const float3 direction) const -> Light_sample;
+    auto sample(const float3, const float2 random) const -> Light_sample;
 
 private:
     static constexpr constant float isotropic_share = 0.25F * M_1_PI_F;
     static constexpr constant uint most_halvings = 14U;
 
-    auto filtered(const float3 direction, const uint level) const -> float3 {
-        const float rim = float(held.filtered.get_width(level) - 1U);
-        return float3(held.gain) * held.filtered.sample(edge_trilinear, (octahedral_position(inward(direction)) * rim + 0.5F) / (rim + 1.0F), metal::level(float(level))).rgb;
-    }
+    auto filtered(const float3 direction, const uint level) const -> float3;
 
     auto shone(const float3 direction, const float2 at) const -> Light_sample {
         const uint2 size = texture_extent(held.radiance);
@@ -965,6 +897,83 @@ Occluded_surroundings(Around, Front) -> Occluded_surroundings<Around, Front>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [OCTAHEDRAL_MAP]
+
+static inline auto octahedral_position(const float3 direction) -> float2 {
+    const float3 size = metal::abs(direction);
+    const float radius = metal::length(direction.xy) / metal::sqrt(1.0F + size.z);
+    const float eighth = metal::atan(safe_div(metal::min(size.x, size.y), metal::max(size.x, size.y))) * (2.0F * M_1_PI_F);
+    const float turn = (size.x < size.y ? 1.0F - eighth : eighth) * radius;
+    const float2 above(radius - turn, turn);
+    return 0.5F * metal::copysign(direction.z < 0.0F ? 1.0F - above.yx : above, direction.xy) + 0.5F;
+}
+
+static inline auto octahedral_direction(const float2 position) -> float3 {
+    const float2 centered = 2.0F * position - 1.0F;
+    const float2 size = metal::abs(centered);
+    const float fold = 1.0F - size.x - size.y;
+    const float radius = 1.0F - metal::abs(fold);
+    const float turn = 0.25F * (safe_div(size.y - size.x, radius) + 1.0F);
+    const float squared = radius * radius;
+    return float3(metal::copysign(bearing_pi(turn), centered) * radius * metal::sqrt(2.0F - squared), metal::copysign(1.0F - squared, fold));
+}
+
+static inline auto octahedral_wrapped(const float2 position) -> float2 {
+    const auto mirrored = [](const float along, const float beside) {
+        const float inside = metal::saturate(along);
+        return along == inside ? float2(along, beside) : float2(2.0F * inside - along, 1.0F - beside);
+    };
+    const float2 across = mirrored(position.x, position.y);
+    return mirrored(across.y, across.x).yx;
+}
+
+template <typename Radiance>
+static inline auto integrate_environment_texel(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
+    constexpr float center_weight = map_taps * map_taps / (map_reach * map_reach);
+    return fold(Steps<4U * map_taps * map_taps>(), float4(0.0F), [&](const uint tap, const float4 sum) {
+        const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
+        const float2 beside = 1.0F - metal::abs(offset) / map_reach;
+        const float3 light = metal::max(radiance(octahedral_wrapped((sample_position(texel) + offset) / size)), 0.0F);
+        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * luminance(light) / (map_reach * map_reach));
+    }) / center_weight;
+}
+
+// --- [ENVIRONMENT]
+
+inline auto Environment::radiance(const float3 direction, const float solid_angle) const -> float3 {
+    const float covered = solid_angle * isotropic_share * float(held.radiance.get_width()) * float(held.radiance.get_height());
+    return float3(held.gain) * held.radiance.sample(edge_trilinear, octahedral_position(inward(direction)), metal::level(0.5F * metal::log2(metal::max(covered, 1.0F)))).rgb;
+}
+
+inline auto Environment::found(const float3, const float3 direction) const -> Light_sample { return shone(direction, octahedral_position(inward(direction))); }
+
+inline auto Environment::sample(const float3, const float2 random) const -> Light_sample {
+    struct Descent {
+        int2 cell;
+        float2 random;
+    };
+
+    const auto split = [](const float2 weight, const float draw) { return chosen(draw, safe_div(weight.x, weight.x + weight.y, 0.5F)); };
+    const Steps<most_halvings> steps(held.radiance.get_num_mip_levels() - 1U);
+    const Descent reached = fold(steps, Descent{int2(0), random}, [&](const uint step, const Descent at) {
+        const uint level = steps.count - 1U - step;
+        const auto [north_west, north_east] = held.radiance.block_read<2, 1>(2 * at.cell, int2(0), level);
+        const auto [south_west, south_east] = held.radiance.block_read<2, 1>(2 * at.cell, int2(0, 1), level);
+        const Choice across = split(float2(north_west.a + south_west.a, north_east.a + south_east.a), at.random.x);
+        const Choice down = split(across.first ? float2(north_west.a, south_west.a) : float2(north_east.a, south_east.a), at.random.y);
+        return Descent{2 * at.cell + int2(!across.first, !down.first), float2(across.rest, down.rest)};
+    });
+    const float2 at = (float2(reached.cell) + reached.random) / float2(texture_extent(held.radiance));
+    return shone(outward(octahedral_direction(at)), at);
+}
+
+inline auto Environment::filtered(const float3 direction, const uint level) const -> float3 {
+    const float rim = float(held.filtered.get_width(level) - 1U);
+    return float3(held.gain) * held.filtered.sample(edge_trilinear, (octahedral_position(inward(direction)) * rim + 0.5F) / (rim + 1.0F), metal::level(float(level))).rgb;
+}
+
+// --- [OCCLUSION]
+
 template <typename Around, typename Front>
 static inline auto sheltered_by(const Around& around, const Front& front) {
     return Occluded_surroundings{around, front};
@@ -984,4 +993,5 @@ template <typename Around, typename Beneath>
 }
 
 }
+
 #endif

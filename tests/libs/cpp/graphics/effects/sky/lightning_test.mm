@@ -17,13 +17,15 @@
 
 namespace effects {
 
-using Catch::Matchers::WithinRel;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
+using Catch::Matchers::WithinRel;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr std::uint32_t side = 128U;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto way_at(float across, float length) -> std::array<field_branch_station, 2> {
     return {{{.position = {.x = across, .y = 0.5F * length, .z = 0}}, {.position = {.x = across, .y = -0.5F * length, .z = 0}, .distance = length, .parent = 1U}}};

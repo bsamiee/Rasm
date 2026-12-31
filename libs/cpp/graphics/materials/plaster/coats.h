@@ -66,6 +66,8 @@ typedef struct ROLE(substance, 1.0F) material_plaster {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Plaster_face {
     Surface_state state MEANING("Its matter as the tool left it, its height the meters it stands over the level it was laid to");
     Dual<2> cover MEANING("Share of the wall the tool touched");

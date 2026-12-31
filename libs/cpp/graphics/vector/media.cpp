@@ -16,6 +16,8 @@ namespace graphics::vector {
 
 namespace {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto planned(const vector_deposit& deposit, const scheduling_request& request) -> std::expected<scheduling::Plan, scheduling_refusal> {
     const auto samples = data::outcomes::borrowed(deposit.samples, deposit.request.sample_count);
     return scheduling::every(scheduling::sized(request),

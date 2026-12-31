@@ -25,7 +25,6 @@ struct Potential {
     scheduling::Resource joints{};
 
     auto accepted() const -> std::expected<void, scheduling_refusal>;
-
     auto solved(scheduling::Plan& plan, const scheduling_resource& result) const -> scheduling::Resource;
 };
 

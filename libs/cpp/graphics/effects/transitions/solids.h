@@ -14,6 +14,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SOLIDS]
+
 struct Solid_hit {
     float3 normal = float3(0.0F);
     float near = -INFINITY;
@@ -73,14 +75,6 @@ struct Traced {
     float3 point;
 };
 
-static inline auto pupil(const effect_transition_camera& camera, const Transition_location at) -> float2 {
-    const auto sampled = [&] {
-        const float squeeze = camera.iris.squeeze > 0.0F ? camera.iris.squeeze : 1.0F;
-        return iris_point(with<&imaging_iris::circumradius, &imaging_iris::squeeze>(camera.iris, camera.defocus * at.excursion(), squeeze), at.lens);
-    };
-    return camera.defocus > 0.0F ? sampled() : float2(0.0F);
-}
-
 struct Eye_ray {
     float2 point;
     float perspective;
@@ -93,12 +87,7 @@ struct Eye_ray {
 
     auto beside(const float2 offset) const -> Eye_ray { return {point + offset, perspective, slope - perspective * offset}; }
 
-    static auto through(const effect_transition_scene& scene, const Transition_location at, const float height = 0.0F) -> Eye_ray {
-        const float perspective = clear_of(height, scene.camera.perspective / at.side);
-        const float2 point = at.point() + at.jitter * at.step();
-        const float2 tilt = pupil(scene.camera, at) / at.side;
-        return {point - tilt * scene.camera.focus, perspective, tilt - point * perspective};
-    }
+    static auto through(const effect_transition_scene& scene, const Transition_location at, const float height = 0.0F) -> Eye_ray;
 
     auto at(const float height) const -> float3 { return float3(point + slope * height, height); }
 
@@ -239,6 +228,21 @@ struct Cell_path {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto pupil(const effect_transition_camera& camera, const Transition_location at) -> float2 {
+    const auto sampled = [&] {
+        const float squeeze = camera.iris.squeeze > 0.0F ? camera.iris.squeeze : 1.0F;
+        return iris_point(with<&imaging_iris::circumradius, &imaging_iris::squeeze>(camera.iris, camera.defocus * at.excursion(), squeeze), at.lens);
+    };
+    return camera.defocus > 0.0F ? sampled() : float2(0.0F);
+}
+
+inline auto Eye_ray::through(const effect_transition_scene& scene, const Transition_location at, const float height) -> Eye_ray {
+    const float perspective = clear_of(height, scene.camera.perspective / at.side);
+    const float2 point = at.point() + at.jitter * at.step();
+    const float2 tilt = pupil(scene.camera, at) / at.side;
+    return {point - tilt * scene.camera.focus, perspective, tilt - point * perspective};
+}
+
 template <typename Place, typename Shown>
 [[gnu::always_inline]] static inline auto printed(const Transition_location at, const Eye_ray sight, const Place place, const Shown shown) {
     const auto source = [&](const float2 offset) { return at.frame_uv(place(sight.beside((offset - at.jitter) * at.step()))); };
@@ -247,8 +251,6 @@ template <typename Place, typename Shown>
 }
 
 static inline auto extent_along(const float2 heading, const float2 half_size) -> float2 { return float2(metal::dot(metal::abs(heading), half_size), metal::dot(metal::abs(heading.yx), half_size)); }
-
-static inline auto place_at(const Ray ray, const float height) -> float2 { return ray.origin.xy + ray.direction.xy * safe_div(height - ray.origin.z, ray.direction.z); }
 
 // --- [SOLIDS]
 
@@ -290,6 +292,8 @@ static inline auto second_behind(
 }
 
 // --- [PRISMS]
+
+static inline auto place_at(const Ray ray, const float height) -> float2 { return ray.origin.xy + ray.direction.xy * safe_div(height - ray.origin.z, ray.direction.z); }
 
 template <typename Pictures>
 [[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location at, const Pictures pictures) -> float4 {

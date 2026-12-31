@@ -6,6 +6,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "region.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant bool tops_stated [[function_constant(material_tops_constant)]];
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -84,14 +86,10 @@ constant bool tops_stated [[function_constant(material_tops_constant)]];
         });
     };
 
-    // --- [PLACES]
-
     const float2 range =
         over_marks(float2(INFINITY, 0.0F), [](const float2 held, const material_stored_loss mark) { return float2(metal::min(held.x, mark.deep()), metal::max(held.y, mark.deep())); });
     const float border = range.y > apart * range.x ? metal::sqrt(range.x * range.y) : range.y;
     const float share = over_marks(float(place == 0U), [&](const float held, const material_stored_loss mark) { return mark.place(border) == place ? held + (1.0F - held) * mark.coverage : held; });
-
-    // --- [SURFACES]
 
     const Changes changes = fold(Steps<material_readings_limit>(count), Changes{}, [&](const uint index, const Changes held) -> Changes {
         const material_loss_reading surface = readings[index];

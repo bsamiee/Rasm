@@ -19,6 +19,8 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [ALLOCATIONS]
+
 auto stack_from(const void* caller) noexcept -> bench::Call_stack {
     std::array<void*, 20> frames{};
     const auto depth = CaptureStackBackTrace(0U, static_cast<DWORD>(frames.size()), frames.data(), nullptr);
@@ -53,6 +55,8 @@ auto delete_block(void* block, std::align_val_t alignment = {}) noexcept -> void
 }
 
 }
+
+// --- [TRACING]
 
 auto bench::attach() noexcept -> void {}
 

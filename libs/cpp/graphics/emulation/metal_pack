@@ -39,12 +39,6 @@ struct Packing {
     }
 };
 
-constexpr auto srgb_encoded(const float linear) -> float { return linear <= 0.0031308F ? 12.92F * linear : 1.055F * __builtin_powf(linear, 1.0F / 2.4F) - 0.055F; }
-
-constexpr auto srgb_decoded(const float encoded) -> float { return encoded <= 0.04045F ? encoded / 12.92F : __builtin_powf((encoded + 0.055F) / 1.055F, 2.4F); }
-
-constexpr auto each_color(const vec<float, 4> value, float (*const step)(float)) -> vec<float, 4> { return {step(value.lanes[0]), step(value.lanes[1]), step(value.lanes[2]), value.lanes[3]}; }
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,6 +57,16 @@ NORMALIZED_FORMAT(unorm10a2, snorm10a2, 4, 10, 10, 10, 2)
 
 #undef NORMALIZED_FORMAT
 #undef PACKED_FORMAT
+
+namespace emulation {
+
+constexpr auto srgb_encoded(const float linear) -> float { return linear <= 0.0031308F ? 12.92F * linear : 1.055F * __builtin_powf(linear, 1.0F / 2.4F) - 0.055F; }
+
+constexpr auto srgb_decoded(const float encoded) -> float { return encoded <= 0.04045F ? encoded / 12.92F : __builtin_powf((encoded + 0.055F) / 1.055F, 2.4F); }
+
+constexpr auto each_color(const vec<float, 4> value, float (*const step)(float)) -> vec<float, 4> { return {step(value.lanes[0]), step(value.lanes[1]), step(value.lanes[2]), value.lanes[3]}; }
+
+}
 
 constexpr auto pack_float_to_srgb_unorm4x8(const vec<float, 4> value) -> uint { return pack_float_to_unorm4x8(emulation::each_color(saturate(value), emulation::srgb_encoded)); }
 

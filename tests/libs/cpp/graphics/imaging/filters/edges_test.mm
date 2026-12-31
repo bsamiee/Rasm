@@ -25,11 +25,13 @@ namespace {
 
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array red{1.0F, 0.0F, 0.0F, 1.0F};
 constexpr std::array green{0.0F, 1.0F, 0.0F, 1.0F};
 constexpr std::array paper{0.0F, 0.0F, 1.0F, 1.0F};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto lines(std::span<const imaging_contour_stroke> strokes, std::span<const imaging_contour_mark> marks, float kept = 1.0F) -> imaging_contours {
     return {.strokes = strokes.data(), .stroke_count = strokes.size(), .marks = marks.data(), .mark_count = marks.size(), .sheet = {.paper = {0.0F, 0.0F, 1.0F, 1.0F}, .kept = kept}};

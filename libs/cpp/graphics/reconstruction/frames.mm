@@ -255,8 +255,6 @@ struct Input {
     void (*bind)(Scaler, id<MTLTexture> _Nullable){};
 };
 
-auto unlimited(id<MTLDevice>) -> Limits { return {}; }
-
 template <typename Descriptor, typename Scaler, std::size_t Count>
 struct Form {
     std::string_view asked;
@@ -266,7 +264,11 @@ struct Form {
     void (*configure)(Scaler, const reconstruction_frame&, const Key&, bool){};
     id _Nullable (*make)(Descriptor*, const Building&){};
     void (*encode)(id, const Command_buffer&){};
+
+    static auto unlimited(id<MTLDevice>) -> Limits { return {}; }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CAMERA]
 
@@ -274,7 +276,7 @@ auto matrix(const packed_float4x4& columns) -> simd_float4x4 { return std::bit_c
 
 auto falls(const shading_camera_depth& depth) -> bool { return (depth.scale > 0.0F) == (depth.reciprocal != 0U); }
 
-// --- [EFFECTS]
+// --- [FORMS]
 
 constexpr auto factor_of(float stated) -> float { return stated != 0.0F ? stated : 1.0F; }
 
@@ -471,8 +473,6 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
 #undef BINDING
 #undef WANTED
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto with_form(Effect effect, auto visit) {
     switch (effect) {
     case Effect::spatial:
@@ -485,10 +485,6 @@ auto with_form(Effect effect, auto visit) {
         return visit(interpolated_form);
     }
     std::unreachable();
-}
-
-auto effect_of(const reconstruction_frame& frame) -> Effect {
-    return frame.interval != nullptr ? Effect::interpolated : frame.guides != nullptr ? Effect::denoised : frame.motion != nil ? Effect::temporal : Effect::spatial;
 }
 
 // --- [SUPPORT]
@@ -506,13 +502,17 @@ auto supports_of(id<MTLDevice> device) -> std::array<reconstruction_effect_suppo
     return {support_of(Effect::spatial, device), support_of(Effect::temporal, device), support_of(Effect::denoised, device), support_of(Effect::interpolated, device)};
 }
 
+// --- [FRAME_DECODING]
+
+auto effect_of(const reconstruction_frame& frame) -> Effect {
+    return frame.interval != nullptr ? Effect::interpolated : frame.guides != nullptr ? Effect::denoised : frame.motion != nil ? Effect::temporal : Effect::spatial;
+}
+
 auto same_shape(Extent one, Extent other) -> bool {
     const auto across = one.height * other.width;
     const auto over = one.width * other.height;
     return std::max(across, over) - std::min(across, over) < std::max(other.width, other.height);
 }
-
-// --- [FRAME_DECODING]
 
 constexpr auto mode_of(reconstruction_color_mode mode) -> MTLFXSpatialScalerColorProcessingMode {
     switch (mode) {
@@ -624,7 +624,7 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
             {.holds = effect != Effect::interpolated || (frame.interval->seconds > 0.0F && std::isfinite(frame.interval->seconds)), .reason = "must be positive", .control = "interval->seconds"}});
 }
 
-// --- [EFFECT_CREATION]
+// --- [EFFECTS]
 
 auto make_effect(const Key& key, const Building& with) -> std::expected<Made, Failure> {
     return with_form(key.effect, [&]<typename Descriptor, typename Scaler, std::size_t Count>(const Form<Descriptor, Scaler, Count>& form) {
@@ -644,8 +644,6 @@ auto make_effect(const Key& key, const Building& with) -> std::expected<Made, Fa
         });
     });
 }
-
-// --- [ENCODING]
 
 auto encode_frame(Made& made, const reconstruction_frame& frame, const Command_buffer& commands, id<MTLDevice> device, bool restarts) -> std::expected<NSArray*, Failure> {
     return with_form(made.key.effect, [&]<typename Descriptor, typename Scaler, std::size_t Count>(const Form<Descriptor, Scaler, Count>& form) -> std::expected<NSArray*, Failure> {
@@ -704,6 +702,29 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, const Command_b
     });
 }
 
+}
+
+// --- [SCALING]
+
+auto reconstruction_support_read(METAL_OBJECT(MTLDevice) device) noexcept -> reconstruction_support { return std::bit_cast<reconstruction_support>(supports_of(device)); }
+
+auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement) noexcept -> reconstruction_size {
+    const std::array supports{support_of(Effect::temporal, device), support_of(Effect::denoised, device)};
+    const auto [least, most] = std::ranges::fold_left(supports, Limits{}, [](Limits held, const reconstruction_effect_support& support) static {
+        const bool usable = support.metal3 != 0U || support.metal4 != 0U;
+        return usable ? Limits{.least = std::max(held.least, support.least_enlargement), .most = std::min(held.most, support.most_enlargement)} : held;
+    });
+    const auto growth = static_cast<double>(std::fmin(std::fmax(enlargement, least), most));
+    const auto side = [&](std::uint32_t length) { return static_cast<std::uint32_t>(std::ceil(static_cast<double>(length) / growth)); };
+    return {.width = side(output.width), .height = side(output.height)};
+}
+
+auto reconstruction_jitter(uint32_t frame) noexcept -> packed_float2 {
+    constexpr auto inverse = [](this const auto& self, std::uint64_t index, std::uint32_t base) -> float {
+        return index == 0U ? 0.0F : (static_cast<float>(index % base) + self(index / base, base)) / static_cast<float>(base);
+    };
+    const auto index = std::uint64_t{frame} + 1U;
+    return {inverse(index, 2U) - 0.5F, inverse(index, 3U) - 0.5F};
 }
 
 // --- [SCALER]
@@ -776,31 +797,6 @@ struct reconstruction_scaler {
         return found ? record(cache.effects[*found], found) : building(key, scaler, false).and_then(start);
     }
 };
-
-// --- [SUPPORT_API]
-
-auto reconstruction_support_read(METAL_OBJECT(MTLDevice) device) noexcept -> reconstruction_support { return std::bit_cast<reconstruction_support>(supports_of(device)); }
-
-auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement) noexcept -> reconstruction_size {
-    const std::array supports{support_of(Effect::temporal, device), support_of(Effect::denoised, device)};
-    const auto [least, most] = std::ranges::fold_left(supports, Limits{}, [](Limits held, const reconstruction_effect_support& support) static {
-        const bool usable = support.metal3 != 0U || support.metal4 != 0U;
-        return usable ? Limits{.least = std::max(held.least, support.least_enlargement), .most = std::min(held.most, support.most_enlargement)} : held;
-    });
-    const auto growth = static_cast<double>(std::fmin(std::fmax(enlargement, least), most));
-    const auto side = [&](std::uint32_t length) { return static_cast<std::uint32_t>(std::ceil(static_cast<double>(length) / growth)); };
-    return {.width = side(output.width), .height = side(output.height)};
-}
-
-auto reconstruction_jitter(uint32_t frame) noexcept -> packed_float2 {
-    constexpr auto inverse = [](this const auto& self, std::uint64_t index, std::uint32_t base) -> float {
-        return index == 0U ? 0.0F : (static_cast<float>(index % base) + self(index / base, base)) / static_cast<float>(base);
-    };
-    const auto index = std::uint64_t{frame} + 1U;
-    return {inverse(index, 2U) - 0.5F, inverse(index, 3U) - 0.5F};
-}
-
-// --- [SCALER_API]
 
 auto reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {

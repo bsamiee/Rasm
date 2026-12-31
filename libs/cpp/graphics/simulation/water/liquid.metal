@@ -12,30 +12,11 @@
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant uint liquid_followed [[function_constant(simulation_constant_followed)]];
 
-static inline auto box(constant simulation_liquid_frame& frame) -> Grid { return grid_over(frame.domain, int3(int(frame.cells[0]), int(frame.cells[1]), int(frame.cells[2]))); }
-
-static inline auto bucket(const int3 cell, const int3 size) -> uint { return uint(cell.x) + uint(size.x) * (uint(cell.y) + uint(size.y) * uint(cell.z)); }
-
-static inline auto placed(const simulation_particle parcel, const float before) -> float3 { return float3(parcel.position) - before * float3(parcel.velocity); }
-
-static inline auto born(constant simulation_liquid_frame& frame, const uint id, const float3 point, const float3 speed, const float temperature) -> simulation_particle {
-    const Grid grid = box(frame);
-    const float volume = grid.spacing.x * grid.spacing.y * grid.spacing.z / frame.matter.rest;
-    return {
-        .position = packed_float3(point),
-        .radius = metal::powr(0.75F * volume / M_PI_F, 1.0F / 3.0F),
-        .velocity = packed_float3(speed),
-        .before = packed_float3(point),
-        .life = INFINITY,
-        .density = frame.matter.density,
-        .temperature = temperature,
-        .number = id
-    };
-}
-
-static inline auto coast(const metal::texture3d<float> sea, const Grid grid, const float3 place) -> float4 { return sea.sample(tile_linear, float3(grid.coordinate(place).xz, 0.5F)); }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Feed {
     float4 motion;
@@ -78,7 +59,34 @@ struct Pool {
     auto fraction(const float here, const float there) const -> float { return there >= onset ? 1.0F : metal::clamp(safe_div(here - onset, here - there), 0.05F, 1.0F); }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto box(constant simulation_liquid_frame& frame) -> Grid { return grid_over(frame.domain, int3(int(frame.cells[0]), int(frame.cells[1]), int(frame.cells[2]))); }
+
+static inline auto bucket(const int3 cell, const int3 size) -> uint { return uint(cell.x) + uint(size.x) * (uint(cell.y) + uint(size.y) * uint(cell.z)); }
+
+static inline auto placed(const simulation_particle parcel, const float before) -> float3 { return float3(parcel.position) - before * float3(parcel.velocity); }
+
+static inline auto born(constant simulation_liquid_frame& frame, const uint id, const float3 point, const float3 speed, const float temperature) -> simulation_particle {
+    const Grid grid = box(frame);
+    const float volume = grid.spacing.x * grid.spacing.y * grid.spacing.z / frame.matter.rest;
+    return {
+        .position = packed_float3(point),
+        .radius = metal::powr(0.75F * volume / M_PI_F, 1.0F / 3.0F),
+        .velocity = packed_float3(speed),
+        .before = packed_float3(point),
+        .life = INFINITY,
+        .density = frame.matter.density,
+        .temperature = temperature,
+        .number = id
+    };
 }
+
+static inline auto coast(const metal::texture3d<float> sea, const Grid grid, const float3 place) -> float4 { return sea.sample(tile_linear, float3(grid.coordinate(place).xz, 0.5F)); }
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [SOURCES]
 

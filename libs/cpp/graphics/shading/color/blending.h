@@ -2,6 +2,7 @@
 
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/random/sequences.h"
 #include "spaces.h"
@@ -76,6 +77,30 @@ static_assert(sizeof(shading_blend_settings) == 32U && alignof(shading_blend_set
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Light_layer {
+    float3 emission;
+    float4 transmission;
+    float coverage;
+
+    auto weighted(const float share) const -> Light_layer;
+
+    auto matter() const -> Light_layer { return coverage > 0.0F ? Light_layer{emission / coverage, metal::max(1.0F - (1.0F - transmission) / coverage, 0.0F), 1.0F} : *this; }
+
+    auto dissolved(const float threshold) const -> Light_layer {
+        return threshold < coverage ? matter() : coverage > 0.0F ? Light_layer{float3(0.0F), metal::min(safe_div(transmission, float4(1.0F - coverage), float4(1.0F)), 1.0F), 0.0F} : *this;
+    }
+
+    auto over(const Light_layer behind) const -> Light_layer;
+
+    auto packed() const -> float4 { return float4(emission, 1.0F - transmission.a); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LAYERS]
+
 template <typename T>
 static inline auto attenuated(const T light, const T share) -> T {
     return metal::select(light * share, T(0.0F), share == 0.0F);
@@ -86,29 +111,11 @@ static inline auto crossfaded(const T from, const T to, const float share) -> T 
     return metal::select(attenuated(from, T(1.0F - share)) + attenuated(to, T(share)), from, from == to);
 }
 
-struct Light_layer {
-    float3 emission;
-    float4 transmission;
-    float coverage;
+inline auto Light_layer::weighted(const float share) const -> Light_layer { return {attenuated(emission, float3(share)), metal::mix(float4(1.0F), transmission, share), coverage * share}; }
 
-    auto weighted(const float share) const -> Light_layer { return {attenuated(emission, float3(share)), metal::mix(float4(1.0F), transmission, share), coverage * share}; }
-
-    auto matter() const -> Light_layer { return coverage > 0.0F ? Light_layer{emission / coverage, metal::max(1.0F - (1.0F - transmission) / coverage, 0.0F), 1.0F} : *this; }
-
-    auto dissolved(const float threshold) const -> Light_layer {
-        return threshold < coverage ? matter() : coverage > 0.0F ? Light_layer{float3(0.0F), metal::min(safe_div(transmission, float4(1.0F - coverage), float4(1.0F)), 1.0F), 0.0F} : *this;
-    }
-
-    auto over(const Light_layer behind) const -> Light_layer {
-        return {emission + attenuated(behind.emission, transmission.rgb), transmission * behind.transmission, metal::fma(1.0F - coverage, behind.coverage, coverage)};
-    }
-
-    auto packed() const -> float4 { return float4(emission, 1.0F - transmission.a); }
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [LAYERS]
+inline auto Light_layer::over(const Light_layer behind) const -> Light_layer {
+    return {emission + attenuated(behind.emission, transmission.rgb), transmission * behind.transmission, metal::fma(1.0F - coverage, behind.coverage, coverage)};
+}
 
 static inline auto packed_layer(const float4 premultiplied) -> Light_layer { return {premultiplied.rgb, float4(1.0F - premultiplied.a), premultiplied.a}; }
 
@@ -320,4 +327,5 @@ static inline auto composite(const shading_blend_settings blending, const shadin
 // --- [DISSOLVE]
 
 static inline auto dissolve_threshold(const uint2 pixel, const uint seed) -> float { return sample_sequence(pixel, 0U, seed)(0U).square.x; }
+
 #endif

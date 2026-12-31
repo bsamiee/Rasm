@@ -50,6 +50,14 @@ namespace rhino::modeling {
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto symmetry_kinds = values::Correspondence{
+    values::Row{.encoded = rhino_subd_symmetry_kind_reflect, .decoded = ON_Symmetry::Type::Reflect},
+    values::Row{.encoded = rhino_subd_symmetry_kind_rotate, .decoded = ON_Symmetry::Type::Rotate},
+    values::Row{.encoded = rhino_subd_symmetry_kind_reflect_and_rotate, .decoded = ON_Symmetry::Type::ReflectAndRotate}
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Edit_report {
@@ -196,7 +204,6 @@ auto edges_of(std::span<const ON_SubDComponentPtr> components) -> std::expected<
 }
 
 constexpr auto is_edge = [](ON_SubDComponentPtr component) static { return component.EdgePtr().IsNotNull(); };
-
 constexpr auto boundary_edge = [](ON_SubDComponentPtr component) static { return borrowed(component.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 1U; };
 
 auto single_edge(std::span<const ON_SubDComponentPtr> rows) -> std::expected<ON_SubDEdgePtr, values::Rhino_error> {
@@ -490,12 +497,6 @@ extern "C" rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_sub
 // --- [SYMMETRY]
 
 namespace {
-
-constexpr auto symmetry_kinds = values::Correspondence{
-    values::Row{.encoded = rhino_subd_symmetry_kind_reflect, .decoded = ON_Symmetry::Type::Reflect},
-    values::Row{.encoded = rhino_subd_symmetry_kind_rotate, .decoded = ON_Symmetry::Type::Rotate},
-    values::Row{.encoded = rhino_subd_symmetry_kind_reflect_and_rotate, .decoded = ON_Symmetry::Type::ReflectAndRotate}
-};
 
 auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry_state, values::Rhino_error> {
     const auto& symmetry = subd.Symmetry();

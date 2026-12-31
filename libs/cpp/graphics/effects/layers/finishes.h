@@ -117,7 +117,7 @@ MEANING("Farthest a flake or its flash shows from its place, held to two cells o
 
 #ifdef __METAL_VERSION__
 
-// --- [LAMPS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer_ray {
     float3 toward;
@@ -139,8 +139,6 @@ struct Layer_ray {
     }
 };
 
-// --- [LIGHT]
-
 template <typename Read>
 struct Layer_finish {
     const thread effect_layer_finish& record;
@@ -152,6 +150,12 @@ struct Layer_finish {
     auto flaked() const -> bool { return record.flake.strength > 0.0F && record.flakes.levels > 0U; }
 
     auto shows() const -> bool { return record.body.light.lamps > 0U && (foiled() || flaked()); }
+
+    auto operator()(const float2 slope, const device shading_light* const lamps, const float3 point) const -> Light_layer {
+        const metal::float3x3 frame = graphics::shading::basis(slope_normal(slope), float3(1.0F, 0.0F, 0.0F));
+        const Light_layer foil = foiled() ? Light_layer{grooved(frame, lamps, point), float4(mirrored(), 1.0F), 1.0F} : packed_layer(float4(0.0F));
+        return flaked() ? packed_layer(sparkled(frame, lamps, point)).over(foil) : foil;
+    }
 
     // --- [GROOVES]
 
@@ -221,6 +225,11 @@ struct Layer_finish {
         return foil.strength * sent;
     }
 
+    auto mirrored() const -> float3 {
+        const float3 whole = record.foil.grating.efficiency(float4(0.0F), 2.0F, Wavelengths{float4(rgb_wavelengths, 1.0F), 0.0F}).rgb;
+        return metal::mix(float3(1.0F), whole, metal::saturate(record.foil.strength * (1.0F + record.foil.crossing)));
+    }
+
     // --- [FLAKES]
 
     auto sparkled(const metal::float3x3 frame, const device shading_light* const lamps, const float3 point) const -> float4 {
@@ -264,18 +273,9 @@ struct Layer_finish {
                 });
         return float4(flake.strength * float3(flake.color) * sent.rgb, metal::saturate(flake.strength) * metal::saturate(sent.a));
     }
-
-    auto mirrored() const -> float3 {
-        const float3 whole = record.foil.grating.efficiency(float4(0.0F), 2.0F, Wavelengths{float4(rgb_wavelengths, 1.0F), 0.0F}).rgb;
-        return metal::mix(float3(1.0F), whole, metal::saturate(record.foil.strength * (1.0F + record.foil.crossing)));
-    }
-
-    auto operator()(const float2 slope, const device shading_light* const lamps, const float3 point) const -> Light_layer {
-        const metal::float3x3 frame = graphics::shading::basis(slope_normal(slope), float3(1.0F, 0.0F, 0.0F));
-        const Light_layer foil = foiled() ? Light_layer{grooved(frame, lamps, point), float4(mirrored(), 1.0F), 1.0F} : packed_layer(float4(0.0F));
-        return flaked() ? packed_layer(sparkled(frame, lamps, point)).over(foil) : foil;
-    }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_layer_finish& record, const Layer_site<Layer> at, const Read elements) -> Lit_layer {

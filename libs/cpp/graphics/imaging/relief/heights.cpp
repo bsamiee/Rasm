@@ -28,23 +28,22 @@
 #include "sky_view.h"
 
 namespace graphics::imaging {
+
 namespace {
 
-using graphics::scheduling::buffer;
-using graphics::scheduling::constant;
-using graphics::scheduling::every;
-using graphics::scheduling::Plan;
-using graphics::scheduling::Record;
-using graphics::scheduling::Resource;
-using graphics::scheduling::sized;
-using graphics::scheduling::storage;
-using graphics::scheduling::texture;
-using graphics::scheduling::within;
-using graphics::scheduling::within_limits;
+using scheduling::buffer;
+using scheduling::constant;
+using scheduling::every;
+using scheduling::Plan;
+using scheduling::Record;
+using scheduling::Resource;
+using scheduling::sized;
+using scheduling::storage;
+using scheduling::texture;
+using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [HEIGHTS]
 
 constexpr auto edge_of(shading_texture_wrap wrap) -> imaging_poisson_edge { return wrap == shading_texture_wrap_periodic ? imaging_poisson_edge_joined : imaging_poisson_edge_closed; }
 
@@ -93,8 +92,6 @@ auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_reques
     });
     return heights;
 }
-
-// --- [MEASURES]
 
 auto horizon_reads(const imaging_relief& asked) -> double {
     const auto& [radius, slices, steps] = asked.sky_view;

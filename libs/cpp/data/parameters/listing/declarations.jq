@@ -1,5 +1,7 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+def present: with_entries(select(.value != null));
+
 # --- [TEXT]
 
 def decoded:
@@ -15,11 +17,7 @@ def titled: gsub("_"; " ") | (.[:1] | ascii_upcase) + .[1:];
 
 def paths: split("\n") - [""];
 
-def present: with_entries(select(.value != null));
-
 # --- [NUMBERS]
-
-def measure: {measured: "NUMBER(\(.))"};
 
 def stored($scalar): {float32: [24, -125], float16: [11, -13]}[$scalar] as [$digits, $least]
     | if . == 0 or isinfinite then . else pow(2; ([frexp[1], $least] | max) - $digits) as $step | (. / $step | nearbyint) * $step end;
@@ -63,13 +61,13 @@ def positions($files):
             | {key: $point.id, value: (($spelling + ($location.expansionLoc | coordinates) | place)
                 + (if $location.spellingLoc then {spelling: ($spelling | place)} else {} end))})] | from_entries;
 
-def declared($kind): [.inner[] | select(.kind == $kind and .name != null)];
-
 def spelling($places): first(.inner[]? | select(.kind == "SwiftNameAttr") | $places[.id]) // null;
 
 def attributes($places): [.inner[]? | select(.kind == "SwiftAttrAttr") | $places[.id]];
 
-# --- [TYPES]
+# --- [DECLARATIONS]
+
+def declared($kind): [.inner[] | select(.kind == $kind and .name != null)];
 
 def declarator:
     gsub("\\b(const|volatile|restrict|__restrict__?|_Nonnull|_Nullable|_Null_unspecified|_Nullable_result)\\b"; "")
@@ -287,6 +285,8 @@ def book($given; joined; claimed): . as $read | ($given.own | paths) as $own | .
     | .fields[] |= with_entries(select(.value.kind != null) | del(.value.refused));
 
 # --- [LAYOUTS]
+
+def measure: {measured: "NUMBER(\(.))"};
 
 def layout(fields): {size: ("sizeof(\(.))" | measure), alignment: ("alignof(\(.))" | measure), fields: [fields]};
 

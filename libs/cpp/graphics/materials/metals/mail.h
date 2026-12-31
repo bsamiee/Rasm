@@ -116,18 +116,20 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_mail {
     auto link(const uint index) const -> material_link;
 
     auto spacings() const -> metal::array<shading_pattern_steps, 1>;
+#endif
+    STAGE
+#ifdef __METAL_VERSION__
 
 private:
     auto rows(const Dual<2> fallen, const float2 spread) const -> Dual<2>;
-
-public:
 #endif
-    STAGE
 } material_mail;
 
 static_assert(sizeof(material_link) == 112U && sizeof(material_mail) == 240U && alignof(material_mail) == 8U);
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Link_pose {
     float3 center MEANING("Meters from the place in view, along the rows, across them and out");

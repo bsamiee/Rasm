@@ -22,6 +22,9 @@ using scheduling::as_role;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::within_limits;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Response {
     simd_float4 color;
@@ -32,8 +35,6 @@ struct Impression {
     Resource color;
     Resource features;
 };
-
-using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

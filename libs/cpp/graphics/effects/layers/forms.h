@@ -126,8 +126,6 @@ typedef struct effect_layer_outline {
 static_assert(sizeof(effect_layer_section) == 12U && alignof(effect_layer_section) == 4U);
 static_assert(sizeof(effect_layer_outline) == 80U && alignof(effect_layer_outline) == 8U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------

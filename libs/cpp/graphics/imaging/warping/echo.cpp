@@ -84,8 +84,6 @@ auto planned(const imaging_echo& echo, const scheduling_request& request) -> std
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_echo, imaging_echo, echo)
 
 }

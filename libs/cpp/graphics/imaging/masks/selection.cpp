@@ -22,7 +22,6 @@ using scheduling::within_limits;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array key_members{field_member{.kind = field_member_kind_field, .offset = __builtin_offsetof(imaging_key, source), .size = 0U}};
-
 constexpr field_type key_type{.name = "imaging_key", .size = sizeof(imaging_key), .derived = 1U, .members = key_members.data(), .member_count = key_members.size()};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

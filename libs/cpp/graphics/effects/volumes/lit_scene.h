@@ -24,6 +24,10 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum {
@@ -42,10 +46,6 @@ enum {
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef enum __attribute__((enum_extensibility(open))) effect_volume_role : uint32_t {
     effect_volume_role_picture MEANING("The scene seen through its volumes, premultiplied linear light") = 0,
@@ -172,22 +172,6 @@ static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade
 static_assert(
     sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);
 
-// --- [HOT_AIR]
-
-MEANING("Greatest angle by which air of this refractivity turns a ray, twice the one below which it mirrors a ray that skims it") static inline float effect_volume_bend_limit(
-    const float refractivity) {
-    return 2.0F * PRECISE(sqrt)(2.0F * refractivity);
-}
-
-MEANING("Pixel whose light arrives along a ray that turned by these angles to the right and up. A parallel view sees it at the distance of its backdrop") static inline packed_float2
-effect_volume_bent(const shading_camera_lens lens, const float backdrop, const packed_float2 pixel, const packed_float2 turn) {
-    const bool parallel = lens.kind == shading_camera_projection_orthographic;
-    const packed_float2 plane = shading_camera_unprojected(lens, pixel);
-    const packed_float3 heading = shading_camera_unit_heading(lens, plane);
-    const packed_float3 strayed = {parallel ? plane.x + backdrop * turn.x : heading.x + turn.x, parallel ? plane.y + backdrop * turn.y : heading.y + turn.y, heading.z};
-    return shading_camera_image_point(lens, strayed);
-}
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -213,7 +197,29 @@ typedef struct SUBJECT(light) effect_volume_scene {
     reconstruction_froxel_grid previous MEANING("Camera of the frame before, and the reach and growth effect_volume_froxels gave for it");
 } effect_volume_scene;
 
+#pragma clang assume_nonnull end
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Greatest angle by which air of this refractivity turns a ray, twice the one below which it mirrors a ray that skims it") static inline float effect_volume_bend_limit(
+    const float refractivity) {
+    return 2.0F * PRECISE(sqrt)(2.0F * refractivity);
+}
+
+MEANING("Pixel whose light arrives along a ray that turned by these angles to the right and up. A parallel view sees it at the distance of its backdrop") static inline packed_float2
+effect_volume_bent(const shading_camera_lens lens, const float backdrop, const packed_float2 pixel, const packed_float2 turn) {
+    const bool parallel = lens.kind == shading_camera_projection_orthographic;
+    const packed_float2 plane = shading_camera_unprojected(lens, pixel);
+    const packed_float3 heading = shading_camera_unit_heading(lens, plane);
+    const packed_float3 strayed = {parallel ? plane.x + backdrop * turn.x : heading.x + turn.x, parallel ? plane.y + backdrop * turn.y : heading.y + turn.y, heading.z};
+    return shading_camera_image_point(lens, strayed);
+}
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_volume_plan(
     const effect_volume_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

@@ -61,6 +61,9 @@ static_assert(sizeof(effect_sort) == 88U && alignof(effect_sort) == 4U && __buil
 static_assert(sizeof(effect_emboss) == 24U && alignof(effect_emboss) == 4U);
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 template <typename Layer>
 struct Layer_texels;
 
@@ -301,4 +304,5 @@ template <typename Layer>
     const auto shaded = [&] { return site.shown(map_unpremultiplied(site.linear(source), [&](const float3 rgb) { return metal::mix(rgb, record.midpoint, record.gray) + shade; })); };
     return source.a > 0.0F && (shade != 0.0F || record.gray > 0.0F) ? shaded() : source;
 }
+
 #endif

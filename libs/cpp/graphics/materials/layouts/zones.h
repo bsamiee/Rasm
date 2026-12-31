@@ -156,6 +156,8 @@ ROWS(material_zone);
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Placed_zone {
     material_zone first MEANING("The first of its copies");
     uint2 number MEANING("The copy it is, along the wall and up it");
@@ -314,6 +316,14 @@ struct Zone_rings {
     }
 };
 
+struct Zone_cut {
+    Curve_place at;
+    Zone_rings rings;
+    Dual<2> band MEANING("Distance to the rings, below 0 within them");
+    Dual<2> aperture MEANING("Distance to the opening under them, below 0 inside it") = INFINITY;
+    Dual<2> stop = -INFINITY;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FRAMES]
@@ -374,14 +384,6 @@ inline auto material_zone::placed(const Surface_location& at) const -> Curve_pla
     };
     return metal::any(found.facing != 0.0F) ? rounded() : found.place;
 }
-
-struct Zone_cut {
-    Curve_place at;
-    Zone_rings rings;
-    Dual<2> band MEANING("Distance to the rings, below 0 within them");
-    Dual<2> aperture MEANING("Distance to the opening under them, below 0 inside it") = INFINITY;
-    Dual<2> stop = -INFINITY;
-};
 
 inline auto material_zone::along_side(const uint side, const float share) const -> Curve_station {
     const float3 from = corner(side);

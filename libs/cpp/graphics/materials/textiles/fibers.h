@@ -45,6 +45,8 @@ typedef struct SUBJECT(form) material_fiber {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 // --- [BUNDLES]
 
 struct Fiber_cells {
@@ -278,7 +280,17 @@ struct Cloth_sample {
 
     [[gnu::always_inline]] auto over(const Surface_state& held, const float depth) const -> Surface_state { return over(held, depth, depth, warped(raster_plane(held.stock)).lit(held.surface)); }
 
-    auto bedded(const Surface_state& ground) const -> Surface_state;
+    [[gnu::always_inline]] auto bedded(const Surface_state& ground) const -> Surface_state {
+        return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+            const float share = metal::saturate(cover);
+            const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
+            const metal::float2x2 plane = raster_plane(ground.stock);
+            const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(plane).lit(ground.surface), 1.0F), share);
+            const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
+            return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
+                surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * plane);
+        });
+    }
 };
 
 struct Crossed_sample {
@@ -463,18 +475,6 @@ inline auto material_fiber::operator()(const Dual<2>& across, const Dual<2> alon
 // --- [COMPOSITING]
 
 static inline auto plane_field(const Surface_location& at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
-
-[[gnu::always_inline]] inline auto Cloth_sample::bedded(const Surface_state& ground) const -> Surface_state {
-    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        const float share = metal::saturate(cover);
-        const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-        const metal::float2x2 plane = raster_plane(ground.stock);
-        const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(plane).lit(ground.surface), 1.0F), share);
-        const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
-        return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
-            surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * plane);
-    });
-}
 
 // --- [SHELTER]
 

@@ -82,10 +82,38 @@ typedef struct SUBJECT(form) effect_flame_picture {
     effect_flame flame MEANING("Its heat counts from 0 to 1 along the colors, so its temperature has no part here");
 } effect_flame_picture;
 
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_flame_picture_role : uint32_t {
+    effect_flame_picture_role_picture MEANING("The flame over nothing, premultiplied. Its frame places a part of a larger picture"),
+    effect_flame_picture_role_glow MEANING("Colors along a row, for effect_flame_picture.glow")
+} effect_flame_picture_role;
+
+#endif
+
 static_assert(sizeof(effect_flame_picture) == 144U && alignof(effect_flame_picture) == 8U && __builtin_offsetof(effect_flame_picture, flame) == 40U);
 static_assert(sizeof(effect_flame) == 104U && alignof(effect_flame) == 4U && __builtin_offsetof(effect_flame, octaves) == 48U && __builtin_offsetof(effect_flame, soot) == 84U);
 
+#ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(
+    const effect_flame_picture* _Nonnull flame, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fire_glow {
     shading_texture_table table;
@@ -200,25 +228,5 @@ template <typename Table>
     });
     return source_over(color, float4(passed.rgb, 1.0F - passed.a));
 }
-
-#else
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-typedef enum __attribute__((enum_extensibility(closed))) effect_flame_picture_role : uint32_t {
-    effect_flame_picture_role_picture MEANING("The flame over nothing, premultiplied. Its frame places a part of a larger picture"),
-    effect_flame_picture_role_glow MEANING("Colors along a row, for effect_flame_picture.glow")
-} effect_flame_picture_role;
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(
-    const effect_flame_picture* _Nonnull flame, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -120,18 +120,16 @@ inline auto pixel_length(const Resolved_style& style, double length) -> float { 
 
 auto color_at(const Reader& reader, rhino_range components, rhino_color color) -> ON_Color;
 
+auto resolved_style_of(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Resolved_style;
+
 auto resolved_style_of(const Reader& reader, Clock::time_point now) -> Resolved_style;
 
-auto resolved_style_of(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Resolved_style;
+auto resolved_style_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Resolved_style;
+
+auto readout_state_of(const Reader& reader) -> rhino_style_state;
 
 auto readout_style_of(const Reader& reader, Clock::time_point now) -> Resolved_style;
 
 auto fade(Resolved_style style, double opacity) -> Resolved_style;
-
-auto resolved_style_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Resolved_style;
-
-// --- [TEXT]
-
-auto readout_state_of(const Reader& reader) -> rhino_style_state;
 
 }

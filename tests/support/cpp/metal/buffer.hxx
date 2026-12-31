@@ -19,6 +19,22 @@
 
 namespace test::metal {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+template <typename Texel>
+inline constexpr auto pixel_format = data::outcomes::Overloaded{
+    [](std::type_identity<float>) static { return MTLPixelFormatR32Float; },
+    [](std::type_identity<std::array<float, 2>>) static { return MTLPixelFormatRG32Float; },
+    [](std::type_identity<std::array<float, 4>>) static { return MTLPixelFormatRGBA32Float; },
+    [](std::type_identity<_Float16>) static { return MTLPixelFormatR16Float; },
+    [](std::type_identity<std::array<_Float16, 2>>) static { return MTLPixelFormatRG16Float; },
+    [](std::type_identity<std::array<_Float16, 4>>) static { return MTLPixelFormatRGBA16Float; },
+    [](std::type_identity<std::array<std::uint8_t, 4>>) static { return MTLPixelFormatRGBA8Unorm; },
+    [](std::type_identity<std::uint32_t>) static { return MTLPixelFormatR32Uint; },
+    [](std::type_identity<std::array<std::uint32_t, 2>>) static { return MTLPixelFormatRG32Uint; },
+    [](std::type_identity<std::array<std::uint32_t, 4>>) static { return MTLPixelFormatRGBA32Uint; }
+}(std::type_identity<Texel>{});
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Extent {
@@ -38,22 +54,6 @@ struct Extent {
         return [device newTextureWithDescriptor:descriptor];
     }
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-template <typename Texel>
-inline constexpr auto pixel_format = data::outcomes::Overloaded{
-    [](std::type_identity<float>) static { return MTLPixelFormatR32Float; },
-    [](std::type_identity<std::array<float, 2>>) static { return MTLPixelFormatRG32Float; },
-    [](std::type_identity<std::array<float, 4>>) static { return MTLPixelFormatRGBA32Float; },
-    [](std::type_identity<_Float16>) static { return MTLPixelFormatR16Float; },
-    [](std::type_identity<std::array<_Float16, 2>>) static { return MTLPixelFormatRG16Float; },
-    [](std::type_identity<std::array<_Float16, 4>>) static { return MTLPixelFormatRGBA16Float; },
-    [](std::type_identity<std::array<std::uint8_t, 4>>) static { return MTLPixelFormatRGBA8Unorm; },
-    [](std::type_identity<std::uint32_t>) static { return MTLPixelFormatR32Uint; },
-    [](std::type_identity<std::array<std::uint32_t, 2>>) static { return MTLPixelFormatRG32Uint; },
-    [](std::type_identity<std::array<std::uint32_t, 4>>) static { return MTLPixelFormatRGBA32Uint; }
-}(std::type_identity<Texel>{});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

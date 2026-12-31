@@ -36,7 +36,7 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [WALKS]
+// --- [CHAINS]
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_starts(device scheduling_list_rank* const walks [[buffer(0)]],
     const device Chain_link* const links [[buffer(1)]],
@@ -50,8 +50,6 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
     };
     piece < count ? each_way(piece, undirected, started) : void();
 }
-
-// --- [CONTOURS]
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_ends(device uint* const ends [[buffer(0)]],
     device uint* const starts [[buffer(1)]],

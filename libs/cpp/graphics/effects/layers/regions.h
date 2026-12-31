@@ -64,9 +64,10 @@ static_assert(sizeof(effect_layer_side) == 16U && alignof(effect_layer_side) == 
 static_assert(sizeof(effect_layer_shape) == 12U && alignof(effect_layer_shape) == 4U);
 static_assert(sizeof(effect_layer_region) == 96U && alignof(effect_layer_region) == 16U && __builtin_offsetof(effect_layer_region, tracing) == 76U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 static inline simd_float4 effect_layer_bounds_joined(const simd_float4 held, const simd_float4 added) {
     const float left = __builtin_fminf(held.x, added.x);
     const float top = __builtin_fminf(held.y, added.y);
@@ -96,6 +97,7 @@ MEANING("One of those regions. The opening is an origin and size in points, the 
     const effect_layer_region between = {.rectangle = position < across ? upright : level};
     return index == 0U ? frame : between;
 }
+
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -103,6 +105,8 @@ MEANING("One of those regions. The opening is an origin and size in points, the 
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [SHAPES]
 

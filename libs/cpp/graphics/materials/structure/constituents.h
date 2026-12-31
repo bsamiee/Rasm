@@ -19,6 +19,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float least_share = 1.0F / 256.0F;
+
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -121,6 +122,8 @@ typedef struct SUBJECT(color) material_constituent {
 static_assert(sizeof(material_constituent) == 100U && alignof(material_constituent) == 4U);
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Constituent_mixture {
     static constexpr constant float faintest = 0x1p-10F;

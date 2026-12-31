@@ -109,6 +109,12 @@ struct Depth_area {
     rhino_region region;
     int frame_height;
 
+    static auto of(ON_2iSize frame, rhino_region requested) -> std::expected<Depth_area, values::Rhino_error> {
+        return require(values::fits(requested, frame) && std::in_range<int>(std::int64_t{requested.width} * requested.height), values::Rhino_error::invalid).transform([=] {
+            return Depth_area{.region = requested, .frame_height = frame.cy};
+        });
+    }
+
     auto width() const noexcept -> std::size_t { return static_cast<std::size_t>(region.width); }
 
     auto count() const noexcept -> std::size_t { return width() * static_cast<std::size_t>(region.height); }
@@ -122,12 +128,6 @@ struct Depth_area {
             });
         });
     }
-
-    static auto of(ON_2iSize frame, rhino_region requested) -> std::expected<Depth_area, values::Rhino_error> {
-        return require(values::fits(requested, frame) && std::in_range<int>(std::int64_t{requested.width} * requested.height), values::Rhino_error::invalid).transform([=] {
-            return Depth_area{.region = requested, .frame_height = frame.cy};
-        });
-    }
 };
 
 struct Depth_snapshot {
@@ -136,8 +136,6 @@ struct Depth_snapshot {
 };
 
 // --- [SCENES]
-
-constexpr rhino_depth_scene::Rows unbounded{.low = -std::numeric_limits<double>::infinity(), .high = std::numeric_limits<double>::infinity()};
 
 struct Pixels {
     std::span<double> depths;
@@ -184,6 +182,10 @@ struct Band {
         });
     }
 };
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr rhino_depth_scene::Rows unbounded{.low = -std::numeric_limits<double>::infinity(), .high = std::numeric_limits<double>::infinity()};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

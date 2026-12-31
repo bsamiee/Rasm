@@ -202,7 +202,11 @@ auto inspected(benchmark::State& state, id<MTL4CommandQueue> commands, const gra
     return recorded.transform_error([](Failure failure) static { return std::move(failure.message); });
 }
 
+}
+
 // --- [DEVICES]
+
+namespace {
 
 auto named(id<MTLDevice> device) -> std::string {
     const auto service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(device.registryID));

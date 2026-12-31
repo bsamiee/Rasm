@@ -153,8 +153,6 @@ struct Drawing_rows {
     std::uint32_t inks;
     vector_process process;
 
-    auto paint_rows() const -> std::uint32_t { return std::max(1U, vector_steps(inks, 3U)); }
-
     Drawing_rows(const vector_drawing& drawing, Outlined_paths traced)
         : outlines{std::move(traced)},
           nodes{borrowed(drawing.nodes, drawing.node_count)},
@@ -173,6 +171,8 @@ struct Drawing_rows {
           encoding{drawing.inks == 0U ? drawing.encoding : shading_color_encoding{}},
           inks{drawing.inks},
           process{drawing.process} {}
+
+    auto paint_rows() const -> std::uint32_t { return std::max(1U, vector_steps(inks, 3U)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -518,7 +518,29 @@ public:
     }
 
 private:
-    // --- [SUBTREES]
+    Drawing_rows rows_;
+    std::optional<Block> previous_;
+    std::span<vector_change> changed_;
+    std::vector<std::uint32_t> first_items_;
+    std::vector<Branch> branches_;
+    std::vector<std::uint32_t> differences_{0U};
+    std::vector<Path_rows> paths_{};
+    std::vector<vector_stroke> strokes_{};
+    std::vector<std::uint64_t> pens_{};
+    std::vector<vector_paint> paints_{};
+    std::vector<std::uint64_t> inks_{};
+    std::vector<std::uint32_t> mixing_{0U};
+    std::uint32_t mixed_stops_{};
+    std::uint32_t mixed_points_{};
+    std::uint32_t mixed_sites_{};
+    std::vector<vector_item> items_{};
+    std::vector<vector_level> levels_{};
+    std::vector<vector_batch> batches_{};
+    std::vector<vector_placement> placements_{};
+    std::vector<std::uint64_t> drawn_{0U};
+    std::vector<std::uint32_t> measured_{};
+    std::vector<std::uint32_t> uneven_{};
+    std::vector<Look> looks_{};
 
     template <typename Row>
     auto prior(vector_rows vector_block::* member) const [[clang::lifetimebound]] -> std::span<const Row> {
@@ -583,8 +605,6 @@ private:
         std::ranges::transform(curves.subspan(1U), std::back_inserter(drawn_), [delta = drawn_.back() - curves.front()](std::uint64_t value) { return value + delta; });
         return {};
     }
-
-    // --- [NODES]
 
     auto visit(std::size_t first, std::size_t end, const Surroundings& around) -> std::expected<void, scheduling_refusal> {
         const auto next = [&](std::size_t row) -> std::expected<std::optional<std::size_t>, scheduling_refusal> {
@@ -675,8 +695,6 @@ private:
         drawn_.push_back(drawn_.back() + path.curve_count);
         return within("nodes", items_.size(), 0U, std::uint32_t{vector_item_limit});
     }
-
-    // --- [LEVELS]
 
     static auto raised(vector_level_flags flag, bool stated) -> std::uint32_t { return stated ? std::uint32_t{flag} : 0U; }
 
@@ -775,8 +793,6 @@ private:
         return group.level_count > 0U || (group.mask_source == vector_mask_source_luminance && rows_.encoding.transfer != shading_color_transfer_linear);
     }
 
-    // --- [COPIES]
-
     auto copies_of(const vector_instances& stated) const -> std::vector<vector_placement> {
         const vector_placement one{.transform = Projective{}.plane(), .tint = {1.0F, 1.0F, 1.0F, 1.0F}};
         const auto own = stated.placement_count > 0U ? rows_.placements.subspan(stated.first_placement, stated.placement_count) : std::span{&one, 1UZ};
@@ -868,30 +884,6 @@ private:
         batch.item_count = static_cast<std::uint32_t>(items_.size()) - batch.first_item;
         batch.level_count = static_cast<std::uint32_t>(levels_.size()) - batch.first_level;
     }
-
-    Drawing_rows rows_;
-    std::optional<Block> previous_;
-    std::span<vector_change> changed_;
-    std::vector<std::uint32_t> first_items_;
-    std::vector<Branch> branches_;
-    std::vector<std::uint32_t> differences_{0U};
-    std::vector<Path_rows> paths_{};
-    std::vector<vector_stroke> strokes_{};
-    std::vector<std::uint64_t> pens_{};
-    std::vector<vector_paint> paints_{};
-    std::vector<std::uint64_t> inks_{};
-    std::vector<std::uint32_t> mixing_{0U};
-    std::uint32_t mixed_stops_{};
-    std::uint32_t mixed_points_{};
-    std::uint32_t mixed_sites_{};
-    std::vector<vector_item> items_{};
-    std::vector<vector_level> levels_{};
-    std::vector<vector_batch> batches_{};
-    std::vector<vector_placement> placements_{};
-    std::vector<std::uint64_t> drawn_{0U};
-    std::vector<std::uint32_t> measured_{};
-    std::vector<std::uint32_t> uneven_{};
-    std::vector<Look> looks_{};
 };
 
 }

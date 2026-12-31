@@ -13,6 +13,10 @@
 #include "graphics/shading/weather.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum {
@@ -28,10 +32,6 @@ enum {
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 // --- [BODIES]
 
@@ -128,7 +128,7 @@ typedef struct SUBJECT(pattern) effect_cloud_noise {
     uint32_t upright PARAMETER(parameter_unit_one, 0, 1, "1 to stand its picture up along height, 0 to lay it over the ground, where a vortex turns like a storm");
 } effect_cloud_noise;
 
-// --- [EDGE_AND_MATTER]
+// --- [PROPERTIES]
 
 typedef struct SUBJECT(form) effect_cloud_edge {
     effect_billows billows;
@@ -259,21 +259,6 @@ typedef struct SUBJECT(form) effect_cloud_following {
     uint32_t geographic PARAMETER(parameter_unit_one, 0, 1, "Fields read the planet in equirectangular coordinates, 0 to 1 east and south from the top left. 0 keeps scene meters");
 } effect_cloud_following;
 
-// --- [SOUNDINGS]
-
-typedef enum __attribute__((flag_enum, enum_extensibility(closed))) effect_cloud_derived_flags : uint32_t {
-    effect_cloud_derived_flags_none = 0U,
-    effect_cloud_derived_flags_base MEANING("Where rising air turns to cloud, or where a layer is nearest to saturation") = 1U << 0U,
-    effect_cloud_derived_flags_depth MEANING("Up to where a rising parcel is no warmer than the air around it, or where the moist layer ends") = 1U << 1U,
-    effect_cloud_derived_flags_lean MEANING("Lean of updrafts, bend of streaks and slant of rain, from the change of wind with height") = 1U << 2U,
-    effect_cloud_derived_flags_wind MEANING("Wind that carries the deck, as it blows in the middle of it") = 1U << 3U,
-    effect_cloud_derived_flags_water MEANING("Water gained by the rise, and what the dry air beside takes up") = 1U << 4U,
-    effect_cloud_derived_flags_ice MEANING("Heights at which drops start to freeze and the last has frozen") = 1U << 5U,
-    effect_cloud_derived_flags_all = 63U
-} effect_cloud_derived_flags;
-
-// --- [PICTURE]
-
 typedef struct SUBJECT(form) effect_cloud_drawing {
     const effect_cloud_deck* _Nullable decks MEANING("Decks of the sky, in any order");
     const effect_cloud_following* _Nullable following MEANING("What each deck follows, one for each, null where none follows a field");
@@ -301,6 +286,19 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
 } effect_cloud_drawing;
 
 static_assert(sizeof(effect_cloud_drawing) == 88U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
+
+// --- [SOUNDINGS]
+
+typedef enum __attribute__((flag_enum, enum_extensibility(closed))) effect_cloud_derived_flags : uint32_t {
+    effect_cloud_derived_flags_none = 0U,
+    effect_cloud_derived_flags_base MEANING("Where rising air turns to cloud, or where a layer is nearest to saturation") = 1U << 0U,
+    effect_cloud_derived_flags_depth MEANING("Up to where a rising parcel is no warmer than the air around it, or where the moist layer ends") = 1U << 1U,
+    effect_cloud_derived_flags_lean MEANING("Lean of updrafts, bend of streaks and slant of rain, from the change of wind with height") = 1U << 2U,
+    effect_cloud_derived_flags_wind MEANING("Wind that carries the deck, as it blows in the middle of it") = 1U << 3U,
+    effect_cloud_derived_flags_water MEANING("Water gained by the rise, and what the dry air beside takes up") = 1U << 4U,
+    effect_cloud_derived_flags_ice MEANING("Heights at which drops start to freeze and the last has frozen") = 1U << 5U,
+    effect_cloud_derived_flags_all = 63U
+} effect_cloud_derived_flags;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

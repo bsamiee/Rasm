@@ -129,8 +129,6 @@ public:
 
     auto cost() const -> material_cost;
 
-    // --- [TASKS]
-
     MEANING("Plans the parts of the domain within the memory it may hold") auto fitted(std::uint32_t reduction = 1U, double beside = 0.0) -> std::expected<void, scheduling::Failure>;
 
     MEANING("All that a window needs of the whole domain: its fields, a coarse look at it, the cuts of a tile and what crosses it") auto preparing_tasks() -> std::vector<Task>;
@@ -175,6 +173,18 @@ private:
     material_cost cost_{};
 };
 
+}
+
+struct material_bake {
+    graphics::materials::Recorder recorder;
+    graphics::materials::Bake work;
+
+    material_bake(std::shared_ptr<const graphics::materials::Program> program, graphics::materials::Domain domain, graphics::materials::Environment environment, double bytes, scheduling_pace pace)
+        : recorder{program->library->queue, pace}, work{recorder, std::move(program), std::move(domain), std::move(environment), bytes} {}
+};
+
+namespace graphics::materials {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto owner_of(std::optional<const material_instance&> instance) -> Host_object;
@@ -188,13 +198,5 @@ auto validate_program(const Program& program, const material_domain& domain) -> 
 auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment, bool sampled = false) -> std::expected<void, scheduling::Failure>;
 
 }
-
-struct material_bake {
-    graphics::materials::Recorder recorder;
-    graphics::materials::Bake work;
-
-    material_bake(std::shared_ptr<const graphics::materials::Program> program, graphics::materials::Domain domain, graphics::materials::Environment environment, double bytes, scheduling_pace pace)
-        : recorder{program->library->queue, pace}, work{recorder, std::move(program), std::move(domain), std::move(environment), bytes} {}
-};
 
 #pragma clang assume_nonnull end

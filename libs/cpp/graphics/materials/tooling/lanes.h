@@ -56,6 +56,8 @@ typedef struct ROLE(field, 1.0F) SUBJECT(pattern) material_wheel_paths {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Lane_place {
     Dual<2> across MEANING("Meters to the right of the first way");
     Dual<2> along;

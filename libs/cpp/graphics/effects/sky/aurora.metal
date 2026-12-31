@@ -182,6 +182,7 @@ constexpr constant metal::array<Air_row, air_rows> upper_air{
         Air_row{500.0F, 999.2F, packed_float3(2.592e5F, 1.836e7F, 4.607e3F)},
         Air_row{600.0F, 999.9F, packed_float3(1.575e4F, 3.707e6F, 1.880e2F)}}
 };
+
 constexpr constant metal::array<float4, 8> dissipation{
     {float4(1.24616F, 1.45903F, -2.42269e-1F, 5.95459e-2F),
         float4(2.23976F, -4.22918e-7F, 1.36458e-2F, 2.53332e-3F),

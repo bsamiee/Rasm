@@ -19,14 +19,16 @@
 
 namespace imaging {
 
+namespace {
+
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 8U;
 constexpr float pitch = 1.0e-3F;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proof {
     auto proof = imaging_print_proof_offset;

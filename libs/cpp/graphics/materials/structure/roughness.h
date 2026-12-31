@@ -65,6 +65,8 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Layer_section {
     Dual<2> area MEANING("Share of a pixel the layer still covers");
     Dual<2> thickness MEANING("Meters it stands there");
@@ -92,7 +94,7 @@ struct Layer_section {
     }
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Distance from crest to crest of a noise over its wavelength, by the squared slope it states for itself") static constexpr auto rise_distance(const float steepness) -> float {
     constexpr float begun = 2.5F;
@@ -104,8 +106,6 @@ MEANING("Distance from crest to crest of a noise over its wavelength, by the squ
 constexpr constant float patch_distance MEANING("That distance for a noise that flows") = rise_distance(gradient_steepness);
 constexpr constant float facet_distance MEANING("That distance for one of facets") = rise_distance(facet_steepness);
 constexpr constant float patch_wavelength MEANING("Wavelength of a noise over the size of its patches, the mean width of those that cover a quarter of the face") = 4.0F / (1.2554F * patch_distance);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COORDINATES]
 

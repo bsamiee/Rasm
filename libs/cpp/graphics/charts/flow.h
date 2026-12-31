@@ -5,6 +5,7 @@
 #include "frame.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
@@ -89,6 +90,19 @@ static_assert(sizeof(chart_flow) == 72U && alignof(chart_flow) == 4U);
 static_assert(sizeof(chart_trails) == 152U && alignof(chart_trails) == 8U && __builtin_offsetof(chart_trails, color) == 40U);
 static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
+#ifndef __METAL_VERSION__
+
+typedef struct chart_flow_drawing {
+    chart_flow flow;
+    uint32_t width MEANING("Texels of the field");
+    uint32_t height;
+    chart_trails trails MEANING("Read where trails are asked for");
+} chart_flow_drawing;
+
+static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) == 8U);
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Texels from one arrow to the next along one axis, 0 where the step or the spacing gives none") static inline float chart_flow_pitch(const float spacing, const float step) {
@@ -125,19 +139,8 @@ MEANING("Columns and rows of arrows that cover a page, both 0 where either axis 
 
 #ifndef __METAL_VERSION__
 
-// --- [PLANS]
-
-typedef struct chart_flow_drawing {
-    chart_flow flow;
-    uint32_t width MEANING("Texels of the field");
-    uint32_t height;
-    chart_trails trails MEANING("Read where trails are asked for");
-} chart_flow_drawing;
-
-static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) == 8U);
-
-MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture and for trails or arrows it refuses") MEMBER(chart_flow_drawing, size(self:width:height:of:)) static inline size_t
-chart_flow_size(const chart_flow_drawing drawing, const float width, const float height, const chart_flow_role role) {
+MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture and for trails or arrows it refuses")
+MEMBER(chart_flow_drawing, size(self:width:height:of:)) static inline size_t chart_flow_size(const chart_flow_drawing drawing, const float width, const float height, const chart_flow_role role) {
     const packed_float2 arrows = chart_flow_arrows_over(drawing.flow, width, height);
     const size_t count = STATIC_CAST(size_t, arrows.x) * STATIC_CAST(size_t, arrows.y);
     const size_t stations = drawing.trails.stations > 2U ? drawing.trails.stations : 2U;

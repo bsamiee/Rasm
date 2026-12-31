@@ -119,6 +119,8 @@ struct Flat_track {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [EVALUATIONS]
+
 auto Panel_footprint::overlaps(ON_BoundingBox other) const -> bool {
     other.m_min.z = 0.0;
     other.m_max.z = 0.0;
@@ -237,6 +239,12 @@ auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> cove
         return std::tuple{candidate.claim != Claim::handle, !candidate.stands, -std::int64_t{candidate.priority}, candidate.depth, candidate.part, candidate.primitive, candidate.run};
     });
     std::ranges::for_each(board, place);
+}
+
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> Run& {
+    return current(held, caption, [](const Caption_key& key) {
+        return measure(std::array{Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
+    }).run;
 }
 
 // --- [PARTS]
@@ -746,6 +754,15 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
     });
 }
 
+// --- [DRAWING]
+
+auto label(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
+    const ON_4fRect box = rectangle_of(anchor.box);
+    draw_panel(target.pipeline, box, style, rows);
+    draw_rounded_rectangle(target.pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
+    write(target, run, anchor, style);
+}
+
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, const Draw_pass& target, const Selection& selection, Clock::time_point now) -> void {
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](std::span<const Candidate> alike) {
@@ -771,23 +788,6 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, const Draw_p
         const Resolved_style style = readout_style_of(reader, now);
         label(target, *evaluation.readouts[candidate.part]->run, candidate.anchor, style, reader.list().interaction.focused.part == candidate.part, reader.rows());
     });
-}
-
-// --- [DRAWING]
-
-auto label(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
-    const ON_4fRect box = rectangle_of(anchor.box);
-    draw_panel(target.pipeline, box, style, rows);
-    draw_rounded_rectangle(target.pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
-    write(target, run, anchor, style);
-}
-
-// --- [CAPTIONS]
-
-auto measured(std::optional<Caption>& held, const Caption_key& caption) -> Run& {
-    return current(held, caption, [](const Caption_key& key) {
-        return measure(std::array{Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
-    }).run;
 }
 
 }

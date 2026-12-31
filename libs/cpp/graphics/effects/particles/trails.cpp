@@ -50,8 +50,6 @@ auto planned(const effect_trails_scene& scene, const scheduling_request& request
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(effect_trails, effect_trails_scene, scene)
 
 }

@@ -48,8 +48,6 @@ typedef struct field_chain_header {
     field_chain_form form MEANING("What a kernel built for this chain alone has to hold");
 } field_chain_header;
 
-static inline uint32_t field_kind_bit(uint32_t type) { return type - 1U < 32U ? 1U << (type - 1U) : 0U; }
-
 typedef struct field_step {
     uint32_t stride MEANING("Bytes from this step to the next");
     uint8_t type MEANING("Place of its record in the list of types the evaluator is given");
@@ -133,7 +131,15 @@ typedef struct field_made {
     uint32_t count MEANING("Number of rows the shader reads from the block");
 } field_made;
 
-#else
+#endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline uint32_t field_kind_bit(uint32_t type) { return type - 1U < 32U ? 1U << (type - 1U) : 0U; }
+
+#ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Field_sample {
     float4 value = 0.0F;

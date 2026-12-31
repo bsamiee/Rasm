@@ -19,6 +19,8 @@ static_assert(sizeof(imaging_step_table) == sizeof(parameter_step) && alignof(im
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Table_texels {
     const device packed_float4* texels;
     uint2 extent;
@@ -138,4 +140,5 @@ static inline auto table_entry(const Step_texels table, const uint index) -> flo
     const uint width = metal::max(table.get_width(), 1U);
     return table.read(uint2(index % width, index / width));
 }
+
 #endif

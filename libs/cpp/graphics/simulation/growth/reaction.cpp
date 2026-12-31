@@ -117,8 +117,6 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
         const auto amounts = grid_of(scheduling_format_rgba32_float, cells);
         const auto state = plan.kept(scheduling::as_role(simulation_reaction_role_state, amounts));
 
-        // --- [PULSES]
-
         const auto elapsed = period > 0.0 ? std::fmod(double{frame.time}, period) : double{frame.interval};
         const auto pulses = period > 0.0 ? static_cast<std::uint32_t>(std::ceil(std::max(0.0, double{frame.interval} - elapsed) / period)) : 0U;
         const bool lays = state.previous == Resource::none || frame.begins != 0U;
@@ -147,8 +145,6 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
                 .steps = leg.steps
             }};
         };
-
-        // --- [STEPS]
 
         const auto [rates, pace, grain] = inputs_of(plan, cells, simulation_reaction_role_rates, simulation_reaction_role_pace, simulation_reaction_role_grain);
         const auto prepared = plan.run({.function = "simulation_reaction_ground"},

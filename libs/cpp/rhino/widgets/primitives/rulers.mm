@@ -248,7 +248,6 @@ auto majors_of(const Ruler_context& context, const rhino_graduation& graduation)
 
 auto lettered(const Ruler_context& context, const rhino_graduation& graduation, std::vector<Major> majors, std::span<const Major> held) -> std::vector<Major> {
     const Rows& rows = context.reader.rows();
-
     std::optional<std::function<ON_wString(const Major&)>> prepared;
     const auto written = [&](const Major& major) {
         const auto& write = prepared ? *prepared : prepared.emplace(tick_writer_of(rows, graduation, document_of(context.view), format_space(context.view.get().serial)));

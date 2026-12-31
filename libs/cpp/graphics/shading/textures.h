@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #endif
@@ -606,4 +607,5 @@ static inline auto area_average(const metal::texture2d<float, Access> image,
 // --- [COVERAGE]
 
 static inline auto coverage_read(const shading_texture_table plane, const float2 uv) -> float { return metal::saturate(bilinear(plane, metal::saturate(uv) * float2(texture_extent(plane))).r); }
+
 #endif

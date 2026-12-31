@@ -63,8 +63,12 @@ static_assert(sizeof(field_follower) == 32U && alignof(field_follower) == 4U && 
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constant uint fields_form [[function_constant(field_form_constant)]];
 constant uint fields_kinds [[function_constant(field_kinds_constant)]];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename... Type>
 struct Field_types {
@@ -135,11 +139,6 @@ struct Sited_host {
     Host host;
     Field_site at;
 };
-
-MEANING("Where a field read once is read, and by whom. A host with pieces states its own") template <typename Host>
-[[gnu::always_inline]] static inline auto sited_once(const thread Host& host, const Field_site at, const field_reach) -> Sited_host<Host> {
-    return {host, textures_of(host).whole(at)};
-}
 
 template <typename Host>
 struct Field_reading {
@@ -264,6 +263,11 @@ inline auto field_follower::control(const uint start) const device -> field_cont
 // --- [CHAINS]
 
 static inline auto shared_fields(const uint form = field_chain_form_any) -> Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER)> { return {form}; }
+
+MEANING("Where a field read once is read, and by whom. A host with pieces states its own") template <typename Host>
+[[gnu::always_inline]] static inline auto sited_once(const thread Host& host, const Field_site at, const field_reach) -> Sited_host<Host> {
+    return {host, textures_of(host).whole(at)};
+}
 
 template <typename State, typename Host, typename Take, typename... Type>
 [[gnu::always_inline]] static inline auto fields_read(const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const State start, const Take take)

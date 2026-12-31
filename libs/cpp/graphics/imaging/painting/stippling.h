@@ -62,9 +62,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : 
 
 static_assert(sizeof(imaging_stipple) == 108U + sizeof(shading_motion_field) && alignof(imaging_stipple) == 4U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] size_t imaging_stipple_plan(
     const imaging_stipple* _Nonnull stipple, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

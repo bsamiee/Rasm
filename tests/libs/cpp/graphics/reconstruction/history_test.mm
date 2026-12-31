@@ -31,11 +31,15 @@ namespace {
 using test::metal::Operation_stage;
 using test::metal::Supplied;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto endless = std::numeric_limits<float>::infinity();
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 constexpr auto level(float light) -> std::array<float, 4> { return {light, light, light, 1.0F}; }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct View {
     Operation_stage stage;

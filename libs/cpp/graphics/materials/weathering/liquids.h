@@ -16,12 +16,12 @@
 
 enum { material_condensation_grades = 10 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 typedef enum __attribute__((enum_extensibility(closed))) material_liquid_constituent : uint32_t {
     material_liquid_constituent_liquid = material_solid_constituent_count,
     material_liquid_constituent_foam
 } material_liquid_constituent;
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(age) material_foam {
     packed_float3 color COLOR("Color of a dry raft of bubbles, linear Rec.709");
@@ -178,7 +178,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
 static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 36U && sizeof(material_leaks) == 528U && __builtin_offsetof(material_leaks, springs) == 512U);
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/tooling/impressions.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -219,9 +218,9 @@ struct material_run::Course {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sets_overburden(const material_liquid& liquid) -> bool { return liquid.frozen > 0.0F; }
-
 // --- [STANDING]
+
+static inline auto sets_overburden(const material_liquid& liquid) -> bool { return liquid.frozen > 0.0F; }
 
 [[gnu::always_inline]] inline auto material_foam::operator()(const Surface_state& wet, const Dual<2> depth) const -> Surface_state {
     const auto floating = [&]() __attribute__((always_inline)) {

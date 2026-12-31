@@ -95,6 +95,53 @@ struct Groups {
     MTLSize mesh;
 };
 
+struct Table {
+    id<MTL4ArgumentTable> table;
+
+    auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void { [table setTexture:(held != nil ? held.gpuResourceID : MTLResourceID{}) atIndex:slot]; }
+
+    auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void { [table setAddress:held.gpuAddress + offset atIndex:slot]; }
+
+    auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void { [table setResource:held.gpuResourceID atBufferIndex:slot]; }
+};
+
+struct Kernel_slots {
+    id<MTLComputeCommandEncoder> encoder;
+
+    auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void { [encoder setTexture:held atIndex:slot]; }
+
+    auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void { [encoder setBuffer:held offset:offset atIndex:slot]; }
+
+    auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void { [encoder setAccelerationStructure:held atBufferIndex:slot]; }
+};
+
+struct Draw_slots {
+    id<MTLRenderCommandEncoder> encoder;
+    MTLRenderStages stage{MTLRenderStageFragment};
+
+    auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void {
+        [at(MTLRenderStageFragment) setFragmentTexture:held atIndex:slot];
+        [at(MTLRenderStageVertex) setVertexTexture:held atIndex:slot];
+        [at(MTLRenderStageMesh) setMeshTexture:held atIndex:slot];
+        [at(MTLRenderStageObject) setObjectTexture:held atIndex:slot];
+    }
+
+    auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void {
+        [at(MTLRenderStageFragment) setFragmentBuffer:held offset:offset atIndex:slot];
+        [at(MTLRenderStageVertex) setVertexBuffer:held offset:offset atIndex:slot];
+        [at(MTLRenderStageMesh) setMeshBuffer:held offset:offset atIndex:slot];
+        [at(MTLRenderStageObject) setObjectBuffer:held offset:offset atIndex:slot];
+    }
+
+    auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void {
+        [at(MTLRenderStageFragment) setFragmentAccelerationStructure:held atBufferIndex:slot];
+        [at(MTLRenderStageVertex) setVertexAccelerationStructure:held atBufferIndex:slot];
+    }
+
+private:
+    auto at(MTLRenderStages wanted) const -> id<MTLRenderCommandEncoder> _Nullable { return stage == wanted ? encoder : nil; }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ACCESSES]
@@ -266,7 +313,7 @@ auto Transfer::encode(Encoder encoder, NSRange part) const -> void {
     });
 }
 
-// --- [READING_DRAWS]
+// --- [DRAWS]
 
 auto is_mesh(const Draw& draw) -> bool { return draw.pass.kernel.raster->primitive == scheduling_primitive_mesh; }
 
@@ -392,53 +439,6 @@ auto leave(Command_slot& frame, Latest& model, std::span<const Storage> accesses
 }
 
 // --- [BINDING]
-
-struct Table {
-    id<MTL4ArgumentTable> table;
-
-    auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void { [table setTexture:(held != nil ? held.gpuResourceID : MTLResourceID{}) atIndex:slot]; }
-
-    auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void { [table setAddress:held.gpuAddress + offset atIndex:slot]; }
-
-    auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void { [table setResource:held.gpuResourceID atBufferIndex:slot]; }
-};
-
-struct Kernel_slots {
-    id<MTLComputeCommandEncoder> encoder;
-
-    auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void { [encoder setTexture:held atIndex:slot]; }
-
-    auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void { [encoder setBuffer:held offset:offset atIndex:slot]; }
-
-    auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void { [encoder setAccelerationStructure:held atBufferIndex:slot]; }
-};
-
-struct Draw_slots {
-    id<MTLRenderCommandEncoder> encoder;
-    MTLRenderStages stage{MTLRenderStageFragment};
-
-    auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void {
-        [at(MTLRenderStageFragment) setFragmentTexture:held atIndex:slot];
-        [at(MTLRenderStageVertex) setVertexTexture:held atIndex:slot];
-        [at(MTLRenderStageMesh) setMeshTexture:held atIndex:slot];
-        [at(MTLRenderStageObject) setObjectTexture:held atIndex:slot];
-    }
-
-    auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void {
-        [at(MTLRenderStageFragment) setFragmentBuffer:held offset:offset atIndex:slot];
-        [at(MTLRenderStageVertex) setVertexBuffer:held offset:offset atIndex:slot];
-        [at(MTLRenderStageMesh) setMeshBuffer:held offset:offset atIndex:slot];
-        [at(MTLRenderStageObject) setObjectBuffer:held offset:offset atIndex:slot];
-    }
-
-    auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void {
-        [at(MTLRenderStageFragment) setFragmentAccelerationStructure:held atBufferIndex:slot];
-        [at(MTLRenderStageVertex) setVertexAccelerationStructure:held atBufferIndex:slot];
-    }
-
-private:
-    auto at(MTLRenderStages wanted) const -> id<MTLRenderCommandEncoder> _Nullable { return stage == wanted ? encoder : nil; }
-};
 
 auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::expected<Range, Failure> {
     const auto length = aligned(std::max(contents.size(), 1UZ), constant_alignment);
@@ -1004,26 +1004,6 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
 
 // --- [WORK]
 
-auto kernels_of(std::span<const Pass> passes) -> std::vector<Kernel> { return passes | std::views::filter(nonempty) | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>(); }
-
-auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel> {
-    std::vector<Kernel> kernels{};
-    std::ranges::for_each(steps, [&](const Step& step) {
-        step.visit(data::outcomes::Overloaded{
-            [&](const Pass& pass) { kernels.append_range(kernels_of(std::span{&pass, 1UZ})); },
-            [&](const Drawing& drawing) { kernels.append_range(drawing.draws | std::views::transform([](const Draw& draw) static { return draw.pass.kernel; })); },
-            [](const data::outcomes::One_of<Fill, Copy, Command, Framework, Mapping> auto&) static {}
-        });
-    });
-    return kernels;
-}
-
-auto Work::record(Command_slot& slot, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure> {
-    const auto needed = [&](const auto& held) { return held != nullptr && (slot.plans.empty() || slot.plans.back() != held); };
-    slot.plans.append_range(plan | std::views::filter(needed));
-    return encode(slot, accesses, first, part);
-}
-
 auto Work::cost() const -> scheduling_cost { return timing != nullptr ? timing->read(constrained) : scheduling_cost{}; }
 
 auto Work::needs_trial(const scheduling_cost& price, bool preparing) const -> bool {
@@ -1040,6 +1020,12 @@ auto Work::admitted(double timeout, bool recording) const -> std::expected<void,
                                                                                                : std::expected<void, Failure>{};
     };
     return !kernel.empty() && (recording || timeout > 0.0) ? allowed() : std::expected<void, Failure>{};
+}
+
+auto Work::record(Command_slot& slot, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure> {
+    const auto needed = [&](const auto& held) { return held != nullptr && (slot.plans.empty() || slot.plans.back() != held); };
+    slot.plans.append_range(plan | std::views::filter(needed));
+    return encode(slot, accesses, first, part);
 }
 
 auto Work::priced() const -> double {
@@ -1059,28 +1045,18 @@ auto Work::halves(simd_ulong3 part, bool measured) const -> std::optional<Halves
     return cuts[axis] > 0U ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
 }
 
-auto time_of(std::span<const Work> works, bool preparing) -> Demand {
-    return std::ranges::fold_left(works, Demand{}, [preparing](const Demand& held, const Work& work) {
-        const auto price = work.cost();
-        const auto seconds = [&](simd_ulong3 part) { return known(price) ? scheduling_cost_estimate(price, work.amount(part)) : 0.0; };
-        return Demand{
-            .seconds = held.seconds + seconds(work.extent),
-            .indivisible = std::fmax(held.indivisible, seconds(simd_min(work.extent, work.finest))),
-            .unmeasured = held.unmeasured + (work.needs_trial(price, preparing) ? 1U : 0U),
-            .constrained = held.constrained || work.constrained
-        };
-    });
-}
+auto kernels_of(std::span<const Pass> passes) -> std::vector<Kernel> { return passes | std::views::filter(nonempty) | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>(); }
 
-auto demand(std::span<const Work> works) -> Demand {
-    Residents together{};
-    auto needed = time_of(works, true);
-    std::ranges::for_each(works, [&](const Work& work) {
-        std::ranges::for_each(work.accesses, [&](const Storage& storage) { together.add(storage); });
-        needed.largest = std::max(needed.largest, Residents{}.with(work.accesses));
+auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel> {
+    std::vector<Kernel> kernels{};
+    std::ranges::for_each(steps, [&](const Step& step) {
+        step.visit(data::outcomes::Overloaded{
+            [&](const Pass& pass) { kernels.append_range(kernels_of(std::span{&pass, 1UZ})); },
+            [&](const Drawing& drawing) { kernels.append_range(drawing.draws | std::views::transform([](const Draw& draw) static { return draw.pass.kernel; })); },
+            [](const data::outcomes::One_of<Fill, Copy, Command, Framework, Mapping> auto&) static {}
+        });
     });
-    needed.together = together.bytes;
-    return needed;
+    return kernels;
 }
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> std::expected<Work, Failure> {
@@ -1184,6 +1160,30 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
             work.plan.emplace(step.plan);
             return work;
         });
+}
+
+auto time_of(std::span<const Work> works, bool preparing) -> Demand {
+    return std::ranges::fold_left(works, Demand{}, [preparing](const Demand& held, const Work& work) {
+        const auto price = work.cost();
+        const auto seconds = [&](simd_ulong3 part) { return known(price) ? scheduling_cost_estimate(price, work.amount(part)) : 0.0; };
+        return Demand{
+            .seconds = held.seconds + seconds(work.extent),
+            .indivisible = std::fmax(held.indivisible, seconds(simd_min(work.extent, work.finest))),
+            .unmeasured = held.unmeasured + (work.needs_trial(price, preparing) ? 1U : 0U),
+            .constrained = held.constrained || work.constrained
+        };
+    });
+}
+
+auto demand(std::span<const Work> works) -> Demand {
+    Residents together{};
+    auto needed = time_of(works, true);
+    std::ranges::for_each(works, [&](const Work& work) {
+        std::ranges::for_each(work.accesses, [&](const Storage& storage) { together.add(storage); });
+        needed.largest = std::max(needed.largest, Residents{}.with(work.accesses));
+    });
+    needed.together = together.bytes;
+    return needed;
 }
 
 // --- [LENDING]

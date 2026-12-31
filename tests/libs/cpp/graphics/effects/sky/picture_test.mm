@@ -20,12 +20,16 @@
 
 namespace effects {
 
+namespace {
+
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
+auto luminance(const auto& color) -> double { return (0.2126390 * double{color[0]}) + (0.7151687 * double{color[1]}) + (0.0721923 * double{color[2]}); }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto toward(double elevation) -> packed_float3 {
     const auto angle = elevation * std::numbers::pi / 180;
@@ -49,8 +53,6 @@ auto clear_day(std::uint32_t down, double elevation, const effect_sky_body& body
     scene.view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
     return scene;
 }
-
-auto luminance(const auto& color) -> double { return (0.2126390 * double{color[0]}) + (0.7151687 * double{color[1]}) + (0.0721923 * double{color[2]}); }
 
 auto irradiance(const test::metal::Operation_stage& stage, const effect_sky_scene& scene, std::uint32_t rows, auto facing) -> double {
     const auto [width, height] = stage.size;

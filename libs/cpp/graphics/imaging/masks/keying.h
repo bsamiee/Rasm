@@ -66,16 +66,21 @@ static_assert(sizeof(imaging_peak_key) == 24U && alignof(imaging_peak_key) == 4U
 static_assert(sizeof(imaging_screen_key) == 112U && alignof(imaging_screen_key) == 8U && __builtin_offsetof(imaging_screen_key, count) == 80U);
 static_assert(sizeof(imaging_threshold_matte) == 52U && alignof(imaging_threshold_matte) == 4U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Finds highlights by how far they stand above their surroundings, taken at four sizes") size_t imaging_peak_key_plan(
     const imaging_peak_key* _Nonnull key, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
 #endif
+
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::always_inline]] inline auto screen_key_applied(const float4 color, const Step_site site, const imaging_screen_key key) -> float4 {
     struct Backed {
         float3 light;
@@ -118,4 +123,5 @@ inline auto matted(const imaging_threshold_matte matte, const float level, const
 inline auto threshold_matte_applied(const float4 color, const float2, const imaging_threshold_matte matte) -> float4 {
     return matted(matte, luminance(color, float3(matte.luminance)), 1.0F) * color.a;
 }
+
 #endif

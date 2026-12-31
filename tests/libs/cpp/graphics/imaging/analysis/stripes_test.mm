@@ -21,7 +21,7 @@ namespace {
 
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 96U;
 constexpr auto rate = 0.25F;
@@ -39,6 +39,8 @@ constexpr imaging_stripes four_pixels_apart{
         .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched}
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto guide(imaging_guide held) -> std::uint32_t { return std::uint32_t{imaging_stripes_role_guides} + held; }
 

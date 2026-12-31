@@ -62,6 +62,14 @@ using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::size_t slot_count{16U};
+
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pipeline final : values::Live_registration {
@@ -86,20 +94,7 @@ struct Pipeline final : values::Live_registration {
     }
 };
 
-auto Displays::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return handle.pool == drawings.serial()    ? drawings.remove(handle)
-           : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
-           : handle.pool == renders.serial()   ? renders.remove(handle)
-                                               : settings.take(handle).and_then(restore_settings);
-}
-
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::size_t slot_count{16U};
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [MODES]
 
@@ -325,6 +320,13 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto Displays::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    return handle.pool == drawings.serial()    ? drawings.remove(handle)
+           : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
+           : handle.pool == renders.serial()   ? renders.remove(handle)
+                                               : settings.take(handle).and_then(restore_settings);
+}
 
 auto mode_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
     return values::require_main_thread().and_then([&mode] { return present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });

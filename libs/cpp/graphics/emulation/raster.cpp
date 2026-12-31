@@ -23,6 +23,8 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [REDUCTION]
+
 auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) {
     const auto first = std::uint64_t{at} * wide;
     const auto last = first + wide;

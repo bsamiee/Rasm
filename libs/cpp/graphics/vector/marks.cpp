@@ -23,7 +23,10 @@
 #pragma clang assume_nonnull begin
 
 namespace graphics::vector {
+
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Distance_map {
     std::span<const packed_float4> pixels;
@@ -111,6 +114,8 @@ struct Paired {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto matched(const Course& first, const Course& last, float spacing) -> Paired {
     const auto length = std::max(first.length(), last.length());
     const auto closed = first.line.closed && last.line.closed;
@@ -161,8 +166,6 @@ auto blended(const Outlined_paths& first, const Outlined_paths& last, vector_pat
 }
 
 }
-
-// --- [INTERFACE]
 
 extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = double{clearance.gap}};

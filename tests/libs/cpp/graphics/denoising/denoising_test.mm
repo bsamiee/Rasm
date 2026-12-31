@@ -45,12 +45,16 @@ using test::metal::default_device;
 using test::metal::present;
 using test::metal::supporting;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr NSUInteger columns = 61U;
+constexpr NSUInteger rows = 37U;
+constexpr std::uint32_t stop = 1U;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Storage : std::uint8_t { buffer, half, texture, display };
-
 enum class Target : std::uint8_t { image, apart, albedo };
-
 enum class Guides : std::uint8_t { none, albedo, both };
 
 struct Cleaning {
@@ -99,11 +103,7 @@ struct Report {
     }
 };
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-constexpr NSUInteger columns = 61U;
-constexpr NSUInteger rows = 37U;
-constexpr std::uint32_t stop = 1U;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto noisy = [](std::size_t at) static -> std::array<float, 4> {
     const float noise = at % 2U == 0U ? 0.2F : -0.2F;
@@ -130,6 +130,8 @@ constexpr auto pixels_of = [](id<MTLTexture> texture, std::optional<MTLRegion> a
            : texture.pixelFormat == MTLPixelFormatRGBA16Float ? widen(_Float16{}, 1.0F)
                                                               : test::metal::texels(texture, 0U, area);
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Fixture {
     id<MTLDevice> device = checked(default_device());

@@ -84,12 +84,13 @@ typedef struct SUBJECT(light) effect_layer_style {
 
 static_assert(sizeof(effect_layer_style) == 128U && alignof(effect_layer_style) == 4U && __builtin_offsetof(effect_layer_style, blending) == 80U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 MEANING("Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in "
-        "points") static inline float effect_layer_lamp_lean(const shading_light lamp, const simd_float4 bounds) {
+        "points") static inline float
+effect_layer_lamp_lean(const shading_light lamp, const simd_float4 bounds) {
     const float steepest = 4.0F;
     const bool distant = lamp.shape == shading_light_shape_distant;
     const float left = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x));
@@ -109,6 +110,7 @@ static inline float effect_layer_style_reach(const effect_layer_style style, con
     const float thrown = style.radius + __builtin_fmaxf(style.spread, 0.0F);
     return moved + __builtin_fmaxf(style.line > 0U ? effect_layer_line_reach(line, 1.0F) : 0.0F, thrown);
 }
+
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -122,7 +124,7 @@ static inline float effect_layer_style_reach(const effect_layer_style style, con
 constexpr constant float likeliest_backdrop = 0.5F;
 constexpr constant float4 layer_upright(M_SQRT1_2_F, 0.0F, 0.0F, M_SQRT1_2_F);
 
-// --- [ROWS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer_rows {
     const device effect_layer_region* regions;
@@ -148,8 +150,6 @@ struct Layer_stack {
 
     auto finished() const -> Lit_layer { return {ground * (1.0F - cover) + layer, light}; }
 };
-
-// --- [SHAPES]
 
 template <typename Layer, bool Clipped>
 struct Styled_shape {
@@ -275,8 +275,6 @@ struct Styled_shape {
         return metal::saturate(outline.measured() ? metal::dot(safe_normalize(contour_at(offset, radius).slope), heading) : stepped());
     }
 
-    // --- [SHARES]
-
     auto copied(const thread effect_layer_style& style, const float2 offset, const float deviation) const -> float {
         const bool inner = style.side == effect_layer_style_side_within;
         const bool distance = style.measure == effect_layer_style_measure_distance;
@@ -371,7 +369,7 @@ struct Style_lamps {
     }
 };
 
-// --- [STACKING]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Shape>
 static inline auto styled(const Layer_rows rows, const uint count, const Shape& shape, const thread Style_lamps& lamps, const float inside, const Layer_stack start) -> Layer_stack {

@@ -8,6 +8,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [ENUMERATIONS]
+
 typedef enum shading_figure : uint32_t { shading_figure_box, shading_figure_disc, shading_figure_cross, shading_figure_ring } shading_figure;
 
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
@@ -19,6 +21,8 @@ typedef enum shading_hash_case : uint32_t {
     shading_hash_case_volume,
     shading_hash_case_four_axes
 } shading_hash_case;
+
+// --- [STRUCTURES]
 
 typedef struct shading_figure_input {
     float extent;

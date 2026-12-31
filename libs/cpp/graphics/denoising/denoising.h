@@ -4,6 +4,7 @@
 
 #include "data/parameters/parameter.h"
 #include "graphics/scheduling/queue.h"
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -15,6 +16,8 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct REFERENCE SENDABLE denoising_filter denoising_filter;
 
 typedef enum __attribute__((enum_extensibility(closed))) denoising_kind : uint32_t {
     denoising_kind_beauty MEANING("Light of a finished view"),
@@ -71,13 +74,9 @@ typedef struct denoising_reach {
 
 static_assert(sizeof(denoising_reach) == 8U && alignof(denoising_reach) == 4U);
 
-// --- [INTERFACE]
-
-typedef struct REFERENCE SENDABLE denoising_filter denoising_filter;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") scheduling_status denoising_interface_verify(uint64_t digest);
+// --- [FILTERS]
 
 [[gnu::nothrow]] MEANING("Creates a filter that submits each request to the supplied queue") scheduling_status denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue
     MEANING("Queue every request runs on, in order with the work the caller commits there. Frames on it wait behind a large picture, so a view that goes on drawing keeps another. A picture drawn on "
@@ -98,7 +97,9 @@ denoising_filter_reach_read(
 
 [[gnu::nothrow]] MEANING("Returns at once and frees the filter when its requests have ended. The library has to stay loaded") void denoising_filter_destroy(denoising_filter* _Nullable filter);
 
-// --- [RUNTIME]
+// --- [INTERFACE]
+
+[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") scheduling_status denoising_interface_verify(uint64_t digest);
 
 #define DENOISING_OPERATIONS(OPERATION) OPERATION(filter_create) OPERATION(filter_execute) OPERATION(filter_reach_read) OPERATION(filter_destroy)
 
@@ -114,7 +115,6 @@ typedef struct denoising_interface {
 const denoising_interface* denoising_interface_read(void);
 
 typedef __typeof__(&denoising_interface_verify) denoising_interface_verifier;
-
 typedef __typeof__(&denoising_interface_read) denoising_interface_reader;
 
 #pragma clang assume_nonnull end

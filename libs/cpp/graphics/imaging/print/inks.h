@@ -9,9 +9,21 @@
 #include "graphics/shading/textures.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [INKS]
+typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_limit {
+    imaging_plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U
+} imaging_plate_limit;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_ink_table {
+    imaging_ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands") = 0U,
+    imaging_ink_table_reflected MEANING("Light a full film turns back, two columns of four bands") = 2U,
+    imaging_ink_table_facing MEANING("Color of flakes and foil seen head on, then the darkness of a solid") = 4U,
+    imaging_ink_table_edge MEANING("Color of them seen along the sheet, then their roughness") = 5U,
+    imaging_ink_table_width = 6U
+} imaging_ink_table;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((flag_enum)) imaging_ink_measurement_flags : uint32_t {
     imaging_ink_measurement_flags_none MEANING("Every value fitted or chosen by eye") = 0U,
@@ -57,43 +69,44 @@ typedef struct SUBJECT(color) imaging_ink {
 static_assert(sizeof(imaging_ink_fluorescence) == 148U && sizeof(imaging_ink_metal) == 36U);
 static_assert(sizeof(imaging_ink) == 360U && alignof(imaging_ink) == 4U && __builtin_offsetof(imaging_ink, density) == 144U && __builtin_offsetof(imaging_ink, fluorescence) == 168U);
 
-// --- [TABLES]
-
-typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_limit {
-    imaging_plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U
-} imaging_plate_limit;
-
-typedef enum __attribute__((enum_extensibility(closed))) imaging_ink_table {
-    imaging_ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands") = 0U,
-    imaging_ink_table_reflected MEANING("Light a full film turns back, two columns of four bands") = 2U,
-    imaging_ink_table_facing MEANING("Color of flakes and foil seen head on, then the darkness of a solid") = 4U,
-    imaging_ink_table_edge MEANING("Color of them seen along the sheet, then their roughness") = 5U,
-    imaging_ink_table_width = 6U
-} imaging_ink_table;
-
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float print_binder_index = 1.5F;
+constexpr constant float least_binder_cosine = 0.745356F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ink_layer {
     Band_spectrum passed;
     Band_spectrum reflected;
 };
 
-#endif
+struct Lamp_light {
+    float3 color MEANING("Light seen, with what the inks give off");
+    float4 emission MEANING("Light the inks give off alone, then the mean wavelength of what excites them, um");
+};
 
-// --- [VALUES] --------------------------------------------------------------------------
+struct Lamp_response {
+    metal::texture2d<float, metal::access::read> table;
+    metal::texture2d<float, metal::access::read> inks;
+    uint count;
 
-// --- [BINDER]
+    auto lit(const uint row, const Band_spectrum light) const -> float4 {
+        const auto response = [&](const uint first, const float4 bands) {
+            const auto [c0, c1] = clamped_pair<2, 1>(table, int2(uint2(first, row)));
+            const auto [c2, c3] = clamped_pair<2, 1>(table, int2(uint2(first + 2U, row)));
+            return metal::float4x4(c0, c1, c2, c3) * bands;
+        };
+        return response(0U, light.shorter) + response(4U, light.longer);
+    }
 
-#ifdef __METAL_VERSION__
-constexpr constant float print_binder_index = 1.5F;
-constexpr constant float least_binder_cosine = 0.745356F;
-#endif
-
-#ifdef __METAL_VERSION__
+    template <typename Film>
+    auto operator()(Band_spectrum reflected, Film film, bool apart) const -> Lamp_light;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FILMS]
 
 static inline auto flakes_reflectance(const imaging_ink_metal& flakes, const float cosine) -> Band_spectrum {
     constexpr float2 titania(2.61F, 0.1F);
@@ -152,57 +165,35 @@ static inline auto solid_darkness(const Ink_layer ink) -> float {
     return 1.0F - metal::dot(metal::saturate(ink.passed.mapped(ink.reflected, over_white).color()), float3(1.0F / 3.0F));
 }
 
-// --- [LAMPS]
+template <typename Film>
+inline auto Lamp_response::operator()(const Band_spectrum reflected, const Film film, const bool apart) const -> Lamp_light {
+    struct Emitted {
+        Band_spectrum through;
+        float3 color;
+        float3 emission;
+        float2 excited;
+    };
 
-struct Lamp_light {
-    float3 color MEANING("Light seen, with what the inks give off");
-    float4 emission MEANING("Light the inks give off alone, then the mean wavelength of what excites them, um");
-};
-
-struct Lamp_response {
-    metal::texture2d<float, metal::access::read> table;
-    metal::texture2d<float, metal::access::read> inks;
-    uint count;
-
-    auto lit(const uint row, const Band_spectrum light) const -> float4 {
-        const auto response = [&](const uint first, const float4 bands) {
-            const auto [c0, c1] = clamped_pair<2, 1>(table, int2(uint2(first, row)));
-            const auto [c2, c3] = clamped_pair<2, 1>(table, int2(uint2(first + 2U, row)));
-            return metal::float4x4(c0, c1, c2, c3) * bands;
-        };
-        return response(0U, light.shorter) + response(4U, light.longer);
-    }
-
-    template <typename Film>
-    auto operator()(const Band_spectrum reflected, const Film film, const bool apart) const -> Lamp_light {
-        struct Emitted {
-            Band_spectrum through;
-            float3 color;
-            float3 emission;
-            float2 excited;
-        };
-
-        const auto over = [&](const uint index, const Emitted held) {
-            const uint plate = count - 1U - index;
-            const float2 laid = film(plate);
-            const auto glowing = [&] {
-                const float4 light = lit(plate + 1U, held.through);
-                const float2 whole = apart ? laid.x * lit(count + 1U + plate, held.through).xy : float2(0.0F);
-                return Emitted{
-                    held.through * filmed(solved_ink(inks, plate), laid.x, safe_div(laid.y, laid.x)).passed,
-                    held.color + light.rgb * (light.a * laid.x),
-                    held.emission + light.rgb * whole.x,
-                    held.excited + whole
-                };
+    const auto over = [&](const uint index, const Emitted held) {
+        const uint plate = count - 1U - index;
+        const float2 laid = film(plate);
+        const auto glowing = [&] {
+            const float4 light = lit(plate + 1U, held.through);
+            const float2 whole = apart ? laid.x * lit(count + 1U + plate, held.through).xy : float2(0.0F);
+            return Emitted{
+                held.through * filmed(solved_ink(inks, plate), laid.x, safe_div(laid.y, laid.x)).passed,
+                held.color + light.rgb * (light.a * laid.x),
+                held.emission + light.rgb * whole.x,
+                held.excited + whole
             };
-            return laid.x > 0.0F ? glowing() : held;
         };
-        const auto seen = [&] {
-            const Emitted total = fold(Steps<imaging_plate_limit_count>(count), Emitted{1.0F, lit(0U, reflected).rgb, float3(0.0F), float2(0.0F)}, over);
-            return Lamp_light{total.color, float4(total.emission, safe_div(total.excited.y, total.excited.x))};
-        };
-        return metal::is_null_texture(table) ? Lamp_light{reflected.color(), float4(0.0F)} : seen();
-    }
-};
+        return laid.x > 0.0F ? glowing() : held;
+    };
+    const auto seen = [&] {
+        const Emitted total = fold(Steps<imaging_plate_limit_count>(count), Emitted{1.0F, lit(0U, reflected).rgb, float3(0.0F), float2(0.0F)}, over);
+        return Lamp_light{total.color, float4(total.emission, safe_div(total.excited.y, total.excited.x))};
+    };
+    return metal::is_null_texture(table) ? Lamp_light{reflected.color(), float4(0.0F)} : seen();
+}
 
 #endif

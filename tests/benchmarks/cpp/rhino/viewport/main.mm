@@ -29,17 +29,25 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr int tiles = 4;
-constexpr double ramp_slope = 0.25;
-constexpr double marker_lift = 20.0;
 constexpr double half_width = 36.0;
-constexpr double tile_origin = -0.85;
-constexpr double tile_stride = 0.45;
-constexpr double tile_size = 0.25;
-constexpr double depth_tolerance = 1.0e-3;
+constexpr double marker_lift = 20.0;
 constexpr std::uint32_t ramp_id = 1U;
+constexpr double ramp_slope = 0.25;
+
+constexpr int tiles = 4;
+constexpr double tile_origin = -0.85;
+constexpr double tile_size = 0.25;
+constexpr double tile_stride = 0.45;
+
+constexpr double depth_tolerance = 1.0e-3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Axis_sample {
+    int tile;
+    double normalized;
+    double margin;
+};
 
 struct Hit {
     std::uint32_t id{};
@@ -47,12 +55,6 @@ struct Hit {
     double spread{};
 
     auto matches(std::uint32_t observed, double distance) const -> bool { return observed == id && std::abs(distance - depth) <= spread + depth_tolerance; }
-};
-
-struct Axis_sample {
-    int tile;
-    double normalized;
-    double margin;
 };
 
 struct Mismatches {

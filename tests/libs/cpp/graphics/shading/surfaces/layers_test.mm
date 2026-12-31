@@ -31,6 +31,10 @@ namespace {
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr double degree = std::numbers::pi / 180;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Item {
@@ -40,20 +44,36 @@ struct Item {
     packed_float4 view;
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr double degree = std::numbers::pi / 180;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::size_t Channels>
+auto averaged(const std::vector<std::array<float, Channels>>& values, std::size_t repeats) {
+    return std::views::indices(values.size() / repeats) | std::views::transform([&, repeats](std::size_t group) {
+        const auto add = [repeats](double sum, float sample) { return sum + double{sample} / static_cast<double>(repeats); };
+        return std::ranges::fold_left(std::span{values}.subspan(group * repeats, repeats), std::array<double, Channels>{}, [&](const auto& held, const auto& value) -> std::array<double, Channels> {
+            std::array<double, Channels> next{};
+            std::ranges::transform(held, value, next.begin(), add);
+            return next;
+        });
+    }) | std::ranges::to<std::vector>();
+}
 
 auto direction(double cosine, double turn) -> packed_float4 {
     const double sine = std::sqrt(1 - cosine * cosine);
     return {static_cast<float>(sine * std::cos(turn)), static_cast<float>(sine * std::sin(turn)), static_cast<float>(cosine), 0};
 }
 
+auto exact_reflectance(std::complex<double> index, double cosine) -> double {
+    const auto squared = index * index;
+    const auto axial = std::sqrt(squared - (1 - cosine * cosine));
+    return 0.5 * (std::norm((cosine - axial) / (cosine + axial)) + std::norm((squared * cosine - axial) / (squared * cosine + axial)));
+}
+
 auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
     return std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + double(next[1]); }) / static_cast<double>(drawn.size());
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto surface_at(float roughness, float metal = 0, float coat = 0) -> shading_surface_properties {
     auto surface = shading_surface_properties_dielectric;
@@ -160,18 +180,6 @@ auto items(std::span<const float> roughnesses, std::span<const double> cosines) 
         cosines);
 }
 
-template <std::size_t Channels>
-auto averaged(const std::vector<std::array<float, Channels>>& values, std::size_t repeats) {
-    return std::views::indices(values.size() / repeats) | std::views::transform([&, repeats](std::size_t group) {
-        const auto add = [repeats](double sum, float sample) { return sum + double{sample} / static_cast<double>(repeats); };
-        return std::ranges::fold_left(std::span{values}.subspan(group * repeats, repeats), std::array<double, Channels>{}, [&](const auto& held, const auto& value) -> std::array<double, Channels> {
-            std::array<double, Channels> next{};
-            std::ranges::transform(held, value, next.begin(), add);
-            return next;
-        });
-    }) | std::ranges::to<std::vector>();
-}
-
 auto stacks(const auto& draw, std::size_t count) -> std::vector<shading_surface_properties> {
     const auto tint = [&] { return simd_float4{draw(), draw(), draw(), draw()}; };
     return std::views::indices(count) | std::views::transform([&](std::size_t) -> shading_surface_properties {
@@ -202,13 +210,16 @@ auto stacks(const auto& draw, std::size_t count) -> std::vector<shading_surface_
     }) | std::ranges::to<std::vector>();
 }
 
-auto exact_reflectance(std::complex<double> index, double cosine) -> double {
-    const auto squared = index * index;
-    const auto axial = std::sqrt(squared - (1 - cosine * cosine));
-    return 0.5 * (std::norm((cosine - axial) / (cosine + axial)) + std::norm((squared * cosine - axial) / (squared * cosine + axial)));
-}
-
 struct Surfaces : graphics::shading::Probes {
+    auto albedo(const auto& surfaces, const auto& views, std::uint32_t repeats, std::uint32_t methods = 1) const {
+        return averaged(probe<std::array<float, 4>>("albedo_probe", MTLSizeMake(repeats, surfaces.size(), methods), surfaces, views), repeats);
+    }
+
+    auto albedo(const std::vector<Item>& all, std::uint32_t repeats, std::uint32_t methods = 1) const {
+        const auto surfaces = all | std::views::transform(&Item::surface) | std::ranges::to<std::vector>();
+        return albedo(surfaces, all | std::views::transform(&Item::view) | std::ranges::to<std::vector>(), repeats, methods);
+    }
+
     auto reflections(std::string_view entry, const auto& cases, auto surface, auto light, auto compare) const -> void {
         constexpr std::size_t repeats = 64;
         const auto column = [&](auto part) { return cases | std::views::transform(part) | std::ranges::to<std::vector>(); };
@@ -218,15 +229,6 @@ struct Surfaces : graphics::shading::Probes {
             const auto drawn = std::span{seen}.subspan(index * repeats, repeats);
             compare(cases[index], double(drawn.front()[0]), sampled_mean(drawn));
         });
-    }
-
-    auto albedo(const auto& surfaces, const auto& views, std::uint32_t repeats, std::uint32_t methods = 1) const {
-        return averaged(probe<std::array<float, 4>>("albedo_probe", MTLSizeMake(repeats, surfaces.size(), methods), surfaces, views), repeats);
-    }
-
-    auto albedo(const std::vector<Item>& all, std::uint32_t repeats, std::uint32_t methods = 1) const {
-        const auto surfaces = all | std::views::transform(&Item::surface) | std::ranges::to<std::vector>();
-        return albedo(surfaces, all | std::views::transform(&Item::view) | std::ranges::to<std::vector>(), repeats, methods);
     }
 };
 

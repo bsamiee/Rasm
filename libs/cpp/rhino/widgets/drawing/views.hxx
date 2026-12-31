@@ -21,8 +21,8 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Reader;
 struct List;
+class Reader;
 struct Scene;
 struct Selection;
 
@@ -76,6 +76,8 @@ struct Staged {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PROJECTIONS]
 
 template <typename Point>
 auto valid(const Point& point) -> std::optional<Point> {
@@ -153,8 +155,6 @@ auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect>;
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
 
 auto screen_rate(const ON_Xform& device, const ON_3dPoint& point, const ON_3dPoint& screen, const ON_3dVector& direction) -> ON_2dVector;
-
-// --- [READOUTS]
 
 auto room_of(const View& view, double margin = 0.0) -> ON_BoundingBox;
 

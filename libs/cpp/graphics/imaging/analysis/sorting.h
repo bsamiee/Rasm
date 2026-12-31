@@ -35,6 +35,7 @@ static_assert(sizeof(imaging_row_sort) == 4U && alignof(imaging_row_sort) == 4U)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
+
 [[gnu::nothrow]] size_t imaging_row_sort_plan(
     const imaging_row_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

@@ -13,7 +13,7 @@ namespace metal::emulation {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [BINDING]
+// --- [BINDINGS]
 
 enum class Slots { buffers, memory };
 
@@ -68,21 +68,6 @@ struct Registered_value {
 
     Registered_value(Registered_value&&) = delete;
 };
-
-auto load(const graphics::emulation::Bindings& bindings) -> void {
-    for (auto* value = Unit_kind::function_constant; value != nullptr; value = value->next) {
-        const auto& stored = bindings.constants[value->slot];
-        const bool flag = stored != 0U;
-        __builtin_memcpy(value->address(), value->size == sizeof(flag) ? static_cast<const void*>(&flag) : &stored, value->size);
-    }
-    for (auto* buffer = Unit_kind::buffer; buffer != nullptr; buffer = buffer->next) {
-        const void* const held = buffer->slot == graphics::emulation::Bindings::origin_slot ? bindings.origin.data() : bindings.buffers[buffer->slot];
-        __builtin_memcpy(buffer->address(), &held, buffer->size);
-    }
-    for (auto* value = unit_values; value != nullptr; value = value->next) {
-        value->evaluate();
-    }
-}
 
 }
 
@@ -149,6 +134,27 @@ struct Host_name {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [BINDINGS]
+
+namespace {
+
+auto load(const graphics::emulation::Bindings& bindings) -> void {
+    for (auto* value = Unit_kind::function_constant; value != nullptr; value = value->next) {
+        const auto& stored = bindings.constants[value->slot];
+        const bool flag = stored != 0U;
+        __builtin_memcpy(value->address(), value->size == sizeof(flag) ? static_cast<const void*>(&flag) : &stored, value->size);
+    }
+    for (auto* buffer = Unit_kind::buffer; buffer != nullptr; buffer = buffer->next) {
+        const void* const held = buffer->slot == graphics::emulation::Bindings::origin_slot ? bindings.origin.data() : bindings.buffers[buffer->slot];
+        __builtin_memcpy(buffer->address(), &held, buffer->size);
+    }
+    for (auto* value = unit_values; value != nullptr; value = value->next) {
+        value->evaluate();
+    }
+}
+
+}
+
 // --- [INDICES]
 
 inline auto counts_of(const std::array<uint, 3>& held) -> vec<uint, 3> { return {held[0], held[1], held[2]}; }
@@ -193,7 +199,29 @@ inline auto quadgroup_index_in_simdgroup() -> vec<uint, 3> { return vec<uint, 3>
 
 inline auto quadgroup_index_in_threadgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->index / 4U); }
 
-// --- [KERNELS]
+}
+
+// --- [CONSTANTS]
+
+template <typename T>
+static auto is_function_constant_defined(const T& named) -> bool {
+    const auto* const bindings = metal::emulation::bound.held;
+    auto* value = metal::emulation::Unit_kind::function_constant;
+    while (value != nullptr && value->address() != static_cast<const void*>(&named)) {
+        value = value->next;
+    }
+    return value == nullptr || bindings == nullptr || (bindings->stated >> value->slot & 1U) != 0U;
+}
+
+namespace metal {
+
+using ::is_function_constant_defined;
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+namespace metal::emulation {
 
 template <auto Call, Host_name Name, bool Grouped, uint Width = 0U, uint Height = 1U, uint Depth = 1U>
 struct Registered_kernel {
@@ -213,23 +241,5 @@ struct Registered_kernel {
 
     static inline const graphics::emulation::Registration row{Name.text, Grouped, {Width, Height, Depth}, run};
 };
-
-}
-
-// --- [CONSTANTS]
-
-template <typename T>
-static auto is_function_constant_defined(const T& named) -> bool {
-    const auto* const bindings = metal::emulation::bound.held;
-    auto* value = metal::emulation::Unit_kind::function_constant;
-    while (value != nullptr && value->address() != static_cast<const void*>(&named)) {
-        value = value->next;
-    }
-    return value == nullptr || bindings == nullptr || (bindings->stated >> value->slot & 1U) != 0U;
-}
-
-namespace metal {
-
-using ::is_function_constant_defined;
 
 }

@@ -121,8 +121,6 @@ auto drain_main_queue() -> bool {
     return reached;
 }
 
-// --- [PREFERENCES]
-
 auto stored(NSString* key, NSString* application) -> id {
     return CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key, (__bridge CFStringRef)application, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
 }

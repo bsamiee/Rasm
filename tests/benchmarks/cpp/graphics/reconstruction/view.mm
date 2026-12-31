@@ -29,11 +29,12 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr float level = 0.5F;
 constexpr shading_camera_view ahead{
     .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = {.kind = shading_camera_projection_rectilinear, .size = {2.0F, 2.0F}}},
     .depth = {.scale = 10.0F, .reciprocal = 1U}
 };
+
+constexpr float level = 0.5F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,7 +70,7 @@ auto light_of(id<MTLCommandQueue> queue, id<MTLTexture> picture) -> std::expecte
     return bytes != nil && encoder != nil ? read(bytes) : std::expected<double, std::string>{std::unexpect, "Cannot allocate the reconstruction readback"};
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto measure_view(benchmark::State& state, id<MTLDevice> device, bool interpolates) -> std::expected<bool, std::string> {
     const auto extent = extent_of(state);
@@ -108,8 +109,6 @@ auto measure_view(benchmark::State& state, id<MTLDevice> device, bool interpolat
         .and_then([&](double) { return light_of(queue, shown); })
         .transform([](double light) static { return std::abs(light - double{level}) < 0.1 * double{level}; });
 }
-
-// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto reconstruct(benchmark::State& state, bool interpolates) -> void {
     @autoreleasepool {

@@ -47,6 +47,8 @@ static inline auto sort_steps(const uint count, const uint first, const uint str
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [COUNTS]
+
 [[kernel]] void scheduling_groups(device metal::packed_uint3& groups [[buffer(0)]], constant uint& count [[buffer(1)]], constant uint2& block [[buffer(2)]]) {
     groups = metal::packed_uint3(metal::addsat(1U, metal::subsat(count, block.y) / block.x), 1U, 1U);
 }

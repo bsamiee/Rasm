@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -60,6 +61,8 @@ typedef struct SUBJECT(pattern) material_fixings {
 } material_fixings;
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fixing {
     Dual<2> along = INFINITY;

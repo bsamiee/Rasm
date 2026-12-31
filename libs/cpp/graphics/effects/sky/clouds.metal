@@ -20,6 +20,8 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [PREPARATION]
+
 [[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> world [[texture(1)]],
     const device uchar* const chain [[buffer(0)]],
@@ -61,6 +63,8 @@
     const auto upright = [&] { return depths(point, safe_normalize(point + float3(0.0F, shade.ground, 0.0F)), shade.reach).means(); };
     output.write(float4(depths(point, float3(shade.toward[body]), shade.reach).means(), body == 0U ? upright() : float2(0.0F)), voxel);
 }
+
+// --- [DRAWING]
 
 [[kernel]] void effect_cloud_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> moments [[texture(1)]],
@@ -178,6 +182,8 @@
     const float spread = metal::sqrt(metal::max(metal::fma(-distances.x, distances.x, distances.y), 0.0F));
     write_bound(moments, reached ? float4(distances.x, spread, float(nearest), 0.0F) : float4(0.0F), pixel);
 }
+
+// --- [HISTORY]
 
 [[kernel]] void effect_cloud_mean(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> before [[texture(1)]],

@@ -56,7 +56,6 @@ typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
 } material_pilling;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -71,6 +70,8 @@ typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Rooted_anywhere {
     auto operator()(const float2) const -> float { return 1.0F; }

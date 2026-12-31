@@ -50,6 +50,54 @@ static_assert(sizeof(imaging_film_variation) == 16U && alignof(imaging_film_vari
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint mark_crowd = 64U;
+constexpr constant float frayed_reach = 2.5F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Dried_rim {
+    float width;
+    float inset;
+
+    auto operator()(const float inside, const float texel) const -> float { return (gathered(inside + 0.5F * texel) - gathered(inside - 0.5F * texel)) / texel; }
+
+private:
+    auto gathered(const float inside) const -> float {
+        const float start = metal::min(inset - 0.125F * width, 0.0F);
+        const float rise = inset - start;
+        const float risen = metal::clamp(inside - start, 0.0F, rise);
+        return 0.5F * risen * risen / rise - width * expm1(-metal::max(inside - inset, 0.0F) / width);
+    }
+};
+
+struct Mark_cover {
+    float covered = 0.0F;
+    float rim MEANING("Share of a line where the mark dried, thickest at its edge") = 0.0F;
+    float level MEANING("Height of the mark over its highest place") = 0.0F;
+    float2 slope = float2(0.0F);
+
+    static auto disc_area(const float radius, const float fade) -> float {
+        const float edge = radius / fade + 0.5F;
+        const float across = fade * edge * edge;
+        return M_PI_F * (radius < 0.5F * fade ? across * across * (0.5F - 0.2F * edge) : radius * radius + 0.05F * fade * fade);
+    }
+
+    static auto spread(const float inside, const float2 outward, const float fade, const float sunk, const Dried_rim rim, const float texel) -> Mark_cover {
+        const float deep = metal::saturate((inside - sunk) / fade + 0.5F);
+        const float level = metal::smoothstep(0.0F, 1.0F, deep);
+        return {level, rim.width > 0.0F ? rim(inside, texel) : 0.0F, level, -6.0F * deep * (1.0F - deep) / fade * outward};
+    }
+
+    auto scaled(const float strength) const -> Mark_cover { return {covered * strength, rim * strength, level * strength, slope * strength}; }
+
+    auto over(const Mark_cover held) const -> Mark_cover {
+        const bool higher = level > held.level;
+        return {metal::max(covered, held.covered), metal::max(rim, held.rim), higher ? level : held.level, higher ? slope : held.slope};
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FILMS]
@@ -78,54 +126,10 @@ static inline auto share_below(const float share, const float level, const float
 
 // --- [MARKS]
 
-constexpr constant uint mark_crowd = 64U;
-constexpr constant float frayed_reach = 2.5F;
-
-struct Dried_rim {
-    float width;
-    float inset;
-
-    auto operator()(const float inside, const float texel) const -> float { return (gathered(inside + 0.5F * texel) - gathered(inside - 0.5F * texel)) / texel; }
-
-private:
-    auto gathered(const float inside) const -> float {
-        const float start = metal::min(inset - 0.125F * width, 0.0F);
-        const float rise = inset - start;
-        const float risen = metal::clamp(inside - start, 0.0F, rise);
-        return 0.5F * risen * risen / rise - width * expm1(-metal::max(inside - inset, 0.0F) / width);
-    }
-};
-
 static inline auto ragged_radius(const float radius, const float2 outward, const float roughness, const float texel, const uint field) -> float {
     const float ragged = roughness > 0.0F ? roughness * roughened(radius * outward, 0.8F * radius, texel, field) : 0.0F;
     return radius * metal::max(1.0F + ragged, 0.1F);
 }
-
-struct Mark_cover {
-    float covered = 0.0F;
-    float rim MEANING("Share of a line where the mark dried, thickest at its edge") = 0.0F;
-    float level MEANING("Height of the mark over its highest place") = 0.0F;
-    float2 slope = float2(0.0F);
-
-    static auto disc_area(const float radius, const float fade) -> float {
-        const float edge = radius / fade + 0.5F;
-        const float across = fade * edge * edge;
-        return M_PI_F * (radius < 0.5F * fade ? across * across * (0.5F - 0.2F * edge) : radius * radius + 0.05F * fade * fade);
-    }
-
-    static auto spread(const float inside, const float2 outward, const float fade, const float sunk, const Dried_rim rim, const float texel) -> Mark_cover {
-        const float deep = metal::saturate((inside - sunk) / fade + 0.5F);
-        const float level = metal::smoothstep(0.0F, 1.0F, deep);
-        return {level, rim.width > 0.0F ? rim(inside, texel) : 0.0F, level, -6.0F * deep * (1.0F - deep) / fade * outward};
-    }
-
-    auto scaled(const float strength) const -> Mark_cover { return {covered * strength, rim * strength, level * strength, slope * strength}; }
-
-    auto over(const Mark_cover held) const -> Mark_cover {
-        const bool higher = level > held.level;
-        return {metal::max(covered, held.covered), metal::max(rim, held.rim), higher ? level : held.level, higher ? slope : held.slope};
-    }
-};
 
 static inline auto marked(const imaging_scattered_marks& marks, const float size, const float4 draw, const uint key, const float2 local, const Dried_rim rim, const float texel) -> Mark_cover {
     const float reach = 0.5F * size;

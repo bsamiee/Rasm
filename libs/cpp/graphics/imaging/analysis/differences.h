@@ -62,6 +62,7 @@ static_assert(sizeof(imaging_difference) == 52U && alignof(imaging_difference) =
 }
 #endif
 #else
+
 namespace graphics::imaging {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -109,4 +110,5 @@ template <typename First, typename Second>
 }
 
 }
+
 #endif

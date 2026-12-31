@@ -11,11 +11,9 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum { imaging_hatch_most_layers = 16 };
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_hatch_relief : uint32_t {
     imaging_hatch_relief_none MEANING("The rows stay where they are"),
@@ -81,10 +79,24 @@ static_assert(sizeof(imaging_hatch_layer) == 116U && alignof(imaging_hatch_layer
 static_assert(sizeof(imaging_hatching) == 128U && alignof(imaging_hatching) == 4U && __builtin_offsetof(imaging_hatching, course) == 44U);
 static_assert(imaging_hatching_role_grounds + 2U * imaging_hatch_most_layers <= 64U);
 
-// --- [LAYERS]
+#ifndef __METAL_VERSION__
+
+typedef struct SUBJECT(pattern) imaging_hatching_work {
+    imaging_hatching hatching MEANING("The plan counts its layers");
+    const imaging_hatch_layer* _Nullable layers;
+    uint32_t layer_count;
+} imaging_hatching_work;
+
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET(imaging_hatch_layer, engraved) = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F};
 PRESET(imaging_hatch_layer, engraved_crossing) = {.marks = {.width = 0.75F, .onset = 0.4F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F};
+PRESET(imaging_hatch_layer, dotted) = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 1.0F};
+PRESET(imaging_hatch_layer, cut) = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = imaging_hatch_tool_knife};
+PRESET(imaging_hatch_layer, engraved_between) = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
+
 PRESET(imaging_hatch_layer, pen) SOURCE(
     "Tremor, gaps and widths of rows by Franklin Booth, Sixty Reproductions, 1925, leaf 48 (archive.org franklinboothsix00boot), and Viollet-le-Duc, Dictionnaire raisonné 3, "
     "view n204 (dictionnairerais03viol_0), both public domain. Length, jitter, shortening and taper estimated") = {
@@ -94,6 +106,7 @@ PRESET(imaging_hatch_layer, pen) SOURCE(
     .tremor = 0.15F,
     .tremor_length = 1.75F
 };
+
 PRESET(imaging_hatch_layer, patched) SOURCE(
     "Patches of 6 to 12 parallel strokes, turned from the form by up to about 45 degrees, read by eye on Franklin Booth, Sixty Reproductions, 1925 (archive.org franklinboothsix00boot), and "
     "Auguste Lepère, both public domain. Strays by Booth, whose rows leave their middle by 4 to 5 % of the gap over about one spacing. The rest as imaging_hatch_layer_pen") = {
@@ -107,6 +120,7 @@ PRESET(imaging_hatch_layer, patched) SOURCE(
     .wander = 0.12F,
     .wander_length = 2.0F
 };
+
 PRESET(imaging_hatch_layer, sketched) = {
     .marks =
         {.length = 8.0F,
@@ -122,10 +136,7 @@ PRESET(imaging_hatch_layer, sketched) = {
     .spacing = 6.0F,
     .pitch = 6.8F
 };
-PRESET(imaging_hatch_layer, dotted) = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 1.0F};
 
-PRESET(imaging_hatch_layer, cut) = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = imaging_hatch_tool_knife};
-PRESET(imaging_hatch_layer, engraved_between) = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
 PRESET(imaging_hatch_layer, engraved_dots) SOURCE(
     "Loose ticks in the gaps of two crossing families, as in the Farnese Hercules by Hendrick Goltzius (Cleveland Museum of Art, CC0). Size from 313 ticks, which "
     "end near 0.65 of ink. The print fills a fifth to a quarter of the gaps, and this look every one") = {
@@ -137,7 +148,22 @@ PRESET(imaging_hatch_layer, engraved_dots) SOURCE(
     .counted = 1U
 };
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] size_t imaging_hatching_plan(
+    const imaging_hatching_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -317,24 +343,4 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
     return (solid ? 1.0F : 1.0F - bare.x) * bare.y;
 }
 
-#else
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef struct SUBJECT(pattern) imaging_hatching_work {
-    imaging_hatching hatching MEANING("The plan counts its layers");
-    const imaging_hatch_layer* _Nullable layers;
-    uint32_t layer_count;
-} imaging_hatching_work;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::nothrow]] size_t imaging_hatching_plan(
-    const imaging_hatching_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#ifdef __cplusplus
-}
-#endif
 #endif

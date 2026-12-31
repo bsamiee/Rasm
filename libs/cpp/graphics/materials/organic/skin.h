@@ -19,9 +19,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-
-constexpr constant uint row_span = 3U;
-constexpr constant uint row_neighbors = row_span * row_span;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,6 +58,11 @@ typedef struct SUBJECT(form) material_anatomy {
     auto mapped(const Surface_location at, const uint seed) const -> struct Skin_place;
 #endif
 } material_anatomy;
+
+#ifdef __METAL_VERSION__
+constexpr constant uint row_span = 3U;
+constexpr constant uint row_neighbors = row_span * row_span;
+#endif
 
 typedef struct SUBJECT(form) material_rows {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between rows along the spine and between neighbors of a row, at the spine") USUAL(0.0002F, 0.03F);
@@ -140,6 +142,8 @@ typedef struct SUBJECT(color) material_marking {
 } material_marking;
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Skin_place {
     material_anatomy body;

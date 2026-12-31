@@ -39,7 +39,6 @@ public:
 } material_engraving;
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/shapes.h"

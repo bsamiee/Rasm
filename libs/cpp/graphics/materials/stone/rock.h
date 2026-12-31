@@ -208,6 +208,8 @@ private:
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Rock_place {
     Surface_location stock MEANING("Place in the rock before anything younger moved it");
     Dual<2> strain;

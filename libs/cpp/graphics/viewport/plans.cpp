@@ -79,6 +79,16 @@ using vector::Rows;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Drawn {
+    const char* vertex{"viewport_fullscreen_vertex"};
+    const char* fragment{};
+    std::array<std::uint32_t, 2> grid{3U, 1U};
+    std::uint32_t first{};
+    scheduling_access shown{scheduling_access_read};
+    scheduling_access held{scheduling_access_read};
+    scheduling_comparison comparison{scheduling_comparison_always};
+};
+
 struct Picture {
     std::uint32_t role{};
     bool required{};
@@ -89,16 +99,6 @@ struct Picture {
 struct Seat {
     viewport_plane frame{};
     std::array<simd_double2, 3> starts{};
-};
-
-struct Drawn {
-    const char* vertex{"viewport_fullscreen_vertex"};
-    const char* fragment{};
-    std::array<std::uint32_t, 2> grid{3U, 1U};
-    std::uint32_t first{};
-    scheduling_access shown{scheduling_access_read};
-    scheduling_access held{scheduling_access_read};
-    scheduling_comparison comparison{scheduling_comparison_always};
 };
 
 struct Target {
@@ -166,6 +166,13 @@ auto leveled_picture(std::uint32_t role, scheduling_resource content) -> schedul
 
 auto prepared_levels(Plan& plan, const scheduling_resource& levels, imaging_pyramid_reduction reduction, const auto& read) -> Resource {
     return plan.prepared(levels.role, levels, [&](Plan& apart) { return imaging::leveled(apart, std::invoke(read, apart), levels, levels.levels, {.reduction = reduction}); });
+}
+
+auto place_of(std::span<const double, 3> place) -> Vector3 { return {.x = place[0], .y = place[1], .z = place[2]}; }
+
+auto numbered(double count) -> std::int32_t {
+    constexpr auto turn = 0x1p32;
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(count - (std::floor(count / turn) * turn)));
 }
 
 // --- [MODEL]
@@ -297,7 +304,7 @@ auto planned(const viewport_model& model, const scheduling_request& request) -> 
         .transform([&] { return model.layers != nullptr ? layered(model, *model.layers, request) : surfaced(model, request); });
 }
 
-// --- [ANALYSIS]
+// --- [MEASURES]
 
 auto planned(const viewport_measuring& measuring, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 9.0F;
@@ -363,13 +370,6 @@ auto planned(const viewport_relief& relief, const scheduling_request& request) -
 }
 
 // --- [MARKS]
-
-auto place_of(std::span<const double, 3> place) -> Vector3 { return {.x = place[0], .y = place[1], .z = place[2]}; }
-
-auto numbered(double count) -> std::int32_t {
-    constexpr auto turn = 0x1p32;
-    return static_cast<std::int32_t>(static_cast<std::uint32_t>(count - (std::floor(count / turn) * turn)));
-}
 
 auto seated(const viewport_sheet& sheet, Vector3 scene, bool solid) -> Seat {
     const auto across = place_of(sheet.across);
@@ -708,14 +708,10 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             });
             const Record ground{view.terrain};
 
-            // --- [SURFACES]
-
             const bool mapped = view.mapped != 0U;
             const auto surface = plan.run({.function = "viewport_terrain_drawn", .weight = mapped ? 1.0F : static_cast<float>(view.terrain.steps)},
                 surface_pictures(plan, true),
                 {.resources = {heights, mapped ? Resource::none : ceilings}, .records = {ground}});
-
-            // --- [EXPOSURE]
 
             const bool stands = plan.holds(viewport_terrain_role_positions) && !plan.holds(viewport_terrain_role_normals);
             const auto normals = stands ? Resource::none : surface[1];
@@ -760,8 +756,6 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             const Record settings{lines};
             const Record pens{borrowed(drawing.pens, lines.pens)};
 
-            // --- [SEGMENTS]
-
             const auto bodies = plan.required(viewport_drawing_role_bodies, buffer<viewport_body>(lines.bodies));
             const auto topologies = plan.required(viewport_drawing_role_topologies, buffer<viewport_topology>(lines.bodies));
             const std::vector model{settings, pens, listed(borrowed(drawing.levels, lines.levels), viewport_level{})};
@@ -770,8 +764,6 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             const auto segments = Rows{plan, entries}.summed(counts, lines.segments, std::max(3U, lines.levels * viewport_most_steps));
             const auto loose =
                 plan.run(each_entry("viewport_lines_found"), buffer<viewport_segment>(lines.segments), {.resources = {segments.starts, segments.count, bodies, topologies}, .records = model});
-
-            // --- [CHAINS]
 
             const auto table = 4U * std::bit_ceil(lines.segments);
             const Record last{table - 1U};
@@ -783,8 +775,6 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             const auto& contours = chained.rows;
             const auto ordered =
                 segments.run({.function = "viewport_line_order"}, as_role(viewport_drawing_role_segments, buffer<viewport_segment>(lines.segments)), {.resources = {loose, chained.places}});
-
-            // --- [SAMPLES]
 
             const auto lengths = segments.run({.function = "viewport_line_sample_counts"}, scheduling::counts(lines.segments), {.resources = {ordered}, .records = {settings}});
             const auto sampled = segments.summed(lengths, lines.samples, viewport_most_samples);
@@ -800,8 +790,6 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
                             plan.supplied(viewport_surface_role_depths)},
                     .records = {settings}});
 
-            // --- [JOINTS]
-
             const auto pieces = segments.run(
                 {.function = "viewport_line_joint_counts"}, scheduling::counts(lines.segments), {.resources = {ordered, sampled.starts, chained.contours, sampled.count}, .records = {settings}});
             const auto joined = segments.summed(pieces, lines.joints, viewport_most_samples + 1U);
@@ -813,8 +801,6 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             const auto steps = joined.run({.function = "vector_length_steps", .cut = scheduling_axis_flags_x}, scheduling::counts(lines.joints), {.resources = {joints}});
             contours.update({.function = "vector_length_starts", .cut = scheduling_axis_flags_x}, steps, {.resources = {paths, joined.count}});
             plan.deliver(viewport_drawing_role_distances, vector::restarting_sums(plan, steps, lines.joints, joined.count, buffer<float>(lines.joints)));
-
-            // --- [RUNS]
 
             const auto states = sampled.run({.function = "viewport_line_states"},
                 std::array{scheduling::counts(lines.samples), scheduling::counts(lines.samples), buffer<std::uint32_t>(lines.segments, true)},
@@ -832,8 +818,6 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 }
 
 }
-
-// --- [INTERFACE]
 
 SCHEDULING_PLAN(viewport_model, viewport_model, model)
 SCHEDULING_PLAN(viewport_measure, viewport_measuring, measuring)

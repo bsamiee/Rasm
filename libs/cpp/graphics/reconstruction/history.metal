@@ -16,11 +16,6 @@ constant bool objects_stated [[function_constant(reconstruction_frame_motion_con
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto reflectance(const float3 share) -> float4 {
-    constexpr float least = 0x1p-5F;
-    return float4(metal::any(share > 0.0F) ? metal::max(share, least) : float3(1.0F), 1.0F);
-}
-
 static inline auto across_plane(const float3 point, const float3 place, const float3 axis) -> float3 { return point - (2.0F * metal::dot(axis, point - place)) * axis; }
 
 static inline auto plane_depth(const shading_camera_pose& camera, const float2 pixel, const float3 place, const float3 axis) -> float {
@@ -28,6 +23,11 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const float3 apart = place - sight.origin;
     const float along = safe_div(metal::dot(axis, apart), metal::dot(axis, sight.direction), metal::length(apart));
     return camera_pixel(camera, float4(metal::fma(sight.direction, along, sight.origin), 1.0F)).depth;
+}
+
+static inline auto reflectance(const float3 share) -> float4 {
+    constexpr float least = 0x1p-5F;
+    return float4(metal::any(share > 0.0F) ? metal::max(share, least) : float3(1.0F), 1.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -55,8 +55,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const float3 toward = world_ray(camera, steady).direction;
     const float3 world = world_point(camera, steady, surface ? away : 1.0F);
 
-    // --- [OBJECT]
-
     const bool objects_move = is_function_constant_defined(objects_stated) && objects_stated;
     const uint number = objects_move ? identifiers.read(id).r : 0U;
     const uint object = (objects_move ? partition_point(0U, record.objects, [&](const uint row) { return objects[row].first <= number; }) : 0U) - 1U;
@@ -67,8 +65,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
         const metal::float3x3 facing(metal::cross(carried[1].xyz, carried[2].xyz), metal::cross(carried[2].xyz, carried[0].xyz), metal::cross(carried[0].xyz, carried[1].xyz));
         return safe_normalize(facing * axis);
     };
-
-    // --- [REFLECTION]
 
     const bool reflects = surface && !metal::is_null_texture(reflections);
     const float rough = reflects ? metal::saturate(read_or(roughness, id, float4(0.0F)).r) : 1.0F;
@@ -91,8 +87,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
         return follows * metal::clamp(safe_div(reach, 1.0F + curvature * reach, reach), -float(HALF_MAX), float(HALF_MAX));
     };
     const float3 image = mirrors ? world + image_distance() * toward : world;
-
-    // --- [PLACES]
 
     const Projected now = camera_pixel(camera, near ? float4(image, 1.0F) : float4(toward, 0.0F));
     const float3 earlier_axis = mirrors && moves ? turned(axis) : axis;
@@ -127,8 +121,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const float2 extent = float2(texture_extent(current));
     const shading_camera_depth meters = depth_coding;
 
-    // --- [LIGHT]
-
     const auto cleared = [](const float4 light, const float4 apart, const float4 scattered, const float4 mirrored) {
         return float4(light.rgb - apart.rgb, light.a) / reflectance(scattered.rgb + mirrored.rgb);
     };
@@ -146,8 +138,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
         const auto specular_light = around(specular, mirrored);
         return graphics::shading::Neighborhood<9U>{collected<9U>([&](const uint tap) { return cleared(light[tap], apart[tap], diffuse_light[tap], specular_light[tap]); })};
     };
-
-    // --- [HISTORY]
 
     const graphics::shading::Surface shown{meters(depth.read(id).r), here(normal)};
     const auto matching = [](const auto first, const auto second) { return metal::all(texture_extent(first) == texture_extent(second)); };

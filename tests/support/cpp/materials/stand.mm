@@ -56,13 +56,20 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto texels = 2048U;
-constexpr auto samples_at_once = 64U;
-constexpr auto rows_at_once = 8U;
-constexpr auto surrounding_side = 2048U;
 constexpr auto degree = std::numbers::pi_v<float> / 180.0F;
+constexpr auto rows_at_once = 8U;
+constexpr auto samples_at_once = 64U;
+constexpr auto surrounding_side = 2048U;
+constexpr auto texels = 2048U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Drawing {
+    NSString* shot;
+    NSString* light;
+    NSDictionary* stated;
+    NSDictionary* rig;
+};
 
 struct Named_shape {
     material_surface surface;
@@ -76,13 +83,6 @@ struct Shown_design {
     NSDictionary* row;
     std::shared_ptr<material_program> program;
     float side;
-};
-
-struct Drawing {
-    NSString* shot;
-    NSString* light;
-    NSDictionary* stated;
-    NSDictionary* rig;
 };
 
 struct Stand {
@@ -166,6 +166,26 @@ auto rgba_texture(id<MTLDevice> device, MTLSize size, MTLTextureUsage usage, std
     return test::metal::present([device newTextureWithDescriptor:descriptor], Compute_failure::texture, detail);
 }
 
+auto panorama(id<MTLDevice> device, const std::filesystem::path& file) -> std::expected<id<MTLTexture>, Compute_error> {
+    const auto source = owned(CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns_string(file.native())], nullptr));
+    const auto image = owned(source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, (__bridge CFDictionaryRef) @{(__bridge NSString*)kCGImageSourceShouldAllowFloat : @YES}) : nullptr);
+    const auto linear = owned(CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB));
+    return require(image && linear, Compute_failure::command, std::format("Cannot read {}", file.string())).and_then([&] {
+        const auto width = CGImageGetWidth(image.get());
+        const auto height = CGImageGetHeight(image.get());
+        const auto read = owned(CGImageCreateCopyWithColorSpace(image.get(), linear.get()));
+        std::vector<simd_float4> pixels(width * height);
+        const auto context = owned(CGBitmapContextCreate(pixels.data(), width, height, 32U, width * sizeof(simd_float4), linear.get(), float_bitmap));
+        return require(context != nullptr, Compute_failure::command, std::format("Cannot decode {}", file.string())).and_then([&] {
+            CGContextDrawImage(context.get(), CGRectMake(0.0, 0.0, static_cast<double>(width), static_cast<double>(height)), read ? read.get() : image.get());
+            return rgba_texture(device, MTLSizeMake(width, height, 1U), MTLTextureUsageShaderRead, "Cannot allocate a panorama").transform([&](id<MTLTexture> texture) {
+                test::metal::write_texels(texture, pixels);
+                return texture;
+            });
+        });
+    });
+}
+
 auto pictured(id<MTLTexture> radiance, const std::filesystem::path& stem) -> std::expected<void, Compute_error> {
     const auto width = radiance.width;
     const auto height = radiance.height;
@@ -202,27 +222,7 @@ auto pictured(id<MTLTexture> radiance, const std::filesystem::path& stem) -> std
     });
 }
 
-auto panorama(id<MTLDevice> device, const std::filesystem::path& file) -> std::expected<id<MTLTexture>, Compute_error> {
-    const auto source = owned(CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns_string(file.native())], nullptr));
-    const auto image = owned(source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, (__bridge CFDictionaryRef) @{(__bridge NSString*)kCGImageSourceShouldAllowFloat : @YES}) : nullptr);
-    const auto linear = owned(CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB));
-    return require(image && linear, Compute_failure::command, std::format("Cannot read {}", file.string())).and_then([&] {
-        const auto width = CGImageGetWidth(image.get());
-        const auto height = CGImageGetHeight(image.get());
-        const auto read = owned(CGImageCreateCopyWithColorSpace(image.get(), linear.get()));
-        std::vector<simd_float4> pixels(width * height);
-        const auto context = owned(CGBitmapContextCreate(pixels.data(), width, height, 32U, width * sizeof(simd_float4), linear.get(), float_bitmap));
-        return require(context != nullptr, Compute_failure::command, std::format("Cannot decode {}", file.string())).and_then([&] {
-            CGContextDrawImage(context.get(), CGRectMake(0.0, 0.0, static_cast<double>(width), static_cast<double>(height)), read ? read.get() : image.get());
-            return rgba_texture(device, MTLSizeMake(width, height, 1U), MTLTextureUsageShaderRead, "Cannot allocate a panorama").transform([&](id<MTLTexture> texture) {
-                test::metal::write_texels(texture, pixels);
-                return texture;
-            });
-        });
-    });
-}
-
-// --- [STAND]
+// --- [SCENE]
 
 auto stored(simd_float3 value) -> packed_float3 { return {.x = value.x, .y = value.y, .z = value.z}; }
 
@@ -314,8 +314,6 @@ auto shot_of(NSDictionary* stated, float side) -> material_shot {
     return shot;
 }
 
-auto stem_of(const Drawing& drawing) -> std::string { return std::format("{}-{}", text(drawing.shot), text(drawing.light)); }
-
 auto lit(Stand& stand, const Drawing& drawing) -> std::expected<std::shared_ptr<material_lighting>, Compute_error> {
     const auto name = text(drawing.light);
     NSDictionary* const light = drawing.rig;
@@ -332,65 +330,7 @@ auto lit(Stand& stand, const Drawing& drawing) -> std::expected<std::shared_ptr<
     });
 }
 
-// --- [DRAWING]
-
-auto drawings(const Stand& stand, const Shown_design& design) -> std::vector<Drawing> {
-    NSDictionary<NSString*, NSDictionary*>* const shots = stand.scene[@"shots"];
-    NSDictionary<NSString*, NSDictionary*>* const rigs = stand.scene[@"lights"];
-    NSDictionary* const once = stand.scene[@"once_a_host"];
-    NSNumber* const transmits = design.row[@"transmits"];
-    NSString* const extra = text(once[@"design"]) == design.name ? once[@"shot"] : nil;
-    return keys(shots)
-           | std::views::transform([&](NSString* shot) {
-                 NSDictionary* const stated = shots[shot];
-                 return std::views::concat(names(stated[@"lights"]), names([extra isEqualToString:shot] ? once[@"lights"] : nil))
-                        | std::views::filter([rigs, transmits](NSString* light) { return rigs[light][@"only_where"] == nil || transmits.boolValue; })
-                        | std::views::transform([shot, stated, rigs](NSString* light) { return Drawing{.shot = shot, .light = light, .stated = stated, .rig = rigs[light]}; });
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
-}
-
-auto draw_all(Stand& stand, const Shown_design& design, std::span<const Drawing> wanted) -> std::expected<void, Compute_error> {
-    const auto all_shapes = objects(stand.scene, design);
-    const auto starts = std::views::indices(stand.samples) | std::views::stride(samples_at_once);
-    std::shared_ptr<material_scene> scene;
-    return each(wanted, [&](const Drawing& drawing) {
-        @autoreleasepool {
-            NSArray<NSNumber*>* const pixels = drawing.stated[@"pixels"];
-            const auto size = MTLSizeMake(pixels[0].unsignedIntegerValue, pixels[1].unsignedIntegerValue, 1U);
-            NSArray<NSString*>* const without = drawing.rig[@"without"];
-            const auto shapes = all_shapes | std::views::filter([without](const Named_shape& held) {
-                return ![without containsObject:held.name];
-            }) | std::views::transform([](const Named_shape& held) static {
-                auto shape = held.shape;
-                shape.surfaces = &held.surface;
-                shape.surface_count = 1U;
-                return shape;
-            }) | std::ranges::to<std::vector>();
-            return lit(stand, drawing).and_then([&](const std::shared_ptr<material_lighting>& lighting) {
-                const auto placed = scene ? accepted(answer(material_scene_edit, scene.get(), shapes.data(), shapes.size(), nullptr))
-                                          : stand.library.scene(shapes).transform([&](std::shared_ptr<material_scene> made) { scene = std::move(made); });
-                return placed.and_then([&] { return rgba_texture(stand.library.device(), size, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, "Cannot allocate a picture"); })
-                    .and_then([&](id<MTLTexture> radiance) {
-                        const auto shot = shot_of(drawing.stated, design.side);
-                        const material_picture picture{.radiance = radiance};
-                        const auto stem = stem_of(drawing);
-                        return each(starts, [&](std::uint32_t first) {
-                            auto next = shot;
-                            next.sampling.samples = std::min(samples_at_once, stand.samples - first);
-                            next.restarts = first == 0U ? 1U : 0U;
-                            return accepted(answer(material_scene_render, scene.get(), lighting.get(), &next, 1UZ, &picture, scheduling_pace_shared, nullptr));
-                        }).and_then([&] {
-                              return pictured(radiance, stand.output / design.name / stem);
-                          }).transform([&] { std::println("{}/{}", design.name, stem); });
-                    });
-            });
-        }
-    });
-}
-
-// --- [PROPERTIES]
+// --- [OUTPUTS]
 
 auto read_rows(const Stand& stand, const Shown_design& design) -> std::expected<void, Compute_error> {
     @autoreleasepool {
@@ -445,7 +385,63 @@ auto read_rows(const Stand& stand, const Shown_design& design) -> std::expected<
     }
 }
 
-// --- [MANIFEST]
+auto drawings(const Stand& stand, const Shown_design& design) -> std::vector<Drawing> {
+    NSDictionary<NSString*, NSDictionary*>* const shots = stand.scene[@"shots"];
+    NSDictionary<NSString*, NSDictionary*>* const rigs = stand.scene[@"lights"];
+    NSDictionary* const once = stand.scene[@"once_a_host"];
+    NSNumber* const transmits = design.row[@"transmits"];
+    NSString* const extra = text(once[@"design"]) == design.name ? once[@"shot"] : nil;
+    return keys(shots)
+           | std::views::transform([&](NSString* shot) {
+                 NSDictionary* const stated = shots[shot];
+                 return std::views::concat(names(stated[@"lights"]), names([extra isEqualToString:shot] ? once[@"lights"] : nil))
+                        | std::views::filter([rigs, transmits](NSString* light) { return rigs[light][@"only_where"] == nil || transmits.boolValue; })
+                        | std::views::transform([shot, stated, rigs](NSString* light) { return Drawing{.shot = shot, .light = light, .stated = stated, .rig = rigs[light]}; });
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
+}
+
+auto stem_of(const Drawing& drawing) -> std::string { return std::format("{}-{}", text(drawing.shot), text(drawing.light)); }
+
+auto draw_all(Stand& stand, const Shown_design& design, std::span<const Drawing> wanted) -> std::expected<void, Compute_error> {
+    const auto all_shapes = objects(stand.scene, design);
+    const auto starts = std::views::indices(stand.samples) | std::views::stride(samples_at_once);
+    std::shared_ptr<material_scene> scene;
+    return each(wanted, [&](const Drawing& drawing) {
+        @autoreleasepool {
+            NSArray<NSNumber*>* const pixels = drawing.stated[@"pixels"];
+            const auto size = MTLSizeMake(pixels[0].unsignedIntegerValue, pixels[1].unsignedIntegerValue, 1U);
+            NSArray<NSString*>* const without = drawing.rig[@"without"];
+            const auto shapes = all_shapes | std::views::filter([without](const Named_shape& held) {
+                return ![without containsObject:held.name];
+            }) | std::views::transform([](const Named_shape& held) static {
+                auto shape = held.shape;
+                shape.surfaces = &held.surface;
+                shape.surface_count = 1U;
+                return shape;
+            }) | std::ranges::to<std::vector>();
+            return lit(stand, drawing).and_then([&](const std::shared_ptr<material_lighting>& lighting) {
+                const auto placed = scene ? accepted(answer(material_scene_edit, scene.get(), shapes.data(), shapes.size(), nullptr))
+                                          : stand.library.scene(shapes).transform([&](std::shared_ptr<material_scene> made) { scene = std::move(made); });
+                return placed.and_then([&] { return rgba_texture(stand.library.device(), size, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, "Cannot allocate a picture"); })
+                    .and_then([&](id<MTLTexture> radiance) {
+                        const auto shot = shot_of(drawing.stated, design.side);
+                        const material_picture picture{.radiance = radiance};
+                        const auto stem = stem_of(drawing);
+                        return each(starts, [&](std::uint32_t first) {
+                            auto next = shot;
+                            next.sampling.samples = std::min(samples_at_once, stand.samples - first);
+                            next.restarts = first == 0U ? 1U : 0U;
+                            return accepted(answer(material_scene_render, scene.get(), lighting.get(), &next, 1UZ, &picture, scheduling_pace_shared, nullptr));
+                        }).and_then([&] {
+                              return pictured(radiance, stand.output / design.name / stem);
+                          }).transform([&] { std::println("{}/{}", design.name, stem); });
+                    });
+            });
+        }
+    });
+}
 
 auto state_captures(const Stand& stand, const Shown_design& design, std::span<const Drawing> drawn) -> std::expected<void, Compute_error> {
     const auto capture = [&](const Drawing& drawing) {
@@ -493,6 +489,8 @@ auto state_captures(const Stand& stand, const Shown_design& design, std::span<co
         },
         stand.output / design.name / "manifest.json");
 }
+
+// --- [EXECUTION]
 
 auto show(Stand& stand, const std::string& name, NSDictionary* row) -> std::expected<void, Compute_error> {
     std::filesystem::create_directories(stand.output / name);

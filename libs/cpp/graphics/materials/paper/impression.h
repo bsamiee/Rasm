@@ -5,6 +5,17 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/imaging/print/sheet_light.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_impression {
@@ -36,15 +47,6 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 } material_printed_sheet;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/imaging/print/sheet_light.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/light/optics.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

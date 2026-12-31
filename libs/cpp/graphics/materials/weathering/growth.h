@@ -250,7 +250,6 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
 static_assert(sizeof(material_vine_paths) == 200U && sizeof(material_vine_reading) == 200U && __builtin_offsetof(material_vine_reading, paths.path) == 0U);
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/filtered.h"
@@ -260,6 +259,8 @@ static_assert(sizeof(material_vine_paths) == 200U && sizeof(material_vine_readin
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grown_crust {
     Deposit layer;

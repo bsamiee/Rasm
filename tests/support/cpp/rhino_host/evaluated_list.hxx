@@ -35,8 +35,6 @@ inline constexpr rhino_display_callbacks display_callbacks{
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Placed_primitive {
-    static auto place(const auto& point) noexcept -> rhino_place { return {.x = {.constant = point.x}, .y = {.constant = point.y}, .z = {.constant = point.z}}; }
-
     static constexpr auto point_at(rhino_place at = {}) -> rhino_primitive { return {.data = {.point = at}, .kind = rhino_primitive_kind_point}; }
 
     double rotation{};
@@ -48,6 +46,8 @@ struct Placed_primitive {
     rhino_part_flags flags{};
     rhino_range secondary{};
     bool visible{true};
+
+    static auto place(const auto& point) noexcept -> rhino_place { return {.x = {.constant = point.x}, .y = {.constant = point.y}, .z = {.constant = point.z}}; }
 
     auto part(std::uint32_t index) const -> rhino_part {
         return {

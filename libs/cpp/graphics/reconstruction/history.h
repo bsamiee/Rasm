@@ -19,28 +19,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { reconstruction_frame_motion_constant_objects };
-
-typedef struct reconstruction_region {
-    uint32_t x;
-    uint32_t y;
-    uint32_t width;
-    uint32_t height;
-} reconstruction_region;
-
-typedef struct MEANING("Things that move together, by the numbers a picture of identifiers gives them") SUBJECT(motion) reconstruction_object_motion {
-    packed_float4x4 previous_from_current SUPPLIED("Where a point of the object stood in the previous frame, in world space");
-    uint32_t first MEANING("First number it covers. Rows stand in the order of this number and none covers one of another");
-    uint32_t count MEANING("Numbers from there on that move with it, as the parts of one object");
-    float reactivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its history to give up, 1 where no vector follows what the object shows");
-} reconstruction_object_motion;
-
-typedef struct reconstruction_frame_motion {
-    shading_camera_view current;
-    shading_camera_pose previous MEANING("Camera of the frame before. Its lens may state another size, as after a resize");
-    uint32_t objects MEANING("Rows bound, one for each thing that moves. A number none covers moves with the camera alone");
-} reconstruction_frame_motion;
-
 typedef enum __attribute__((enum_extensibility(closed))) reconstruction_history_role : uint32_t {
     reconstruction_history_role_light MEANING("Linear light of this frame, as noisy as it was drawn. A pixel that holds no number was not drawn"),
     reconstruction_history_role_reflected MEANING("Part of that light mirrored by the surface shown or a pane before it. It moves with its image, so it gathers apart from the rest"),
@@ -77,6 +55,19 @@ typedef enum __attribute__((enum_extensibility(closed))) reconstruction_refineme
     reconstruction_refinement_role_picture
 } reconstruction_refinement_role;
 
+typedef struct MEANING("Things that move together, by the numbers a picture of identifiers gives them") SUBJECT(motion) reconstruction_object_motion {
+    packed_float4x4 previous_from_current SUPPLIED("Where a point of the object stood in the previous frame, in world space");
+    uint32_t first MEANING("First number it covers. Rows stand in the order of this number and none covers one of another");
+    uint32_t count MEANING("Numbers from there on that move with it, as the parts of one object");
+    float reactivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its history to give up, 1 where no vector follows what the object shows");
+} reconstruction_object_motion;
+
+typedef struct reconstruction_frame_motion {
+    shading_camera_view current;
+    shading_camera_pose previous MEANING("Camera of the frame before. Its lens may state another size, as after a resize");
+    uint32_t objects MEANING("Rows bound, one for each thing that moves. A number none covers moves with the camera alone");
+} reconstruction_frame_motion;
+
 typedef struct reconstruction_frame_history {
     reconstruction_accumulation accumulation;
     reconstruction_frame_motion view
@@ -90,6 +81,13 @@ typedef struct reconstruction_frame_history {
         parameter_unit_second, 0.0F, INFINITY, "Time in which the finished picture forgets half of what it showed, for a camera moved within its pixel each frame. 0 averages nothing")
         USUAL(0.0F, 0.2F);
 } reconstruction_frame_history;
+
+typedef struct reconstruction_region {
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+} reconstruction_region;
 
 typedef struct reconstruction_refinement {
     reconstruction_region part MEANING("Pixels of the picture the view fills, all 0 for the whole");
@@ -123,6 +121,8 @@ static_assert(sizeof(reconstruction_froxel_history) == 320U && alignof(reconstru
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum { reconstruction_frame_motion_constant_objects };
+
 PRESET(reconstruction_frame_history, live) = {
     .accumulation = {.interval = 1.0F / 60.0F, .half_life = 0.5F, .response = 0.05F, .clip = 1.25F, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},
     .view = {},
@@ -144,6 +144,7 @@ PRESET(reconstruction_frame_history, still) = {
 };
 
 #ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] RECORD(reconstruction_history_role) size_t reconstruction_history_plan(

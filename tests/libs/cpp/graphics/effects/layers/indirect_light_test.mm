@@ -14,12 +14,14 @@
 
 namespace effects {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 128U;
 constexpr effect_indirect_light plain_light{.shade = 1, .reach = std::numeric_limits<float>::infinity(), .tint = {.x = 1, .y = 1, .z = 1}, .spill = 1, .elevation = 0.6F, .spacing = 1U};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto disc(float x, float y, float radius) {
     return [=](std::uint32_t column, std::uint32_t row) -> std::array<float, 4> {

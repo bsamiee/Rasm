@@ -114,8 +114,6 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(imaging_stipple, imaging_stipple, stipple)
 
 }

@@ -3,6 +3,9 @@
 #include "data/parameters/parameter.h"
 #include "domain.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,6 +17,8 @@ typedef struct imaging_relief_sky_view {
 
 static_assert(sizeof(imaging_relief_sky_view) == 12U && alignof(imaging_relief_sky_view) == 4U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 static inline uint32_t imaging_relief_count(uint32_t stated, uint32_t least) {
     const uint32_t usual = imaging_relief_directions;
     const uint32_t count = stated == 0U ? usual : stated;
@@ -21,10 +26,6 @@ static inline uint32_t imaging_relief_count(uint32_t stated, uint32_t least) {
 }
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/numerics/iteration.h"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Mean direction of the open sky, right, down and outward, then the share of its light that arrives") template <typename Horizon>
 static inline auto sky_view(const float2 slope, const uint slices, const Horizon horizon) -> float4 {

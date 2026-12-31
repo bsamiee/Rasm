@@ -25,10 +25,15 @@ namespace bench {
 
 namespace {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t key_bits = std::numeric_limits<std::uint32_t>::digits;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 constexpr auto words = std::views::join | std::ranges::to<std::vector>();
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto drawn(std::uint32_t count, std::uint32_t most) -> std::vector<std::uint32_t> {
     std::vector<std::uint32_t> values(count);

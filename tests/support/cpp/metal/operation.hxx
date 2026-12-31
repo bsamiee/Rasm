@@ -34,6 +34,8 @@ namespace test::metal {
 template <typename Planner, typename Record>
 concept Plans = std::is_invocable_r_v<std::size_t, Planner, const Record*, const scheduling_request*, void*, std::size_t, scheduling_refusal*>;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto done(auto call, auto&&... stated) -> void {
     const auto [status, error] = answered(call, std::forward<decltype(stated)>(stated)...);
     INFO(([NSString stringWithFormat:@"%@", error].UTF8String));

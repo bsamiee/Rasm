@@ -87,6 +87,18 @@ struct Change {
     bool inserts{};
 };
 
+struct Numbered_path {
+    std::string path;
+    bool exists;
+};
+
+struct Renamed_places {
+    std::string key;
+    std::string place;
+};
+
+enum class Within : std::uint8_t { document, variants, variant, edits, other };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PLACES]
@@ -135,11 +147,6 @@ auto found(const glz::generic& root [[clang::lifetimebound]], std::span<const st
     });
     return value;
 }
-
-struct Numbered_path {
-    std::string path;
-    bool exists;
-};
 
 auto by_number(const glz::generic& root, std::span<const std::string> steps) -> Numbered_path {
     std::string path;
@@ -455,8 +462,6 @@ struct Builder {
         return known != waiting.end() ? circle() : enter();
     }
 
-    // --- [FIELDS]
-
     auto numbering(Laying& laying) -> Numbering {
         return {
             .field = [this, &laying](const Source& held, const std::string& place) { return source(held, laying, place); },
@@ -561,8 +566,6 @@ struct Builder {
         return each(values_in(record, uses_color), each_color).and_then([&] { return node_of(catalog, record, place, numbering(laying)); });
     }
 
-    // --- [STAGES]
-
     static auto surface(const std::string& name, const Laying& laying, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
         const auto known = laying.surfaces.find(name);
         return known != laying.surfaces.end() ? std::expected<std::uint32_t, Refusal>{known->second}
@@ -644,8 +647,6 @@ struct Builder {
                              : within(inside, place, run);
         });
     }
-
-    // --- [WHOLE]
 
     auto build() -> std::expected<Built, Refusal> {
         Laying root{.fields = &document.get().fields};
@@ -773,11 +774,6 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
 }
 
 // --- [REFERENCES]
-
-struct Renamed_places {
-    std::string key;
-    std::string place;
-};
 
 auto renamed_places(const Document& held, const Document& next, const std::string& key, const std::string& place, const std::string& before, const std::string& after) {
     const auto mine = document_json(held);
@@ -939,8 +935,6 @@ struct Editor {
         return held != document.variants.end() ? erase() : change({.place = place});
     }
 
-    // --- [VALUES]
-
     auto text(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto held = borrowed(static_cast<const char*>(edit.value), edit.count);
         const std::string_view stated{held.data(), held.size()};
@@ -983,8 +977,6 @@ struct Editor {
     auto importer(std::span<const material_node> surfaces) const -> Importer {
         return {.catalog = catalog, .surfaces = surfaces, .fields = borrowed(graph.get().graph.fields, graph.get().graph.field_count), .added = added};
     }
-
-    // --- [STAGES]
 
     auto listed(const std::string& place, const glz::generic& value) -> std::expected<void, Refusal> {
         const auto steps = tokens(place);
@@ -1045,8 +1037,6 @@ struct Editor {
         const auto send = [&] { return listed(place, moves ? *held : untitled(*held)).and_then([&] { return moves ? drop() : accepted(); }); };
         return !held ? refused(material_refusal_absent, from, "does not stand in the design") : renames ? retitle() : send();
     }
-
-    // --- [VARIANTS]
 
     auto varied(const std::string& name) const -> std::expected<Document, Refusal> {
         const auto held = document.variants.find(name);
@@ -1144,8 +1134,6 @@ struct Editor {
                                         : varied(name).and_then([&](Document other) { return steps.empty() ? take(std::move(other)) : blend(other, {.name = steps[1]}); });
     }
 
-    // --- [PRESETS]
-
     auto today(const std::string& place, bool keeps) -> std::expected<void, Refusal> {
         const auto steps = tokens(place);
         const auto [at, _] = by_number(document_json(document), steps);
@@ -1161,8 +1149,6 @@ struct Editor {
                    ? apply()
                    : refused(material_refusal_unfit, place, "is no stage or field, and only those stand on presets of their own");
     }
-
-    // --- [WHOLE]
 
     auto edited(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         switch (edit.kind) {
@@ -1208,8 +1194,6 @@ struct Editor {
 };
 
 // --- [CHANGES]
-
-enum class Within : std::uint8_t { document, variants, variant, edits, other };
 
 constexpr auto within(Within at, std::string_view key) -> Within {
     return at == Within::document && key == "variants" ? Within::variants : at == Within::variants ? Within::variant : at == Within::variant && key == "edits" ? Within::edits : Within::other;

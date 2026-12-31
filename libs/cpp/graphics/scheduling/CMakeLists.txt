@@ -2,6 +2,10 @@ project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "State the passes of a GPU ope
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+set(host objects.hxx queue.hxx transients.hxx)
+
+# --- [ABI]
+
 file(GLOB plans CONFIGURE_DEPENDS "*.cpp")
 add_library(${PROJECT_NAME}-abi STATIC ${plans})
 target_interface(${PROJECT_NAME}-abi)
@@ -10,8 +14,6 @@ target_sources(
     PUBLIC FILE_SET HEADERS FILES errors.hxx limits.hxx ordering.hxx pace.hxx plan.hxx
 )
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-parameters rasm-shading)
-
-set(host objects.hxx queue.hxx transients.hxx)
 
 # --- [METAL]
 

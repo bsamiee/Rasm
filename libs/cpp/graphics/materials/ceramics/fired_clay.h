@@ -12,6 +12,7 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "motif.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/structure/constituents.h"
@@ -26,12 +27,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#endif
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float heat_hurst = 0.7F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -192,6 +187,12 @@ typedef struct ROLE(substance, 1.0F) material_fired_clay {
 } material_fired_clay;
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float heat_hurst = 0.7F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Kiln_exposure {
     material_fired_lot lot;

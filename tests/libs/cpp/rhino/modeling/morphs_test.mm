@@ -30,7 +30,7 @@ namespace {
 
 constexpr double tolerance = 1.0e-6;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Read_control {
     rhino_cage cage{};
@@ -66,8 +66,6 @@ struct Read_control {
         };
     }
 };
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto box_cage() -> ON_NurbsCage { return ON_NurbsCage{ON_BoundingBox{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dPoint{5.0, 8.0, 11.0}}, 2, 3, 2, 2, 3, 4}; }
 

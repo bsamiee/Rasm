@@ -66,4 +66,5 @@ vector_paths_scroll(const vector_scroll* scroll,
 #ifdef __cplusplus
 }
 #endif
+
 #endif

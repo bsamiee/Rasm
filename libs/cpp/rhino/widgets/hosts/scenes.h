@@ -164,6 +164,8 @@ typedef struct rhino_host {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [HOSTS]
+
 [[gnu::nothrow]] rhino_status rhino_host_add(rhino_session* session, const rhino_host* host, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_host_split(rhino_session* session, rhino_handle host, const rhino_view_side* side);

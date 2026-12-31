@@ -281,6 +281,8 @@ static_assert(sizeof(material_ply) == 40U && alignof(material_layup) == 8U);
 
 #ifdef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Layer_grading {
     float4 contrast;
     float4 coherence;
@@ -454,7 +456,17 @@ struct Laid_ply {
         return (lay_axes(turn - turned, 1.0F) * at).moved(float3(0.0F, 0.0F, 1.0F), top - above);
     }
 
-    auto piece(const Surface_location& seat, const uint key) const -> Piece;
+    auto piece(const Surface_location& seat, const uint key) const -> Piece {
+        const float2 size(ply.piece);
+        const bool2 divided = size > 0.0F;
+        const float row = divided.y ? metal::floor(seat.point.y / size.y) : 0.0F;
+        const float stagger = divided.x ? unit_draws(key, as_type<uint>(int(row))).x : 0.0F;
+        const float column = divided.x ? metal::floor(seat.point.x / size.x + stagger) : 0.0F;
+        const float2 middle = metal::select(float2(0.0F), (float2(column - stagger, row) + 0.5F) * size, divided);
+        const auto at = in_plane(seat);
+        const auto edge = [&](const int axis) __attribute__((always_inline)) { return divided[axis] ? 0.5F * (size[axis] - ply.opening) - abs(at[axis] - middle[axis]) : Dual<2>(INFINITY); };
+        return {middle, min(edge(0), edge(1)), metal::any(divided) ? pcg(uint3(key, as_type<uint2>(int2(float2(column, row))))).x : key};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -551,6 +563,11 @@ inline auto material_shear::travel(const Dual<3>& depth, const uint field) const
         const Strata_point still = with<&Strata_point::along>(flat, flat.along - travel);
         return {metal::float3x3(block.along.slope, block.depth.slope, block.strike.slope) * still.location(), length(gradient(travel)).pulled_back(flat.pixel)};
     });
+}
+
+[[gnu::always_inline]] inline auto material_flow::operator()(const Surface_state held) const -> Surface_state {
+    const Flowed before = restored(held.stock);
+    return held.with<&Surface_state::stock, &Surface_state::strain>(before.stock, Differential(held.strain.field() + before.strain));
 }
 
 [[gnu::always_inline]] inline auto material_layering::restored(const Strata_point& block) const -> Strata_point {
@@ -786,11 +803,6 @@ static inline auto log_variance(const T variation) -> T {
     });
 }
 
-[[gnu::always_inline]] inline auto material_flow::operator()(const Surface_state held) const -> Surface_state {
-    const Flowed before = restored(held.stock);
-    return held.with<&Surface_state::stock, &Surface_state::strain>(before.stock, Differential(held.strain.field() + before.strain));
-}
-
 // --- [DISPERSION]
 
 inline auto material_cloud::drift(const Strata_point& at, const uint field) const -> Dual<2> {
@@ -953,18 +965,6 @@ inline auto material_layup::met(const float below, const Ply_stack stack) const 
 
 inline auto material_layup::missed(const Surface_location& at, const uint element, const uint line, const Dual<2> parting) const -> Dual<2> {
     return with<&material_patches::seed>(dry, branch(element ^ seed ^ dry.seed, line))(at * float3(1.0F, 1.0F, 0.0F), parting);
-}
-
-inline auto Laid_ply::piece(const Surface_location& seat, const uint key) const -> Piece {
-    const float2 size(ply.piece);
-    const bool2 divided = size > 0.0F;
-    const float row = divided.y ? metal::floor(seat.point.y / size.y) : 0.0F;
-    const float stagger = divided.x ? unit_draws(key, as_type<uint>(int(row))).x : 0.0F;
-    const float column = divided.x ? metal::floor(seat.point.x / size.x + stagger) : 0.0F;
-    const float2 middle = metal::select(float2(0.0F), (float2(column - stagger, row) + 0.5F) * size, divided);
-    const auto at = in_plane(seat);
-    const auto edge = [&](const int axis) __attribute__((always_inline)) { return divided[axis] ? 0.5F * (size[axis] - ply.opening) - abs(at[axis] - middle[axis]) : Dual<2>(INFINITY); };
-    return {middle, min(edge(0), edge(1)), metal::any(divided) ? pcg(uint3(key, as_type<uint2>(int2(float2(column, row))))).x : key};
 }
 
 template <typename Form>

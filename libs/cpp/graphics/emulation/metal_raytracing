@@ -4,6 +4,8 @@
 
 namespace metal::raytracing {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct instancing {};
 
 struct triangle_data {};
@@ -39,8 +41,6 @@ enum class triangle_cull_mode { none, front, back };
 enum class geometry_cull_mode { none = 0, triangle = 1, bounding_box = 2, curve = 4 };
 enum class opacity_cull_mode { none, opaque, non_opaque };
 enum class winding { clockwise, counterclockwise };
-
-constexpr auto operator|(const geometry_type left, const geometry_type right) -> geometry_type { return geometry_type(int(left) | int(right)); }
 
 struct ray {
     vec<float, 3> origin;
@@ -111,5 +111,9 @@ struct intersector {
         return __builtin_bit_cast(result_type, *scene.closest);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto operator|(const geometry_type left, const geometry_type right) -> geometry_type { return geometry_type(int(left) | int(right)); }
 
 }

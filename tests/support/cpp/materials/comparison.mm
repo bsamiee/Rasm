@@ -27,9 +27,9 @@
 using test::appearance::Appearance;
 using test::appearance::Reference_library;
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto remeasure(const std::filesystem::path& file, const std::filesystem::path& root) -> std::expected<void, std::string> {
     return test::appearance::read_references(file).and_then([&](Reference_library references) {

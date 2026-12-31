@@ -19,7 +19,6 @@ extern "C" {
 // --- [FILTERS]
 
 typedef uint32_t rhino_pick_style;
-
 typedef uint32_t rhino_pick_mode;
 
 typedef enum __attribute__((flag_enum)) rhino_pick_flags : uint32_t {

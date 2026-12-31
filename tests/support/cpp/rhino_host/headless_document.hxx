@@ -13,8 +13,6 @@ namespace test {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Headless_document {
-    static auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
-
     struct Serial {
         static auto make_default() noexcept -> unsigned int { return CRhinoDoc::NullRuntimeSerialNumber; }
 
@@ -25,7 +23,11 @@ class Headless_document {
         static auto operator()(unsigned int serial) noexcept -> void;
     };
 
+    static auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
+
     static auto create() -> unsigned int;
+
+    const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{on_main_thread() ? create() : CRhinoDoc::NullRuntimeSerialNumber};
 
 public:
     static constexpr auto tags = "[isolated][rhino]";
@@ -44,9 +46,6 @@ public:
     auto document() const&& -> std::optional<CRhinoDoc&> = delete("Borrow the document from a named fixture.");
 
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
-
-private:
-    const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{on_main_thread() ? create() : CRhinoDoc::NullRuntimeSerialNumber};
 };
 
 }

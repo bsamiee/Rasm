@@ -81,7 +81,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [ANSWERS]
+// --- [EDGES]
 
 [[host_name("imaging_edge_source")]] [[stitchable]] auto edge_source(const float4 color, const uint2, const uint4, const device uchar* const step) -> float4 {
     const auto source = parameters_of<imaging_edge_source>(step);
@@ -155,11 +155,15 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     metal::all(position < extent) ? output.write(edge_color(float(held[tile % 2U][own]) / float(sure)), position) : void();
 }
 
+// --- [MATTES]
+
 [[host_name("imaging_edge_matte_picture")]] [[kernel]] void edge_matte(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_edge_matte& edge [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(edge_matted([&](const float2 at) { return source.sample(edge_linear, at); }, graphics::shading::sample_position(position), edge), position);
 }
+
+// --- [LINES]
 
 [[kernel]] void imaging_line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> source [[texture(1)]],

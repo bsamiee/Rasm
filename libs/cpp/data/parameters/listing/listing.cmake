@@ -1,7 +1,5 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [PACKAGES]
-
 function(package_listing output)
     cmake_parse_arguments(PARSE_ARGN listing "" "INTERFACE_DIGEST;DIGEST;INCLUDES" "EXPORTS;PACKAGES;FROM;DEPENDS;HEADERS")
     find_program(script_shell bash HINTS ENV ProgramFiles ENV LOCALAPPDATA PATH_SUFFIXES Git/bin Programs/Git/bin REQUIRED)
@@ -27,8 +25,6 @@ function(package_listing output)
         set(listing_PACKAGES ${listing_HEADERS})
     endif()
 
-    # --- [MEMBERSHIP]
-
     set(members "")
     string(REGEX QUOTE built "${CMAKE_BINARY_DIR}/")
     foreach(package IN LISTS packages)
@@ -45,8 +41,6 @@ function(package_listing output)
     set(membership "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${name}.members")
     file(CONFIGURE OUTPUT "${membership}" CONTENT "@members@\n" @ONLY)
 
-    # --- [COMMAND]
-
     list(JOIN listing_EXPORTS " " exports)
     add_custom_command(
         OUTPUT "${output}"
@@ -60,8 +54,6 @@ function(package_listing output)
         VERBATIM
     )
 endfunction()
-
-# --- [TARGETS]
 
 function(listed_folders target)
     get_property(source TARGET ${target} PROPERTY SOURCE_DIR)

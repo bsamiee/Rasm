@@ -107,8 +107,6 @@ auto planned(const effect_light_net_scene& scene, const scheduling_request& requ
 
 }
 
-// --- [INTERFACE]
-
 SCHEDULING_PLAN(effect_light_net, effect_light_net_scene, scene)
 
 }

@@ -28,7 +28,7 @@ using Catch::Matchers::RangeEquals;
 using Catch::Matchers::WithinAbs;
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr shading_scatter_settings covering{
     .density = 1.0F,
@@ -54,6 +54,8 @@ constexpr imaging_glitch_settings intact{
 };
 
 constexpr shading_color_pixel codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto torn(const Operation_stage& stage, const imaging_glitch_settings& glitch, id<MTLTexture> picture, imaging_glitch_role role = imaging_glitch_role_torn) {
     return stage.picture(imaging_glitch_plan, imaging_glitch{.glitch = glitch, .pixels = codes}, role, {{.role = imaging_glitch_role_picture, .object = picture}});

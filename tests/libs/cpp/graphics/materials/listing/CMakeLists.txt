@@ -26,4 +26,5 @@ document_test(text_in_place_of_a_number_is_refused [[{"iron": {"state": "wet"}}]
 document_test(a_color_of_two_numbers_is_refused [[{"iron": {"color": [1, 1]}}]] "specimen_ground\\.iron\\.color needs 3 numbers")
 document_test(an_unknown_base_is_refused [[{"iron": {"base": "rust", "state": 0.1}}]] "specimen_ground\\.iron stands on rust, no preset of specimen_ground")
 document_test(a_preset_standing_on_itself_is_refused [[{"iron": {"base": "ore"}, "ore": {"base": "iron"}}]] "stands on itself")
+
 test_package(rasm-shading CLIENT client.cmake)

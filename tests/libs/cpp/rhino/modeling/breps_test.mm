@@ -69,6 +69,8 @@ auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const 
     }
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 auto enclosed(const std::expected<std::vector<std::unique_ptr<ON_Geometry>>, rhino_status>& made) -> double {
     REQUIRE(made);
     REQUIRE(made->size() == 1U);
@@ -79,8 +81,6 @@ auto enclosed(const std::expected<std::vector<std::unique_ptr<ON_Geometry>>, rhi
     REQUIRE(brep->VolumeMassProperties(volume));
     return std::abs(volume.m_mass);
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto creased(double deviation) -> ON_NurbsSurface {
     ON_NurbsSurface surface{3, false, 3, 2, 5, 2};

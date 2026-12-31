@@ -118,8 +118,6 @@ auto planned(const imaging_poisson_problem& problem, const scheduling_request& r
 
 }
 
-// --- [REFUSALS]
-
 auto Potential::accepted() const -> std::expected<void, scheduling_refusal> {
     return every(within("width", extent[0], 1U, +shading_grid_longest_side),
         within("height", extent[1], 1U, +shading_grid_longest_side),
@@ -129,11 +127,7 @@ auto Potential::accepted() const -> std::expected<void, scheduling_refusal> {
         within("cycles", problem.cycles, rises(*this) ? 0U : 1U, +imaging_poisson_cycles));
 }
 
-// --- [PASSES]
-
 auto Potential::solved(Plan& plan, const scheduling_resource& result) const -> Resource { return problem.cycles > 0U ? settled(*this, plan, result) : raised(*this, plan, result); }
-
-// --- [INTERFACE]
 
 SCHEDULING_PLAN(imaging_poisson, imaging_poisson_problem, problem)
 

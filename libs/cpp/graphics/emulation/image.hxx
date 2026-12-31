@@ -10,7 +10,6 @@ namespace graphics::emulation {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Image_scalar : std::uint8_t { float32, float16, uint32, int32, uint16, int16, uint8, int8, unorm16, unorm8 };
-
 enum class Image_lane : std::uint8_t { red, green, blue, alpha, zero, one };
 
 struct Image_level {

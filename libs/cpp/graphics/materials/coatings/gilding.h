@@ -10,6 +10,18 @@
 #include "graphics/materials/tooling/application.h"
 #include "graphics/shading/color/spectra.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
@@ -29,16 +41,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
 } material_metal_leaf;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

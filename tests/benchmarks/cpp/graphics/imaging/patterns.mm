@@ -10,7 +10,7 @@ namespace bench::imaging {
 
 namespace {
 
-// --- [BENCHMARKS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto noise_of(shading_noise_basis basis, std::int64_t octaves) -> field_noise {
     return {
@@ -50,6 +50,8 @@ auto matter(Extent extent, const imaging_noise_density& formed) -> Work {
         .expected = varied
     };
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto clouded(Extent extent, std::int64_t octaves, shading_noise_basis basis) -> Work { return matter(extent, {.noise = noise_of(basis, octaves), .contrast = 1.0F}); }
 

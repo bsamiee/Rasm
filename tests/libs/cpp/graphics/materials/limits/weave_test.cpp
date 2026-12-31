@@ -12,25 +12,20 @@
 #include "graphics/materials/limits/answers.hxx"
 #include "materials/answers.hxx"
 
-namespace {
-
 using material::design_of;
 using material::finished;
 using material::made_by;
+
+namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::size_t ends = 400U;
 constexpr std::size_t stripe = 50U;
-constexpr auto color = [](std::size_t end) static { return end / stripe % 2U + 1U; };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto written(const material_design& design) -> std::string {
-    const char* text{};
-    finished(test::material::answer(material_design_weave_read, &design, std::data("formed[0]"), &text));
-    return text;
-}
+constexpr auto color = [](std::size_t end) static { return end / stripe % 2U + 1U; };
 
 auto lines(std::size_t count, auto value) -> std::string {
     return std::views::indices(count)
@@ -52,6 +47,12 @@ auto undulating_twill() -> std::string {
         lines(8U, sinking),
         lines(8U, [](std::size_t pick) static { return pick + 1U; }),
         ends);
+}
+
+auto written(const material_design& design) -> std::string {
+    const char* text{};
+    finished(test::material::answer(material_design_weave_read, &design, std::data("formed[0]"), &text));
+    return text;
 }
 
 }

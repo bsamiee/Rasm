@@ -8,15 +8,15 @@
 #include "graphics/shading/textures.h"
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { effect_halo_most_sizes = 64, effect_halo_most_terms = 20000, effect_halo_most_bounces = 16, effect_halo_most_populations = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 typedef struct SUBJECT(light) effect_halo_droplets {
     float diameter PARAMETER(parameter_unit_meter, 0.5e-6F, 2.5e-3F, "Mean width of a drop. 10 µm gives a glory and a corona, 50 µm a fog bow, 1 mm both rainbows") USUAL(8.0e-6F, 1.0e-3F);
@@ -50,6 +50,8 @@ static_assert(sizeof(effect_halo_crystals) == 108U && alignof(effect_halo_crysta
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Halo_map {
     float2 extent;

@@ -14,11 +14,14 @@
 
 namespace functions {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr std::uint32_t most_rounds = 12;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 constexpr auto counted = [](const uint, const uint held) { return held + 1U; };
 
 auto location(const std::array<float, 2> at, const float texel) -> Surface_location { return {float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F}; }

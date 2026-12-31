@@ -332,6 +332,8 @@ auto principal(const Bending& found) -> Principal {
 
 }
 
+// --- [INTERFACE]
+
 extern "C" mesh_status mesh_curvature_measure(const mesh_places* places,
     const float* _Nullable radii,
     size_t radius_count,

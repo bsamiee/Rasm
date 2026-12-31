@@ -24,7 +24,6 @@ struct Host {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto footprint_bytes() noexcept -> double;
-
 auto reset_footprint() noexcept -> bool;
 
 auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) -> int;

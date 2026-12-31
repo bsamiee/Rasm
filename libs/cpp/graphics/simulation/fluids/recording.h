@@ -1,6 +1,7 @@
 #pragma once
 
 #ifndef __METAL_VERSION__
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #include <stdint.h>
@@ -50,4 +51,5 @@ typedef __typeof__(&simulation_recording_transfer) simulation_recording_transfer
 #ifdef __cplusplus
 }
 #endif
+
 #endif

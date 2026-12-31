@@ -162,6 +162,8 @@ constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexce
 
 // --- [DRAWING]
 
+auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform;
+
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool on_track = false) -> Run;
 
 auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
@@ -169,9 +171,5 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor;
-
-// --- [COORDINATES]
-
-auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform;
 
 }

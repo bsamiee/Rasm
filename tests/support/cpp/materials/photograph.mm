@@ -61,8 +61,6 @@ auto range_of(CGImageRef image) -> float {
 
 }
 
-// --- [READING]
-
 auto photographed(const std::filesystem::path& folder) -> std::expected<Photographed, std::string> {
     @autoreleasepool {
         NSData* const bytes = [NSData dataWithContentsOfFile:metal::ns_string((folder / "source.json").native())];

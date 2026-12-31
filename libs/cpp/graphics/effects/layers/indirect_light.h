@@ -72,9 +72,10 @@ static_assert(sizeof(effect_indirect_light) == 92U && alignof(effect_indirect_li
 static_assert(__builtin_offsetof(effect_indirect_light, tint) == 24U && __builtin_offsetof(effect_indirect_light, source) == 64U && __builtin_offsetof(effect_indirect_light, rays) == 84U);
 static_assert(sizeof(effect_indirect_light_level) == 20U && alignof(effect_indirect_light_level) == 4U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -85,7 +86,10 @@ extern "C" {
 #ifdef __cplusplus
 }
 #endif
+
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MATTER]
 
@@ -140,4 +144,5 @@ template <typename Layer>
     const float4 mean = gathered / float(metal::max(rays.count, 1U));
     return at.site.shown(light.joined(base, float4(mean.rgb + mean.a * float3(light.surroundings), 1.0F - mean.a), 0.0F));
 }
+
 #endif

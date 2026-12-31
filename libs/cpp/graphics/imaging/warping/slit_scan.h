@@ -47,9 +47,10 @@ typedef struct imaging_slit_pass {
 
 static_assert(sizeof(imaging_slit_scan) == 32U && alignof(imaging_slit_scan) == 4U && sizeof(imaging_slit_pass) == 36U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Passes that lay a strip of each moment beside the last, inside a picture that goes on around them") size_t imaging_slit_scan_plan(
     const imaging_slit_scan* _Nonnull scan, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

@@ -1,12 +1,5 @@
 #include "pace.hxx"
 
-#ifdef __APPLE__
-#include <os/clock.h>
-#include <os/os_sync_wait_on_address.h>
-#else
-#include <condition_variable>
-#endif
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -29,6 +22,13 @@
 #include "errors.hxx"
 #include "pace.h"
 
+#ifdef __APPLE__
+#include <os/clock.h>
+#include <os/os_sync_wait_on_address.h>
+#else
+#include <condition_variable>
+#endif
+
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
@@ -40,6 +40,19 @@ namespace {
 constexpr auto most_timings = 64UZ;
 constexpr auto unproven_share = 0.125;
 constexpr auto trial_spare = 4.0;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#ifndef __APPLE__
+
+struct Clock_changes {
+    mutable std::mutex lock{};
+    mutable std::condition_variable changed{};
+};
+
+[[clang::no_destroy]] constinit const Clock_changes clocks{};
+
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,13 +80,6 @@ auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::tim
 
 auto wake(std::int64_t& place) -> void { os_sync_wake_by_address_all(&place, sizeof place, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
 #else
-struct Clock_changes {
-    mutable std::mutex lock{};
-    mutable std::condition_variable changed{};
-};
-
-[[clang::no_destroy]] constinit const Clock_changes clocks{};
-
 auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::time_point now, std::int64_t most) -> void {
     std::unique_lock guard{clocks.lock};
     clocks.changed.wait_until(guard, now + std::chrono::nanoseconds{most}, [&] { return read(place) != held; });
@@ -99,6 +105,25 @@ auto dearer(const scheduling_cost& kept, const scheduling_cost& candidate) -> sc
 
 Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, 0, claim_, 0.0); }
 
+auto Turn::commit() -> std::expected<void, Failure> {
+    return acquire(true).transform([this](std::chrono::steady_clock::time_point acquired) {
+        committed_ = stamp(acquired);
+        cancelled_.reset();
+    });
+}
+
+auto Turn::land(double measured) -> Taken {
+    const auto at = stamp(now_());
+    const auto occupied = scheduling_clock_occupied(clock_.get(), committed_, at, &measured);
+    scheduling_clock_land(clock_.get(), pace_, at, std::exchange(claim_, 0), occupied);
+    return {.occupied = occupied, .measured = measured > 0.0 ? std::optional{measured} : std::nullopt};
+}
+
+auto Turn::left() const -> double {
+    const auto timeout = ticks(pace_.timeout);
+    return seconds_of(std::clamp(read(clock_->completed), committed_, committed_ + timeout) + timeout - stamp(now_()));
+}
+
 auto Turn::acquire(bool committing) -> std::expected<std::chrono::steady_clock::time_point, Failure> {
     const auto entered = stamp(now_());
     const auto longest = static_cast<double>(std::max(pace_.command, scheduling_pace_shared.command));
@@ -120,25 +145,6 @@ auto Turn::acquire(bool committing) -> std::expected<std::chrono::steady_clock::
                : remaining <= 0.0  ? failure(Cause::interrupted, std::format("the queue made no progress for {} s", pace_.timeout))
                                    : attempt();
     });
-}
-
-auto Turn::commit() -> std::expected<void, Failure> {
-    return acquire(true).transform([this](std::chrono::steady_clock::time_point acquired) {
-        committed_ = stamp(acquired);
-        cancelled_.reset();
-    });
-}
-
-auto Turn::land(double measured) -> Taken {
-    const auto at = stamp(now_());
-    const auto occupied = scheduling_clock_occupied(clock_.get(), committed_, at, &measured);
-    scheduling_clock_land(clock_.get(), pace_, at, std::exchange(claim_, 0), occupied);
-    return {.occupied = occupied, .measured = measured > 0.0 ? std::optional{measured} : std::nullopt};
-}
-
-auto Turn::left() const -> double {
-    const auto timeout = ticks(pace_.timeout);
-    return seconds_of(std::clamp(read(clock_->completed), committed_, committed_ + timeout) + timeout - stamp(now_()));
 }
 
 // --- [TIMINGS]

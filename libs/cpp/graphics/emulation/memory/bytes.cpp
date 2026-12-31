@@ -9,13 +9,19 @@ namespace graphics::emulation {
 
 namespace {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Allocations {
     mutable std::atomic<std::uint64_t> total{};
 };
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constinit const Allocations allocations{};
 
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 Bytes::Bytes(std::size_t size)
     : bytes_(Block::count(size)), size_{size} {

@@ -3,9 +3,8 @@
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 
-CONSTANT int imaging_pixel_maximum_texture_side = 32768;
-
 #ifndef __METAL_VERSION__
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -20,9 +19,17 @@ CONSTANT int imaging_pixel_maximum_texture_side = 32768;
 #define METAL_ENUM(Name) uint64_t
 #endif
 
-#ifdef __cplusplus
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT int imaging_pixel_maximum_texture_side = 32768;
+
+#ifndef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,7 +83,8 @@ static_assert(sizeof(imaging_pixel_layout) == 7U * sizeof(size_t) && alignof(ima
     id<MTLDevice> _Nonnull device, MTLTextureType type, imaging_pixel_block block);
 #endif
 
-#ifdef __cplusplus
-}
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

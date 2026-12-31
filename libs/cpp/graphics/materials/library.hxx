@@ -54,6 +54,69 @@ private:
     static auto layouts_of(const scheduling::Queue& queue) -> material_layouts;
 };
 
+struct Stage_parts {
+    std::uint32_t absent{};
+    std::optional<std::uint32_t> join{};
+    float span{};
+};
+
+struct Uploaded {
+    id<MTLBuffer> buffer;
+    std::vector<std::size_t> starts;
+
+    auto offset(const Address& at) const -> std::size_t { return (at.list == 0U ? 0UZ : starts[at.list - 1U]) + at.offset; }
+};
+
+struct Question {
+    Question(const std::string& name [[clang::lifetimebound]], const Record_bytes& bytes [[clang::lifetimebound]], Address place)
+        : kernel{name}, record{bytes}, at{place} {}
+
+    std::reference_wrapper<const std::string> kernel;
+    std::reference_wrapper<const Record_bytes> record;
+    Address at;
+};
+
+struct Program {
+    Program(const Library& held, Built made, std::vector<field_node> described, Field_plan plan, std::vector<Stage_parts> stages, id<NSObject> _Nullable owner, std::vector<id<MTLTexture>> textures);
+
+    std::shared_ptr<const Library> library;
+    id<NSObject> _Nullable backing;
+    std::vector<id<MTLTexture>> images;
+    Graph surfaces;
+    std::vector<field_node> fields MEANING("Fields of surfaces as the lowering reads them");
+    Field_plan following MEANING("What is evaluated for each stage, and which of its controls still change over a surface");
+    std::vector<Stage_parts> parts;
+    bool losing;
+    mutable std::mutex spacings_guard{};
+    mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
+
+    static auto make(const Library& held, Built made, id<NSObject> _Nullable owner, std::optional<std::span<const Stage_parts>> previous = {})
+        -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
+
+    auto kernel(std::size_t index, bool loss) const -> scheduling::Kernel;
+
+    auto width() const -> float {
+        const auto widest = std::ranges::fold_left(surfaces.nodes, 0.0F, [](float held, const Node& node) static { return std::max(held, node.stage().width); });
+        return widest > 0.0F ? widest : 1.0F;
+    }
+
+    template <typename... Stages>
+    auto measures() const -> bool {
+        return std::ranges::any_of(std::views::concat(surfaces.nodes, surfaces.fields), [](const Node& node) static { return (... || (node.stage().name == glz::name_v<Stages>)); });
+    }
+
+private:
+    auto prepare() const -> std::expected<void, scheduling::Failure>;
+};
+
+}
+
+struct material_program {
+    std::shared_ptr<const graphics::materials::Program> state;
+};
+
+namespace graphics::materials {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIBRARIES]
@@ -105,71 +168,12 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
 // --- [PROGRAMS]
 
-struct Stage_parts {
-    std::uint32_t absent{};
-    std::optional<std::uint32_t> join{};
-    float span{};
-};
-
 auto stage_kernel(std::string name, bool varied, bool losing, const Stage_parts& parts = {}) -> scheduling::Kernel;
-
-struct Uploaded {
-    id<MTLBuffer> buffer;
-    std::vector<std::size_t> starts;
-
-    auto offset(const Address& at) const -> std::size_t { return (at.list == 0U ? 0UZ : starts[at.list - 1U]) + at.offset; }
-};
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<Uploaded, scheduling::Failure>;
 
-struct Question {
-    Question(const std::string& name [[clang::lifetimebound]], const Record_bytes& bytes [[clang::lifetimebound]], Address place)
-        : kernel{name}, record{bytes}, at{place} {}
-
-    std::reference_wrapper<const std::string> kernel;
-    std::reference_wrapper<const Record_bytes> record;
-    Address at;
-};
-
 auto asked(const Library& library, std::span<const Question> questions, std::size_t size) -> std::expected<id<MTLBuffer> _Nullable, scheduling::Failure>;
 
-struct Program {
-    Program(const Library& held, Built made, std::vector<field_node> described, Field_plan plan, std::vector<Stage_parts> stages, id<NSObject> _Nullable owner, std::vector<id<MTLTexture>> textures);
-
-    std::shared_ptr<const Library> library;
-    id<NSObject> _Nullable backing;
-    std::vector<id<MTLTexture>> images;
-    Graph surfaces;
-    std::vector<field_node> fields MEANING("Fields of surfaces as the lowering reads them");
-    Field_plan following MEANING("What is evaluated for each stage, and which of its controls still change over a surface");
-    std::vector<Stage_parts> parts;
-    bool losing;
-    mutable std::mutex spacings_guard{};
-    mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
-
-    static auto make(const Library& held, Built made, id<NSObject> _Nullable owner, std::optional<std::span<const Stage_parts>> previous = {})
-        -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
-
-    auto kernel(std::size_t index, bool loss) const -> scheduling::Kernel;
-
-    auto width() const -> float {
-        const auto widest = std::ranges::fold_left(surfaces.nodes, 0.0F, [](float held, const Node& node) static { return std::max(held, node.stage().width); });
-        return widest > 0.0F ? widest : 1.0F;
-    }
-
-    template <typename... Stages>
-    auto measures() const -> bool {
-        return std::ranges::any_of(std::views::concat(surfaces.nodes, surfaces.fields), [](const Node& node) static { return (... || (node.stage().name == glz::name_v<Stages>)); });
-    }
-
-private:
-    auto prepare() const -> std::expected<void, scheduling::Failure>;
-};
-
 }
-
-struct material_program {
-    std::shared_ptr<const graphics::materials::Program> state;
-};
 
 #pragma clang assume_nonnull end

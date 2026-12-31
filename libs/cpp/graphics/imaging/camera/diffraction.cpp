@@ -215,6 +215,8 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
 
 }
 
+// --- [INTERFACE]
+
 extern "C" auto imaging_diffraction_viewed(const imaging_diffraction* diffraction) noexcept -> imaging_diffraction_view { return rays_of(*diffraction).view; }
 
 extern "C" auto imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* rows, std::size_t count) noexcept

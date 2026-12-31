@@ -172,22 +172,6 @@ struct Turn_at_point {
     float slope{};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto counted(float length, float step) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::ceil(length / step), 1.0F, most_columns)); }
-
-auto bucket(float share, std::uint32_t count) -> std::uint32_t { return std::min(static_cast<std::uint32_t>(share * static_cast<float>(count)), count - 1U); }
-
-auto voxel(const Eigen::Vector3f& place, float size) -> std::uint64_t {
-    const auto lane = [&](float held) { return (static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size))) + lane_bias) & lane_mask; };
-    return lane(place.x()) << (2U * lane_bits) | lane(place.y()) << lane_bits | lane(place.z());
-}
-
-auto voxel_center(std::uint64_t key, float size) -> Eigen::Vector3f {
-    const auto lane = [&](std::uint32_t shift) { return (static_cast<float>(key >> shift & lane_mask) - static_cast<float>(lane_bias) + 0.5F) * size; };
-    return {lane(2U * lane_bits), lane(lane_bits), lane(0U)};
-}
-
 struct Drainage {
     std::shared_ptr<const Scene> scene;
     std::vector<Eigen::Vector3f> ways;
@@ -232,6 +216,10 @@ struct Drainage {
     }
 
     // --- [FACETS]
+
+    static auto counted(float length, float step) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::ceil(length / step), 1.0F, most_columns)); }
+
+    static auto bucket(float share, std::uint32_t count) -> std::uint32_t { return std::min(static_cast<std::uint32_t>(share * static_cast<float>(count)), count - 1U); }
 
     auto make_facet(std::uint32_t body, std::uint32_t triangle, float overhang) const -> Facet {
         const auto& held = shape(body);
@@ -794,6 +782,16 @@ struct Drainage {
 
     // --- [SPLASH]
 
+    static auto voxel(const Eigen::Vector3f& place, float size) -> std::uint64_t {
+        const auto lane = [&](float held) { return (static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size))) + lane_bias) & lane_mask; };
+        return lane(place.x()) << (2U * lane_bits) | lane(place.y()) << lane_bits | lane(place.z());
+    }
+
+    static auto voxel_center(std::uint64_t key, float size) -> Eigen::Vector3f {
+        const auto lane = [&](std::uint32_t shift) { return (static_cast<float>(key >> shift & lane_mask) - static_cast<float>(lane_bias) + 0.5F) * size; };
+        return {lane(2U * lane_bits), lane(lane_bits), lane(0U)};
+    }
+
     auto scatter(const Progress& progress) -> std::expected<void, mesh_status> {
         constexpr auto rising = 0.3F;
         const float size = voxel_size();
@@ -973,9 +971,9 @@ struct mesh_drainage : geometry::meshes::Drainage {};
 
 namespace geometry::meshes {
 
-namespace {
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DRAINING]
+namespace {
 
 auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, std::optional<const mesh_drainage&> before, const Progress& progress)
     -> std::expected<std::unique_ptr<mesh_drainage>, mesh_status> {
@@ -1051,7 +1049,7 @@ auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& af
     const auto beside = [&](const Cell_reach& cell) {
         const Eigen::Vector3f center = now.outside(cell.bounds.center());
         const float radius = 0.5F * cell.bounds.sizes().norm() + after.splash_reach() + size;
-        return std::ranges::any_of(thrown, [&](const Source& source) { return (voxel_center(source.key, size) - center).norm() < radius; });
+        return std::ranges::any_of(thrown, [&](const Source& source) { return (Drainage::voxel_center(source.key, size) - center).norm() < radius; });
     };
     const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, body, triangle); };
     return changed_windows(
