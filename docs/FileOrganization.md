@@ -108,6 +108,7 @@ Classify declarations by role. A function bound with `const`, a function object 
 - Organize sample programs and shared support libraries by their own declarations. Reserve `[TESTS]` for suites and cases their runner executes
 - Classify Objective-C class extensions and `@implementation` blocks as types, and categories on SDK classes as operations
 - Place Typst template `#set` and `#show` rules in `[COMPOSITION]` and document markup in `[ENTRY_POINTS]`
+- Place jq constants in `[VALUES]`, filter defs in `[OPERATIONS]` and input bindings with the main filter in `[ENTRY_POINTS]`
 - Match companion declarations and annotations to the groups and order of the interface they describe
 - Alphabetize interchangeable names within a group. Preserve precedence, pipeline stages, positional data and observable iteration order
 
@@ -162,6 +163,7 @@ Keep visibility on declarations. Use a closing section for a separate export lis
 |  [06]   | Swift, C# and Java             | Apply access modifiers to declarations. Java exports packages in its module descriptor      |
 |  [07]   | Metal                          | End with kernel, stage, visible and stitchable functions, instantiations after templates    |
 |  [08]   | Typst                          | Bind public names at top level, or scope private bindings and end with `[EXPORTS]`          |
+|  [09]   | `jq`                           | Declare public module defs at top level and nest private helpers inside their caller        |
 
 Preserve evaluation order for imports, re-exports and default expressions. Keep textual includes in the global module fragment of a C++ module.
 

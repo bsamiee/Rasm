@@ -221,7 +221,6 @@ def imports($roots; $choices; $looks; $protocols): . as $book | {"internal": 0, 
 # --- [TARGET_MEASUREMENTS]
 
 def at($place): . + ($place | {path, line});
-
 def measured($place): measure | at($place);
 
 def geometry($book): . as $name | $book.records[.] as $definition
@@ -307,7 +306,6 @@ def storage($book; $root; $parameters):
 # --- [SWIFT_EMISSION]
 
 def conforming($protocol; $also): if $protocol == null then "" else ": \([$protocol, ($also[] | "@retroactive \(.)")] | join(", "))" end;
-
 def embedded: tojson | . as $text | ([(scan("#+") | length), 1] | max + 1) as $count | ("#" * $count) as $fence | "\($fence)\"\($text)\"\($fence)";
 
 def swift: . as $book | .protocols as [$stored, $listed, $chosen]
@@ -330,7 +328,6 @@ def swift: . as $book | .protocols as [$stored, $listed, $chosen]
 # --- [MEASURED_OUTPUTS]
 
 def filled: if type == "object" and (.measured | type) == "string" then .scalar as $scalar | input | if $scalar == null then . elif type == "array" then (.. | numbers | select(floor != .)) |= shortest($scalar) else shortest($scalar) end elif type == "object" or type == "array" then .[] |= filled else . end;
-
 def dense: .values |= with_entries(if .value | type == "object" then .value |= .counted[:.count * .lanes] else select(any(.value[]; . != 0)) end) | (.rows | values) |= map_values(map(dense)) | (.follows | values) |= map_values(.field |= dense);
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

@@ -1,8 +1,9 @@
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 def claimed: [];
-
 def exported: {functions: [], records: []};
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 def joined: false;
 
@@ -10,5 +11,4 @@ def selection($book): {listed: [.records | to_entries[] | select(any(.value.fiel
     package: (.records | keys), choices: (.enumerations | keys), looks: (.records | keys)};
 
 def stated($book; $name): {};
-
 def extended($book): {};

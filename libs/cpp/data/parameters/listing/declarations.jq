@@ -12,10 +12,9 @@ def decoded:
     | fromjson | @urid;
 
 def short($type): ltrimstr("\($type | ascii_downcase)_");
-
 def titled: gsub("_"; " ") | (.[:1] | ascii_upcase) + .[1:];
-
 def paths: split("\n") - [""];
+def steps: [scan("[^.\\[\\]]+|\\[\\d+\\]") | if startswith("[") then .[1:-1] | tonumber else . end];
 
 # --- [NUMBERS]
 
@@ -62,7 +61,6 @@ def positions($files):
                 + (if $location.spellingLoc then {spelling: ($spelling | place)} else {} end))})] | from_entries;
 
 def spelling($places): first(.inner[]? | select(.kind == "SwiftNameAttr") | $places[.id]) // null;
-
 def attributes($places): [.inner[]? | select(.kind == "SwiftAttrAttr") | $places[.id]];
 
 # --- [DECLARATIONS]
@@ -182,7 +180,6 @@ def documents: reduce inputs as $event ([]; (input_filename | gsub("\\\\"; "/"))
 # --- [PLACES]
 
 def relative: . as $path | if . == null then null else first($ARGS.named.roots | paths | sort_by(-length)[] | select(. as $root | $path | startswith("\($root)/")) | $path[length + 1:]) // $path end;
-
 def owned($own): . as $path | any($own[]; . as $package | $path | strings | . == $package or sub("\\.json$"; ".h") == $package or startswith("\($package)/"));
 
 def family($book): . as $path | first($book.packages[] | select(. as $package | $path | strings | startswith("\($package)/"))) // null | if . == null then null else . as $package
@@ -191,8 +188,6 @@ def family($book): . as $path | first($book.packages[] | select(. as $package | 
 # --- [FAULTS]
 
 def refused($place; $why): error({at: $place, what: "\($place) \($why)"});
-
-def steps: [scan("[^.\\[\\]]+|\\[\\d+\\]") | if startswith("[") then .[1:-1] | tonumber else . end];
 
 def located($book; $place):
     def line($steps): reduce $steps[] as $step (.;
@@ -212,7 +207,6 @@ def accepted($own; faults): ([faults] | unique | map(diagnostic($own))
 # --- [MEMBERS]
 
 def meaning: .meaning[0] // .parameter[3] // .color[3] // .share[0] // .seed[0] // .entry[1] // .surface[0] // .word[0] // .supplied[0] // .field[0] // null | if . == "" then null else . end;
-
 def subject: .subject[0].symbol // null | if . == null then null else ltrimstr("parameter_subject_") end;
 
 def limits($codes; $scalar): (.parameter // .color) as $limits
@@ -220,9 +214,7 @@ def limits($codes; $scalar): (.parameter // .color) as $limits
         + (.usual | if . == null then {} else {usual_least: .[0].value, usual_most: .[1].value} end) | (.least, .most, .usual_least, .usual_most | values) |= shortest($scalar // "float32");
 
 def bare: all(.[]; .notes == {});
-
 def slot($record): .notes.slot[0] // $record.notes.slot[0];
-
 def row_type: first(.fields[]? | select(.name == "first" and .pointer == 1) | .type);
 
 def contained($book):
@@ -287,7 +279,6 @@ def book($given; joined; claimed): . as $read | ($given.own | paths) as $own | .
 # --- [LAYOUTS]
 
 def measure: {measured: "NUMBER(\(.))"};
-
 def layout(fields): {size: ("sizeof(\(.))" | measure), alignment: ("alignof(\(.))" | measure), fields: [fields]};
 
 def lanes($book): $book.scalars[.] as $scalar | layout(range($scalar.lanes) | {name: (["x", "y", "z", "w"][.] // "s\(.)"),

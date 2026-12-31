@@ -27,7 +27,7 @@ def shared:
     | (.function_descriptors[]?, .pipeline_descriptors[]?) |= unique
     | if any($groups[]; length > 1) then shared else . end;
 
-# --- [ENTRY_POINT] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 map(implicit_library) | unique | to_entries
 | map(.key as $index | .value | renamed(INDEX(.function_descriptors[]?[]?.label | strings; .) | map_values("\($index)_\(.)")))

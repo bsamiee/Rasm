@@ -5,9 +5,9 @@ def engines: {
     tavily: {weight: 1, url: "https://api.tavily.com", header: "Authorization: Bearer \($ENV.TAVILY_API_KEY)"}
 };
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+def transfer: {compressed: true, "remove-on-error": true, "max-time": 60, retry: 1};
 
-# --- [URLS]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 def canonical: sub("^https?://(www\\.)?"; "") | sub("(/index)?(\\.(md|html?))?/*(#.*)?$"; "");
 
@@ -34,8 +34,6 @@ def section:
     {name: "tavily-section", path: "crawl", body: {url: ., max_depth: 2, limit: 100, allow_external: false}};
 
 def request: [to_entries[] | .key as $key | [.value] | flatten[] | [$key, (select(. != true) | tojson)] | join(" = ")] | join("\n");
-
-def transfer: {compressed: true, "remove-on-error": true, "max-time": 60, retry: 1};
 
 def config:
     [$ARGS.positional | (.[0] | select(test("^https?://")) | section) // question | engines[.name | split("-")[0]] as {$url, $header}

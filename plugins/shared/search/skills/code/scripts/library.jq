@@ -1,24 +1,11 @@
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
-# --- [REGISTRY]
+def post: "curl --silent --show-error --compressed --header 'Accept: application/json, text/event-stream'";
+def sites: "-g '**/*test*/**' -g '**/*test*' -g '**/*spec*' -g '**/*example*/**' -g '**/*sample*/**'";
 
-def endpoint: "url = \("https://api.deps.dev/v3alpha/purl/\($ARGS.positional[0] | @uri)" | tojson)";
-
-def versions: [.package.versions[] | {version: .versionKey.version, date: .publishedAt[:10], isDefault}];
-
-def stable: versions | (map(select(.isDefault)) + [max_by(.date)])[0];
-
-def library:
-    [inputs] as [$listing, $release] | $ARGS.named.package as $package
-    | {
-        $package, version: ($release.version.versionKey.version // $ARGS.named.version), date: $release.version.publishedAt[:10],
-        stable: (($listing | values | stable) // null), latest: (($listing | values | versions | max_by(.date)) // null),
-        advisories: [$release.version.advisoryKeys[]?.id], links: [$release.version.links[]? | select(.label | IN("HOMEPAGE", "DOCUMENTATION")).url],
-        repository: (first(($release.version.links // [{url: "github.com/\($package)"}])[].url
-            | capture("github\\.com[/:](?<owner>[^/]+)/(?<name>[^/#?]+?)(?:\\.git)?(?:[/#?]|$)")) // error("\($package) links no GitHub repository"))
-    };
-
-# --- [REPOSITORY]
+def answer: {type: "deep", numResults: 10, outputSchema: {
+    type: "text", description: "Direct answer for the version asked, with exact signatures, defaults, and a short code example from its sources, each claim followed by its source number as [n], stating where versions differ or sources leave a part open"
+}};
 
 def lookup: "query($owner: String!, $name: String!, $version: String!, $issues: String!) {
     repository(owner: $owner, name: $name) {
@@ -32,6 +19,27 @@ def lookup: "query($owner: String!, $name: String!, $version: String!, $issues: 
         ... on PullRequest { state title url updatedAt }
     } }
 }";
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [REGISTRY]
+
+def endpoint: "url = \("https://api.deps.dev/v3alpha/purl/\($ARGS.positional[0] | @uri)" | tojson)";
+
+def versions: [.package.versions[] | {version: .versionKey.version, date: .publishedAt[:10], isDefault}];
+def stable: versions | (map(select(.isDefault)) + [max_by(.date)])[0];
+
+def library:
+    [inputs] as [$listing, $release] | $ARGS.named.package as $package
+    | {
+        $package, version: ($release.version.versionKey.version // $ARGS.named.version), date: $release.version.publishedAt[:10],
+        stable: (($listing | values | stable) // null), latest: (($listing | values | versions | max_by(.date)) // null),
+        advisories: [$release.version.advisoryKeys[]?.id], links: [$release.version.links[]? | select(.label | IN("HOMEPAGE", "DOCUMENTATION")).url],
+        repository: (first(($release.version.links // [{url: "github.com/\($package)"}])[].url
+            | capture("github\\.com[/:](?<owner>[^/]+)/(?<name>[^/#?]+?)(?:\\.git)?(?:[/#?]|$)")) // error("\($package) links no GitHub repository"))
+    };
+
+# --- [REPOSITORY]
 
 def request:
     $ARGS.named.library | {query: lookup, variables: (.repository + {
@@ -87,18 +95,8 @@ def passages($id): select(test("(^|\\n)Library: ") | not), select(test("(^|\\n)L
 
 # --- [COMMANDS]
 
-def answer: {type: "deep", numResults: 10, outputSchema: {
-    type: "text", description: "Direct answer for the version asked, with exact signatures, defaults, and a short code example from its sources, each claim followed by its source number as [n], stating where versions differ or sources leave a part open"
-}};
-
-def post: "curl --silent --show-error --compressed --header 'Accept: application/json, text/event-stream'";
-
-def sites: "-g '**/*test*/**' -g '**/*test*' -g '**/*spec*' -g '**/*example*/**' -g '**/*sample*/**'";
-
 def part($flags; $filter): "jq \($flags) -L \(get_search_list[0] | @sh) \("include \"library\"; \($filter)" | @sh)";
-
 def run($title; $command): "found=$({ \($command); } 2>&1); [ -z \"$found\" ] || printf '\\n# %s\\n\\n%s\\n' \($title | @sh) \"$found\"";
-
 def text($title; g): [g] | select(. != []) | "printf '%s\\n' \(["", "# \($title)", "", .[]] | map(@sh) | join(" "))";
 
 def commands:

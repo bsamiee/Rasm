@@ -1,5 +1,9 @@
 include "search";
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+def conduct: "Name candidates from several search angles before checking any. Keep a found row once the page of its owner or registry confirms every criterion, and keep every row of the input data. Leave a field null where no page states it.";
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [REQUESTS]
@@ -11,8 +15,6 @@ def schema:
     | {type: "object", required: ["rows"], properties: {rows: {type: "array", items: {
         type: "object", required: ["name"], properties: ({name: {type: "string"}} + from_entries)
     }}}};
-
-def conduct: "Name candidates from several search angles before checking any. Keep a found row once the page of its owner or registry confirms every criterion, and keep every row of the input data. Leave a field null where no page states it.";
 
 def run:
     ["+", "-", "agent_run_"] as $prefixes
