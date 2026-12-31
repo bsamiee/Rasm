@@ -53,8 +53,7 @@ static_assert(sizeof(imaging_difference) == 52U && alignof(imaging_difference) =
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that measure how far two pictures differ at each pixel of the first") size_t imaging_difference_plan(
-    const imaging_difference* difference, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that measure how far two pictures differ at each pixel of the first") size_t imaging_difference_plan(const imaging_difference* difference, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

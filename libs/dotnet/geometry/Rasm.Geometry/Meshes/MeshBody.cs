@@ -115,23 +115,23 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
     public Fin<MeshBody> Framed() {
         float scale = Frame.GetDeterminant();
         bool invertible = Matrix4x4.Invert(Frame, out Matrix4x4 back) && float.IsFinite(scale);
-        Matrix4x4 turned = Matrix4x4.Transpose(back);
-        ReadOnlyMemory<uint> triangles = Mirrored(Triangles);
-        ReadOnlyMemory<Vector3> positions = Frame.IsIdentity ? Positions : MemoryMarshal.ToEnumerable(Positions).Select(at => Vector3.Transform(at, Frame)).ToArray();
-        Vector3[] normals = [.. MemoryMarshal.ToEnumerable(Normals.Values).Select(normal => Direction(Vector3.TransformNormal(normal, turned)))];
         return from solved in Fault.Unless(invertible, GeometryReason.Singular, Frame)
+               let positions = Frame.IsIdentity ? Positions : MemoryMarshal.ToEnumerable(Positions).Select(at => Vector3.Transform(at, Frame)).ToArray()
                from points in Fault.Unless(IsFinite(positions.Span), GeometryReason.OutOfRange, nameof(Positions))
                from places in Fault.Unless(IsFinite(Coordinates.Values.Span), GeometryReason.OutOfRange, nameof(Coordinates))
+               let turned = Matrix4x4.Transpose(back)
+               let normals = MemoryMarshal.ToEnumerable(Normals.Values).Select(normal => Direction(Vector3.TransformNormal(normal, turned))).ToArray()
                from faces in Fault.Unless(IsFinite(normals), GeometryReason.Degenerate, nameof(Normals))
+               let triangles = Mirrored(Triangles)
                select this with {
                    Frame = Matrix4x4.Identity,
                    Positions = positions,
                    Triangles = triangles,
-                   Normals = normals.Length is 0 ? default : new(normals, Winding(Normals.Indices)),
-                   Coordinates = Coordinates.Values.IsEmpty ? default : Coordinates with { Indices = Winding(Coordinates.Indices) },
+                   Normals = normals.Length is 0 ? default : new(normals, Winding(Normals.Indices, triangles)),
+                   Coordinates = Coordinates.Values.IsEmpty ? default : Coordinates with { Indices = Winding(Coordinates.Indices, triangles) },
                };
 
-        ReadOnlyMemory<uint> Winding(ReadOnlyMemory<uint> corners) => corners.Equals(Triangles) ? triangles : Mirrored(corners);
+        ReadOnlyMemory<uint> Winding(ReadOnlyMemory<uint> corners, ReadOnlyMemory<uint> triangles) => corners.Equals(Triangles) ? triangles : Mirrored(corners);
 
         ReadOnlyMemory<uint> Mirrored(ReadOnlyMemory<uint> corners)
             => scale > 0f ? corners : Enumerable.Range(0, Triangles.Length).Select(static at => (at % 3) switch { 1 => at + 1, 2 => at - 1, _ => at })

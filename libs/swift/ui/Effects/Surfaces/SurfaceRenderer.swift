@@ -18,11 +18,12 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         let link: SurfaceLink
         let ring: FrameRing
         let session: ComputeEffectSession
-        let targets = SurfaceTargets()
+        let targets: [SurfaceTargets]
     }
 
     private struct Draft: Sendable {
         let run: Run
+        let targets: SurfaceTargets
         let revision: UInt64
         let snapshot: SurfaceSnapshot<State>
         let drawable: any CAMetalDrawable
@@ -59,9 +60,10 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         var run: Run?
         var error: RenderingError?
         var submission: (attempt: SurfaceAttempt, task: Task<Void, Never>)?
-        var recovery: Task<Void, Never>?
+        var recovery: (attempt: SurfaceAttempt, task: Task<Void, Never>)?
         var rest: Task<Void, Never>?
         var expired = 0
+        var turn = 0
 
         mutating func hasRoom() -> Bool {
             let depth = snapshot.configuration.ringDepth.rawValue
@@ -75,13 +77,11 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             return rest == nil && isPaced && snapshot.configuration.admits(presentation, after: clock.last)
         }
 
-        mutating func expire(at now: CFTimeInterval) -> TimeInterval? {
+        mutating func expire() -> Bool {
             expired += 1
             let isResting = expired >= pacing.limits.overruns
-            var rested = pacing
-            rested.rest(at: now)
-            (pacing, expired) = isResting ? (rested, 0) : (pacing, expired)
-            return isResting ? max(0, rested.resumes - now) : nil
+            expired = isResting ? 0 : expired
+            return isResting
         }
 
         mutating func draft(on run: Run, drawable: any CAMetalDrawable, presentation: CFTimeInterval, deadline: CFTimeInterval, at now: CFTimeInterval) -> Draft {
@@ -93,8 +93,8 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                 (shown.time, shown.destination, shown.frameTiming) = ((active.clock ?? clock).time(at: presentation), destination, timing)
             }
             return Draft(
-                run: run, revision: run.ring.historyRevision, snapshot: active, drawable: drawable, presentation: presentation, clock: clock, context: context,
-                pixels: active.drawn.surfacePixels(at: share), attempt: demand.begin(at: now))
+                run: run, targets: run.targets[turn], revision: run.ring.historyRevision, snapshot: active, drawable: drawable, presentation: presentation, clock: clock, context: context,
+                pixels: active.drawn.surfacePixels(at: share), attempt: demand.begin(at: now, onStatusChange: active.onStatusChange))
         }
 
         mutating func settle(_ attempt: SurfaceAttempt) { submission = submission?.attempt === attempt ? nil : submission }
@@ -121,6 +121,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     deinit { completions.finish() }
 
     var pacing: FramePacing { held.withLock(\.pacing) }
+    var generation: UInt64 { held.withLock(\.demand.generation) }
     var isRecovering: Bool { held.withLock(\.demand.isRecovering) }
     var error: RenderingError? { held.withLock { current in current.demand.faults.refusal ?? current.error } }
     var awaitsFrame: Bool { held.withLock { current in current.snapshot.isActive && current.demand.awaitsFrame } }
@@ -129,21 +130,26 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     // --- [LIFECYCLE]
 
     @MainActor func update(_ next: SurfaceSnapshot<State>, _ change: SurfaceDemand.Change, on mount: (layer: CAMetalLayer, ring: FrameRing, session: ComputeEffectSession)?) {
-        let (isStarting, rest) = held.withLock { current -> (Bool, Task<Void, Never>?) in
-            let isAnother = current.snapshot.cadence != next.cadence || !next.isActive
-            current.expired = isAnother ? 0 : current.expired
+        let (isStarting, rest, displaced) = held.withLock { current -> (Bool, Task<Void, Never>?, Task<Void, Never>?) in
+            let generation = current.demand.generation
             current.demand.follow(next.cadence, isShown: next.extent != nil)
             current.demand.take(next.change(after: current.snapshot, change))
+            let previousRest = current.pacing.resumes
             current.pacing.target(next.interval, limits: next.configuration.pacing)
+            let isAnother = generation != current.demand.generation || !next.isActive || previousRest != current.pacing.resumes
+            current.expired = isAnother ? 0 : current.expired
+            current.error = generation == current.demand.generation ? current.error : nil
+            current.pacing = isAnother && current.rest != nil ? FramePacing(limits: next.configuration.pacing, interval: next.interval ?? current.pacing.interval) : current.pacing
             current.clock = next.isActive && !next.budget.isPaused ? current.clock : current.clock.resting()
             current.snapshot = next
-            return (next.isActive && current.run == nil, isAnother ? current.rest.take() : nil)
+            return (next.isActive && current.run == nil, isAnother ? current.rest.take() : nil, generation != current.demand.generation ? current.submission.take()?.task : nil)
         }
         rest?.cancel()
+        displaced?.cancel()
         let started = mount.flatMap { mount in isStarting ? mount : nil }.map { mount in
             let loop = next.content.program.execution?.renderLoop() ?? .interface
             let link = SurfaceLink(to: mount.layer, on: loop, for: self) { [weak self] in self?.wantsFrame ?? false }
-            return Run(link: link, ring: mount.ring, session: mount.session)
+            return Run(link: link, ring: mount.ring, session: mount.session, targets: (0..<next.configuration.ringDepth.rawValue).map { _ in SurfaceTargets() })
         }
         let run = held.withLock { current -> Run? in
             current.run = started ?? current.run
@@ -156,8 +162,9 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     func stop() {
         let (run, tasks) = held.withLock { current -> (Run?, [Task<Void, Never>?]) in
             current.demand.reset()
-            (current.clock, current.error, current.expired) = (current.clock.resting(), nil, 0)
-            return (current.run.take(), [current.submission.take()?.task, current.recovery.take(), current.rest.take()])
+            (current.clock, current.error, current.expired, current.turn) = (current.clock.resting(), nil, 0, 0)
+            current.pacing = FramePacing(limits: current.pacing.limits, interval: current.pacing.interval)
+            return (current.run.take(), [current.submission.take()?.task, current.recovery.take()?.task, current.rest.take()])
         }
         tasks.forEach { task in task?.cancel() }
         run?.session.isResident = false
@@ -166,7 +173,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
 
     func retry(_ attempt: SurfaceAttempt) -> Bool {
         let link = held.withLock { current in current.demand.retry(attempt) ? current.run?.link : nil }
-        link?.wake()
+        link?.play()
         return link != nil
     }
 
@@ -177,62 +184,59 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     private func tick(_ link: CAMetalDisplayLink, _ update: CAMetalDisplayLink.Update) {
         let (drawable, presentation, deadline) = (update.drawable, update.targetPresentationTimestamp, update.targetTimestamp)
         let (extent, now) = (CGSize(width: drawable.texture.width, height: drawable.texture.height), CACurrentMediaTime())
-        let (draft, resting) = held.withLock { current -> (Draft?, TimeInterval?) in
+        let draft = held.withLock { current -> Draft? in
             switch current.run {
             case let run? where run.link.owns(link):
                 let (active, hasRoom) = (current.snapshot, current.hasRoom())
-                let isEligible = hasRoom && active.extent == extent && current.admits(presentation)
                 let isTimely = deadline > now
                 let most = active.content.program.execution?.maxTicksPerTurn ?? .max
-                let isDrawn = isEligible && isTimely && run.link.admits(presentation, most: most)
-                let resting = isEligible && !isTimely ? current.expire(at: now) : nil
+                let isEligible = hasRoom && active.extent == extent && current.admits(presentation) && run.link.admits(presentation, most: most, timely: isTimely)
+                let isDrawn = isEligible && isTimely
+                let rests = isEligible && !isTimely && current.expire()
                 current.expired = isDrawn ? 0 : current.expired
-                link.isPaused = !hasRoom || resting != nil || isDrawn && current.demand.cadence != .display
-                return (isDrawn ? current.draft(on: run, drawable: drawable, presentation: presentation, deadline: deadline, at: now) : nil, resting)
-            case .some, nil:
-                link.isPaused = true
-                return (nil, nil)
+                current.rest = rests ? rest(&current.pacing, at: now) : current.rest
+                link.isPaused = !hasRoom || current.rest != nil || isDrawn && current.demand.cadence != .display
+                return isDrawn ? current.draft(on: run, drawable: drawable, presentation: presentation, deadline: deadline, at: now) : nil
+            case .some, nil: return nil
             }
         }
         draft.map(draw)
-        switch resting {
-        case let seconds?: rest(for: seconds)
-        case nil: break
-        }
     }
 
-    private func rest(for seconds: TimeInterval) {
-        let task = Task<Void, Never> { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            self?.rearm(unless: Task.isCancelled)
+    private func rest(_ pacing: inout FramePacing, at now: TimeInterval) -> Task<Void, Never>? {
+        pacing.rest(at: now)
+        let timer = SuspendingClock()
+        return timer.instant(atUptime: pacing.resumes).map { deadline in
+            Task<Void, Never> { [weak self] in
+                let reached = (try? await timer.sleep(until: deadline)) != nil
+                let link = self?.held.withLock { current -> SurfaceLink? in
+                    let wakes = reached && !Task.isCancelled && current.rest != nil && timer.instant(atUptime: current.pacing.resumes) == deadline
+                    current.rest = wakes ? nil : current.rest
+                    return wakes && current.demand.wantsFrame ? current.run?.link : nil
+                }
+                link?.play()
+            }
         }
-        held.withLock { current in exchange(&current.rest, with: task) }?.cancel()
-    }
-
-    private func rearm(unless isCancelled: Bool) {
-        let link = held.withLock { current -> SurfaceLink? in
-            current.rest = isCancelled ? current.rest : nil
-            return isCancelled ? nil : current.run?.link
-        }
-        link?.wake()
     }
 
     private func draw(_ draft: Draft) {
         let (active, program) = (draft.snapshot, draft.snapshot.content.program)
         do throws(RenderingError) {
-            let renderer = try Renderer.shared(for: draft.run.ring.device)
+            let renderer = try active.content.renderer.orShared(for: draft.run.ring.device)
             let drawing = try built(draft, by: renderer)
-            let sent: Renderer.FrameAttempt? =
+            let sent = Result { () throws(RenderingError) -> Renderer.FrameAttempt? in
                 try drawing.passes.isEmpty
                 ? nil
                 : renderer.trySubmit(drawing.passes, on: draft.run.ring, bundle: program.bundle, drawable: draft.drawable, presentation: .manual, label: active.configuration.label) {
                     () throws(RenderingError) in try allow(draft)
                 }
+            }
             switch sent {
-            case .submitted(let submission)?: finish(draft, submission, clears: drawing.clears)
-            case .skipped?: end(draft.attempt)
-            case .mustWait?: submit(draft, holding: drawing, by: renderer)
-            case nil: skip(draft)
+            case .success(.submitted(let submission)?): finish(draft, submission, clears: drawing.clears)
+            case .success(.skipped?): end(draft.attempt)
+            case .success(.mustWait?), .failure(.unmet(.preparedPipeline)), .failure(.unmet(.measuredField)): submit(draft, holding: drawing, by: renderer)
+            case .success(nil): skip(draft)
+            case .failure(let error): fail(error, draft)
             }
         } catch .unmet(.preparedPipeline), .unmet(.measuredField) { submit(draft) } catch { fail(error, draft) }
     }
@@ -244,7 +248,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         let whole = renderer.frame(for: draft.drawable.texture, at: time, on: ring)
         let format = active.referencePeak == nil ? nil : settings.pixels.pixelFormat(for: .working)
         let isDirect = active.extent == draft.pixels && format == nil
-        let target = try isDirect ? whole.target : draft.run.targets.texture(.scene, over: draft.pixels, format: format ?? whole.target.pixelFormat, beside: whole.target)
+        let target = try isDirect ? whole.target : draft.targets.texture(.scene, over: draft.pixels, format: format ?? whole.target.pixelFormat, in: whole)
         let drawing = SurfaceDrawing(drawable: draft.drawable, target: target, state: active.content.state, frame: draft.frame, session: draft.run.session, label: settings.label)
         let drawn = try active.content.program.make(renderer.frame(for: target, at: time, on: ring), drawing)
         let cleared: [Pass] = settings.emptyFrame == .clear ? [.render(into: whole.target, load: .clear, label: "Clear drawable")] : []
@@ -263,7 +267,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             let source = shading_color_pixel(space: draft.context.destination)
             let destination = shading_color_pixel(space: settings.pixels.drawableColorSpace)
             let mapping = ImagePresentation.ColorMapping(from: source, to: destination, highlights: .clip(peakHeadroom: peak))
-            let full = try enlarged ? draft.run.targets.texture(.enlarged, over: draft.snapshot.extent ?? draft.pixels, format: target.pixelFormat, beside: whole.target) : target
+            let full = try enlarged ? draft.targets.texture(.enlarged, over: draft.snapshot.extent ?? draft.pixels, format: target.pixelFormat, in: whole) : target
             let mode = settings.pixels.dynamicRange.isExtended ? settings.pixels.upscaling : .linear
             let scale: [Pass] = enlarged ? [.upscale(target, to: full, mode: mode)] : []
             return try scale + present.passes(full, into: whole.target, color: mapping)
@@ -283,17 +287,13 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             isOnMain
             ? Task<Void, Never> { @MainActor [weak self] in await self?.send(draft, holding: drawing, by: renderer) }
             : Task<Void, Never> { [weak self] in await self?.send(draft, holding: drawing, by: renderer) }
-        held.withLock { current in exchange(&current.submission, with: current.demand.allows(draft.attempt) ? (draft.attempt, task) : nil) }?.task.cancel()
+        held.withLock { current in current.demand.allows(draft.attempt) ? exchange(&current.submission, with: (draft.attempt, task))?.task : task }?.cancel()
     }
 
     private func send(_ draft: Draft, holding drawing: Built?, by renderer: Renderer?) async {
         let (program, label) = (draft.snapshot.content.program, draft.snapshot.configuration.label)
         let result = await Result { () async throws(RenderingError) -> (submission: GPUSubmission, clears: Bool)? in
-            let renderer =
-                switch renderer {
-                case let renderer?: renderer
-                case nil: try Renderer.shared(for: draft.run.ring.device)
-                }
+            let renderer = try (renderer ?? draft.snapshot.content.renderer).orShared(for: draft.run.ring.device)
             let drawing =
                 switch drawing {
                 case let drawing?: drawing
@@ -307,7 +307,6 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                     validate: { [self] () throws(RenderingError) in try allow(draft) })
             return submission.map { submission in (submission: submission, clears: drawing.clears) }
         }
-        held.withLock { current in current.settle(draft.attempt) }
         switch result {
         case .success(let sent?): finish(draft, sent.submission, clears: sent.clears)
         case .success(nil): skip(draft)
@@ -319,10 +318,11 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
 
     private func finish(_ draft: Draft, _ submission: GPUSubmission, clears: Bool) {
         let (session, attempt) = (draft.run.session, draft.attempt)
-        let isLatest = held.withLock { current in current.demand.isLatest(attempt) }
-        let isFinished = !(isLatest && session.takeFrameRequest()) && !session.isBehind && draft.pixels == draft.snapshot.drawn
+        let complete = !session.isBehind && draft.pixels == draft.snapshot.drawn
         let shown = held.withLock { current -> Draft? in
+            let isFinished = !(current.demand.isLatest(attempt) && session.takeFrameRequest()) && complete
             let isShown = !Task.isCancelled && current.demand.answer(attempt, isShown: true, isFinished: isFinished)
+            current.turn = current.run?.link === draft.run.link ? (current.turn + 1) % draft.run.targets.count : current.turn
             current.clock = isShown ? draft.clock : current.clock
             return isShown ? draft : nil
         }
@@ -337,25 +337,25 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     private func present(_ draft: Draft, clears: Bool) {
         let (active, drawable) = (draft.snapshot, draft.drawable)
         let (frame, target, isTransactional) = (draft.frame, draft.presentation, active.configuration.presentsWithTransaction)
-        (active.isObserved ? drawable : nil)?.addPresentedHandler { [events, attempt = draft.attempt, state = active.content.state, lead = active.lead, layer = active.layer] presented in
-            let shown = SurfacePresentation(state: state, frame: frame, target: target, presented: presented.presentedTime, gpu: nil)
-            events.yield(.presented(shown, drawable: presented.drawableID, attempt: attempt, lead: lead, layer: layer, clears: clears))
+        (active.isObserved ? drawable : nil)?.addPresentedHandler {
+            [events, attempt = draft.attempt, state = active.content.state, lead = active.lead, observer = active.onPresentation, device = drawable.texture.device] presented in
+            let shown = SurfacePresentation(state: state, device: device, frame: frame, target: target, presented: presented.presentedTime, gpu: nil)
+            events.yield(.presented(shown, drawable: presented.drawableID, attempt: attempt, lead: lead, observer: observer, clears: clears))
         }
         switch (isTransactional, active.content.program.execution) {
         case (false, _): drawable.present()
-        case (true, nil): MainActor.assumeIsolated { Self.present(drawable, beside: active.lead) }
-        case (true, .some):
-            Task { @MainActor [weak self] in
-                let isCurrent = self?.held.withLock { current in current.run?.link === draft.run.link && current.demand.isCurrent(draft.attempt) } == true
-                Self.present(drawable, beside: isCurrent ? active.lead : nil)
-            }
+        case (true, nil): MainActor.assumeIsolated { present(draft) }
+        case (true, .some): Task { @MainActor [weak self] in self?.present(draft) }
         }
     }
 
-    @MainActor private static func present(_ drawable: any CAMetalDrawable, beside lead: SurfaceLead?) {
+    @MainActor private func present(_ draft: Draft) {
+        func owned() -> Draft? {
+            held.withLock { current in current.run?.link === draft.run.link && current.demand.isCurrent(draft.attempt) ? draft : nil }
+        }
         CATransaction.begin()
-        lead?.present()
-        drawable.present()
+        owned()?.snapshot.lead?.present()
+        owned()?.drawable.present()
         CATransaction.commit()
     }
 
@@ -363,12 +363,17 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         held.withLock { current in current.clock = current.demand.answer(draft.attempt, isShown: false) ? draft.clock : current.clock }
         end(draft.attempt)
         switch draft.snapshot.lead {
-        case let lead?: events.yield(.skipped(lead))
+        case let lead?: events.yield(.skipped(lead, draft.attempt))
         case nil: break
         }
     }
 
-    private func end(_ attempt: SurfaceAttempt) { held.withLock { current in current.demand.end(attempt) ? current.run?.link : nil }?.wake() }
+    private func end(_ attempt: SurfaceAttempt) {
+        held.withLock { current in
+            current.settle(attempt)
+            return current.demand.end(attempt) ? current.run?.link : nil
+        }?.play()
+    }
 
     private func fail(_ error: RenderingError, _ draft: Draft) {
         record(error, of: draft.attempt, on: draft.run.ring)
@@ -382,61 +387,66 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         case .success(let metrics):
             job.attempt.spend(.seconds(max(0, metrics.gpuTime)))
             let isMended = held.withLock { current -> Bool in
-                let duration = max(metrics.gpuTime, job.encoded)
-                current.demand.complete(job.attempt, overrun: duration / current.pacing.interval)
-                let isCurrent = current.demand.isCurrent(job.attempt)
-                var pacing = current.pacing
-                pacing.record(duration, at: CACurrentMediaTime())
-                let isMended = isCurrent && current.error != nil
-                (current.pacing, current.error) = isCurrent ? (pacing, nil) : (current.pacing, current.error)
-                return isMended
+                switch current.run {
+                case let run? where run.link === job.run.link && current.demand.isCurrent(job.attempt):
+                    let (duration, now) = (max(metrics.gpuTime, job.encoded), CACurrentMediaTime())
+                    current.demand.complete(job.attempt, overrun: duration / current.pacing.interval)
+                    current.pacing.record(duration, at: now)
+                    current.rest = current.pacing.resumes > now && current.rest == nil ? rest(&current.pacing, at: now) : current.rest
+                    return current.error.take() != nil
+                case .some, nil: return false
+                }
             }
-            (isMended ? events : nil)?.yield(.changed(nil))
-        case .failure(let error):
-            held.withLock { current in
-                current.demand.faults.fail(error, of: job.attempt.content)
-                current.demand.retry(job.attempt)
-            }
-            record(error, of: job.attempt, on: job.run.ring)
+            (isMended ? events : nil)?.yield(.changed(nil, job.attempt))
+        case .failure(let error): record(error, of: job.attempt, on: job.run.ring, submitted: true)
         }
-        held.withLock { current in current.demand.wakesOnCompletion ? current.run?.link : nil }?.wake()
+        held.withLock { current in current.run?.ring === job.run.ring && current.demand.wakesOnCompletion ? current.run?.link : nil }?.play()
     }
 
-    private func record(_ error: RenderingError, of attempt: SurfaceAttempt, on ring: FrameRing) {
+    private func record(_ error: RenderingError, of attempt: SurfaceAttempt, on ring: FrameRing, submitted: Bool = false) {
         let isFaulted = ring.faultedSubmissionID != nil
-        let isChanged = held.withLock { current -> Bool in
+        held.withLock { current in
             switch error {
-            case .cancelled: return false
-            case _ where !current.demand.isCurrent(attempt): return false
+            case .cancelled: break
+            case _ where current.run?.ring !== ring || !current.demand.isCurrent(attempt): break
             default:
                 let isChanged = current.error != error
                 let recovers = isFaulted && !current.demand.isRecovering
                 current.error = error
-                current.pacing.rest(at: CACurrentMediaTime())
-                current.demand.answer(attempt, isShown: false)
-                switch (recovers, error) {
-                case (true, let error):
+                current.rest = current.rest ?? rest(&current.pacing, at: CACurrentMediaTime())
+                switch current.demand.encoding {
+                case let encoding? where encoding === attempt: current.demand.answer(attempt, isShown: false)
+                case _ where submitted:
+                    current.demand.faults.fail(error, of: attempt.content)
+                    current.demand.retry(attempt)
+                case .some, nil: break
+                }
+                (isChanged ? events : nil)?.yield(.changed(error, attempt))
+                switch current.recovery {
+                case nil where recovers:
                     current.demand.faults.recover(from: error)
                     current.demand.isRecovering = true
-                    current.recovery = Task<Void, Never> { [weak self] in
-                        let result = await Result { () async throws(RenderingError) in try await ring.recoverFromFault() }
-                        self?.recover(result, of: ring, in: attempt.generation)
-                    }
-                case (false, _): break
+                    current.recovery = (
+                        attempt,
+                        Task<Void, Never> { [weak self] in
+                            let result = await Result { () async throws(RenderingError) in try await ring.recoverFromFault() }
+                            self?.recover(result, of: ring, in: attempt)
+                        }
+                    )
+                case .some, nil: break
                 }
-                return isChanged
             }
         }
-        (isChanged ? events : nil)?.yield(.changed(error))
     }
 
-    private func recover(_ result: Result<Void, RenderingError>, of ring: FrameRing, in generation: UInt64) {
+    private func recover(_ result: Result<Void, RenderingError>, of ring: FrameRing, in attempt: SurfaceAttempt) {
         let link = held.withLock { current -> SurfaceLink? in
-            let isStopped = current.run?.ring !== ring || current.recovery.take() == nil
-            current.demand.isRecovering = current.demand.isRecovering && isStopped
+            let isStopped = current.run?.ring !== ring || current.recovery?.attempt !== attempt
+            current.recovery = isStopped ? current.recovery : nil
+            current.demand.isRecovering = current.recovery != nil
             switch result {
             case _ where isStopped: return nil
-            case .success where current.demand.generation != generation: break
+            case _ where !current.demand.isCurrent(attempt): break
             case .success:
                 current.error = nil
                 current.demand.take(.look)
@@ -446,8 +456,10 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             }
             return current.run?.link
         }
-        events.yield(.changed(result.failure))
-        link?.wake()
+        link.map { link in
+            events.yield(.changed(result.failure, attempt))
+            link.play()
+        }
     }
 }
 
@@ -466,8 +478,10 @@ struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
     let size: CGSize
     let drawn: CGSize
     let layer: UInt64
-    let isObserved: Bool
+    let onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
+    let onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
 
+    var isObserved: Bool { cadence != .display || onPresentation != nil || lead != nil }
     var cadence: EffectPass.Cadence { content.cadence.resolved(in: budget) }
     var isActive: Bool { extent != nil && content.cadence != .request(nil) }
 
@@ -487,20 +501,20 @@ struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
     }
 }
 
-final class SurfaceLead: Sendable {
-    let frame: SurfaceFrame
-    private let isTaken = Atomic(false)
+@MainActor final class SurfaceLead {
+    nonisolated let frame: SurfaceFrame
+    private var action: (@MainActor () -> Void)?
 
-    init(_ frame: SurfaceFrame) { self.frame = frame }
+    init(_ frame: SurfaceFrame) { (self.frame, action) = (frame, frame.present) }
 
-    @MainActor func present() { (isTaken.exchange(true, ordering: .relaxed) ? nil : frame)?.present() }
+    func present() { action.take()?() }
 }
 
 enum SurfaceEvent<State: Equatable & Sendable>: Sendable {
-    case changed(RenderingError?)
-    case skipped(SurfaceLead)
-    case status(MetalSurfaceStatus)
-    case presented(SurfacePresentation<State>, drawable: Int, attempt: SurfaceAttempt, lead: SurfaceLead?, layer: UInt64, clears: Bool)
+    case changed(RenderingError?, SurfaceAttempt)
+    case skipped(SurfaceLead, SurfaceAttempt)
+    case status(MetalSurfaceStatus, generation: UInt64, observer: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?)
+    case presented(SurfacePresentation<State>, drawable: Int, attempt: SurfaceAttempt, lead: SurfaceLead?, observer: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?, clears: Bool)
 }
 
 private final class SurfaceTargets: Sendable {
@@ -508,14 +522,15 @@ private final class SurfaceTargets: Sendable {
 
     private let held = Mutex<[Use: any MTLTexture]>([:])
 
-    func texture(_ use: Use, over size: CGSize, format: MTLPixelFormat, beside drawable: any MTLTexture) throws(RenderingError) -> any MTLTexture {
+    func texture(_ use: Use, over size: CGSize, format: MTLPixelFormat, in frame: Frame) throws(RenderingError) -> any MTLTexture {
         try held.withLock { held throws(RenderingError) in
-            let (width, height) = (Int(size.width), Int(size.height))
-            let kept = held[use].flatMap { texture in (texture.width, texture.height, texture.pixelFormat) == (width, height, format) && texture.device === drawable.device ? texture : nil }
+            let extent = SIMD2(Int(size.width), Int(size.height))
+            let device = frame.target.device
             let texture =
-                switch kept {
-                case let kept?: kept
-                case nil: try drawable.device.texture(.plane(format, over: SIMD2(width, height), usage: [.shaderRead, .shaderWrite, .renderTarget]), label: "Effects.MetalSurface.Scene")
+                switch held[use] {
+                case let kept? where kept.extent == extent && kept.pixelFormat == format && kept.device === device: kept
+                case _ where format == frame.target.pixelFormat: try frame.texture(size: MTLSize(width: extent.x, height: extent.y, depth: 1))
+                case .some, nil: try device.texture(.plane(format, over: extent, usage: [.shaderRead, .shaderWrite, .renderTarget]), label: "Effects.MetalSurface.Scene")
                 }
             held[use] = texture
             return texture

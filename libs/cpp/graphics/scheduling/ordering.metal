@@ -23,7 +23,8 @@ static inline auto sort_blocks(const uint count) -> uint { return 1U + metal::su
 
 static inline auto sum_entries(const device uint* const values, const uint count, const uint place) -> uint4 {
     const uint first = place * sum_lanes;
-    return lanes_of<int(sum_lanes), uint>([&](const int offset) { return first + uint(offset) < count ? values[first + uint(offset)] : 0U; });
+    const auto tail = [&] { return lanes_of<int(sum_lanes), uint>([&](const int offset) { return first + uint(offset) < count ? values[first + uint(offset)] : 0U; }); };
+    return place < count / sum_lanes ? uint4(reinterpret_cast<const device metal::packed_uint4*>(values)[place]) : tail();
 }
 
 [[gnu::always_inline]] static inline auto group_prefix(threadgroup uint (&subtotals)[group_threads_most_waves], const Ranked<uint> rank, const uint wave, const uint lane, const uint limit) -> uint {
@@ -113,7 +114,7 @@ static inline auto sort_steps(const uint count, const uint first, const uint str
     const uint4 prefixes = before + uint4(0U, within);
     const uint last = count / sum_lanes;
     const uint words = place < last ? sum_lanes : place == last ? count % sum_lanes + 1U : 0U;
-    words == sum_lanes ? void(reinterpret_cast<device uint4*>(sums)[place] = prefixes)
+    words == sum_lanes ? void(reinterpret_cast<device metal::packed_uint4*>(sums)[place] = metal::packed_uint4(prefixes))
                        : void(each(Steps<sum_lanes - 1U>(words), [&](const uint offset) { sums[place * sum_lanes + offset] = prefixes[offset]; }));
 }
 

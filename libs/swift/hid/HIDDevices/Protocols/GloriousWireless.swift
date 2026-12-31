@@ -12,11 +12,8 @@ public struct GloriousWireless: HIDConnection.Peripheral {
     }
 
     struct Session: HIDConnection.Session {
-        init(_: HIDConnection.Descriptor) {}
-
-        static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
-            let isListed = descriptor.vendorID == 0x258A && descriptor.productID.map(products.contains) == true
-            return isListed && descriptor.usbInterfaceNumber == 2 && descriptor.wireLength(.feature, id: nil) == 64
+        static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
+            collections.contains { $0.matches(descriptor) } && descriptor.usbInterfaceNumber == 2 && descriptor.wireLength(.feature, id: nil) == 64 ? Self() : nil
         }
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
@@ -26,15 +23,14 @@ public struct GloriousWireless: HIDConnection.Peripheral {
     }
 
     private static let query: [UInt8] = [0, 0, 2, 2, 0, 0x83]
-    private static let products: [UInt32] = Array(0x2011...0x2014) + Array(0x2022...0x2025)
 
     public let target: HIDConnection.Target
     let connection: HIDConnection
 
-    public static var collections: [HIDDiscovery.ReportCollection] { products.map { .init(vendorID: 0x258A, productID: $0) } }
+    public static let collections: [HIDDiscovery.ReportCollection] = [UInt32(0x2011)...0x2014, 0x2022...0x2025].joined().map { .init(vendorID: 0x258A, productID: $0) }
 
     public func battery(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in
+        try await turn(until: deadline) { turn async throws(DeviceError) in
             Battery(target: target, report: try await turn.query(HIDReport(.feature, id: nil, length: 64, payload: Self.query)))
         }
     }
@@ -42,4 +38,4 @@ public struct GloriousWireless: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection { public func gloriousWireless() throws(DeviceError) -> GloriousWireless { try peripheral(GloriousWireless.self) } }
+extension HIDConnection { public func gloriousWireless() throws(DeviceError) -> GloriousWireless { try GloriousWireless(target: recognized(GloriousWireless.Session.self).target, connection: self) } }

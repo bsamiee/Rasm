@@ -1,3 +1,4 @@
+public import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -9,16 +10,29 @@ internal import MemberwiseInit
 
     public func map<Other>(_ transform: (Owner) -> Other) -> WheelCapture<Other> { WheelCapture<Other>(owner: transform(owner), phase: phase, timestamp: timestamp) }
 
-    package func handoffDeadline(policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Duration { timestamp + max(.zero, policy.momentumHandoff) }
+    package func handoffDeadline(policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Duration {
+        let (deadline, overflow) = timestamp.attoseconds.addingReportingOverflow(policy.momentumHandoff.attoseconds)
+        return Duration(attoseconds: overflow ? .max : deadline)
+    }
     package func isExpired(at time: Duration, policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Bool { phase == .handoff && time > handoffDeadline(policy: policy) }
 }
 
 extension WheelCapture: Equatable where Owner: Equatable {}
 extension WheelCapture: Sendable where Owner: Sendable {}
 
-@MemberwiseInit(.public) public struct WheelRoutingPolicy: Equatable, Sendable {
-    public var momentumHandoff: Duration = .milliseconds(100)
-    public var admitsOrphanChange: Bool = true
+public struct WheelRoutingPolicy: Codable, Equatable, Sendable {
+    @Seconds public var momentumHandoff: Duration { didSet { momentumHandoff = max(.zero, momentumHandoff) } }
+    public var admitsOrphanChange: Bool
+
+    public init(momentumHandoff: Duration = .milliseconds(100), admitsOrphanChange: Bool = true) {
+        self.momentumHandoff = max(.zero, momentumHandoff)
+        self.admitsOrphanChange = admitsOrphanChange
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(momentumHandoff: try fields.decode(Seconds<Duration>.self, forKey: .momentumHandoff).wrappedValue, admitsOrphanChange: try fields.decode(Bool.self, forKey: .admitsOrphanChange))
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -29,7 +43,7 @@ extension WheelEvent.Timing {
     ) -> (capture: WheelCapture<Owner>?, owner: Owner?, startsSequence: Bool) {
         let capture = held.flatMap { capture in capture.isExpired(at: timestamp, policy: policy) ? nil : capture }
         let isEarlier = capture.map { capture in timestamp < capture.timestamp } == true
-        let coasts = capture.map { capture in timestamp <= capture.handoffDeadline(policy: policy) } == true
+        var coasts: Bool { capture.map { capture in timestamp <= capture.handoffDeadline(policy: policy) } == true }
         func pass(to phase: WheelEvent.CapturePhase) -> (WheelCapture<Owner>?, Owner?, Bool) {
             (capture.map { capture in WheelCapture(owner: capture.owner, phase: phase, timestamp: timestamp) }, capture?.owner, false)
         }

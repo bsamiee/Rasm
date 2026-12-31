@@ -93,9 +93,10 @@ public struct CurveCalibration: Sendable {
     public init(thumbReference: Double, limits: Limits = Limits()) throws(PointerError) { try self.init(.proportional(1, countSpeed: nil), from: thumbReference, scale: 1, limits: limits) }
 
     private init(_ input: Input, from slow: Double, through fast: Double = .greatestFiniteMagnitude, scale: Double, limits: Limits) throws(PointerError) {
-        try Range.positive.check(slow, scale)
+        try Range.positive.check(slow, fast, scale)
+        try PointerError.require(slow <= fast, .infeasible)
         try (1..<Double.infinity).check(limits.kneeSeparation, limits.rollOffSeparation)
-        (self.input, self.speeds, self.scale, self.limits) = (input, slow...max(slow, fast), scale, limits)
+        (self.input, self.speeds, self.scale, self.limits) = (input, slow...fast, scale, limits)
     }
 
     // --- [READINGS]
@@ -106,14 +107,15 @@ public struct CurveCalibration: Sendable {
     }
 
     public func reading(of parameters: ParametricCurve, reference: Double? = nil) throws(PointerError) -> Reading {
+        try Range.positive.check(reference)
         let curve = AccelerationCurve.parametric(parameters)
         let (knee, rollOff) = (parameters.transition(.knee), parameters.transition(.rollOff))
         let low = try response(curve, samples(at: speeds.lowerBound)).finite
         let high: [(input: Double, share: Double)]? = reference.map(samples(at:)) ?? knee.map { knee in [(knee, 1)] }
         let rises = Rise.allCases.filter { rise in parameters.terms[rise.rawValue] != 0 }
         return Reading(
-            low: low, ratio: try high.map { samples throws(PointerError) in try response(curve, samples).finite / low }, knee: knee.map(speed(for:)), rise: rises.count == 1 ? rises.first : nil,
-            rollOff: rollOff.map(speed(for:)), limitingGain: curve.tangentSlope.map { slope in scale * slope })
+            low: low, ratio: try high.map { samples throws(PointerError) in try (response(curve, samples) / low).finite }, knee: try knee.map(speed(for:)), rise: rises.count == 1 ? rises.first : nil,
+            rollOff: try rollOff.map(speed(for:)), limitingGain: try curve.tangentSlope.map { slope throws(PointerError) in try (scale * slope).finite })
     }
 
     private func standard(_ speed: Double) -> Double {
@@ -123,10 +125,12 @@ public struct CurveCalibration: Sendable {
         }
     }
 
-    private func speed(for standard: Double) -> Double {
+    private func speed(for standard: Double) throws(PointerError) -> Double {
         switch input {
-        case .proportional(let factor, _): standard / factor
-        case .notches: speeds.solution(for: standard, of: self.standard)
+        case .proportional(let factor, _): return try (standard / factor).finite
+        case .notches:
+            try PointerError.require(standard >= self.standard(speeds.lowerBound) && standard <= self.standard(speeds.upperBound), .infeasible)
+            return speeds.solution(for: standard, of: self.standard)
         }
     }
 
@@ -154,18 +158,22 @@ public struct CurveCalibration: Sendable {
         case .rollOff(let speed): requested.rollOff = speed
         }
         try Range.finite.check(requested.low, requested.ratio, requested.knee, requested.rollOff, ordinate)
-        let ceiling = original.rollOff == requested.rollOff ? requested.rollOff.map { speed in (speed / limits.rollOffSeparation).nextDown } : nil
-        let nearest = (speeds.lowerBound * limits.kneeSeparation).nextUp
-        let knees = try (nearest...max(nearest, min(speeds.upperBound, ceiling ?? .infinity))).intersection(limits.knee)
+        return try projection(for: requested, knees: kneeRange(before: original.rollOff == requested.rollOff ? requested.rollOff : nil), ordinate: ordinate)
+    }
+
+    private func projection(for request: Request, knees: ClosedRange<Double>, ordinate: Double? = nil) throws(PointerError) -> Projection {
+        var requested = request
         let knee = knees.clamping(requested.knee)
-        let earliest = (knee * limits.rollOffSeparation).nextUp
-        let rollOffs = try (earliest...max(earliest, speeds.upperBound)).intersection(limits.rollOff)
-        let rollOff = requested.rollOff.map(rollOffs.clamping)
-        let terms = SIMD8<Double>(0, 0, 0, 0, standard(knee), rollOff.map(standard) ?? 0, 0, 0)
-        let solution = try solving(terms, rise: requested.rise, low: requested.low, at: [(standard(knee), 1)]) { low in ordinate.map { value in value / low } ?? requested.ratio }
+        let rollOffs = try rollOffRange(after: knee)
+        let rollOff = try requested.rollOff.map { speed throws(PointerError) in try PointerError.require(rollOffs?.clamping(speed), or: .infeasible) }
+        let (bend, root) = (standard(knee), rollOff.map(standard))
+        try PointerError.require(bend > standard(speeds.lowerBound) && root.map { $0 > bend } != false, .infeasible)
+        let terms = SIMD8<Double>(0, 0, 0, 0, bend, root ?? 0, 0, 0)
+        func ratio(at low: Double) -> Double { ordinate.map { value in value / low } ?? request.ratio }
+        let solution = try solving(terms, rise: requested.rise, low: requested.low, at: [(bend, 1)], ratio: ratio(at:))
         var attainable = limits
         (attainable.low, attainable.ratio, attainable.knee, attainable.rollOff) = (solution.lows, solution.ratios, knees, rollOffs)
-        requested.ratio = ordinate.map { value in value / solution.low } ?? requested.ratio
+        requested.ratio = ratio(at: solution.low)
         return Projection(
             requested: requested, accepted: Request(low: solution.low, ratio: solution.ratio, knee: knee, rise: requested.rise, rollOff: rollOff), limits: attainable, parameters: solution.parameters,
             balanced: solution.balanced)
@@ -173,7 +181,7 @@ public struct CurveCalibration: Sendable {
 
     public func projecting(_ edit: Edit, from curve: ParametricCurve, reference: Double) throws(PointerError) -> (parameters: ParametricCurve, reading: Reading) {
         try PointerError.require(reference > speeds.lowerBound, .singular)
-        let (slow, prior) = try (standard(speeds.lowerBound), reading(of: curve, reference: reference))
+        let prior = try reading(of: curve, reference: reference)
         let solve = { (low: Double, ratio: Double) throws(PointerError) -> ParametricCurve in
             try Range.finite.check(low, ratio)
             return try solving(curve.terms, rise: .parabolic, low: low, at: samples(at: reference)) { _ in ratio }.parameters
@@ -182,33 +190,69 @@ public struct CurveCalibration: Sendable {
             switch edit {
             case .low(let low): try solve(low, prior.ratio ?? 1)
             case .ratio(let ratio): try solve(prior.low, ratio)
-            case .knee(let speed, nil): try curve.replacing(.knee, with: min(max(standard(speed), slow), curve.transition(.rollOff) ?? .infinity))
-            case .rollOff(let speed): try curve.replacing(.rollOff, with: speed.map { speed in max(standard(speed), slow, curve[.knee]) } ?? 0)
+            case .knee(let speed, nil): try curve.replacing(.knee, with: standard(kneeRange(before: prior.rollOff).clamping(speed.finite)))
+            case .rollOff(let speed):
+                try curve.replacing(
+                    .rollOff,
+                    with: speed.map { speed throws(PointerError) in try standard(PointerError.require(rollOffRange(after: prior.knee ?? speeds.lowerBound), or: .infeasible).clamping(speed.finite)) }
+                        ?? 0)
             case .knee, .rise: throw .unsupportedDomain
             }
         return (parameters, try reading(of: parameters, reference: reference))
+    }
+
+    private func kneeRange(before rollOff: Double?) throws(PointerError) -> ClosedRange<Double> {
+        let first = (speeds.lowerBound * limits.kneeSeparation).nextUp
+        let last = min(speeds.upperBound, rollOff.map { ($0 / limits.rollOffSeparation).nextDown } ?? speeds.upperBound)
+        try PointerError.require(first <= last, .infeasible)
+        return try (first...last).intersection(limits.knee)
+    }
+
+    private func rollOffRange(after knee: Double) throws(PointerError) -> ClosedRange<Double>? {
+        let first = (knee * limits.rollOffSeparation).nextUp
+        return try first <= speeds.upperBound ? (first...speeds.upperBound).intersection(limits.rollOff) : nil
     }
 
     public func fitting(
         low: Double, samples: [(speed: Double, value: Double, weight: Double)], knees: [Double], rises: [Rise] = Rise.allCases
     ) throws(PointerError) -> (projection: Projection, squaredError: Double, maximumError: Double) {
         try Range.positive.check(low)
-        let fits = try product(knees, rises).map { knee, rise throws(PointerError) in
-            var terms = SIMD8<Double>.zero
-            (terms[rise.rawValue], terms[ParametricCurve.Term.knee.rawValue]) = (1, standard(knee))
-            let curve = AccelerationCurve(terms)
-            let base = response(curve, self.samples(at: speeds.lowerBound))
-            let rows = samples.map { speed, value, weight in (basis: response(curve, self.samples(at: speed)) - base, excess: value - low, weight: weight) }
-            let square = rows.reduce(0) { sum, row in sum + row.weight * row.basis * row.basis }
-            let curvature = max(0, rows.reduce(0) { sum, row in sum + row.weight * row.basis * row.excess } / square)
-            let ratio = 1 + curvature * (response(curve, [(standard(knee), 1)]) - base) / low
-            let projection = try projecting(.ratio(ratio), from: Request(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: nil))
-            let fitted = AccelerationCurve.parametric(projection.parameters)
-            let errors = samples.map { speed, value, weight in (magnitude: abs(response(fitted, self.samples(at: speed)) - value), weight: weight) }
-            let squaredError = square > 0 ? errors.reduce(0) { sum, error in sum + error.weight * error.magnitude * error.magnitude } : .infinity
-            return (projection: projection, squaredError: squaredError, maximumError: errors.map { error in error.magnitude }.max() ?? 0)
+        let observations = try samples.map { speed, value, weight throws(PointerError) in
+            try Range.positive.check(speed, weight)
+            try Range.finite.check(value)
+            return (inputs: self.samples(at: speed), value: value, weight: weight)
         }
-        return try PointerError.require(fits.filter { fit in fit.squaredError.isFinite }.min { left, right in left.squaredError < right.squaredError }, or: .singular)
+        let slow = self.samples(at: speeds.lowerBound)
+        let range = try kneeRange(before: nil)
+        let candidates = try knees.map { knee throws(PointerError) in
+            try Range.positive.check(knee)
+            return range.clamping(knee)
+        }.uniqued()
+        let fits = try product(candidates, Array(rises.uniqued())).map { knee, rise throws(PointerError) -> (projection: Projection, squaredError: Double, maximumError: Double)? in
+            let bend = standard(knee)
+            var terms = SIMD8<Double>.zero
+            (terms[rise.rawValue], terms[ParametricCurve.Term.knee.rawValue]) = (1, bend)
+            let curve = AccelerationCurve(terms)
+            let base = response(curve, slow)
+            let (cross, square) = observations.reduce((0.0, 0.0)) { sums, row in
+                let basis = response(curve, row.inputs) - base
+                let weighted = row.weight * basis
+                return (sums.0 + weighted * (row.value - low), sums.1 + weighted * basis)
+            }
+            let curvature = square > 0 && square.isFinite && cross.isFinite ? max(0, cross / square) : nil
+            return try curvature.map { curvature throws(PointerError) in
+                let ratio = 1 + curvature * (response(curve, [(bend, 1)]) - base) / low
+                try Range.finite.check(ratio)
+                let fit = try projection(for: Request(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: nil), knees: range)
+                let fitted = AccelerationCurve.parametric(fit.parameters)
+                let (squared, maximum) = observations.reduce((0.0, 0.0)) { errors, row in
+                    let magnitude = abs(response(fitted, row.inputs) - row.value)
+                    return (errors.0 + row.weight * magnitude * magnitude, max(errors.1, magnitude))
+                }
+                return (projection: fit, squaredError: squared, maximumError: maximum)
+            }
+        }
+        return try PointerError.require(fits.lazy.compactMap(\.self).filter { fit in fit.squaredError.isFinite }.min { left, right in left.squaredError < right.squaredError }, or: .singular)
     }
 
     private func solving(
@@ -234,7 +278,8 @@ public struct CurveCalibration: Sendable {
         let balancing = { (power: Double) in terms(linears.clamping((low - base(power)) / scale), power) }
         let ratios = { (power: Double) in response(AccelerationCurve(balancing(power)), reference) / low }
         let (flattest, steepest) = try (ratios(least).finite, ratios(most).finite)
-        let reachable = try (flattest...max(flattest, steepest)).intersection(limits.ratio)
+        try PointerError.require(steepest >= flattest, .infeasible)
+        let reachable = try (flattest...steepest).intersection(limits.ratio)
         let accepted = reachable.clamping(ratio(low))
         let power = (least...most).solution(for: accepted, of: ratios)
         let word = (power * Double.fixedPointScale).rounded(.toNearestOrAwayFromZero) / Double.fixedPointScale
@@ -251,7 +296,7 @@ extension ClosedRange<Double> {
     }
 
     fileprivate func solution(for target: Double, of value: (Double) -> Double) -> Double {
-        let patterns = lowerBound.bitPattern..<upperBound.bitPattern
+        let patterns = lowerBound.magnitude.bitPattern..<upperBound.magnitude.bitPattern
         return Double(bitPattern: patterns.partitioningIndex { pattern in value(Double(bitPattern: pattern)) >= target })
     }
 }

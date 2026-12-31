@@ -6,15 +6,18 @@ internal import SwiftSyntaxBuilder
 struct DomainErrorMacro: ConformanceMacro {
     static func conformances(of declaration: AnnotatedDeclaration<EnumDeclSyntax>) -> [Conformance] {
         let domain: DeclSyntax = "\(raw: declaration.access)static var errorDomain: Swift::String { \(literal: declaration.name) }"
-        let reason: DeclSyntax = "\(raw: declaration.access)var reason: Encoding::ErrorReason { \(declaration.reasons) }"
-        return [Conformance(type: "Encoding::DomainError", members: [domain, reason])]
+        let (expression, count, aggregates) = declaration.reasons
+        let reason: DeclSyntax = "\(raw: declaration.access)var reason: Encoding::ErrorReason { \(expression) }"
+        let fallback = count == 1 ? "" : "\ndefault: [self]"
+        let errors: [DeclSyntax] = aggregates ? ["\(raw: declaration.access)var errors: [Self] { switch self { case .aggregate(let errors): errors\(raw: fallback) } }"] : []
+        return [Conformance(type: "Encoding::DomainError", members: [domain, reason] + errors)]
     }
 }
 
 struct CaseDescriptionMacro: ConformanceMacro {
     static func conformances(of declaration: AnnotatedDeclaration<EnumDeclSyntax>) -> [Conformance] {
-        let reasons = declaration.reasons
-        let body = declaration.members.cases.isEmpty ? "\(reasons)" : "let reason: Encoding::ErrorReason = \(reasons)\nreturn reason.description"
+        let (expression, count, _) = declaration.reasons
+        let body = count == 0 ? "\(expression)" : "let reason: Encoding::ErrorReason = \(expression)\nreturn reason.description"
         let description: DeclSyntax = "\(raw: declaration.access)var description: Swift::String {\n\(raw: body)\n}"
         return [Conformance(type: "Swift::CustomStringConvertible", members: [description])]
     }
@@ -23,25 +26,26 @@ struct CaseDescriptionMacro: ConformanceMacro {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AnnotatedDeclaration<EnumDeclSyntax> {
-    fileprivate var reasons: ExprSyntax {
-        let arms = members.cases.map { entry -> String in
+    fileprivate var reasons: (expression: ExprSyntax, count: Int, aggregates: Bool) {
+        let cases = members.cases
+        let aggregate = cases.first { $0.name.unescaped == "aggregate" && $0.parameters.count == 1 && $0.parameters.allSatisfy(isErrorList) }
+        let arms = cases.map { entry -> String in
             let name = entry.name.unescaped.debugDescription
             return entry.arm(in: context) { values in
                 let list = values.joined(separator: ", ")
-                let payload = isAggregate(entry) ? "aggregating: \(list)" : "[\(list)]"
+                let payload = entry == aggregate ? "aggregating: \(list)" : "[\(list)]"
                 return [values.isEmpty ? "Encoding::ErrorReason(\(name))" : "Encoding::ErrorReason(\(name), \(payload))"]
             }
         }
-        return "switch self {\n\(raw: arms.joined(separator: "\n"))\n}"
+        return ("switch self {\n\(raw: arms.joined(separator: "\n"))\n}", cases.count, aggregate != nil)
     }
 
-    private func isAggregate(_ entry: EnumCaseElementSyntax) -> Bool {
+    private func isErrorList(_ parameter: EnumCaseParameterSyntax) -> Bool {
         let name = target.name.unescaped
         let parameters: [String] =
             target.genericParameterClause?.parameters.map { parameter in (parameter.specifier?.tokenKind == .keyword(.each) ? "repeateach" : "") + parameter.name.unescaped } ?? []
         let owners = ["Self", name, "\(name)<\(parameters.joined(separator: ","))>"]
-        let arrays = owners.flatMap { owner -> [String] in ["[\(owner)]", "Array<\(owner)>", "Swift.Array<\(owner)>", "Swift::Array<\(owner)>"] }
-        let isSingle = entry.name.unescaped == "aggregate" && entry.parameters.count == 1
-        return isSingle && entry.parameters.allSatisfy { parameter in parameter.label == nil && arrays.contains(parameter.type.source) }
+        let type = parameter.type.source
+        return parameter.label == nil && owners.contains { owner in type == "[\(owner)]" || type == "Array<\(owner)>" || type == "Swift.Array<\(owner)>" || type == "Swift::Array<\(owner)>" }
     }
 }

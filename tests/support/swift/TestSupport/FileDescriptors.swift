@@ -42,9 +42,10 @@ package final class OwnedPipe: Sendable {
     }
 }
 
-package struct NamedPipe: ~Copyable, Sendable {
+package final class NamedPipe: Sendable {
     package let path: FilePath
     private let end: OwnedFileDescriptor
+    private let unread = Mutex(Data())
 
     package init(_ name: String, _ mode: FileDescriptor.AccessMode = .readWrite) throws {
         let path = try TemporaryFolder.current.path.appending(name)
@@ -56,17 +57,24 @@ package struct NamedPipe: ~Copyable, Sendable {
 
     package var descriptor: FileDescriptor { end.descriptor }
 
-    package func send(_ line: String = "") { _ = try? descriptor.writeAll("\(line)\n".utf8) }
+    package func send(_ line: String = "", sourceLocation: SourceLocation = #Testing::sourceLocation) {
+        do { _ = try descriptor.writeAll("\(line)\n".utf8) } catch { Issue.record(error, "Writing to \(path)", sourceLocation: sourceLocation) }
+    }
 
     package func line(within limit: Duration) async throws -> String? {
-        let chunks = descriptor.chunks()
-        return try await Task.withDeadline(in: limit) {
-            var received = Data()
-            _ = try await chunks.first { chunk in
-                received.append(chunk)
-                return received.contains(UInt8(ascii: "\n"))
+        try Task.checkCancellation()
+        switch try unread.withLock({ bytes in try LinePeer.next(in: &bytes, atEnd: false) }) {
+        case let line?: return line
+        case nil:
+            let atEnd = try await Task.withDeadline(in: limit) { [self] in
+                let final = try await descriptor.chunks().first { chunk in
+                    unread.withLock { bytes in bytes.append(chunk) }
+                    return chunk.contains(UInt8(ascii: "\n"))
+                }
+                try Task.checkCancellation()
+                return final == nil
             }
-            return String(decoding: received.prefix { byte in byte != UInt8(ascii: "\n") }, as: UTF8.self)
+            return try atEnd.flatMap { ended in try unread.withLock { bytes in try LinePeer.next(in: &bytes, atEnd: ended) } }
         }
     }
 }
@@ -74,7 +82,7 @@ package struct NamedPipe: ~Copyable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ExitTest {
-    package func withFileDescriptorLimit<Value>(allowingPipes count: Int, _ body: () async throws -> Value) async throws -> Value {
+    package func withFileDescriptorLimit<Value>(allowingPipes count: Int, sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws -> Value) async throws -> Value {
         func capacity(for remaining: Int) throws(Errno) -> rlim_t {
             let pipe = try OwnedPipe()
             let limit =
@@ -91,9 +99,9 @@ extension ExitTest {
         var limited = original
         limited.rlim_cur = try capacity(for: count)
         try ProcessInstance.setOpenFileLimit(limited)
-        return try await Swift.Result(catching: body).get {
+        return try await Swift.Result(catching: body).get(sourceLocation: sourceLocation) {
             try ProcessInstance.setOpenFileLimit(original)
-            #expect(try capacity(for: count) == limited.rlim_cur)
+            #expect(try capacity(for: count) == limited.rlim_cur, sourceLocation: sourceLocation)
         }
     }
 }

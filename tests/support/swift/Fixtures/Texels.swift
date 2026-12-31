@@ -15,6 +15,7 @@ extension Texels<SIMD4<Float16>> { public static var rgba16: Self { Self(.rgba16
 extension Texels<Float> { public static var r32: Self { Self(.r32Float) } }
 extension Texels<SIMD4<Float>> { public static var rgba32: Self { Self(.rgba32Float) } }
 extension Texels<UInt32> { public static var r32UInt: Self { Self(.r32Uint) } }
+extension Texels<SIMD2<UInt32>> { public static var rg32UInt: Self { Self(.rg32Uint) } }
 extension Texels<SIMD4<UInt32>> { public static var rgba32UInt: Self { Self(.rgba32Uint) } }
 
 extension Texels<SIMD4<UInt8>> {
@@ -146,7 +147,7 @@ extension MTLDevice {
 extension MTLBuffer {
     public func values<Value: ConvertibleFromBytes>(_: Value.Type, count: Int) throws(AllocationError) -> [Value] {
         let end = try MemoryLayout<Value>.byteCount(count, within: length)
-        defer { withExtendedLifetime(self) {} }
+        defer { extendLifetime(self) }
         let bytes =
             switch storageMode {
             case .shared: unsafe UnsafeRawBufferPointer(start: contents(), count: length)

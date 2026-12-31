@@ -22,6 +22,12 @@ const SEARCH_JSON = { _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subjec
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(AutomationError, () => {
+    const deepest = new Error('third');
+    const deeper = Object.assign(new Error('second', { cause: deepest }), { recoverySuggestion: 'reopen' });
+    const deep = Object.assign(new Error('first', { cause: deeper }), { recoverySuggestion: 'retry' });
+    deepest.cause = deep;
+    const causeJson = { name: 'Error', message: 'first', recoverySuggestion: 'retry', cause: { name: 'Error', message: 'second', recoverySuggestion: 'reopen', cause: { name: 'Error', message: 'third' } } };
+
     it.each([
         { name: 'a reason a caller can act on', reason: { _tag: 'absent' }, json: ABSENT_JSON },
         { name: 'the same reason of another module', reason: { _tag: 'absent' }, domain: 'ApplicationError', json: { ...ABSENT_JSON, _tag: 'ApplicationError' } },
@@ -31,12 +37,6 @@ describe(AutomationError, () => {
         assert.deepStrictEqual({ domain: decoded.domain, reason: decoded.reason }, { domain, reason });
         assert.deepStrictEqual<unknown>(Schema.encodeSync(ERROR_JSON)(decoded), json);
     });
-
-    const deepest = new Error('third');
-    const deeper = Object.assign(new Error('second', { cause: deepest }), { recoverySuggestion: 'reopen' });
-    const deep = Object.assign(new Error('first', { cause: deeper }), { recoverySuggestion: 'retry' });
-    deepest.cause = deep;
-    const causeJson = { name: 'Error', message: 'first', recoverySuggestion: 'retry', cause: { name: 'Error', message: 'second', recoverySuggestion: 'reopen', cause: { name: 'Error', message: 'third' } } };
 
     it.each([
         { name: 'an automation error', error: AutomationError.of({ _tag: 'absent' }, 'window', { cause: deep }), json: { ...ABSENT_JSON, cause: causeJson } },

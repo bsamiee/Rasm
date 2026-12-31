@@ -103,15 +103,16 @@ extension JSONValue {
 
     private static func converted(_ value: Any, at path: [any CodingKey]) throws(CodingError) -> Self {
         func refusal(_ description: String) -> CodingError { .encoding(.invalidValue(value, .init(codingPath: path, debugDescription: description))) }
-        func nested(_ value: Any, under name: String) throws(CodingError) -> Self { try converted(value, at: path + [StringCodingKey(stringValue: name)]) }
+        func nested(_ value: Any, under key: some CodingKeyRepresentable) throws(CodingError) -> Self { try converted(value, at: path + [key.codingKey]) }
         return switch value {
         case is NSNull: .null
+        case let number as NSNumber where !number.doubleValue.isFinite: throw refusal("JSON requires a finite number")
         case let number as NSNumber: Self(number)
         case let text as String: .string(text)
         case let date as Date: .string(date.formatted(.fractionalISO8601))
         case let data as Data: .string(data.base64EncodedString())
         case is [Any] where path.count >= maximumDepth, is [String: Any] where path.count >= maximumDepth: throw refusal("JSON nests deeper than \(maximumDepth) levels")
-        case let items as [Any]: .array(try items.enumerated().map { index, item throws(CodingError) in try nested(item, under: "Index \(index)") })
+        case let items as [Any]: .array(try items.enumerated().map { index, item throws(CodingError) in try nested(item, under: index) })
         case let fields as [String: Any]: .object(try fields.mapKeyedValues { name, field throws(CodingError) in try nested(field, under: name) })
         default: throw refusal("JSON holds no \(type(of: value))")
         }

@@ -1,6 +1,5 @@
 internal import AVFoundation
 internal import Concurrency
-internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
 internal import Encoding
@@ -24,7 +23,7 @@ public struct ThumbnailRequest: Hashable, Sendable {
         _ source: ImageSource, maximumPixelDimension: Int, region: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, allowsEmbedded: Bool = false
     ) {
         self.init(
-            sourceFamily: ImageSourceFamily(source: .image(source), region: region, index: index, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension,
+            sourceFamily: ImageSourceFamily(source: .init(source), region: region, index: index, colorSpace: colorSpace, range: range), maximumPixelDimension: maximumPixelDimension,
             allowsEmbedded: allowsEmbedded)
     }
 
@@ -41,9 +40,10 @@ public struct ThumbnailRequest: Hashable, Sendable {
     var heldPicture: DecodedPicture? { sourceFamily.isImmutable ? Self.pictures[self].map(shown) : nil }
 
     @concurrent func picture() async throws(RenderingError) -> DecodedPicture {
-        try sourceFamily.checkVersion()
+        try sourceFamily.source.checkVersion()
+        try RenderingError.checkCancellation()
         let pixels = try await sourceFamily.isReusable ? Self.pictures.prepare(self, keeping: .untilWarning) { () async throws(RenderingError) in try await decoded() } : decoded()
-        try sourceFamily.checkVersion()
+        try sourceFamily.source.checkVersion()
         return shown(pixels)
     }
 
@@ -53,17 +53,17 @@ public struct ThumbnailRequest: Hashable, Sendable {
 
     @concurrent private func decoded() async throws(RenderingError) -> CGImage {
         let family = sourceFamily
-        return try await family.source.urls.withSecurityScope { () async throws(RenderingError) in
-            try family.checkVersion()
+        return try await [family.source.url].compactMap(\.self).withSecurityScope { () async throws(RenderingError) in
+            try family.source.checkVersion()
             let pixels =
                 switch family.source {
-                case .image(let source):
+                case .image(let source, _), .unknown(let source, _):
                     try await source.decode(longestSide: maximumPixelDimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range, allowsEmbedded: allowsEmbedded)
                 case .raster(let revision):
                     try await revision.preview(longestSide: maximumPixelDimension, in: family.region, layout: revision.layout.covering(family.range), colorSpace: family.colorSpace)
                 }
             try RenderingError.checkCancellation()
-            try family.checkVersion()
+            try family.source.checkVersion()
             return pixels
         }
     }
@@ -81,12 +81,6 @@ package struct ImagePixelBucket: Equatable, Hashable, Sendable {
 
     package let maximumPixelDimension: Int
     package let targetPixelSize: CGSize
-
-    package init(maximumPixelDimension: Int, targetPixelSize: CGSize) {
-        let clamped = max(1, maximumPixelDimension)
-        self.maximumPixelDimension = clamped
-        self.targetPixelSize = targetPixelSize.isPositiveFinite ? targetPixelSize : CGSize(width: clamped, height: clamped)
-    }
 
     package static func resolve(
         endpointSize: CGSize, displayScale: CGFloat, naturalPixelSize: CGSize? = nil, maximumAllowedDimension: Int? = nil, quality: ImageFetchQuality = .standard, stepMultiplier: CGFloat = sqrt(2.0)
@@ -112,22 +106,32 @@ package struct ImagePixelBucket: Equatable, Hashable, Sendable {
 
 package struct ImageSourceFamily: Hashable, Sendable {
     fileprivate enum Source: Hashable, Sendable {
-        case image(ImageSource)
+        case image(ImageSource, Stat?)
+        case unknown(ImageSource, UUID)
         case raster(RasterRevision)
 
-        var urls: [URL] {
-            switch self {
-            case .image(.file(let url)), .image(.movie(let url, _)): [url]
-            case .image(.data), .raster: []
+        init(_ image: ImageSource) {
+            switch image {
+            case .data: self = .image(image, nil)
+            case .file, .movie: self = image.fileVersion.map { .image(image, $0) } ?? .unknown(image, UUID())
             }
         }
 
-        var version: Stat? {
+        var url: URL? {
             switch self {
-            case .image(let source): urls.withSecurityScope { source.fileVersion }
+            case .image(let source, _), .unknown(let source, _): source.url
             case .raster: nil
             }
         }
+
+        var matches: Bool {
+            switch self {
+            case .image(let source, let version?): source.fileVersion == version
+            case .image(_, nil), .raster, .unknown: true
+            }
+        }
+
+        func checkVersion() throws(RenderingError) { try RenderingError.require(matches, .cancelled) }
     }
 
     fileprivate let source: Source
@@ -135,8 +139,6 @@ package struct ImageSourceFamily: Hashable, Sendable {
     fileprivate let index: Int?
     fileprivate let colorSpace: CGColorSpace?
     fileprivate let range: DynamicRangeMode?
-    private let version: Stat?
-    private let selection: UUID?
 
     fileprivate init(source: Source, region: CGRect?, index: Int?, colorSpace: CGColorSpace?, range: DynamicRangeMode?) {
         self.source = source
@@ -144,31 +146,17 @@ package struct ImageSourceFamily: Hashable, Sendable {
         self.index = index
         self.colorSpace = colorSpace
         self.range = range
-        version = source.version
-        selection = source.urls.isEmpty || version != nil ? nil : UUID()
     }
 
-    package var isReusable: Bool { selection == nil }
-    package var isCurrent: Bool { isReusable && source.version == version }
-
-    fileprivate var isImmutable: Bool { source.urls.isEmpty }
-
-    fileprivate func checkVersion() throws(RenderingError) { try RenderingError.require(!isReusable || isCurrent, .cancelled) }
-
-    package static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source && lhs.version == rhs.version && lhs.selection == rhs.selection && lhs.region == rhs.region && lhs.index == rhs.index && lhs.range == rhs.range
-            && lhs.colorSpace == rhs.colorSpace
+    package var isReusable: Bool {
+        switch source {
+        case .unknown: false
+        case .image, .raster: true
+        }
     }
+    package var isCurrent: Bool { isReusable && source.matches }
 
-    package func hash(into hasher: inout Hasher) {
-        hasher.combine(source)
-        hasher.combine(version)
-        hasher.combine(selection)
-        hasher.combine(region)
-        hasher.combine(index)
-        hasher.combine(range)
-        hasher.combine(colorSpace.map { CFHash($0) })
-    }
+    fileprivate var isImmutable: Bool { source.url == nil }
 }
 
 struct DecodedPicture: Sendable {

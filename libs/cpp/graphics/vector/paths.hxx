@@ -23,7 +23,6 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/errors.hxx"
-#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
@@ -39,6 +38,11 @@ namespace graphics::vector {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [ROWS]
+
+inline auto at_row(scheduling_refusal refusal, std::size_t row) -> scheduling_refusal {
+    refusal.row = static_cast<std::uint32_t>(row) + 1U;
+    return refusal;
+}
 
 class Rows_writer {
 public:
@@ -56,19 +60,19 @@ public:
 
     auto reserve(std::size_t bytes) [[clang::lifetimebound]] -> std::span<std::byte> {
         const auto first = used_;
-        const auto end = first + bytes;
+        const auto end = std::saturating_add(first, bytes);
         used_ = scheduling::aligned(end, alignment_);
         std::ranges::fill(fits() ? room_.subspan(end, used_ - end) : std::span<std::byte>{}, std::byte{});
-        return end <= room_.size() ? room_.subspan(first, bytes) : std::span<std::byte>{};
+        return fits() ? room_.subspan(first, bytes) : std::span<std::byte>{};
     }
 
-    auto fits() const -> bool { return used_ <= room_.size(); }
+    auto fits() const -> bool { return used_ != std::numeric_limits<std::size_t>::max() && used_ <= room_.size(); }
 
     auto used() const -> std::size_t { return used_; }
 
     auto finish(const auto& header) const -> std::size_t {
         std::ranges::copy(std::as_bytes(std::span{&header, 1UZ}).first(fits() ? sizeof(header) : 0UZ), room_.begin());
-        return used_;
+        return used_ == std::numeric_limits<std::size_t>::max() ? 0UZ : used_;
     }
 
 private:
@@ -118,7 +122,7 @@ struct Box {
             const auto near = static_cast<float>(edge);
             return (double{near} - edge) * double{way} < 0 ? std::nextafter(near, way) : near;
         };
-        const auto held = shared(endless());
+        const auto held = empty() ? Box{} : endless().holds(*this) ? *this : endless();
         return {outward(held.low.x, -most), outward(held.low.y, -most), outward(held.high.x, most), outward(held.high.y, most)};
     }
 
@@ -236,8 +240,7 @@ struct Outline_tree {
     auto write(std::span<std::byte> room) const -> std::size_t {
         const auto count = static_cast<std::uint32_t>(leaves.size());
         const auto needed = field_outline_tree_size(count);
-        std::ranges::for_each(std::views::repeat(room.data(), needed <= room.size() ? 1 : 0),
-            [&](std::byte* into) { field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(into, alignof(field_tree)))); });
+        needed != 0UZ && needed <= room.size() ? field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(room.data(), alignof(field_tree)))) : void();
         return needed;
     }
 };
@@ -358,23 +361,28 @@ struct Cubic {
     }
 };
 
+inline auto cubic(simd_float2 start, simd_float2 start_control, simd_float2 end_control, simd_float2 end, float weight = 1) -> vector_curve {
+    return {.start = start, .start_control = start_control, .end_control = end_control, .end = end, .weight = weight};
+}
+
+inline auto line(simd_float2 start, simd_float2 end) -> vector_curve {
+    const auto third = (simd_double(end) - simd_double(start)) / 3.0;
+    return cubic(start, simd_float(simd_double(start) + third), simd_float(simd_double(end) - third), end);
+}
+
+MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inline auto conic(simd_float2 start, simd_float2 control, simd_float2 end, float weight = 1) -> vector_curve {
+    const auto middle = 2.0 * double{weight};
+    const auto elevated = [&](simd_float2 point) { return simd_float((simd_double(point) + middle * simd_double(control)) / (1.0 + middle)); };
+    return cubic(start, elevated(start), elevated(end), end, static_cast<float>((1.0 + middle) / 3.0));
+}
+
 struct Outlined_paths {
     vector_paths source;
     std::vector<vector_curve> curves;
     std::vector<vector_contour> contours;
     std::vector<std::uint32_t> before;
 
-    explicit Outlined_paths(const vector_paths& paths)
-        : Outlined_paths{paths, vector_paths_outline(paths, nullptr, nullptr, nullptr)} {}
-
-    static auto trace(const vector_paths& paths, float flatness = 0) -> std::expected<Outlined_paths, scheduling_refusal> {
-        const auto needs = counted(paths);
-        const auto places = data::outcomes::borrowed(static_cast<const float*>(__builtin_assume_aligned(paths.points, alignof(float))), 2U * paths.point_count);
-        return scheduling::every(scheduling::within("paths.verbs", needs.curve_count, 0U, std::uint32_t{vector_curve_limit}),
-            scheduling::within("flatness", flatness, 0, scheduling::greatest_finite),
-            scheduling::finite("paths.points", places, 2U))
-            .transform([&] { return Outlined_paths{paths, needs}; });
-    }
+    static auto trace(const vector_paths& paths, float flatness = 0) -> std::expected<Outlined_paths, scheduling_refusal>;
 
     auto paths() const -> std::span<const vector_path> { return data::outcomes::borrowed(source.paths, source.path_count); }
 
@@ -392,17 +400,13 @@ struct Outlined_paths {
             std::vector<Quadratic> made;
             const auto append = [&](const vector_curve& curve) { Cubic::of(curve).flatten(made, flatness); };
             std::ranges::for_each(own, append);
-            const simd_float2 start(own.back().end);
-            const simd_float2 end(own.front().start);
-            append({.start = start, .start_control = start + (end - start) / 3.0F, .end_control = end + (start - end) / 3.0F, .end = end, .weight = 1});
+            append(line(own.back().end, own.front().start));
             return made;
         });
     }
 
 private:
     Outlined_paths(const vector_paths& paths, vector_outline needs);
-
-    MEANING("Curves and contours of paths, vector_none curves where the verbs take other points and weights than given") static auto counted(const vector_paths& paths) -> vector_outline;
 };
 
 struct Measured_contour {
@@ -460,6 +464,8 @@ struct Measured_contour {
 struct Draws {
     std::uint32_t seed;
 
+    static auto index_of(double whole) -> std::uint32_t { return static_cast<std::uint32_t>(static_cast<std::int64_t>(std::fmod(whole, 0x1p32))); }
+
     auto word(std::uint32_t index, auto lane) const -> std::uint32_t { return shading_mixed_word(shading_mixed_word(seed ^ shading_mixed_word(std::to_underlying(lane) + 1U)) + index); }
 
     auto unit(std::uint32_t index, auto lane) const -> double { return word(index, lane) * 0x1p-32; }
@@ -472,7 +478,7 @@ struct Draws {
     auto drift(double place, auto lane) const -> double {
         const auto before = std::floor(place);
         const auto turn = 0.5 * std::numbers::pi * (place - before);
-        const auto index = static_cast<std::uint32_t>(static_cast<std::int64_t>(before));
+        const auto index = index_of(before);
         return std::cos(turn) * normal(index, lane) + std::sin(turn) * normal(index + 1U, lane);
     }
 };
@@ -504,17 +510,6 @@ MEANING("Seed of a path with these curves. One that states none keeps the draws 
 }
 
 inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
-
-inline auto cubic(simd_float2 start, simd_float2 start_control, simd_float2 end_control, simd_float2 end, float weight = 1) -> vector_curve {
-    return {.start = start, .start_control = start_control, .end_control = end_control, .end = end, .weight = weight};
-}
-
-inline auto line(simd_float2 start, simd_float2 end) -> vector_curve { return cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
-
-MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inline auto conic(simd_float2 start, simd_float2 control, simd_float2 end, float weight = 1) -> vector_curve {
-    const auto share = 1 / (1 + 2 * weight);
-    return cubic(start, share * start + 2 * weight * share * control, share * end + 2 * weight * share * control, end, (1 + 2 * weight) / 3);
-}
 
 auto totals(const std::ranges::sized_range auto& values) -> std::vector<double> {
     std::vector<double> sums(values.size() + 1U);

@@ -47,7 +47,7 @@ enum ShortcutHintPhase: Equatable, Sendable {
     @ObservationIgnored private var phase = ShortcutHintPhase.idle
     @ObservationIgnored private var reveal: Task<Void, any Error>?
 
-    func follow(_ held: EventModifiers, isUsed: Bool, under policy: ShortcutHintPolicy) {
+    func follow(_ held: EventModifiers, isUsed: Bool, under policy: ShortcutHintPolicy, clock: any Clock<Duration>) {
         let previous = phase
         self.held = held
         phase = previous.next(holding: held, isUsed: isUsed, under: policy)
@@ -56,7 +56,7 @@ enum ShortcutHintPhase: Equatable, Sendable {
         case (.waiting, .waiting): ()
         case (_, .waiting):
             reveal = Task { [weak self] in
-                try await Task.sleep(for: policy.delay)
+                try await clock.sleep(for: policy.delay)
                 try Task.checkCancellation()
                 self?.show()
             }
@@ -72,13 +72,11 @@ private struct ShortcutHint: ViewModifier {
     let alignment: Alignment
 
     @Environment(\.commandCenter) private var center
-    @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         let shortcut = center?.hint(for: id)
-        content.overlay(alignment: alignment) {
-            shortcut.map { shortcut in ShortcutBadge(shortcut).surface(.panel, in: theme.surfaceShape(.control)).fixedSize().allowsHitTesting(false).accessibilityHidden(true).transition(.opacity) }
-        }.motionAnimation(.snappy, value: shortcut)
+        content.overlay(alignment: alignment) { shortcut.map { shortcut in ShortcutBadge(shortcut).fixedSize().allowsHitTesting(false).accessibilityHidden(true).transition(.opacity) } }
+            .motionAnimation(.snappy, value: shortcut)
     }
 }
 

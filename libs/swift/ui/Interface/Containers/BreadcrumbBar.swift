@@ -16,6 +16,10 @@ public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
     public var maximumCrumbs: Int
+    public var separatorSymbol = "chevron.forward"
+    public var overflowSymbol = "ellipsis"
+    public var currentRole: Typography.Role = .headline
+    public var ancestorRole: Typography.Role = .callout
 
     public init(maximumCrumbs: Int = 12) { self.maximumCrumbs = max(2, maximumCrumbs) }
 
@@ -38,7 +42,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
         ViewThatFits(in: .horizontal) { ForEach(metrics.hiddenCounts(for: items.count), id: \.self) { hidden in row(hiding: hidden) } }.accessibilityElement(children: .contain)
     }
 
-    private var separator: some View { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
+    private var separator: some View { SystemSymbol(metrics.separatorSymbol).resolved.image.font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
 
     private func row(hiding count: Int) -> some View {
         let lastID = items.last?.id
@@ -60,10 +64,10 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis")
+                SystemSymbol(metrics.overflowSymbol).resolved.image.accessibilityHidden(true)
             }.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().accessibilityLabel(Text("\(hidden.count) more", bundle: .module))
             separator
-        }.font(theme.typography.callout).foregroundStyle(.theme(.secondary))
+        }.textRole(metrics.ancestorRole).foregroundStyle(.theme(.secondary))
     }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
@@ -97,13 +101,14 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
             }
 
             isCurrent ? nil : separator
-        }.textRole(isCurrent ? .headline : .callout).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(isCurrent ? .isSelected : []).help(
-            Text(item.title))
+        }.textRole(isCurrent ? metrics.currentRole : metrics.ancestorRole).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(
+            isCurrent ? .isSelected : []
+        ).help(Text(item.title))
     }
 
     private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {
         HStack(spacing: theme.spacing.xxs) {
-            item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+            item.systemImage.map { SystemSymbol($0).resolved.image.accessibilityHidden(true) }
             Text(item.title).lineLimit(1).truncationMode(.middle)
         }
     }

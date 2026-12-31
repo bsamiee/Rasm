@@ -20,21 +20,21 @@ public import SimulationLayout
         let share: Double
         let time: Double
 
-        func lane(_ lane: Int, in unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0) -> Field {
+        func lane(_ lane: Int, in unit: parameter_unit = .one, scale: Float = 1, offset: Float = 0) -> Field {
             grid.field(of: states, share: share, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
         }
 
         func height(in unit: parameter_unit, scale: Float) -> Field { grid.field(of: heights, share: share, lanes: 0..<1, unit: unit, scale: scale) }
 
         func field(_ reading: simulation_reaction_quantity, heightScale: Float) -> Field {
-            var came: Field { reached(3, in: parameter_unit_one).combined(.above, with: .value(-0.5)) }
+            var came: Field { reached(3, in: .one).combined(.above, with: .value(-0.5)) }
             return switch reading {
             case .amount: lane(0)
             case .second: lane(1)
-            case .height: height(in: parameter_unit_meter, scale: heightScale)
-            case .arrival: Field.value(Float(time)).combined(.over, with: reached(2, in: parameter_unit_second), within: came)
-            case .age: reached(2, in: parameter_unit_second, scale: -1, offset: Float(time)).combined(.product, with: came)
-            case .distance: reached(3, in: parameter_unit_meter)
+            case .height: height(in: .meter, scale: heightScale)
+            case .arrival: Field.value(Float(time)).combined(.over, with: reached(2, in: .second), within: came)
+            case .age: reached(2, in: .second, scale: -1, offset: Float(time)).combined(.product, with: came)
+            case .distance: reached(3, in: .meter)
             }
         }
 
@@ -59,8 +59,8 @@ public import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union([.clock, spots.drivers]) }
-    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
+    public var drivers: EffectDriver { followed.drivers.union([.clock, spots.drivers]) }
+    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] + followed.authoredColors + spots.authoredColors }
 
     private var followed: [Field] { [raised, quieted, rates, pace, grain, walls].compactMap(\.self) }
 
@@ -81,10 +81,8 @@ public import SimulationLayout
 
     // --- [DRAWING]
 
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
-
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try textures.inked(by: authoredColors, opacity: opacity, in: frame, label: "Effects.Reaction", into: &graph) { inks, graph throws(RenderingError) in
+        try textures.inked(by: [primaryColor, secondaryColor], opacity: opacity, in: frame, label: "Effects.Reaction", into: &graph) { inks, graph throws(RenderingError) in
             pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
         }
     }

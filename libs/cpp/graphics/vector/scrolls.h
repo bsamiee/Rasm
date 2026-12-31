@@ -54,11 +54,11 @@ MEANING("Grow into the largest gaps found in an even-odd region or a strip along
 vector_paths_scroll(const vector_scroll* scroll,
     const vector_paths* region,
     const vector_paths* guide,
-    const vector_paths* _Nullable leaves,
+    const vector_paths* _Nullable COUNTED_BY(leaf_count) leaves,
     size_t leaf_count,
-    const field_knot* _Nullable widths,
+    const field_knot* _Nullable COUNTED_BY(width_count) widths,
     size_t width_count,
-    void* _Nullable storage,
+    void* _Nullable SIZED_BY(size) storage,
     size_t size,
     scheduling_refusal* _Nullable refusal);
 

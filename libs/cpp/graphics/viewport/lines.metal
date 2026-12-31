@@ -49,9 +49,13 @@ struct Level_steps {
     int3 above;
 
     static auto of(const viewport_level level, const float3 values) -> Level_steps {
-        const float3 risen = values - level.first;
-        const float3 steps = metal::isinf(level.interval) ? metal::select(float3(-1.0F), float3(0.0F), risen >= 0.0F) : metal::floor(risen / level.interval);
-        return {int3(metal::clamp(steps, -1.0F, float(metal::min(level.count, uint(viewport_most_steps))) - 1.0F))};
+#pragma METAL fp math_mode(safe)
+        const auto crossed = [&] {
+            const float3 risen = values - level.first;
+            const float3 steps = metal::isinf(level.interval) ? metal::select(float3(-1.0F), float3(0.0F), risen >= 0.0F) : metal::floor(risen / level.interval);
+            return int3(metal::clamp(steps, -1.0F, float(metal::min(level.count, uint(viewport_most_steps))) - 1.0F));
+        };
+        return {level.count > 0U && level.interval > 0.0F && metal::isfinite(level.first) && present(values) ? crossed() : int3(-1)};
     }
 
     auto lowest() const -> int { return metal::min3(above.x, above.y, above.z); }
@@ -68,7 +72,30 @@ struct Line_source {
 
     template <typename Visit>
     auto each_line(const uint index, const Visit& visit) const -> uint {
-        return index < lines->edges ? of_edge(index, visit) : of_triangle(index - lines->edges, visit);
+        const bool edge = index < lines->edges;
+        const uint row = edge ? index : index - lines->edges;
+        const auto first = [&](const uint at) { return edge ? topologies[at].first_edge : topologies[at].first_triangle; };
+        const uint after = partition_point(0U, lines->bodies, [&](const uint at) { return first(at) <= row; });
+        const auto drawn = [&] {
+            const uint number = after - 1U;
+            const uint place = row - first(number);
+            const device viewport_body& body = bodies[number];
+            const device viewport_topology& topology = topologies[number];
+            const uint vertices = metal::subsat(after < lines->bodies ? topologies[after].first_vertex : lines->vertices, topology.first_vertex);
+            const uint faces = metal::subsat(after < lines->bodies ? topologies[after].first_triangle : lines->triangles, topology.first_triangle);
+            const auto covers = [&](const uint face) {
+                const uint at = 3U * face;
+                return face < faces && face <= (~0U - 2U) / 3U && body.draws(face) && body.triangles != nullptr && topology.sides != nullptr
+                    && metal::max3(body.triangles[at], body.triangles[at + 1U], body.triangles[at + 2U]) < vertices;
+            };
+            const auto beside = [&] {
+                const viewport_edge held = topology.edges[place];
+                const auto attached = [&](const uint face) { return face == viewport_none || covers(face); };
+                return metal::max(held.ends[0], held.ends[1]) < vertices && attached(held.faces[0]) && attached(held.faces[1]) ? of_edge(number, place, held, visit) : 0U;
+            };
+            return body.positions == nullptr ? 0U : edge ? (topology.edges != nullptr && place < topology.drawn_edges ? beside() : 0U) : covers(place) ? of_triangle(number, place, visit) : 0U;
+        };
+        return after > 0U ? drawn() : 0U;
     }
 
 private:
@@ -93,12 +120,9 @@ private:
     }
 
     template <typename Visit>
-    auto of_edge(const uint index, const Visit& visit) const -> uint {
-        const uint number = partition_point(0U, lines->bodies, [&](const uint at) { return topologies[at].first_edge <= index; }) - 1U;
+    auto of_edge(const uint number, const uint place, const viewport_edge edge, const Visit& visit) const -> uint {
         const device viewport_body& body = bodies[number];
         const device viewport_topology& topology = topologies[number];
-        const uint place = index - topology.first_edge;
-        const viewport_edge edge = topology.edges[place];
         const graphics::viewport::Placement placement = graphics::viewport::Placement::of(body);
         const float3 start = placement.point(float3(body.positions[edge.ends[0]]));
         const float3 end = placement.point(float3(body.positions[edge.ends[1]]));
@@ -168,12 +192,10 @@ private:
     }
 
     template <typename Visit>
-    auto of_triangle(const uint index, const Visit& visit) const -> uint {
-        const uint number = partition_point(0U, lines->bodies, [&](const uint at) { return topologies[at].first_triangle <= index; }) - 1U;
+    auto of_triangle(const uint number, const uint face, const Visit& visit) const -> uint {
         const device viewport_body& body = bodies[number];
         const device viewport_topology& topology = topologies[number];
         constant viewport_section& section = lines->section;
-        const uint face = index - topology.first_triangle;
         const graphics::viewport::View view = graphics::viewport::View::from(section.camera);
         const Triangle triangle = Triangle::of(body, graphics::viewport::Placement::of(body), face);
         const viewport_identity own = body.identity(face);
@@ -196,11 +218,11 @@ private:
                     return topology.attributes != nullptr ? each_corner([&](const int corner) { return topology.attributes[body.triangles[3U * face + uint(corner)]]; }) : float3(NAN);
                 }
             };
-            const float3 values = measured();
+            const float3 values = level.cut <= section.cut.count ? measured() : float3(NAN);
             const Level_steps steps = Level_steps::of(level, values);
             const bool chosen = level.material == viewport_every_surface || level.material == own.material;
             const uint pen = chosen ? pen_of(uint(level.kind)) : uint(viewport_none);
-            const uint count = pen != viewport_none && present(values) ? steps.count() : 0U;
+            const uint count = pen != viewport_none ? steps.count() : 0U;
             visit(rank, count, [&](const uint at) -> viewport_segment {
                 const int step = steps.lowest() + 1 + int(at);
                 const float value = step == 0 ? level.first : metal::fma(float(step), level.interval, level.first);
@@ -679,18 +701,19 @@ static inline auto stroke_of(const viewport_pen pen, const viewport_line_state s
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_ribbons(device vector_ribbon* const ribbons [[buffer(0)]],
-    const device Run* const states [[buffer(1)]],
-    const device uint* const events [[buffer(2)]],
-    const device viewport_line_sample* const samples [[buffer(3)]],
-    const device viewport_segment* const segments [[buffer(4)]],
-    const device uint* const starts [[buffer(5)]],
-    const device uint* const firsts [[buffer(6)]],
-    const device vector_contour* const chains [[buffer(7)]],
-    constant uint& rows [[buffer(8)]],
-    constant uint& drawn [[buffer(9)]],
-    constant uint& count [[buffer(10)]],
-    constant viewport_lines& lines [[buffer(11)]],
-    constant viewport_pen* const pens [[buffer(12)]],
+    device metal::atomic_uint& overflow [[buffer(1)]],
+    const device Run* const states [[buffer(2)]],
+    const device uint* const events [[buffer(3)]],
+    const device viewport_line_sample* const samples [[buffer(4)]],
+    const device viewport_segment* const segments [[buffer(5)]],
+    const device uint* const starts [[buffer(6)]],
+    const device uint* const firsts [[buffer(7)]],
+    const device vector_contour* const chains [[buffer(8)]],
+    constant uint& rows [[buffer(9)]],
+    constant uint& drawn [[buffer(10)]],
+    constant uint& count [[buffer(11)]],
+    constant viewport_lines& lines [[buffer(12)]],
+    constant viewport_pen* const pens [[buffer(13)]],
     const uint index [[thread_position_in_grid]]) {
     const auto written = [&] {
         const uint before = events[index];
@@ -736,9 +759,9 @@ static inline auto stroke_of(const viewport_pen pen, const viewport_line_state s
             const uint at = before + uint(run.starting);
             const bool over_seam = path.closed && at == first;
             const uint ribbon = ((over_seam ? events[path.first + path.count] : at) - 1U) / 2U;
-            vector_ribbon_end end = anchored(true);
-            end.piece += over_seam ? pieces : 0U;
-            ribbons[ribbon].end = end;
+            const vector_ribbon_end end = anchored(true);
+            const ulong last = ulong(end.piece) + (over_seam ? pieces : 0U);
+            last <= UINT_MAX ? void(ribbons[ribbon].end = {uint(last), end.share, end.values}) : metal::atomic_store_explicit(&overflow, 1U, metal::memory_order_relaxed);
         };
         run.starting || rounded ? started() : void();
         run.ending ? ended() : void();
@@ -753,6 +776,8 @@ static inline auto stroke_of(const viewport_pen pen, const viewport_line_state s
     const device Chain_count& chains [[buffer(2)]],
     const device Chain_count& samples [[buffer(3)]],
     const device Chain_count& joints [[buffer(4)]],
-    const device Chain_count& ribbons [[buffer(5)]]) {
-    counts = {segments.needed, chains.held, samples.needed, joints.needed, ribbons.needed, ribbons.held};
+    const device Chain_count& ribbons [[buffer(5)]],
+    const device uint& overflow [[buffer(6)]]) {
+    const Chain_count runs = overflow != 0U ? Chain_count{0U, uint(vector_none)} : Chain_count(ribbons);
+    counts = {segments.needed, chains.held, samples.needed, joints.needed, runs.needed, runs.held, 1U, 1U};
 }

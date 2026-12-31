@@ -1,7 +1,6 @@
 internal import Concurrency
 internal import CustomDump
 internal import Foundation
-internal import Synchronization
 internal import Testing
 
 @testable internal import TestSupport
@@ -28,21 +27,16 @@ private func abandon(_ file: URL, epoch: String = "", sourceLocation: SourceLoca
 
     // --- [OWNERS]
 
-    @Test func holdersOfOneFileTakeTurns() async throws {
-        let count = Mutex(0)
-        try await withThrowingTaskGroup { group in
-            (0..<64).forEach { _ in
-                group.addTask { [lock, refuse] in
-                    try await lock.withLock(recover: refuse) {
-                        let seen = count.withLock(\.self)
-                        await Task.yield()
-                        count.withLock { count in count = seen + 1 }
-                    }
-                }
-            }
-            try await group.waitForAll()
+    @Test func bothContendersEnterOnlyAfterTheOwnerLeaves() async throws {
+        let turns = Recorded<Int>()
+        let contenders = try await lock.withLock(recover: refuse) {
+            defer { turns.append(0) }
+            return [1, 2].map { id in Task.immediate { [lock, refuse] in try await lock.withLock(recover: refuse) { turns.append(id) } } }
         }
-        expectNoDifference(count.withLock(\.self), 64)
+        let results = await [contenders[0].result, contenders[1].result]
+        try results.forEach { result in try result.get() }
+        #expect(turns.elements.first == 0)
+        expectNoDifference(turns.elements.dropFirst().sorted(), [1, 2])
     }
 
     @Test func aHolderThatDiedMakesTheNextOneRecoverFirst() async throws {
@@ -57,10 +51,28 @@ private func abandon(_ file: URL, epoch: String = "", sourceLocation: SourceLoca
         expectNoDifference(turns.elements, ["recovered", "ran", "ran again"])
     }
 
-    @Test func aRefusedRecoveryLeavesTheDeadOwnerForTheNextTurn() async throws {
-        try await abandon(file)
-        await #expect(throws: Refusal()) { try await lock.withLock(recover: refuse) { Issue.record("The body ran after recovery failed") } }
-        try await confirmation { recovered in try await lock.withLock(recover: { _ in recovered() }) {} }
+    enum Abandoned: CaseIterable, Codable { case owner, borrower, incomplete }
+
+    @Test(arguments: Abandoned.allCases) func aRefusedRecoveryLeavesTheSameMarkForTheNextHolder(_ abandoned: Abandoned) async throws {
+        switch abandoned {
+        case .owner: try await abandon(file)
+        case .borrower: try await lock.withLock { try await abandon(file) }
+        case .incomplete: try Data(#"{"name":"A ca"#.utf8).write(to: file)
+        }
+        let requests = Recorded<String>()
+        await #expect(throws: Refusal()) {
+            try await lock.withLock(recover: { holder in
+                requests.append(holder)
+                throw Refusal()
+            }, { Issue.record("The body ran after recovery failed") })
+        }
+        try await lock.withLock(recover: requests.append) {}
+        let first = try #require(requests.elements.first)
+        expectNoDifference(requests.elements, [first, first])
+        switch abandoned {
+        case .owner, .borrower: #expect(first.hasPrefix("A child process in process "))
+        case .incomplete: #expect(first == "An unknown process in process 0")
+        }
         try await lock.withLock(recover: refuse) {}
     }
 
@@ -91,31 +103,12 @@ private func abandon(_ file: URL, epoch: String = "", sourceLocation: SourceLoca
         try await lock.withLock(recover: refuse) {}
     }
 
-    @Test func aHolderThatDiedWhileWritingItsMarkIsRecoveredFrom() async throws {
-        try Data(#"{"name":"A ca"#.utf8).write(to: file)
-        await #expect(throws: Refusal()) { try await lock.withLock(recover: refuse) {} }
-        try await confirmation { recovered in try await lock.withLock(recover: { _ in recovered() }) {} }
-        try await lock.withLock(recover: refuse) {}
-    }
-
     @Test func aHolderThatDiedInAnotherEpochHoldsNothing() async throws {
         try await abandon(file, epoch: "before the restart")
         try await MachineLock(file, epoch: "after the restart").withLock(recover: refuse) {}
     }
 
     // --- [BORROWERS]
-
-    @Test func aParentThatFinishesDoesNotHideItsChildsDeath() async throws {
-        try await lock.withLock { try await abandon(file) }
-        await #expect(throws: Refusal()) { try await lock.withLock(recover: refuse) { Issue.record("The body ran after borrower recovery failed") } }
-        try await confirmation { recovered in
-            try await lock.withLock(recover: { holder in
-                #expect(holder.hasPrefix("A child process in process "))
-                recovered()
-            }) {}
-        }
-        try await lock.withLock(recover: refuse) {}
-    }
 
     @Test func aRefusedBorrowerRecoveryRemainsOutstanding() async throws {
         try await lock.withLock {

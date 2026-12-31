@@ -198,22 +198,23 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
             let other = try await reads.next(isolation: #isolation)?.get().text
             try allow(0)
             let refused = await reads.next(isolation: #isolation)
-            #expect(refused?[case: \.failure] != nil)
+            let failure = try #require(refused?[case: \.failure])
+            #expect(failure[case: \.system]?.0 == .permissionDenied || failure[case: \.cocoa]?.code == .fileReadNoPermission, "\(failure)")
             try allow(0o700)
             let writer = try FileHandle(forWritingTo: file)
             try writer.seekToEnd()
             try writer.write(contentsOf: Data("over\nlast\n".utf8))
             try writer.close()
-            var texts = [first, other]
-            while texts.last != "last", let line = await reads.next(isolation: #isolation) { texts += [line[case: \.success]?.text].filter { text in text != nil } }
-            expectNoDifference(texts, ["first", "other", "held over", "last"])
+            let resumed = try await lines(of: updates, until: ["last"])
+            expectNoDifference([first, other], ["first", "other"])
+            expectNoDifference(resumed.map(\.text), ["held over", "last"])
         }
     }
 
     @Test func followReportsAFolderItCannotWatchAndEnds() async throws {
         let remote = LogLine.Folder(url: try #require(URL(string: "https://example.com/logs")))
-        let results = await LogLine.follow(in: remote) { reads in await reads.reduce(into: [Bool?]()) { results, line in results.append(line[case: \.failure]?.is(\.invalidPath)) } }
-        expectNoDifference(Set(results), [true])
+        let results = await LogLine.follow(in: remote) { reads in await reads.reduce(into: [URL?]()) { results, line in results.append(line[case: \.failure]?[case: \.invalidPath]) } }
+        expectNoDifference(results, [remote.url])
     }
 
     @Test(arguments: Departure.allCases) fileprivate func leavingWhileALineWaitsClosesItsFile(departure: Departure) async throws {
@@ -223,7 +224,8 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
             await Result {
                 try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
                     try Data("first\npending\n".utf8).write(to: current)
-                    _ = await updates.first { _ in true }
+                    let first = try await updates.first { _ in true }?.get()
+                    #expect(first?.text == "first")
                     #expect(try isOpen())
                     switch departure {
                     case .returned: ()
@@ -235,6 +237,7 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
             }
         }.value
         expectNoDifference(left[case: \.failure] as? Errno, departure == .thrown ? .ioError : nil)
+        expectNoDifference(left[case: \.success], departure == .thrown ? nil : true)
         #expect(try !isOpen())
     }
 

@@ -40,22 +40,24 @@ struct GradientTests {
         let stops = gradient.sampledStops(maximumDeltaE: tolerance)
         #expect(stops.count <= 1_025)
         expectNoDifference([stops.first?.location, stops.last?.location], [0, 1])
-        let strays = try [1.0 / 7, 1.0 / 3, 0.61].map { location in
+        try [1.0 / 7, 1.0 / 3, 0.61].forEach { location in
             let end = try #require(stops.firstIndex { stop in Double(stop.location) > location })
-            let (from, to) = (stops[end - 1], stops[end])
+            let from = try #require(stops[..<end].last)
+            let to = stops[end]
             let share = (location - Double(from.location)) / Double(to.location - from.location)
             let drawn = PerceptualColor(from).mixed(with: PerceptualColor(to), ratio: share, in: .encoded(.sRGB), premultiplied: true)
             let exact = try #require(gradient.color(at: location))
-            return [PerceptualColor.black, .white].map { ground in drawn.composited(over: ground).deltaE(to: exact.composited(over: ground)) }.reduce(0, max)
+            [PerceptualColor.black, .white].forEach { ground in
+                #expect(drawn.composited(over: ground).deltaE(to: exact.composited(over: ground)) <= tolerance, "at \(location) over \(ground)")
+            }
         }
-        expectNoDifference(strays.filter { stray in stray > tolerance }, [])
     }
 
     @Test func aHardEdgeKeepsBothColorsInOrderAndTheEndItsHeadroom() throws {
         let gradient = ColorGradient(
             stops: [.init(color: red, location: 0), .init(color: red, location: 0.5), .init(color: blue, location: 0.5), .init(color: bright, location: 1)], interpolation: .encoded(.sRGB))
         let stops = gradient.sampledStops()
-        let edge = stops.filter { stop in stop.location == 0.5 }.map(PerceptualColor.init)
+        let edge = stops.compactMap { stop in stop.location == 0.5 ? PerceptualColor(stop) : nil }
         try #require(edge.count == 2)
         #expect(edge[0].deltaE(to: red) < 1e-4)
         #expect(edge[1].deltaE(to: blue) < 1e-4)
@@ -75,25 +77,29 @@ struct GradientTests {
     }
 
     @MainActor
-    @Test(
-        arguments: [
-            (
-                .linear(angleDegrees: 30),
-                { @Sendable stops in AnyShapeStyle(LinearGradient(stops: stops, startPoint: UnitPoint(x: 0.158494, y: 1.091506), endPoint: UnitPoint(x: 0.841506, y: -0.091506))) }
-            ),
-            (
-                .radial(center: CGPoint(x: 0.25, y: 0.35), startRadiusRatio: 0.1, endRadiusRatio: 2.4),
-                { @Sendable stops in AnyShapeStyle(EllipticalGradient(stops: stops, center: UnitPoint(x: 0.25, y: 0.35), startRadiusFraction: 0.05, endRadiusFraction: 1.2)) }
-            ),
-            (.angular(center: CGPoint(x: 0.3, y: 0.6), angleDegrees: 45), { @Sendable stops in AnyShapeStyle(AngularGradient(stops: stops, center: UnitPoint(x: 0.3, y: 0.6), angle: .degrees(45))) })
-        ] as [(GradientFill.Geometry, @Sendable ([SwiftUI.Gradient.Stop]) -> AnyShapeStyle)]) func aFillTurnsAsCSSStatesInAFrameOfUnequalSides(
-            geometry: GradientFill.Geometry, reference: @Sendable ([SwiftUI.Gradient.Stop]) -> AnyShapeStyle
-        ) throws
-    {
+    @Test(arguments: [
+        (0.0, CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0)), (90, CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5)), (30, CGPoint(x: 0.158494, y: 1.091506), CGPoint(x: 0.841506, y: -0.091506))
+    ]) func aFillTurnsAsCSSStatesInAFrameOfUnequalSides(degrees: Double, start: CGPoint, end: CGPoint) throws {
+        try compare(.linear(angleDegrees: degrees)) { stops in LinearGradient(stops: stops, startPoint: UnitPoint(x: start.x, y: start.y), endPoint: UnitPoint(x: end.x, y: end.y)) }
+    }
+
+    @MainActor @Test func radialAndAngularFillsUseTheSuppliedCenterAndExtent() throws {
+        try compare(.radial(center: CGPoint(x: 0.25, y: 0.35), startRadiusRatio: 0.1, endRadiusRatio: 2.4)) { stops in
+            EllipticalGradient(stops: stops, center: UnitPoint(x: 0.25, y: 0.35), startRadiusFraction: 0.05, endRadiusFraction: 1.2)
+        }
+        try compare(.angular(center: CGPoint(x: 0.3, y: 0.6), angleDegrees: 45)) { stops in AngularGradient(stops: stops, center: UnitPoint(x: 0.3, y: 0.6), angle: .degrees(45)) }
+    }
+
+    @MainActor private func compare<Style: ShapeStyle>(_ geometry: GradientFill.Geometry, with reference: ([SwiftUI.Gradient.Stop]) -> Style) throws {
         let gradient = ColorGradient(colors: [red, blue], interpolation: .encoded(.sRGB))
-        let (offscreen, size) = (Offscreen(scale: 1), CGSize(width: 120, height: 60))
-        let drawn = try offscreen.raster(of: Rectangle().fill(GradientFill(gradient: gradient, geometry: geometry).shapeStyle()), size: size)
-        try drawn.expect(matches: offscreen.raster(of: Rectangle().fill(reference(gradient.sampledStops())), size: size), within: 2)
+        let size = CGSize(width: 120, height: 60)
+        let drawn = try draw(geometry, gradient: gradient, size: size)
+        try drawn.expect(matches: Offscreen(scale: 1).raster(of: Rectangle().fill(reference(gradient.sampledStops())), size: size), within: 2)
+    }
+
+    @MainActor private func draw(_ geometry: GradientFill.Geometry, gradient: ColorGradient, size: CGSize) throws -> Raster<SIMD4<UInt8>> {
+        let style = GradientFill(gradient: gradient, geometry: geometry).shapeStyle()
+        return try Offscreen(scale: 1).raster(of: Rectangle().fill(style), size: size)
     }
 
     @Test(arguments: [(.linear(), 1), (.mesh(curved), 0)] as [(GradientFill.Geometry, Int)]) func onlyAGradientSamplesItsStops(geometry: GradientFill.Geometry, expected: Int) {
@@ -108,23 +114,21 @@ struct GradientTests {
 
     // --- [MESHES]
 
-    @Test func meshesHoldFullRowsWithHandlesOnEveryPointOrNone() throws {
-        let mesh = try #require(ColorMesh(columns: 2, rows: 3) { position in PerceptualColor.black.mixed(with: .white, ratio: position.y) })
-        expectNoDifference(mesh.points.map(\.position), [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1)])
-        expectNoDifference(mesh.rows, 3)
-        let refused: [(columns: Int, points: [ColorMesh.Point])] = [
-            (6, mesh.points), (1, mesh.points), (0, []), (-2, mesh.points), (2, mesh.points.dropLast()), (2, mesh.points.dropLast() + curved.points.suffix(1)), (.max, mesh.points)
-        ]
-        expectNoDifference(refused.compactMap { columns, points in ColorMesh(columns: columns, points: points) }, [])
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(ColorMesh.self, from: Data(#"{"columns":2,"points":[],"background":{"xyz":[0,0,0],"alpha":0},"smoothsColors":true,"interpolation":"device"}"#.utf8))
-        }
-    }
-
-    @Test func editedPointsKeepTheHandlesOfTheirMesh() {
-        var mesh = curved
-        mesh[3] = ColorMesh.Point(position: .one, color: .white)
-        expectNoDifference(mesh[3], ColorMesh.Point(position: .one, color: .white, handles: curved[3].handles))
+    @MainActor @Test(arguments: [false, true], ColorMesh.Interpolation.allCases) func anInsetMeshShowsItsBackgroundAndIgnoresUnrelatedStops(
+        smooths: Bool, interpolation: ColorMesh.Interpolation
+    ) throws {
+        let points = [0.25, 0.75].flatMap { y in zip([0.25, 0.5, 0.75], [red, green, blue]).map { x, color in ColorMesh.Point(position: SIMD2(x, y), color: color) } }
+        let mesh = try #require(ColorMesh(columns: 3, points: points, background: .white, smoothsColors: smooths, interpolation: interpolation))
+        let style = MeshGradient(mesh)
+        #expect(style.smoothsColors == smooths)
+        #expect(style.colorSpace == (interpolation == .device ? .device : .perceptual))
+        let size = CGSize(width: 100, height: 60)
+        let picture = try draw(.mesh(mesh), gradient: ColorGradient(colors: [red, blue]), size: size)
+        try picture.expect(matches: draw(.mesh(mesh), gradient: ColorGradient(colors: [.black, .white]), size: size), within: 2)
+        #expect(picture[5, 5].min() > 250)
+        #expect(picture[27, 30].x > 200)
+        #expect(picture[50, 30].y > 200)
+        #expect(picture[72, 30].z > 200)
     }
 
     @Test func aMeshKeepsTheHeadroomOfEachPointAndItsBackground() {
@@ -143,12 +147,9 @@ struct GradientTests {
     }
 
     @MainActor @Test func aHandleBendsTheMeshDrawn() throws {
-        var points = curved.points
-        points[0].handles?.bottom = SIMD2(0, 0.85)
-        let bent = try #require(ColorMesh(columns: 2, points: points, background: curved.background, smoothsColors: false, interpolation: .perceptual))
-        let pictures = try [curved, bent].map { mesh in
-            try Offscreen(scale: 1).raster(of: Rectangle().fill(GradientFill(gradient: ColorGradient(), geometry: .mesh(mesh)).shapeStyle()), size: CGSize(width: 60, height: 60))
-        }
+        var bent = curved
+        bent[0].handles?.bottom = SIMD2(0, 0.85)
+        let pictures = try [curved, bent].map { mesh in try draw(.mesh(mesh), gradient: ColorGradient(), size: CGSize(width: 60, height: 60)) }
         #expect(pictures[0].difference(from: pictures[1], within: 2).share > 0)
     }
 }

@@ -118,6 +118,7 @@ extension ProcessInstance {
     package func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(mapping: { $0 }, body) }
 
     package func read<Value, Failure: Error>(mapping map: (Errno) -> Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
+        try Failure.require(pid > 0, map(.noSuchProcess))
         let result = Result(catching: body)
         return switch (Result(catching: requireLive), result) {
         case (.failure(.noSuchProcess), _): throw map(.noSuchProcess)
@@ -130,7 +131,8 @@ extension ProcessInstance {
     func requireLive() throws(Errno) { try Errno.require(Self.record(of: pid).instance == self, .noSuchProcess) }
 
     func sample<Value>(_ body: () throws(Errno) -> (Value, proc_bsdinfo)) throws(Errno) -> Value {
-        switch Result(catching: body) {
+        try Errno.require(pid > 0, .noSuchProcess)
+        return switch Result(catching: body) {
         case .failure(let failure): throw hasExited ? .noSuchProcess : failure
         case .success(let (value, process)) where Record(process).living() == self: value
         case .success: throw .noSuchProcess
@@ -216,7 +218,10 @@ extension ProcessInstance {
 
     public func workingDirectory() throws(Errno) -> FilePath {
         let directory = try read { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir.vip_path
-        let path = withUnsafeBytes(of: directory) { bytes in unsafe FilePath(platformString: Array(bytes.bindMemory(to: CChar.self))) }
+        let path = try withUnsafeBytes(of: directory) { bytes throws(Errno) in
+            try unsafe Errno.require(bytes.contains(0), .fileNameTooLong)
+            return unsafe FilePath(platformString: Array(bytes.bindMemory(to: CChar.self)))
+        }
         try Errno.require(!path.isEmpty, .noSuchFileOrDirectory)
         return path
     }
@@ -241,7 +246,10 @@ extension ProcessInstance {
         }
     }
 
-    private static func executable(of pid: pid_t) throws(Errno) -> FilePath { try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) } }
+    private static func executable(of pid: pid_t) throws(Errno) -> FilePath {
+        try Errno.require(pid > 0, .noSuchProcess)
+        return try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) }
+    }
 
     private static func executable(_ query: (inout [CChar], UInt32) -> Int32) throws(Errno) -> FilePath {
         try FilePath(capacity: 4 * Int(MAXPATHLEN)) { path, capacity in

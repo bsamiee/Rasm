@@ -23,7 +23,10 @@ public struct SolvedColorScheme: Hashable, Sendable {
         case light
         case dark
 
-        public init(canvas: PerceptualColor) { self = PerceptualColor.white.margin(.text, against: [canvas]) > PerceptualColor.black.margin(.text, against: [canvas]) ? .dark : .light }
+        public init(canvas: PerceptualColor) {
+            let evaluation = Contrast.Evaluation(backdrops: [canvas])
+            self = evaluation.margin(of: .white, .text) > evaluation.margin(of: .black, .text) ? .dark : .light
+        }
     }
 
     public enum Role: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
@@ -240,22 +243,29 @@ public struct SolvedColorScheme: Hashable, Sendable {
         let derivations = Derivation.modes(of: configuration)
         let (light, dark) = (derivations.light.solved(), derivations.dark.solved())
         let gap = configuration.policy.chartSeparation * configuration.distinction
-        let (limit, levels) = (configuration.policy.chartCandidateLimit, configuration.chartContrast.count)
-        func admitted(_ tone: Contrast.Solution, apartFrom others: [Sight]) -> (color: PerceptualColor, sights: [Sight])? {
-            let sights = tone.isMet && gap > 0 ? [Sight(tone.color)] : []
-            return tone.isMet && product(sights, others).allSatisfy { sight, other in sight.distance(to: other) >= gap } ? (tone.color, sights) : nil
+        let keys = 0..<max(0, configuration.policy.chartCandidateLimit)
+        func admitted(_ tone: Contrast.Solution, apartFrom others: some Sequence<Sight>) -> (color: PerceptualColor, sight: Sight?)? {
+            let sight = tone.isMet && gap > 0 ? Sight(tone.color) : nil
+            let distinct = sight.map { sight in others.allSatisfy { other in sight.distance(to: other) >= gap } } ?? true
+            return tone.isMet && distinct ? (tone.color, sight) : nil
         }
-        let start = (key: 0, misses: 0, light: [Sight](), dark: [Sight]())
+        let start = (keys: keys.makeIterator(), misses: 0, accepted: [(light: Sight, dark: Sight)]())
         let attempts = sequence(state: start) { state -> (key: Int, light: PerceptualColor, dark: PerceptualColor)?? in
-            let isOpen = state.key < limit && state.misses < levels
-            let bright = isOpen ? admitted(light.candidate(state.key), apartFrom: state.light) : nil
-            let pair = bright.flatMap { bright in admitted(dark.candidate(state.key), apartFrom: state.dark).map { dim in (bright: bright, dim: dim) } }
-            let entry = pair.map { pair in (key: state.key, light: pair.bright.color, dark: pair.dim.color) }
-            state.key += 1
-            state.misses = pair == nil ? state.misses + 1 : 0
-            state.light += pair?.bright.sights ?? []
-            state.dark += pair?.dim.sights ?? []
-            return isOpen ? .some(entry) : nil
+            switch state.misses < derivations.light.levels.count ? state.keys.next() : nil {
+            case nil: return nil
+            case let key?:
+                let bright = admitted(light.candidate(key), apartFrom: state.accepted.lazy.map(\.light))
+                let pair = bright.flatMap { bright in admitted(dark.candidate(key), apartFrom: state.accepted.lazy.map(\.dark)).map { dim in (bright, dim) } }
+                state.misses = pair == nil ? state.misses + 1 : 0
+                return .some(
+                    pair.map { bright, dim in
+                        switch (bright.sight, dim.sight) {
+                        case (let light?, let dark?): state.accepted.append((light, dark))
+                        default: break
+                        }
+                        return (key, bright.color, dim.color)
+                    })
+            }
         }
         let chart = Array(attempts.compacted())
         self.configuration = configuration
@@ -316,7 +326,10 @@ public struct SolvedColorScheme: Hashable, Sendable {
     }
 
     private var isVerified: Bool { shortfalls.allSatisfy { _ in false } }
-    private var shortfalls: some Sequence<Finding> { Mode.allCases.lazy.flatMap { mode in shortfalls(in: mode) } }
+    private var shortfalls: some Sequence<Finding> {
+        let levels = configuration.chartContrast
+        return Mode.allCases.lazy.flatMap { mode in shortfalls(in: mode, levels: levels) }
+    }
 
     private func verified() throws(ColorError) -> Self {
         let findings = shortfalls.sorted { lhs, rhs in lhs.severity > rhs.severity }
@@ -324,7 +337,7 @@ public struct SolvedColorScheme: Hashable, Sendable {
         return self
     }
 
-    private func shortfalls(in mode: Mode) -> some Sequence<Finding> {
+    private func shortfalls(in mode: Mode, levels: [Contrast]) -> some Sequence<Finding> {
         let (appearance, gamut) = (self[mode], configuration.gamut)
         let layers = layered(appearance.colors)
         let backdrops = (roles: layers.map(\.roles), evaluation: Contrast.Evaluation(backdrops: layers.map(\.color), view: appearance.viewing.corresponding))
@@ -335,7 +348,7 @@ public struct SolvedColorScheme: Hashable, Sendable {
             })
         let targets =
             Role.allCases.map { role in (target: Finding.Target.role(role), color: appearance[role], minimum: configuration.contrast(of: role) ?? Contrast(), behind: labels[role] ?? backdrops) }
-            + appearance.series(at: configuration.chartContrast).map { target, color, minimum in (target: target, color: color, minimum: minimum, behind: backdrops) }
+            + appearance.series(at: levels).map { target, color, minimum in (target: target, color: color, minimum: minimum, behind: backdrops) }
 
         let readable = targets.lazy.flatMap { target, color, minimum, behind in
             behind.evaluation.measurements(of: color, minimum.checks).lazy.filter { reading in !(reading.margin >= 1) }.map { reading in
@@ -402,6 +415,7 @@ private struct Derivation {
     private struct UnreachableAppearance: Error {}
 
     let configuration: SolvedColorScheme.Configuration
+    let levels: [Contrast]
     let seeds: SolvedColorScheme.Seeds
     let canvas: PerceptualColor
     let contrasting: PerceptualColor
@@ -415,11 +429,12 @@ private struct Derivation {
 
     static func modes(of configuration: SolvedColorScheme.Configuration) -> (light: Self, dark: Self) {
         let seeds = configuration.seeds.tuned(for: configuration.variant, in: configuration.gamut)
+        let levels = configuration.chartContrast
         let light = configuration.viewing[.light] ?? ViewingConditions.sRGB.surrounded(by: seeds.light)
         let dark = configuration.viewing[.dark] ?? ViewingConditions.sRGB.surrounded(by: seeds.dark)
         return (
-            Self(configuration: configuration, seeds: seeds, canvas: seeds.light, contrasting: seeds.dark, viewing: light, reference: light),
-            Self(configuration: configuration, seeds: seeds, canvas: seeds.dark, contrasting: seeds.light, viewing: dark, reference: light)
+            Self(configuration: configuration, levels: levels, seeds: seeds, canvas: seeds.light, contrasting: seeds.dark, viewing: light, reference: light),
+            Self(configuration: configuration, levels: levels, seeds: seeds, canvas: seeds.dark, contrasting: seeds.light, viewing: dark, reference: light)
         )
     }
 
@@ -459,7 +474,7 @@ private struct Derivation {
         let (extreme, opposite) = isLight ? (black, white) : (white, black)
         let surfaces = SolvedColorScheme.Role.surfaces
         let labels = Set(SolvedColorScheme.Role.fills.map(\.label))
-        let minimums = configuration.policy.contrast.keys.filter { role in !labels.contains(role) }.map(minimum) + configuration.chartContrast
+        let minimums = configuration.policy.contrast.keys.filter { role in !labels.contains(role) }.map(minimum) + levels
         let gap = product(surfaces, surfaces).compactMap { role, ground in configuration.separation(of: role, from: ground) }.max() ?? configuration.distinction
         let strictest = Contrast(wcag21: minimums.compactMap(\.wcag21).max(), apca: minimums.compactMap(\.apca).max())
         func isReadable(_ ground: PerceptualColor) -> Bool {
@@ -502,7 +517,7 @@ private struct Derivation {
         let direction = SIMD3(0, tint.y, tint.z)
         let across = direction - span * (simd_dot(direction, span) / simd_length_squared(span))
         let height = across * sqrt(0.75 * simd_length_squared(span) / simd_length_squared(across))
-        return configuration.variant != .monochrome && hypot(tint.y, tint.z) > 1e-5 && height.sum().isFinite
+        return configuration.variant != .monochrome && hypot(tint.y, tint.z) > 1e-5 && all(abs(height) .<= .greatestFiniteMagnitude)
             ? [height, -height].map { height in viewing.withoutGlare(PerceptualColor(oklab: origin + span / 2 + height, alpha: glared.alpha)) } : []
     }
 
@@ -529,10 +544,13 @@ private struct Derivation {
         let edge = ink(.borderAccent, from: seeds.accent)
         let farthest = surfaces.max { lhs, rhs in viewing.distance(from: canvas, to: lhs) < viewing.distance(from: canvas, to: rhs) } ?? canvas
         let scrimDistance = viewing.distance(from: canvas, to: threshold)
-        let scrim = firstAccepted(from: 0, to: 1, along: black.withAlpha) { veil in viewing.distance(from: veil.composited(over: canvas), to: veil.composited(over: foreground)) <= scrimDistance }
-        let statuses = SolvedColorScheme.Role.statuses.reduce(into: [(role: SolvedColorScheme.Role, color: PerceptualColor, sight: Sight)]()) { solved, role in
-            let color = ink(role, from: seeds.color(of: role) ?? contrasting, apartFrom: solved.map(\.sight))
-            solved.append((role, color, Sight(color)))
+        let scrim = firstAccepted(from: 0, to: 1, along: black.withAlpha) { overlay in
+            viewing.distance(from: overlay.composited(over: canvas), to: overlay.composited(over: foreground)) <= scrimDistance
+        }
+        let separates = configuration.variant != .monochrome && configuration.policy.statusSeparation > 0
+        let statuses = SolvedColorScheme.Role.statuses.reduce(into: [(role: SolvedColorScheme.Role, color: PerceptualColor, sight: Sight?)]()) { solved, role in
+            let color = ink(role, from: seeds.color(of: role) ?? contrasting, apartFrom: solved.compactMap(\.sight))
+            solved.append((role, color, separates ? Sight(color) : nil))
         }
         let solid: [SolvedColorScheme.Role: PerceptualColor] = [
             .primary: foreground, .secondary: readable(foreground.mixed(with: muted), minimum(.secondary)), .muted: muted, .accent: ink(.accent, from: seeds.accent),
@@ -552,7 +570,7 @@ private struct Derivation {
             return [(fill.label, solved.label.color), (fill.rest, rest), (fill.hover, solved.hover), (fill.pressed, solved.pressed)]
         }
 
-        let (policy, levels) = (configuration.policy, configuration.chartContrast)
+        let policy = configuration.policy
         func turned(_ degrees: Double) -> PerceptualColor { seeds.accent.adjusted(in: gamut) { color in color.hue = color.hue.map { hue in hue + degrees } } }
         func arm(_ seed: PerceptualColor, over floor: Contrast) -> [PerceptualColor] {
             let ends = evaluation.tones(Array([levels.first, levels.last].compacted().uniqued()), from: seed, in: gamut).map(\.color).sorted { lhs, rhs in
@@ -630,7 +648,7 @@ extension PerceptualColor {
     package func fillStates(
         _ minimum: Contrast, foreground: Self, canvas: Self, label: Self? = nil, in gamut: Gamut, view: @escaping (Self) -> Self = \.self,
         fallback: (Bool) -> Self = { isDarker in isDarker ? .black : .white }, step: (SolvedColorScheme.Role, Self) -> Self
-    ) -> (label: Contrast.Solution, hover: Self, pressed: Self) {
+    ) -> (label: Contrast.Solution, hover: Self, pressed: Self, ink: Self) {
         let rest = Contrast.Evaluation(backdrops: [self], view: view)
         let ink = label ?? (rest.margin(of: foreground, minimum) > rest.margin(of: canvas, minimum) ? foreground : canvas)
         let held = step(.pressed, ink)
@@ -639,7 +657,7 @@ extension PerceptualColor {
         let (hover, pressed) = (step(.hover, target), holds ? held : step(.pressed, target))
         let evaluation = Contrast.Evaluation(backdrops: [self, hover, pressed], view: view)
         let solution = label.map { label in Contrast.Solution(color: label, margin: evaluation.margin(of: label, minimum)) } ?? evaluation.solve(minimum, from: ink, in: gamut)
-        return (solution, hover, pressed)
+        return (solution, hover, pressed, ink)
     }
 }
 

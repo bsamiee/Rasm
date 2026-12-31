@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -20,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -130,7 +132,7 @@ struct Node {
 
     auto repeats(const Node& earlier) const -> bool;
 
-    auto operator==(const Node& other) const -> bool { return before == other.before && repeats(other); }
+    auto operator==(const Node& other) const -> bool;
 };
 
 struct Graph {
@@ -253,9 +255,7 @@ constexpr auto name_of(Enum held) -> std::string_view {
     return whole.substr(std::min(whole.size(), magic_enum::enum_type_name<Enum>().size() + 1U));
 }
 
-inline auto text_of(const char* _Nullable held [[clang::lifetimebound]]) -> std::string_view {
-    return data::outcomes::borrowed(held).transform([](const char& first [[clang::lifetimebound]]) static { return std::string_view{&first}; }).value_or(std::string_view{""});
-}
+using data::outcomes::text_of;
 
 template <typename Enum>
 constexpr auto case_of(std::string_view name) -> std::optional<Enum> {
@@ -264,6 +264,14 @@ constexpr auto case_of(std::string_view name) -> std::optional<Enum> {
 }
 
 // --- [JSON]
+
+template <std::integral Integer>
+auto decimal(std::string_view digits) -> std::optional<Integer> {
+    Integer value{};
+    const auto last = std::to_address(digits.end());
+    const auto read = std::from_chars(std::to_address(digits.begin()), last, value);
+    return read.ec == std::errc{} && read.ptr == last ? std::optional{value} : std::nullopt;
+}
 
 inline auto member(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::optional<const glz::generic&> {
     return data::outcomes::borrowed(of.get_if<glz::generic::object_t>()).and_then([key](const glz::generic::object_t& object [[clang::lifetimebound]]) { return data::outcomes::find(object, key); });
@@ -340,10 +348,11 @@ inline auto finite_range(parameter_scalar scalar) -> std::array<double, 2U> {
         });
 }
 
-inline auto combined_mask(const material_parameter& parameter) -> std::uint32_t {
-    return std::ranges::fold_left(
-        data::outcomes::borrowed(parameter.cases, parameter.case_count), 0U, [](std::uint32_t held, const material_case& choice) static { return held | static_cast<std::uint32_t>(choice.value); });
+inline auto combined_mask(std::ranges::input_range auto&& choices) -> std::uint32_t {
+    return std::ranges::fold_left(choices, 0U, [](std::uint32_t held, const material_case& choice) static { return held | static_cast<std::uint32_t>(choice.value); });
 }
+
+inline auto combined_mask(const material_parameter& parameter) -> std::uint32_t { return combined_mask(data::outcomes::borrowed(parameter.cases, parameter.case_count)); }
 
 MEANING("First and last combination within the limits that its scalar, and a number of so many bits, holds exactly") inline auto combined_limits(
     const material_parameter& parameter, std::uint32_t precision = std::numeric_limits<std::uint32_t>::digits) -> std::optional<std::array<std::uint32_t, 2U>> {
@@ -378,6 +387,14 @@ auto got(std::span<const std::byte> from) -> Value {
 
 inline auto number_at(std::span<const std::byte> from, parameter_scalar scalar) -> double {
     return with_scalar(scalar, [from]<typename Number> { return static_cast<double>(got<Number>(from)); });
+}
+
+inline auto records_in(const material_parameter& parameter, const Definition& part, std::span<const std::byte> member) {
+    const bool listed = parameter.kind == material_parameter_kind_rows;
+    const auto count = listed ? got<std::uint32_t>(member.subspan(sizeof(void*))) : std::max(1U, parameter.count);
+    const auto* const first = listed ? static_cast<const std::byte*>(got<const void*>(member)) : member.data();
+    const auto rows = data::outcomes::borrowed(first, count * part.size);
+    return std::views::indices(count) | std::views::transform([rows, stride = part.size](std::uint32_t index) { return rows.subspan(index * stride, stride); });
 }
 
 // --- [PLACES]

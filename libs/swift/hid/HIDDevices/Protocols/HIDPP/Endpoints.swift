@@ -36,7 +36,7 @@ public enum HIDPP: Sendable {
         public var payload: Data { report.bytes((offset + 2)..<(offset + 1 + Int(report[offset]))) }
     }
 
-    public struct Device: Sendable {
+    public struct Device: HIDConnection.Peripheral {
         public let target: HIDConnection.Target
         public let version: Version
         public let wirelessStatus: Result<Feature?, DeviceError>
@@ -44,7 +44,7 @@ public enum HIDPP: Sendable {
         let connection: HIDConnection
     }
 
-    public struct Event: HIDConnection.Notification {
+    public struct Event: Sendable {
         public enum Kind: Sendable {
             case link(position: UInt8, state: Slot.Link, productID: UInt16?)
             case wireless(status: UInt8, request: UInt8, reason: UInt8)
@@ -86,20 +86,14 @@ public enum HIDPP: Sendable {
 
     // --- [FRAMING]
 
-    public static var collections: [HIDDiscovery.ReportCollection] { usages.map { .init(vendorID: 0x046D, usage: $0) } }
-    static var usages: [HIDUsage] { [HIDUsage(page: 0xFF00, usage: 1), HIDUsage(page: 0xFF00, usage: 2)] + [0x0202, 0x0602, 0x1A02].map { HIDUsage(page: 0xFF43, usage: $0) } }
+    public static let collections: [HIDDiscovery.ReportCollection] = usages.map { .init(vendorID: 0x046D, usage: $0) }
+    private static let usages: [HIDUsage] = [HIDUsage(page: 0xFF00, usage: 1), HIDUsage(page: 0xFF00, usage: 2)] + [0x0202, 0x0602, 0x1A02].map { HIDUsage(page: 0xFF43, usage: $0) }
 
     static func length(_ id: UInt8) -> Int { id == 0x10 ? 7 : 20 }
     static func isMessage(_ report: HIDReport) -> Bool { report.id.map { [0x10, 0x11].contains($0.rawValue) && report.wireBytes.count == length($0.rawValue) } == true }
 }
 
 extension HIDPP.FeatureReading { var target: HIDConnection.Target { reading.target } }
-
-extension HIDPP.Device {
-    func turn<Value: Sendable>(until deadline: ContinuousClock.Instant, _ operation: @Sendable (HIDConnection.Turn) async throws(DeviceError) -> Value) async throws(DeviceError) -> Value {
-        try await connection.turn(to: target, until: deadline, operation)
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,10 +102,7 @@ extension HIDConnection {
         try await turn(to: target, until: deadline) { turn async throws(DeviceError) in
             switch try turn.session(HIDPP.Session.self, { $0.receiver }) {
             case let kind?: return .receiver(try await turn.identify(kind))
-            case nil:
-                let version = try await turn.ping(turn.target)
-                let subject = try turn.session(HIDPP.Session.self) { session throws(DeviceError) in try session.open(version, on: self.id) }
-                return .direct(try await turn.device(subject, version: version))
+            case nil: return .direct(try await turn.device())
             }
         }
     }

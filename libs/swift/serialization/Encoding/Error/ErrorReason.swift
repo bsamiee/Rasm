@@ -13,46 +13,12 @@ public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
     public init(_ name: String, aggregating errors: [any Error]) { (self.name, payload, isAggregate) = (name, errors, true) }
 
     public var values: [String] { payload.compactMap { $0.flatMap(text) } }
-    public var underlyingErrors: [any Error] { payload.flatMap { $0.map(errors) ?? [] } }
+    public var underlyingErrors: [any Error] { payload.flatMap(errors) }
     public var description: String { sentence(stating: values) }
-
-    var aggregated: [(any Sendable)?]? { isAggregate ? payload : nil }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.isAggregate == rhs.isAggregate && lhs.name == rhs.name && lhs.payload.elementsEqual(rhs.payload, by: isEqual) }
 
     func sentence(stating values: [String]) -> String { isAggregate ? values.joined(separator: "\n") : words(in: name) + (values.isEmpty ? "" : " " + values.joined(separator: ", ")) }
-}
-
-private struct Parts {
-    private let values: [Any?]
-    private let separator: String
-    private let isOrdered: Bool
-
-    init?(_ value: Any) {
-        switch value {
-        case let errors as [any Error]: (values, separator, isOrdered) = (errors, "\n", true)
-        case let list as [Any?]: (values, separator, isOrdered) = (list, ", ", true)
-        case let set as Set<AnyHashable>: (values, separator, isOrdered) = (set.map(\.base), ", ", false)
-        case let fields as [AnyHashable: Any]: (values, separator, isOrdered) = (fields.map { ($0.key.base, $0.value) }, ", ", false)
-        default:
-            switch Mirror(reflecting: value) {
-            case let tuple where tuple.displayStyle == .tuple: (values, separator, isOrdered) = (tuple.children.map(\.value), " ", true)
-            default: return nil
-            }
-        }
-    }
-
-    var rendered: String {
-        let texts = values.compactMap { $0.flatMap(text) }
-        return (isOrdered ? texts : texts.sorted()).joined(separator: separator)
-    }
-
-    var causes: [any Error] {
-        let groups = values.compactMap(\.self).map { (value: $0, errors: errors(in: $0)) }.filter { !$0.errors.isEmpty }
-        return (isOrdered ? groups : groups.sorted { left, right in (text(of: left.value) ?? "") < (text(of: right.value) ?? "") }).flatMap(\.errors)
-    }
-
-    func matches(_ other: Self) -> Bool { isOrdered && other.isOrdered && values.elementsEqual(other.values, by: isEqual) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,11 +37,36 @@ extension Error {
     var hasFoundationDomain: Bool { type(of: self) is NSError.Type || self is any CustomNSError }
 }
 
-private func errors(in value: Any) -> [any Error] {
+private func tuple(_ value: Any) -> Mirror.Children? {
+    switch Mirror(reflecting: value) {
+    case let mirror where mirror.displayStyle == .tuple: mirror.children
+    default: nil
+    }
+}
+
+private func parts(of value: Any) -> (values: [Any?], separator: String, ordered: Bool)? {
+    switch value {
+    case let errors as [any Error]: (errors, "\n", true)
+    case let list as [Any?]: (list, ", ", true)
+    case let set as Set<AnyHashable>: (set.map(\.base), ", ", false)
+    case let fields as [AnyHashable: Any]: (fields.map { key, value in (key.base, value) }, ", ", false)
+    default: tuple(value).map { ($0.map(\.value), " ", true) }
+    }
+}
+
+private func errors(in value: Any?) -> [any Error] {
     switch value {
     case let error as any Error: [error]
-    case is Duration, is String, is any Numeric, is Bool: []
-    default: Parts(value)?.causes ?? []
+    case nil, is Duration, is String, is any Numeric, is Bool: []
+    case let item?:
+        parts(of: item).map { parts in
+            parts.ordered
+                ? parts.values.flatMap(errors)
+                : parts.values.compactMap { entry -> (name: String, errors: [any Error])? in
+                    let causes = errors(in: entry)
+                    return causes.isEmpty ? nil : (entry.flatMap(text) ?? "", causes)
+                }.sorted { first, second in first.name < second.name }.flatMap(\.errors)
+        } ?? []
     }
 }
 
@@ -88,7 +79,11 @@ private func text(of value: Any) -> String? {
         case let string as String: string
         case let number as any Numeric: String(describing: number)
         case let flag as Bool: flag.description
-        default: Parts(value)?.rendered ?? description(of: value)
+        default:
+            parts(of: value).map { parts in
+                let texts = parts.values.compactMap { $0.flatMap(text) }
+                return (parts.ordered ? texts : texts.sorted()).joined(separator: parts.separator)
+            } ?? description(of: value)
         }
     return rendered.isEmpty ? nil : rendered
 }
@@ -110,18 +105,38 @@ private func description(of value: Any) -> String {
 private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
     func matches<Value: Equatable>(_ value: Value) -> Bool { rhs as? Value == value }
     return switch (lhs, rhs) {
-    case (let value?, let other?) where type(of: value) != type(of: other): false
-    case (let value as any Equatable, _): matches(value)
-    case (let error as any Error, let other as any Error): error.encodedMessage == other.encodedMessage
-    case (let fields as [AnyHashable: Any], let others as [AnyHashable: Any]): fields.count == others.count && fields.allSatisfy { key, value in others[key].map { isEqual(value, $0) } == true }
-    case (let value?, let other?):
-        switch (Parts(value), Parts(other)) {
-        case (let left?, let right?): left.matches(right)
-        case (nil, nil): description(of: value) == description(of: other)
-        case (.some, nil), (nil, .some): false
-        }
     case (nil, nil): true
     case (.some, nil), (nil, .some): false
+    case (let value?, let other?) where type(of: value) != type(of: other): false
+    case (let value as any Equatable, _): matches(value)
+    case (let error as any DomainError, let other as any DomainError): type(of: error) is AnyClass ? error as AnyObject === other as AnyObject : error.reason == other.reason
+    case (let error as DecodingError, let other as DecodingError): error.matches(other)
+    case (let error as EncodingError, let other as EncodingError):
+        switch (error, other) {
+        case (.invalidValue(let a, let left), .invalidValue(let b, let right)):
+            left.codingPath.elementsEqual(right.codingPath, by: sameKey) && left.debugDescription == right.debugDescription && isEqual(left.underlyingError, right.underlyingError) && isEqual(a, b)
+        @unknown default: false
+        }
+    case (let error as any Error, let other as any Error): error.encodedMessage == other.encodedMessage
+    case (let fields as [AnyHashable: Any], let others as [AnyHashable: Any]): fields.count == others.count && fields.allSatisfy { key, value in others[key].map { isEqual(value, $0) } == true }
+    case (let list as [Any?], let others as [Any?]): list.elementsEqual(others, by: isEqual)
+    case (let value?, let other?):
+        tuple(value).flatMap { left in tuple(other).map { right in left.elementsEqual(right) { first, second in isEqual(first.value, second.value) } } }
+            ?? (description(of: value) == description(of: other))
+    }
+}
+
+extension DecodingError {
+    fileprivate func matches(_ other: Self) -> Bool {
+        func sameContext(_ left: Context, _ right: Context) -> Bool {
+            left.codingPath.elementsEqual(right.codingPath, by: sameKey) && left.debugDescription == right.debugDescription && isEqual(left.underlyingError, right.underlyingError)
+        }
+        return switch (self, other) {
+        case (.typeMismatch(let a, let left), .typeMismatch(let b, let right)), (.valueNotFound(let a, let left), .valueNotFound(let b, let right)): a == b && sameContext(left, right)
+        case (.keyNotFound(let a, let left), .keyNotFound(let b, let right)): sameKey(a, b) && sameContext(left, right)
+        case (.dataCorrupted(let left), .dataCorrupted(let right)): sameContext(left, right)
+        default: false
+        }
     }
 }
 

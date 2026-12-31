@@ -121,7 +121,7 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 MEANING("Rows Paint_ramp reads, for a host that draws them without the passes of a drawing. They hold what vector_ramps writes for the same stops, one row for each")
-[[gnu::nothrow]] void vector_ramp_write(const vector_stop* stops, size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp);
+[[gnu::nothrow]] void vector_ramp_write(const vector_stop* COUNTED_BY(count) stops [[clang::noescape]], size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* COUNTED_BY(count) ramp [[clang::noescape]]);
 
 #pragma clang assume_nonnull end
 

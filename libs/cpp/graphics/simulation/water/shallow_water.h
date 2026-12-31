@@ -95,7 +95,7 @@ extern "C" {
 // --- [PASS_ORDER]
 
 [[gnu::nothrow]] MEANING("Advance a sheet of water in steps chosen by depth, capillarity and grid spacing") RECORD(simulation_shallow_role) size_t
-    simulation_shallow_plan(const simulation_shallow_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    simulation_shallow_plan(const simulation_shallow_step* frame, SCHEDULING_OUTPUT);
 
 // --- [SOLVER]
 

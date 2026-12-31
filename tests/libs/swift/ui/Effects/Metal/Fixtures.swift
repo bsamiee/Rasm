@@ -34,7 +34,8 @@ extension ComputeEffect {
         let positions = try await drawn(over: source, as: .rgba16, context: EffectContext(time: time, destination: .extendedLinearSRGB)).map { texel in
             texel.z > 0 ? SIMD2<Float>(texel.lowHalf) / Float(texel.z) * extent : .zero
         }
-        try #require(positions.values.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+        try #require(positions.values.allSatisfy { position in position.x.isFinite })
+        try #require(positions.values.allSatisfy { position in position.y.isFinite })
         return positions
     }
 }

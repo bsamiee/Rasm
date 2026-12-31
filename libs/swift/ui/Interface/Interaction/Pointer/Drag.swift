@@ -228,6 +228,7 @@ extension Drag {
         }
 
         private struct Capture {
+            let id = UUID()
             weak var view: NSView?
             weak var window: NSWindow?
             let coordinateMode: CoordinateMode
@@ -265,15 +266,18 @@ extension Drag {
         }
 
         @discardableResult public func receive(_ event: NSEvent) -> Bool {
+            let id = capture?.id
             let update = capture.flatMap { capture in
-                let point = event.window === capture.window ? capture.view.flatMap { self.point(for: event, in: $0, mode: capture.coordinateMode) } : nil
-                return Event(event, for: drag.configuration.button, location: point, since: startTimestamp, mouseNumber: capture.mouseNumber)
+                let view = capture.view.flatMap { view in capture.window != nil && (unsafe view.window) === capture.window && event.window === capture.window ? view : nil }
+                let location = view.flatMap { point(for: event, in: $0, mode: capture.coordinateMode) }
+                return Event(event, for: drag.configuration.button, location: location, since: startTimestamp, mouseNumber: capture.mouseNumber)
             }
-            switch (drag.phase, update) {
-            case (.pending, .ended(let location, let time, let velocity, let modifiers)): dispatch(.changed(location: location, timestamp: time, velocity: velocity, modifiers: modifiers))
-            default: ()
-            }
-            return update.map { dispatch($0) } ?? false
+            let changed =
+                switch (drag.phase, update) {
+                case (.pending, .ended(let location, let time, let velocity, let modifiers)): dispatch(.changed(location: location, timestamp: time, velocity: velocity, modifiers: modifiers))
+                default: false
+                }
+            return capture?.id == id ? update.map { dispatch($0) } ?? false : changed
         }
 
         public func cancel(reason: ReleaseReason = .cancelled) { dispatch(.cancelled, cancellation: reason) }
@@ -329,12 +333,13 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
     func body(content: Content) -> some View {
         var recognized = configuration
         recognized.minimumDistance = onClick == nil ? configuration.minimumDistance : 0
-        return content.background { Color.clear.onGeometryChange(for: CGSize.self, of: \.size.finiteOrZero) { tracker.size = $0 }.allowsHitTesting(false).accessibilityHidden(true) }.modifier(
+        return content.onGeometryChange(for: CGSize.self, of: \.size.finiteOrZero) { tracker.size = $0 }.modifier(
             ContactModifier(
                 rule: configuration.rule, drag: recognized, space: coordinateSpace, isEnabled: isEnabled,
                 shouldBegin: { contact in
-                    tracker.press = contact
-                    return shouldBegin?(contact) != false
+                    let accepts = shouldBegin?(contact) != false
+                    tracker.press = accepts ? contact : nil
+                    return accepts
                 }, changed: { contact in receive(contact, isEnding: false) }, ended: { contact in receive(contact, isEnding: true) }))
     }
 
@@ -353,9 +358,10 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
         let shown = contact.map { SurfaceInteraction(phase: held, normalizedLocation: $0.localLocation.normalized(in: tracker.size), velocity: $0.velocity) }
         tracker.surface.show(isEnding ? nil : shown, on: channel)
         let click = isClick && isInside ? onClick : nil
+        let press = isEnding ? tracker.press.take() : nil
         let missed = isClick && click == nil ? Drag.Transition(phase: .cancelled, sample: nil) : nil
         [change, end, missed].compacted().forEach(onTransition)
-        click.map { perform in tracker.press.map(perform) }
+        click.map { perform in press.map(perform) }
     }
 }
 

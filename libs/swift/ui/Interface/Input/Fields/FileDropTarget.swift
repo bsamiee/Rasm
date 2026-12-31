@@ -45,6 +45,7 @@ public struct FileDropZone<Content: View>: View {
 
     @State private var isTargeted = false
     @State private var isImporterPresented = false
+    @State private var importer: UUID?
     @State private var refusal: FieldValidation = .valid
     @State private var attempt: UUID?
 
@@ -64,32 +65,46 @@ public struct FileDropZone<Content: View>: View {
             case .standard(let title, let subtitle): DefaultFileDropPrompt(title: title, subtitle: subtitle, isTargeted: isTargeted)
             }
         }.frame(maxWidth: .infinity).padding(metrics.contentPadding ?? theme.spacing.md)
+        let request = importer
         return Group {
             if isInteractive {
-                Button {
-                    isImporterPresented = true
-                } label: {
-                    content.contentShape(Rectangle())
-                }.buttonStyle(.plain).onFieldKey([.return], phases: .down) { _ in
-                    isImporterPresented = isEnabled
-                    return isEnabled
+                let picker = Button(action: open) { content.contentShape(Rectangle()) }.buttonStyle(.plain).onFieldKey([.return], phases: .down) { press in
+                    let activates = isEnabled && press.heldModifiers.isEmpty
+                    (activates ? open : nil)?()
+                    return activates
                 }
+                destination(picker)
             } else {
-                content.focusable(isEnabled, interactions: .edit)
+                destination(content.focusable(isEnabled, interactions: .edit))
             }
-        }.focused($isFocused).focusEffectDisabled().pasteDestination(for: URL.self, action: receive) { urls in isEnabled ? urls.filter(\.isFileURL) : [] }.surface(
-            isTargeted ? .wash(.highlight) : .control(isInteractive: isInteractive), in: theme.surfaceShape(.card)
-        ).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true).modifier(FilePromiseDropModifier(policy: policy, isTargeted: $isTargeted, admit: admit, onDrop: onDrop)).focusVisibleRing(
-            isFocused: isFocused, tier: .card
-        ).fileImporter(isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple) { result in
-            switch result {
-            case .success(let urls): receive(urls)
-            case .failure(let error): admit()(error)
-            }
-        }.modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isEnabled) { isImporterPresented = isEnabled && isImporterPresented }.motionAnimation(.micro, value: isTargeted)
+        }.surface(isTargeted ? .wash(.highlight) : .control(isInteractive: isInteractive), in: theme.surfaceShape(.card)).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true).modifier(
+            FilePromiseDropModifier(policy: policy, isTargeted: $isTargeted, admit: admit, onDrop: onDrop)
+        ).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
+            isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple,
+            onCompletion: { result in
+                switch result {
+                case _ where request == nil || request != importer || !isEnabled || !isInteractive: break
+                case .success(let urls): receive(urls)
+                case .failure(let error): admit()(error)
+                }
+            }, onCancellation: { importer = request == importer ? nil : importer }
+        ).modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isInteractive, dismissPicker).onChange(of: isEnabled, retire).onChange(of: policy, retire).onDisappear(perform: retire)
+            .motionAnimation(.micro, value: isTargeted)
+    }
+
+    private func destination(_ control: some View) -> some View {
+        control.focused($isFocused).focusEffectDisabled().pasteDestination(for: URL.self, action: receive) { urls in isEnabled ? urls.filter(\.isFileURL) : [] }
+    }
+
+    private func open() { (importer, isImporterPresented) = (UUID(), true) }
+    private func dismissPicker() { (importer, isImporterPresented) = (nil, false) }
+    private func retire() {
+        dismissPicker()
+        attempt = nil
     }
 
     private func admit() -> @MainActor (any Error) -> Void {
+        dismissPicker()
         let id = UUID()
         (attempt, refusal) = (id, .valid)
         return { error in refusal = attempt == id ? refusal.merging(with: .invalid(Text(verbatim: error.localizedDescription))) : refusal }

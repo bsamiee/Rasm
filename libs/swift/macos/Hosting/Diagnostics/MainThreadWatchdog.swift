@@ -120,8 +120,7 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
             }
             try await AsyncStream(unfolding: { self.state.withLock { held in (held.start, held.nextChange()) } }).forEach { start, change in
                 switch start {
-                case nil: _ = try await change.value()
-                case let start?:
+                case let start? where threshold > .zero:
                     try await clock.sleep(until: start.advanced(by: threshold), tolerance: threshold / 10)
                     switch elapsed(since: start, until: change) {
                     case let elapsed?:
@@ -130,6 +129,7 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
                         found.yield(.init(phase: .ended, duration: start.duration(to: end)))
                     case nil: break
                     }
+                default: _ = try await change.value()
                 }
             }
         }

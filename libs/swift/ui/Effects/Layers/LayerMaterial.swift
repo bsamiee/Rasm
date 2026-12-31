@@ -111,7 +111,9 @@ extension Data {
     fileprivate func leaving(_ member: Range<Int>) -> Self {
         let (size, stride) = (MemoryLayout<shading_surface_tile>.size, MemoryLayout<UInt32>.stride)
         let numbers = Swift.stride(from: size, to: size + Int(grid?.lanes ?? 0) * stride, by: stride)
-        let own = unsafe withUnsafeBytes { bytes in numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) } }
-        return own.reduce(into: self) { left, place in left.store(UInt32(shading_surface_tile_lanes), at: place) }
+        let own = numbers.filter { place in member.contains(Int(bytes.load(fromByteOffset: place, as: UInt32.self)) * stride) }
+        var result = self
+        own.forEach { place in result.store(UInt32(shading_surface_tile_lanes), at: place) }
+        return result
     }
 }

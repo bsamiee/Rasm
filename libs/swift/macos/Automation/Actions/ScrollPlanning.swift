@@ -71,9 +71,7 @@ extension ActionStep.ScrollArea {
     }
 
     func movement() async throws(AutomationError) -> ActionStep.StepOutcome.Proof? {
-        let current = try await sampled()
-        let changed = zip(positions, current.positions).first { before, after in before.value != after.value }
-        return changed.map { _ in .value }
+        try await sampled().positions.elementsEqual(positions) { current, prior in current.value == prior.value } ? nil : .value
     }
 
     func report(within budget: Int) async throws(AutomationError) -> ActionStep.StepOutcome.Scrolled {
@@ -122,36 +120,40 @@ extension ActionStep.ScrollArea {
 
     // --- [ADJUSTMENT]
 
-    fileprivate static func reveal(
-        _ target: Element, in area: Element, offset: SIMD2<Double>, span: SIMD2<Double>
-    ) async throws(AutomationError) -> (tried: [ActionStep.StepOutcome.Attempt], scrolled: ActionStep.StepOutcome.Scrolled?) {
-        let refusal: AccessibilityError?
+    fileprivate static func reveal(_ target: Element, in area: Element, offset: SIMD2<Double>, span: SIMD2<Double>, recording progress: inout ActionStep.StepOutcome) async throws(AutomationError) {
+        try AutomationError.checkCancellation()
+        let delivered: Bool
         do throws(AccessibilityError) {
             try await area.scrollToShow(target)
-            refusal = nil
-        } catch where error.unsupportedWrite || error.cause == .accessibility(AccessibilityStatus(.illegalArgument)) { refusal = error } catch { throw AutomationError(error) }
-        let axes = (0..<SIMD2<Double>.scalarCount).filter { refusal == nil || span[$0] > 0 && offset[$0] != 0 }
+            delivered = true
+        } catch where error.unsupportedWrite || error.cause == .accessibility(AccessibilityStatus(.illegalArgument)) {
+            progress.tried.append(.accessibility(AutomationError(error)))
+            delivered = false
+        } catch { throw AutomationError(error) }
+        let axes = (0..<SIMD2<Double>.scalarCount).filter { delivered || span[$0] > 0 && offset[$0] != 0 }
+        let empty = ActionStep.StepOutcome.Scrolled(horizontal: nil, vertical: nil, rows: nil, showing: [])
+        progress.scrolled = progress.scrolled ?? (delivered ? empty : nil)
         let bars = try await positions(of: area, along: axes)
-        let moved = try await AutomationError.catching {
-            try await Array(
-                bars.async.map { position async throws(any Error) -> (axis: Int, value: Double?) in
-                    let shift = refusal == nil ? 0 : offset[position.axis] / span[position.axis]
-                    let goal = min(max(position.value + shift, 0), 1)
-                    try AccessibilityError.checkCancellation()
-                    switch goal {
-                    case position.value: return (position.axis, goal)
-                    default: return (position.axis, try await position.bar.access(priority: .high, call: .action) { raw throws(AccessibilityError) in try raw.scroll(to: goal) } ?? goal)
+        var moved = [Double?](repeating: nil, count: SIMD2<Double>.scalarCount)
+        do throws(AccessibilityError) {
+            try await bars.async.forEach { position async throws(AccessibilityError) in
+                try AccessibilityError.checkCancellation()
+                let axis = position.axis
+                let goal = delivered ? position.value : min(max(position.value + offset[axis] / span[axis], 0), 1)
+                switch goal {
+                case position.value: moved[axis] = goal
+                default:
+                    let observed = try await position.bar.access(priority: .high, call: .action) { raw throws(AccessibilityError) in
+                        try raw.set(.value, to: .real(value: goal))
+                        return Result { () throws(AccessibilityError) in try raw.value(.value)?.number.required() }
                     }
-                })
-        }
+                    progress.scrolled = progress.scrolled ?? empty
+                    moved[axis] = try observed.get().required(or: .unanswered)
+                }
+                progress.scrolled = .init(horizontal: moved[0], vertical: moved[1], rows: nil, showing: [])
+            }
+        } catch { throw AutomationError(error) }
         try AutomationError.checkCancellation()
-        let tried = refusal.map { [ActionStep.StepOutcome.Attempt.accessibility(AutomationError($0))] } ?? []
-        let horizontal = moved.first { $0.axis == 0 }?.value
-        let vertical = moved.first { $0.axis == 1 }?.value
-        return switch (horizontal, vertical) {
-        case (nil, nil): (tried, nil)
-        default: (tried, ActionStep.StepOutcome.Scrolled(horizontal: horizontal, vertical: vertical, rows: nil, showing: []))
-        }
     }
 
     fileprivate func apply(_ distance: SIMD2<Double>, over span: SIMD2<Double>) async throws(AutomationError) -> ActionStep.ExecutionPlan? {
@@ -163,6 +165,7 @@ extension ActionStep.ScrollArea {
                 switch goal {
                 case position.value: return .proven(.scrollLimit, route: nil)
                 case _ where try await position.bar.value.writable():
+                    try AccessibilityError.checkCancellation()
                     try await position.bar.value(assign: .real(value: goal))
                     return .answered(.position(self))
                 default: return nil
@@ -252,32 +255,30 @@ extension ActionStep.Execution {
     func scrolling() async throws(AutomationError) -> (area: ActionStep.ScrollArea, plan: ActionStep.PlannedStep?)? {
         let input: Input<ActionStep.PointerTarget>
         let windows: [CGWindowID]
-        switch (step.action, step.target) {
-        case (.input(let requested, let scope), nil) where requested.modifiers.isEmpty && requested.pacing.edge == nil: (input, windows) = (requested, scope)
+        switch step.action {
+        case .input(let requested, let scope) where step.target == nil && requested.modifiers.isEmpty && requested.pacing.edge == nil: (input, windows) = (requested, scope)
         default: return nil
         }
         let distance: SIMD2<Double>
         let unit: CGScrollEventUnit
-        switch input.contact {
-        case .wheel(let by, let requested): (distance, unit) = (by, requested)
-        default: return nil
-        }
-        let reached: ActionStep.WindowLanding?
         let target: Element
-        switch input.path.first {
-        case .element(let reference):
-            reached = nil
-            target = try await session.actionElement(reference)
-        case .point(let point):
-            reached = try await landing(holding: point, among: windows)
-            switch reached?.element {
-            case let hit?: target = hit
+        let reached: ActionStep.WindowLanding?
+        switch (input.contact, input.path.first) {
+        case (.wheel(let by, let mode), .element(let reference)): (distance, unit, target, reached) = try await (by, mode, session.actionElement(reference), nil)
+        case (.wheel(let by, let mode), .point(let point)):
+            let hit = try await landing(holding: point, among: windows)
+            switch hit?.element {
+            case let element?: (distance, unit, target, reached) = (by, mode, element, hit)
             case nil: return nil
             }
-        case nil: return nil
+        default: return nil
         }
-        let window = try await AutomationError.catching { try await target.access { raw throws(AccessibilityError) in try raw.drawingWindow(using: records) } }
-        let eligible = windows.isEmpty || windows.contains { $0 == reached?.number || $0 == reached?.host || $0 == window }
+        let window: CGWindowID? =
+            switch reached {
+            case let hit?: hit.number
+            case nil: try await AutomationError.catching { try await target.access { raw throws(AccessibilityError) in try raw.drawingWindow(using: records) } }
+            }
+        let eligible = windows.isEmpty || windows.contains { $0 == reached?.host || $0 == window }
         let asked = (0..<SIMD2<Double>.scalarCount).filter { distance[$0] != 0 }
         let selected = try await AutomationError.catching {
             try await target.firstAncestor(reading: scrollShape, includingRoot: true, budget: session.policy.limits.lineage) { read in
@@ -306,12 +307,10 @@ extension ActionStep.Execution {
         }
     }
 
-    func reach(
-        _ element: Element, by contact: InputContact
-    ) async throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [ActionStep.StepOutcome.Attempt], scrolled: ActionStep.StepOutcome.Scrolled?) {
+    func reach(_ element: Element, by contact: InputContact, recording progress: inout ActionStep.StepOutcome) async throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?) {
         let placement = ElementSnapshotRequest(attributes: [.activationPoint, .position, .size, .window], details: [.window])
         let initial = try await AutomationError.catching { try await element.snapshot(placement) }
-        let revealed: (tried: [ActionStep.StepOutcome.Attempt], scrolled: ActionStep.StepOutcome.Scrolled?)?
+        let revealed: Bool
         switch (isAccessible, initial.frame) {
         case (true, let frame?):
             let point = CGPoint(x: frame.midX, y: frame.midY)
@@ -329,18 +328,24 @@ extension ActionStep.Execution {
                 let location = SIMD2<Double>(point.x, point.y)
                 let visible = (location .>= SIMD2<Double>(bounds.minX, bounds.minY)) .& (location .< SIMD2<Double>(bounds.maxX, bounds.maxY))
                 let offset = (location - SIMD2<Double>(bounds.midX, bounds.midY)).replacing(with: SIMD2<Double>.zero, where: visible)
-                revealed = try await ActionStep.ScrollArea.reveal(element, in: container.area, offset: offset, span: container.span)
-            case nil: revealed = nil
+                try await ActionStep.ScrollArea.reveal(element, in: container.area, offset: offset, span: container.span, recording: &progress)
+                revealed = true
+            case nil: revealed = false
             }
-        default: revealed = nil
+        default: revealed = false
         }
-        let surfaced = try await isAccessible && initial.frame == nil ? element.performIfSupported(.scrollToVisibleAction) : nil
-        let read = try await revealed == nil && surfaced == nil ? initial : AutomationError.catching { try await element.snapshot(placement) }
+        let surfaced = try await isAccessible && initial.frame == nil ? element.performIfSupported(.scrollToVisibleAction, recording: &progress.tried) : nil
+        progress.scrolled = progress.scrolled ?? (surfaced == true ? .init(horizontal: nil, vertical: nil, rows: nil, showing: []) : nil)
+        let read = try await !revealed && surfaced == nil ? initial : AutomationError.catching { try await element.snapshot(placement) }
         let sample = try AutomationError.require(ActionStep.Sample.aimed(within: read.frame, at: read.activation), or: .absent)
-        let alternate = try await isAccessible && contact == .hover ? element.performIfSupported(.showAlternateUI) : nil
-        let refused = [surfaced, alternate].compactMap { outcome in outcome?.failure.map(ActionStep.StepOutcome.Attempt.accessibility) }
-        let drawing = try await AutomationError.catching { try await read.window == nil ? read.values[.window]?.element?.reportedWindow : read.window }
-        return (sample, drawing, (revealed?.tried ?? []) + refused, revealed?.scrolled)
+        _ = try await isAccessible && contact == .hover ? element.performIfSupported(.showAlternateUI, recording: &progress.tried) : nil
+        let drawing = try await AutomationError.catching { () async throws(AccessibilityError) in
+            switch try read.metadata.window.required(or: .missing).get() {
+            case let number?: number
+            case nil: try await Result { () throws(AccessibilityError) in try read.value(\.window) }.observedValue?.reportedWindow
+            }
+        }
+        return (sample, drawing)
     }
 }
 
@@ -354,12 +359,15 @@ extension ElementSnapshot {
 }
 
 extension Element {
-    fileprivate func performIfSupported(_ action: NSAccessibility.Action) async throws(AutomationError) -> Result<Void, AutomationError>? {
+    fileprivate func performIfSupported(_ action: NSAccessibility.Action, recording attempts: inout [ActionStep.StepOutcome.Attempt]) async throws(AutomationError) -> Bool? {
         do throws(AccessibilityError) {
-            let isOffered = try await supports(action)
+            let offered = try await supports(action) ? self.action(action) : nil
             try AccessibilityError.checkCancellation()
-            return try await isOffered ? .success(self.action(action)()) : nil
-        } catch where error.cause == .unansweredMayHaveRun || error.cause == .cancelled { throw AutomationError(error) } catch { return .failure(AutomationError(error)) }
+            return (try await offered?.callAsFunction()).map { true }
+        } catch where error.cause == .unansweredMayHaveRun || error.cause == .cancelled { throw AutomationError(error) } catch {
+            attempts.append(.accessibility(AutomationError(error)))
+            return false
+        }
     }
 }
 

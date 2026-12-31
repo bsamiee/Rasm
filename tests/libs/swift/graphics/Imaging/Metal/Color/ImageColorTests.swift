@@ -1,4 +1,3 @@
-internal import CustomDump
 internal import Fixtures
 internal import Imaging
 internal import ImagingLayout
@@ -18,7 +17,7 @@ internal import Testing
         let output = try device.output(.rgba32, pixels.count, 1)
         _ = try await renderer.run([.plan(ImageColorProgram(steps.map { step in ImageColorStep(step) }, alpha: .straight).plan(of: source, into: output))])
         let picture = Raster(width: expected.count, height: 1, values: expected.map { color in SIMD4(color, 1) })
-        expectNoDifference(try output.raster(.rgba32).snapped(to: picture, within: 1e-4), picture, line: UInt(sourceLocation.line), column: UInt(sourceLocation.column))
+        try output.raster(.rgba32).expect(matches: picture, within: 1e-4, sourceLocation: sourceLocation)
     }
 
     @Test func theLimitsTheACESReferenceGamutCompressorPublishesLandOnTheGamutBoundary() async throws {

@@ -33,8 +33,10 @@ internal import ShadingLayout
         pace: scheduling_pace = scheduling_pace.shared
     ) throws(RenderingError) {
         library = program.library
-        unsafe handle = try program.lending(over: domain, as: instance, in: environment) { [runtime = program.library.runtime] given, grid, surroundings throws(RenderingError) in
-            try unsafe runtime.made { sampler, error in unsafe runtime.sampler_create(program.handle, given, grid.unsafelyUnwrapped, surroundings, bytes, pace, sampler, error) }
+        defer { extendLifetime(domain) }
+        unsafe handle = try program.lending(as: instance, in: environment) { [runtime = program.library.runtime] arena, given, surroundings throws(RenderingError) in
+            let grid = try unsafe arena.value(domain.record(in: program.library, arena: arena))
+            return try unsafe runtime.made { sampler, error in unsafe runtime.sampler_create(program.handle, given, grid, surroundings, bytes, pace, sampler, error) }
         }
     }
 
@@ -47,7 +49,7 @@ internal import ShadingLayout
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in
             defer { extendLifetime(self) }
-            try program.lending(as: instance, in: environment) { given, _, surroundings throws(RenderingError) in
+            try program.lending(as: instance, in: environment) { _, given, surroundings throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.sampler_edit(handle, program.handle, given, surroundings, error) }
             }
         }

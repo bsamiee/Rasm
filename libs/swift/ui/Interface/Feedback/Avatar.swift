@@ -13,6 +13,11 @@ public import SwiftUI
     public var presenceIndicatorScale: CGFloat = 1.0 / 3.0
     public var stackOverlap: CGFloat = 0.28
     public var overflowMinimumScaleFactor: CGFloat = 0.5
+    public var corners: CornerRadii.Tier = .pill
+    public var presenceAnchor: UnitPoint = .bottomTrailing
+    public var placeholderSymbol: String = "person.fill"
+    public var initialsDesign: Font.Design = .rounded
+    public var fallbackLength: Int = 2
 }
 
 public enum Presence: String, CaseIterable, Codable, Sendable {
@@ -64,11 +69,13 @@ public struct Avatar<Artwork: View>: View {
         self.init(name, initials: initials, presence: presence, tint: tint, seed: seed, diameter: diameter) { image?.resizable() }
     }
 
-    private var monogram: String { initials ?? (try? PersonNameComponents(name))?.formatted(.name(style: .abbreviated).locale(locale)) ?? name.prefix(2).uppercased(with: locale) }
+    private var monogram: String {
+        initials ?? (try? PersonNameComponents(name))?.formatted(.name(style: .abbreviated).locale(locale)) ?? name.prefix(max(0, sizing.theme.avatar.fallbackLength)).uppercased(with: locale)
+    }
 
     private var derivedTint: AdaptiveColor {
         let colors = sizing.theme.colors.chartSeries
-        let hash = (seed ?? name).lowercased().utf8.reduce(14_695_981_039_346_656_037 as UInt64) { state, byte in (state ^ UInt64(byte)) &* 1_099_511_628_211 }
+        let hash: UInt64 = (seed ?? name).lowercased().utf8.reduce(14_695_981_039_346_656_037) { state, byte in (state ^ UInt64(byte)) &* 1_099_511_628_211 }
         return colors.isEmpty ? sizing.theme.colors.accent : colors[Int(hash % UInt64(colors.count))]
     }
 
@@ -78,17 +85,19 @@ public struct Avatar<Artwork: View>: View {
         let size = sizing.diameter(diameter)
         let tint = tint ?? derivedTint
         let ink = theme.colors.foreground(theme.colors.primary, on: tint)
+        let shape = theme.surfaceShape(metrics.corners)
 
         ZStack {
-            Circle().fill(tint)
+            shape.fill(tint)
             switch (artwork, artwork == nil ? monogram : "") {
-            case (let artwork?, _): artwork.scaledToFill().frame(width: size, height: size).clipShape(Circle())
-            case (nil, ""): Image(systemName: "person.fill").font(.system(size: size * metrics.placeholderSymbolScale)).foregroundStyle(ink)
+            case (let artwork?, _): artwork.scaledToFill().frame(width: size, height: size)
+            case (nil, ""): SystemSymbol(metrics.placeholderSymbol).resolved.image.font(.system(size: size * metrics.placeholderSymbolScale)).foregroundStyle(ink).accessibilityHidden(true)
             case (nil, let monogram):
-                Text(verbatim: monogram).lineLimit(1).minimumScaleFactor(metrics.initialsMinimumScaleFactor).font(.system(size: size * metrics.initialsFontScale, weight: .semibold, design: .rounded))
-                    .foregroundStyle(ink)
+                Text(verbatim: monogram).lineLimit(1).minimumScaleFactor(metrics.initialsMinimumScaleFactor).font(
+                    .system(size: size * metrics.initialsFontScale, weight: .semibold, design: metrics.initialsDesign)
+                ).foregroundStyle(ink)
             }
-        }.frame(width: size, height: size).clipShape(Circle()).hairlineBorder(theme.colors.borderSubtle, in: Circle()).overlay(alignment: .bottomTrailing) {
+        }.frame(width: size, height: size).clipShape(shape).hairlineBorder(theme.colors.borderSubtle, in: shape).overlay(alignment: metrics.presenceAnchor.alignment) {
             presence.map { presence in
                 let traits = presence.traits
                 let symbol = differentiateWithoutColor ? traits.symbol : nil
@@ -132,32 +141,48 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
         let limit = min(count, max(0, maximumVisible ?? count))
         let slots = limit + (limit < count ? 1 : 0)
         let size = sizing.diameter(diameter)
-        let depth = min(max(0, size - pixelLength), (size * (overlap ?? metrics.stackOverlap)).rounded(toPixel: pixelLength))
-        let step = size - depth
-        let idealWidth = size + CGFloat(max(0, slots - 1)) * step
+        let share = min(1, overlap?.nonnegativeFinite ?? metrics.stackOverlap.nonnegativeFinite ?? 0)
+        let step = max(pixelLength, size - (size * share).rounded(toPixel: pixelLength))
 
         switch count {
         case 0: EmptyView()
         default:
-            GeometryReader { geometry in
-                let available = (max(0, geometry.size.width - size) / step).rounded(.down) + 1
-                let fitting = Int(min(CGFloat(slots), available))
-                let visible = fitting < count ? min(limit, fitting - 1) : limit
-                let overflow = count - visible
-                let shape = Circle()
+            AvatarStrip(diameter: size, step: step, slots: slots) {
+                GeometryReader { geometry in
+                    let available = (max(0, geometry.size.width - size) / step).rounded(.down) + 1
+                    let fitting = min(slots, Int(exactly: available) ?? slots)
+                    let visible = fitting < count ? min(limit, fitting - 1) : limit
+                    let overflow = count - visible
+                    let shape = theme.surfaceShape(metrics.corners)
 
-                HStack(spacing: -depth) {
-                    Group {
-                        ForEach(people.prefix(visible)) { person in content(person) }
-                        overflow > 0
-                            ? Text("+\(overflow)", bundle: .module).font(theme.typography.caption.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(
-                                metrics.overflowMinimumScaleFactor
-                            ).padding(.horizontal, pixelLength).foregroundStyle(theme.colors.secondary).frame(width: size, height: size).background(theme.colors.raisedSurface, in: shape)
-                                .accessibilityLabel(Text("\(overflow) more", bundle: .module)) : nil
-                    }.hairlineBorder(theme.colors.surface, in: shape)
+                    HStack(spacing: step - size) {
+                        Group {
+                            ForEach(people.prefix(visible)) { person in content(person) }
+                            overflow > 0
+                                ? Text("+\(overflow)", bundle: .module).font(theme.typography.caption.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(
+                                    metrics.overflowMinimumScaleFactor
+                                ).padding(.horizontal, pixelLength).foregroundStyle(theme.colors.secondary).frame(width: size, height: size).background(theme.colors.raisedSurface, in: shape)
+                                    .accessibilityLabel(Text("\(overflow) more", bundle: .module)) : nil
+                        }.hairlineBorder(theme.colors.surface, in: shape)
+                    }
                 }
-            }.frame(minWidth: size, idealWidth: idealWidth, maxWidth: idealWidth, alignment: .leading).frame(height: size).environment(\.avatarDiameter, size).accessibilityElement(children: .contain)
+            }.environment(\.avatarDiameter, size).accessibilityElement(children: .contain)
         }
+    }
+}
+
+private struct AvatarStrip: Layout {
+    let diameter: CGFloat
+    let step: CGFloat
+    let slots: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        let ideal = diameter + CGFloat(slots - 1) * step
+        return CGSize(width: max(diameter, min(ideal, proposal.width ?? ideal)), height: diameter)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -177,7 +202,8 @@ private struct AvatarSizing: DynamicProperty {
             case .extraLarge: (.title2, spacing.lg)
             case .regular, _: (.body, spacing.sm)
             }
-        return explicit?.positiveFinite ?? inherited ?? (theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize + 2 * metrics.padding)
+        let size = theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize
+        return explicit?.positiveFinite ?? inherited?.positiveFinite ?? (size + 2 * metrics.padding).positiveFinite ?? size
     }
 }
 

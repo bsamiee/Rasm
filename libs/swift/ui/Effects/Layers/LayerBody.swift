@@ -25,7 +25,10 @@ internal import ShadingLayout
     }
 
     public var authoredColors: [EffectColor] {
-        let parts: [[EffectColor]] = [styles.flatMap(\.colors), surface?.colors ?? [], flakes.map { flakes in [flakes.color] } ?? [], LayerLighting().colors]
+        let parts: [[EffectColor]] = [
+            outline.authoredColors, heights?.authoredColors ?? [], styles.flatMap(\.colors), surface?.colors ?? [], flakes.map { flakes in [flakes.color] + flakes.scatter.authoredColors } ?? [],
+            surface != nil && surface?.lighting == nil ? LayerLighting().colors : []
+        ]
         return parts.flatMap(\.self)
     }
 
@@ -47,10 +50,10 @@ internal import ShadingLayout
         let arena = RecordArena()
         let (layer, colors, refusals) = unsafe lowered(in: frame, by: arena)
         let (body, rows, reach) = unsafe withExtendedLifetime(arena) { unsafe layer.laid(in: frame.bounds.size) }
-        let (beside, pixel) = (beside, Float(max(frame.pixelSize.width, frame.pixelSize.height)))
+        let (beside, pixel) = (beside, frame.pixelSize)
         func drawn<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], refusal: RenderingError? = nil) -> EffectDraw {
             EffectDraw(
-                record, members: members, payload: RecordRows(bytes: rows), palette: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)), spread: .square(max(reach.thrown, pixel)),
+                record, members: members, payload: RecordRows(bytes: rows), palette: colors, picture: beside.picture, reach: pixel.covering(.square(reach.read)), spread: pixel.covering(.square(reach.thrown)),
                 refusal: beside.refusal ?? refusal, refusals: refusals)
         }
         var draw =
@@ -77,12 +80,15 @@ internal import ShadingLayout
         let (context, drawn) = (frame.context, surface ?? LayerSurface(backing: LayerBacking(opacity: 0)))
         let shared = surface?.lighting == nil ? context.lighting : nil
         let lit = (surface?.lighting ?? shared ?? LayerLighting()).records(in: frame, over: shared == nil ? nil : context.stage, from: shared == nil ? .zero : frame.bounds.origin)
-        let (edge, rows, tile) = (outline.edge(in: frame), styles.lowered(in: context), drawn.material.cells.success ?? Data())
+        let edge = outline.edge(in: frame)
+        let (rows, tile) = (styles.lowered(in: context, regions: edge.regions.count), drawn.material.cells.success ?? Data())
         var stated = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
         unsafe (stated.regions, stated.styles, stated.lines, stated.light.lamps) = (UInt32(edge.regions.count), UInt32(rows.styles.count), UInt32(rows.lines.count), UInt32(lit.lamps.count))
-        var refusals =
-            unsafe stated.refusals + rows.refusals
-            + [edge.refusal].compactMap { error in error.map { error in .init(.invalid, at: error.refusal?.place, stating: error.refusal?.description ?? "\(error)") } }
+        let excess = RenderingError.Refusal.count(lit.lamps.count, within: 0...Int(effect_layer_most_lamps), at: "lighting.lamps")
+        let failures = [edge.refusal, excess.map(RenderingError.refused)].compactMap { error in
+            error.map { error in RenderingError.Refusal(.invalid, at: error.refusal?.place, stating: error.refusal?.description ?? "\(error)") }
+        }
+        var refusals = unsafe stated.refusals + rows.refusals + failures
         @unsafe func list<Record: BitwiseCopyable>(_ stated: [Record]) -> UnsafeMutablePointer<Record>? {
             var held = stated
             refusals += RecordLayout(of: Record.self).hold(&held)
@@ -95,7 +101,7 @@ internal import ShadingLayout
         let colors = rows.colors.map { color in SIMD4<Float16>(color.premultiplied(in: space)) }
         let layer = unsafe effect_layer(
             body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides),
-            colors: arena.list(colors), tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: shading_surface_tile.self), knot_count: UInt32(rows.knots.count),
+            colors: arena.list(colors), tile: tile.isEmpty ? nil : UnsafePointer(arena.copy(tile).bindMemory(to: shading_surface_tile.self, capacity: 1)), knot_count: UInt32(rows.knots.count),
             side_count: UInt32(edge.sides.count), color_count: UInt32(colors.count))
         return unsafe (layer, rows.colors, refusals)
     }
@@ -109,11 +115,11 @@ internal import ShadingLayout
         nonisolated(unsafe) let drawing = unsafe effect_layer_drawing(
             layer: layer, finish: arena.list(finish), margin: frame.margin, size: packed_float2((frame.canvas ?? frame.bounds).size), encoding: encoding, reads: UInt32(frame.reads()),
             across: edges.across, down: edges.down)
-        return Pass.Plan(
-            size: SIMD2(target.width, target.height), reading: .pictures([effect_layer_role.layer: source, .beside: picture]), writing: [effect_layer_role.picture: .texture(target)],
-            library: EffectLibrary.planLibrary
-        ) { request, storage, bytes, refusal in
-            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
+        return unsafe Pass.Plan(
+            effect_layer_plan, reading: .pictures([effect_layer_role.layer: source, .beside: picture]), writing: [effect_layer_role.picture: .texture(target)], library: EffectLibrary.planLibrary
+        ) { storage in
+            storage.keep(arena)
+            return unsafe drawing
         }
     }
 
@@ -135,7 +141,8 @@ extension effect_layer {
         withUnsafePointer(to: self) { layer in
             var counted = unsafe effect_layer_body()
             var rows = unsafe Data(count: effect_layer_rows(layer, &counted, nil, 0))
-            _ = unsafe rows.withUnsafeMutableBytes { rows in unsafe effect_layer_rows(layer, &counted, rows.baseAddress, rows.count) }
+            var output = rows.mutableBytes
+            _ = unsafe effect_layer_rows(layer, &counted, &output)
             return unsafe (counted, rows, reach(in: size))
         }
     }

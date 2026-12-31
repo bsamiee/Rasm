@@ -216,8 +216,7 @@ MEANING("Farthest a star shows from its middle before its light falls to the flo
                          "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
 effect_star_field_fits(const effect_star_field* field, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Pass that draws a field of stars over a picture") size_t effect_star_field_plan(
-    const effect_star_field_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that draws a field of stars over a picture") size_t effect_star_field_plan(const effect_star_field_scene* scene, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

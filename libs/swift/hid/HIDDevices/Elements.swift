@@ -4,6 +4,7 @@ public import CoreHID
 private import Encoding
 public import Foundation
 internal import IOKit.hid
+private import IOKit.usb
 private import MemberwiseInit
 public import Tagged
 
@@ -120,8 +121,8 @@ extension HIDConnection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDConnection {
-    func open(_ reference: HIDDeviceClient.DeviceReference, from manager: HIDDeviceManager) async throws(DeviceError) -> Client {
-        try await DeviceError.require(HIDDeviceClient(deviceReference: reference), or: .openFailed).opened(for: self, from: manager)
+    func open(_ reference: HIDDeviceClient.DeviceReference) async throws(DeviceError) -> Client {
+        try await DeviceError.require(HIDDeviceClient(deviceReference: reference), or: .openFailed).opened(for: self)
     }
 }
 
@@ -147,16 +148,16 @@ extension HIDConnection.Descriptor {
                 }
             let parents = IOHIDElementGetParent(element).map { Array(sequence(first: $0) { IOHIDElementGetParent($0) }) } ?? []
             let ancestry = Collection.path(parents.reversed().map { (Int(IOHIDElementGetCookie($0)), usage(of: $0), UInt8(truncatingIfNeeded: IOHIDElementGetCollectionType($0).rawValue)) })
-            let size = IOHIDElementGetReportSize(element) &* (IOHIDElementIsArray(element) ? IOHIDElementGetReportCount(element) : 1)
-            return type.flatMap { type in
-                usage(of: element).map { usage in
-                    HIDConnection.Element(
-                        type: type, usage: usage, reportID: HIDReportID(rawValue: UInt8(truncatingIfNeeded: IOHIDElementGetReportID(element))), reportSize: size, unit: IOHIDElementGetUnit(element),
-                        unitExponent: Int8(bitPattern: UInt8(truncatingIfNeeded: IOHIDElementGetUnitExponent(element) << 4)) >> 4, logicalMinimum: Int64(IOHIDElementGetLogicalMin(element)),
-                        logicalMaximum: Int64(IOHIDElementGetLogicalMax(element)), physicalMinimum: Int64(IOHIDElementGetPhysicalMin(element)),
-                        physicalMaximum: Int64(IOHIDElementGetPhysicalMax(element)), isRelative: IOHIDElementIsRelative(element), ancestry: ancestry, cookie: IOHIDElementGetCookie(element)
-                    ).located(in: self)
-                }
+            let (size, overflow) = IOHIDElementGetReportSize(element).multipliedReportingOverflow(by: IOHIDElementIsArray(element) ? IOHIDElementGetReportCount(element) : 1)
+            return switch (type, usage(of: element), UInt8(exactly: IOHIDElementGetReportID(element))) {
+            case (let type?, let usage?, let id?) where !overflow:
+                HIDConnection.Element(
+                    type: type, usage: usage, reportID: HIDReportID(rawValue: id), reportSize: size, unit: IOHIDElementGetUnit(element),
+                    unitExponent: Int8(bitPattern: UInt8(truncatingIfNeeded: IOHIDElementGetUnitExponent(element) << 4)) >> 4, logicalMinimum: Int64(IOHIDElementGetLogicalMin(element)),
+                    logicalMaximum: Int64(IOHIDElementGetLogicalMax(element)), physicalMinimum: Int64(IOHIDElementGetPhysicalMin(element)), physicalMaximum: Int64(IOHIDElementGetPhysicalMax(element)),
+                    isRelative: IOHIDElementIsRelative(element), ancestry: ancestry, cookie: IOHIDElementGetCookie(element)
+                ).located(in: self)
+            default: nil
             }
         }
     }
@@ -178,7 +179,7 @@ extension HIDElementCollection.CollectionType {
 }
 
 extension HIDDeviceClient {
-    fileprivate func opened(for connection: HIDConnection, from manager: HIDDeviceManager) -> HIDConnection.Client {
+    fileprivate func opened(for connection: HIDConnection) -> HIDConnection.Client {
         let reader = Deferred<Task<Void, Never>, Never>()
         let (description, index, operations) = generation()
         return HIDConnection.Client(
@@ -188,20 +189,20 @@ extension HIDDeviceClient {
                 let task = reader.result?.get()
                 task?.cancel()
                 await task?.value
-                extendLifetime(manager)
             })
     }
 
     private func generation() -> (HIDConnection.Descriptor, HIDConnection.Index, HIDConnection.Transport) {
         let description = HIDConnection.Descriptor(
-            bytes: descriptor, vendorID: vendorID, productID: productID, usages: deviceUsages, standardType: self[kIOHIDStandardTypeKey]?.unsafeObject as? Int,
-            keyboardLayoutValue: self[kIOHIDKeyboardLayoutValueKey]?.unsafeObject as? Int, primaryUsage: primaryUsage, transport: transport, versionNumber: versionNumber, locationID: locationID,
-            isBuiltIn: isBuiltIn, localizationCode: localizationCode, product: product, manufacturer: manufacturer, modelNumber: modelNumber, serialNumber: serialNumber, uniqueID: uniqueID)
+            bytes: descriptor, vendorID: vendorID, productID: productID, usages: deviceUsages,
+            usbInterfaceNumber: transport == .usb ? RegistryEntry.integer(self[kUSBHostMatchingPropertyInterfaceNumber]?.unsafeObject) : nil,
+            standardType: RegistryEntry.integer(self[kIOHIDStandardTypeKey]?.unsafeObject), keyboardLayoutValue: RegistryEntry.integer(self[kIOHIDKeyboardLayoutValueKey]?.unsafeObject),
+            primaryUsage: primaryUsage, transport: transport, versionNumber: versionNumber, locationID: locationID, isBuiltIn: isBuiltIn, localizationCode: localizationCode, product: product,
+            manufacturer: manufacturer, modelNumber: modelNumber, serialNumber: serialNumber, uniqueID: uniqueID)
         let index = HIDConnection.Index(self, description)
         let operations = HIDConnection.Transport(
-            send: { report, admit async throws(DeviceError) in
-                try await DeviceError.catching { try await self.dispatchSetReportRequest(type: report.type, id: report.id, data: report.wireBytes, timeout: admit()) }
-            }, report: { type, id, admit async throws(DeviceError) in try await DeviceError.catching { try await self.dispatchGetReportRequest(type: type, id: id, timeout: admit()) } },
+            send: { report, admit async throws(DeviceError) in try await self.send(report, admit: admit) },
+            report: { type, id, admit async throws(DeviceError) in try await self.report(type, id: id, admit: admit) },
             update: { step, admit async throws(DeviceError) in try await self.update(step, index: index, admit: admit) })
         return (description, index, operations)
     }
@@ -209,6 +210,14 @@ extension HIDDeviceClient {
     private func seize(_ admit: @Sendable () throws(DeviceError) -> Void) throws(DeviceError) {
         try admit()
         try DeviceError.catching { try seizeDevice() }
+    }
+
+    private func send(_ report: HIDReport, admit: @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) {
+        try await DeviceError.catching { try await dispatchSetReportRequest(type: report.type, id: report.id, data: report.wireBytes, timeout: admit()) }
+    }
+
+    private func report(_ type: HIDReportType, id: HIDReportID?, admit: @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> Data {
+        try await DeviceError.catching { try await dispatchGetReportRequest(type: type, id: id, timeout: admit()) }
     }
 
     private func update(_ step: HIDConnection.Update, index: HIDConnection.Index, admit: @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> HIDConnection.Outcome {

@@ -36,11 +36,11 @@ public enum ShortcutRecorderValidation: Equatable, Sendable {
 public struct ShortcutRecorder: View {
     private let title: LocalizedStringResource
     private let destination: ShortcutDestination
+    private var sharedLayout: KeyboardLayout??
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.commandCenter) private var commandCenter
-    @Environment(\.shortcutLayout) private var sharedLayout
 
     @FocusState private var isFocused: Bool
 
@@ -69,9 +69,24 @@ public struct ShortcutRecorder: View {
         }
     }
 
+    init(
+        _ title: LocalizedStringResource, shortcut: Binding<CommandShortcut?>, layout: KeyboardLayout?, requiresPrimaryModifier: Bool = true,
+        validate: (@MainActor (CommandShortcut) -> ShortcutRecorderValidation)? = nil
+    ) {
+        let isPhysical =
+            switch shortcut.wrappedValue {
+            case .physical?: true
+            case .keyboard?, nil: false
+            }
+        self.init(title, shortcut: shortcut, requiresPrimaryModifier: requiresPrimaryModifier, validate: validate, isPhysical: isPhysical, format: ShortcutDisplayFormatter.format) { event, physical in
+            isPhysical ? .physical(physical) : KeyChord(event: event, functionHeld: physical.modifiers.contains(.function)).flatMap { CommandShortcut($0, on: layout) }
+        }
+        sharedLayout = .some(layout)
+    }
+
     private init<Value>(
         _ title: LocalizedStringResource, shortcut: Binding<Value?>, requiresPrimaryModifier: Bool, validate: (@MainActor (Value) -> ShortcutRecorderValidation)?, isPhysical: Bool = false,
-        format: @escaping (Value, KeyboardLayout?) -> String, resolve: @escaping @MainActor (NSEvent, PhysicalShortcut) -> Value?
+        format: @escaping @MainActor (Value, KeyboardLayout?) -> String, resolve: @escaping @MainActor (NSEvent, PhysicalShortcut) -> Value?
     ) {
         self.title = title
         destination = ShortcutDestination(
@@ -97,7 +112,7 @@ public struct ShortcutRecorder: View {
                 recording ? Text(.pressAShortcutOrEscapeToCancel) : Text(.activateToRecordAShortcut))
 
             FieldClearButton(LocalizedStringResource.clearShortcut, isVisible: !recording && label != nil) { session.clear(destination) }
-        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(session.validation.fieldValidation).task {
+        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(session.validation.fieldValidation).task(id: sharedLayout == nil) {
             switch sharedLayout {
             case .some: ()
             case nil: await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { ownLayout = $0 }
@@ -270,7 +285,3 @@ private struct ShortcutRecording: Equatable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry var shortcutLayout: KeyboardLayout? }

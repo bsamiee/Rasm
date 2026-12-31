@@ -60,6 +60,7 @@ public import Rendering
     public var upscaling: Upscaling = .compositor
     public var isOpaque: Bool = false
     public var toneMapping: ToneMapping = .off
+    public var usesReferenceHeadroom: Bool = true
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 

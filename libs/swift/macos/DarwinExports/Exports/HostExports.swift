@@ -17,7 +17,12 @@ private final class PowerObservation {
 
 // --- [NOTIFICATIONS]
 
-@c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) { unsafe notify_post(context?.assumingMemoryBound(to: CChar.self)) }
+@c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) {
+    switch context {
+    case let name?: _ = unsafe notify_post(name.assumingMemoryBound(to: CChar.self))
+    case nil: ()
+    }
+}
 
 @c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
@@ -37,20 +42,10 @@ private final class PowerObservation {
 @c(darwin_cf_number_create_uint64) @implementation public func createNumber(_ value: UInt64) -> CFNumber { NSNumber(value: value) }
 
 @c(darwin_cf_number_read_integer) @implementation public func readInteger(_ number: CFNumber, bits: UnsafeMutablePointer<UInt64>) -> IntegerRepresentation {
-    let integer: Int128? =
-        switch JSONValue(number as NSNumber) {
-        case .integer(let value): value
-        default: nil
-        }
-    switch (integer.flatMap { Int64(exactly: $0) }, integer.flatMap { UInt64(exactly: $0) }) {
-    case (let signed?, _):
-        unsafe bits.initialize(to: UInt64(bitPattern: signed))
-        return .signed
-    case (nil, let unsigned?):
-        unsafe bits.initialize(to: unsigned)
-        return .unsigned
-    case (nil, nil): return .invalid
-    }
+    JSONValue(number as NSNumber).integer.map { value in
+        unsafe bits.initialize(to: UInt64(truncatingIfNeeded: value))
+        return value > Int64.max ? .unsigned : .signed
+    } ?? .invalid
 }
 
 // --- [LOGS]
@@ -67,14 +62,13 @@ private final class PowerObservation {
 }
 
 @c(darwin_unified_log_write) @implementation public func writeUnifiedLog(_ log: OpaquePointer, severity: OSLogType, message: UnsafePointer<CChar>, privacy: UnifiedLogPrivacy) -> Bool {
-    let logger = Logger(unsafe logReference(log).takeUnretainedValue())
-    let text = unsafe isLogSeverity(severity) ? String(validatingCString: message) : nil
-    switch (privacy, text) {
-    case (.private, let text?): logger.log(level: severity, "\(text, privacy: .private)")
-    case (.public, let text?): logger.log(level: severity, "\(text, privacy: .public)")
-    default: return false
-    }
-    return true
+    let accepted = isLogSeverity(severity) && (privacy == .private || privacy == .public)
+    let text = unsafe accepted ? String(validatingCString: message) : nil
+    return text.map { text in
+        let logger = Logger(unsafe logReference(log).takeUnretainedValue())
+        privacy == .public ? logger.log(level: severity, "\(text, privacy: .public)") : logger.log(level: severity, "\(text, privacy: .private)")
+        return true
+    } ?? false
 }
 
 @c(darwin_unified_log_close) @implementation public func closeUnifiedLog(_ log: OpaquePointer?) { unsafe log.map(logReference)?.release() }

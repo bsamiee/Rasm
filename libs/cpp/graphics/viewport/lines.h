@@ -141,9 +141,9 @@ typedef struct SUBJECT(form) viewport_drawing {
 } viewport_drawing;
 
 typedef struct viewport_mesh {
-    const packed_float3* _Nullable positions MEANING("One place per vertex, null for an empty mesh");
-    const uint32_t* _Nullable triangles MEANING("Three vertices for each triangle");
-    const uint32_t* _Nullable lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
+    const packed_float3* _Nullable COUNTED_BY(vertex_count) positions MEANING("One place per vertex, null for an empty mesh");
+    const uint32_t* _Nullable COUNTED_BY(3ULL * triangle_count) triangles MEANING("Three vertices for each triangle");
+    const uint32_t* _Nullable COUNTED_BY(2ULL * line_count) lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
     const packed_float3* _Nullable normals MEANING("Outward normal at each triangle corner, or at each vertex. Null for flat faces");
     const uint32_t* _Nullable slots MEANING("Material slot of each triangle, null for one");
     const uint32_t* _Nullable parts MEANING("Part each triangle belongs to, null for one");
@@ -207,6 +207,8 @@ typedef struct viewport_line_counts {
     uint32_t joints;
     uint32_t ribbons;
     uint32_t drawn MEANING("Ribbons written, 0 where any row had no room");
+    uint32_t height MEANING("One row of the indirect ribbon dispatch");
+    uint32_t depth MEANING("One layer of the indirect ribbon dispatch");
 } viewport_line_counts;
 
 typedef struct viewport_junction {
@@ -236,7 +238,8 @@ typedef struct viewport_line_sample {
 } viewport_line_sample;
 
 static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
-static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 12U && sizeof(viewport_line_sample) == 16U);
+static_assert(sizeof(viewport_line_counts) == 32U && __builtin_offsetof(viewport_line_counts, drawn) == 20U);
+static_assert(sizeof(viewport_junction) == 12U && sizeof(viewport_line_sample) == 16U);
 
 #ifndef __METAL_VERSION__
 
@@ -246,10 +249,10 @@ static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) =
 MEANING("Finds the edges of a mesh, each with the first two triangles beside it, those that can draw a line before the others and both in the order of their vertices. Vertices at one place count as "
         "one, so a seam of normals is no free edge, and a triangle that closes to a line, as at a pole, parts no two faces. Takes room for three edges for each triangle and one for each line")
 viewport_edge_counts
-viewport_edges_write(const viewport_mesh* mesh,
-    viewport_edge* _Nullable edges MEANING("Null for a mesh with no triangles or lines"),
-    uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),
-    uint32_t* _Nullable marks MEANING("One number for each edge, 1 where a line runs along it"));
+viewport_edges_write(const viewport_mesh* mesh [[clang::noescape]],
+    viewport_edge* _Nullable edges [[clang::noescape]] MEANING("Null for a mesh with no triangles or lines"),
+    uint32_t* _Nullable sides [[clang::noescape]] MEANING("Three edges for each triangle, from each corner to the next"),
+    uint32_t* _Nullable marks [[clang::noescape]] MEANING("One number for each edge, 1 where a line runs along it"));
 #endif
 
 #pragma clang assume_nonnull end

@@ -15,7 +15,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-struct Wipe: CustomTestStringConvertible, Sendable {
+struct Wipe: CustomTestStringConvertible, Identifiable, Sendable {
+    var id: String { testDescription }
     let testDescription: String
     let transition: PictureTransition<FlatGeometry>
 

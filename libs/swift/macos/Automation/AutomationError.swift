@@ -140,22 +140,9 @@ extension AutomationError {
 
     public init(_ error: AccessibilityError) {
         self =
-            switch error.cause {
-            case .at(_, _, let cause): Self(cause)
-            case .privacy(let cause): .privacy(cause)
-            case .accessibility(let status): .accessibility(status)
-            case .system(let code): .system(code)
-            case .foundation(let cause): .foundation(cause)
-            case .absent: .absent
-            case .missing, .null, .malformed, .incomplete, .unsupported: .accessibilityResponse(error)
-            case .invalidValue(let value): .invalidValue(value)
-            case .unanswered: .unanswered
-            case .unansweredMayHaveRun: .unansweredMayHaveRun
-            case .notOpen: .notOpen(nearest: nil)
-            case .noSuchProcess: .system(.noSuchProcess)
-            case .unresponsive(let stall): .unresponsive(stall: stall)
-            case .circuitOpen(let delay): .circuitOpen(retryAfter: delay)
-            case .cancelled: .cancelled
+            switch WindowServerError(error.cause) {
+            case .accessibilityResponse: .accessibilityResponse(error)
+            case let failure: Self(failure)
             }
     }
 

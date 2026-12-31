@@ -16,7 +16,7 @@ internal import simd
     public var midpoint: CGFloat = 0.5
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let record = effect_emboss(facing: angle.direction, strength: Float(strength), gray: Float(grayMix), radius: Float(sampleRadius * frame.pixelSize.width), midpoint: Float(midpoint))
+        let record = effect_emboss(facing: angle.direction, strength: Float(strength), gray: Float(grayMix), radius: Float(sampleRadius * frame.pixelSpan), midpoint: Float(midpoint))
         return EffectDraw(record, reach: CGSize(simd_abs(record.facing) * record.held.radius))
     }
 }

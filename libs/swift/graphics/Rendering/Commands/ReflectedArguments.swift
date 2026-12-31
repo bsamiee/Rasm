@@ -22,9 +22,8 @@ struct ReflectedArguments: Sendable {
         var interval: Range<Int>? { offset.map { start in start..<(start + length) } }
     }
 
-    private let slots: SIMD3<Int>
-    private let stages: MTLStages
-    private let reached: [PassResourceUsage]
+    private let layout: ArgumentTablePool.Layout
+    let usages: [PassResourceUsage]
     private(set) var bindings: [Binding]
 
     init(
@@ -32,7 +31,6 @@ struct ReflectedArguments: Sendable {
         records: ReflectedRecords = ReflectedRecords(), planned: Pass.Planned? = nil
     ) throws(RenderingError) {
         try arguments.validate(in: reflection, allowsSpare: planned != nil, takesInputs: stages == .vertex)
-        self.stages = stages
         let active = reflection.lazy.filter { binding in
             switch binding.type {
             case .imageblockData, .imageblock, .objectPayload: false
@@ -54,20 +52,30 @@ struct ReflectedArguments: Sendable {
             }
         }
         bindings = reflected + inputs.compactMap(\.self)
-        let bound = Set(bindings.flatMap(\.usages).map { usage in ObjectIdentifier(usage.resource) })
-        reached = (planned?.reaching ?? []).filter { resource in !bound.contains(ObjectIdentifier(resource)) }.map { resource in PassResourceUsage(resource: resource, access: .read(stages: stages)) }
-        try RenderingError.require((bindings.flatMap(\.usages) + reached).allSatisfy { usage in usage.resource.owningDevice === device }, .sameDevice)
-        slots = bindings.reduce(.zero) { most, binding in
-            switch binding.value {
-            case .textures(let textures): pointwiseMax(most, SIMD3(0, binding.index + textures.count, 0))
-            case .sampler: pointwiseMax(most, SIMD3(0, 0, binding.index + 1))
-            case .threadgroupMemory: most
-            default: pointwiseMax(most, SIMD3(binding.index + 1, 0, 0))
+        let direct = bindings.flatMap(\.usages)
+        let reaching = planned?.reaching ?? []
+        let read: Set<ObjectIdentifier> = reaching.isEmpty ? [] : Set(direct.lazy.filter { usage in usage.access.writes.isEmpty }.map { usage in ObjectIdentifier(usage.resource) })
+        usages = direct + reaching.filter { resource in !read.contains(ObjectIdentifier(resource)) }.map { resource in PassResourceUsage(resource: resource, access: .read(stages: stages)) }
+        try RenderingError.require(usages.allSatisfy { usage in usage.resource.owningDevice === device }, .sameDevice)
+        let (slots, count, strides) = bindings.reduce((SIMD3<Int>.zero, 0, UInt32.zero)) { table, binding in
+            let (most, count, strides) = table
+            return switch binding.value {
+            case .textures(let textures): (pointwiseMax(most, SIMD3(0, binding.index + textures.count, 0)), count + textures.count, strides)
+            case .sampler: (pointwiseMax(most, SIMD3(0, 0, binding.index + 1)), count + 1, strides)
+            case .threadgroupMemory: table
+            default: (pointwiseMax(most, SIMD3(binding.index + 1, 0, 0)), count + 1, binding.value.attributeStride == nil ? strides : strides | (1 << binding.index))
             }
         }
+        let occupied = bindings.lazy.flatMap { binding -> [Pass.Binding] in
+            switch binding.value {
+            case .textures(let textures): textures.indices.map { offset in .texture(binding.index + offset) }
+            case .sampler: [.sampler(binding.index)]
+            case .threadgroupMemory: []
+            default: [.buffer(binding.index)]
+            }
+        }
+        layout = ArgumentTablePool.Layout(slots: slots, stages: stages.rawValue, strides: strides, bindings: count == slots.x + slots.y + slots.z ? [] : Set(occupied))
     }
-
-    var usages: [PassResourceUsage] { bindings.flatMap(\.usages) + reached }
 
     // --- [GRID]
 
@@ -112,11 +120,11 @@ struct ReflectedArguments: Sendable {
     // --- [TABLES]
 
     func table(in frame: inout FrameSlot, residency: inout RecordingResidency) throws(RenderingError) -> (any MTL4ArgumentTable)? {
-        switch slots {
+        switch layout.slots {
         case .zero: return nil
         default:
-            let table = try frame.argumentTables.acquire(slots, stages: stages, strides: bindings.contains { binding in binding.value.attributeStride != nil })
-            try bindings.encodeEach { binding throws(RenderingError) in
+            let table = try frame.argumentTables.acquire(layout)
+            try bindings.forEach { binding throws(RenderingError) in
                 let index = binding.index
                 switch binding.value {
                 case .buffer(let buffer, let offset, _, _, _, _, let stride): BufferBinding.buffer(buffer, offset: offset, attributeStride: stride).bind(to: table, at: index, retaining: &residency)

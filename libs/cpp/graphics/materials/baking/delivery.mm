@@ -14,6 +14,7 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/relief/padding.h"
+#include "graphics/shading/primitives.h"
 
 #include "region.h"
 
@@ -204,12 +205,11 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
 }
 
 auto Delivery::measured() const -> material_measure {
-    constexpr auto sign = 1U << 31U;
     constexpr std::size_t row = sizeof(simd_float4) / sizeof(float);
     const auto found = data::outcomes::borrowed(static_cast<const material_texel_range*>(range_.contents)).value_or(unmeasured());
     const auto valued = [](std::span<const std::uint32_t, material_texel_lanes> ranks) static {
         std::array<float, material_texel_lanes> values{};
-        std::ranges::transform(ranks, values.begin(), [](std::uint32_t rank) static { return std::bit_cast<float>((rank & sign) != 0U ? rank ^ sign : ~rank); });
+        std::ranges::transform(ranks, values.begin(), float_of);
         return std::bit_cast<material_texel>(values);
     };
     const std::span least{found.least};

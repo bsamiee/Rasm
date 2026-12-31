@@ -39,31 +39,23 @@ public struct GPU: CaseResource {
         }
     }
 
-    package static func withoutShaderValidation(_ body: @Sendable (Self) async throws -> Void) async throws {
-        let isExitTest =
-            switch ExitTest.current {
-            case .some: true
-            case nil: false
-            }
-        try #require(isExitTest, "Shader validation can change only in a dedicated exit test")
-        let setting = "MTL_SHADER_VALIDATION"
-        let previous = ProcessInfo.processInfo.environment[setting]
-        _ = try fileCall { unsafe unsetenv(setting) }
-        try await Result { try await provide(.metal4, to: body) }.get {
-            _ = try fileCall {
-                switch previous {
-                case let value?: unsafe setenv(setting, value, 1)
-                case nil: unsafe unsetenv(setting)
-                }
-            }
-        }
-    }
-
     package func recoverAfterChildExit() async throws { try await turn.recoverBorrower { try await submit() } }
 
     private func expectAnswer(after holder: String) async throws {
         Issue.record("\(holder) left GPU work unfinished. Waiting for a recovery command.", severity: .warning)
         try await submit("The recovery command after \(holder)")
+    }
+}
+
+extension ExitTest {
+    package func withoutShaderValidation(_ body: @Sendable (GPU) async throws -> Void) async throws {
+        let setting = "MTL_SHADER_VALIDATION"
+        switch ProcessInfo.processInfo.environment[setting] {
+        case nil: try await GPU.provide(.metal4, to: body)
+        case let value?:
+            _ = try fileCall { unsafe unsetenv(setting) }
+            try await Result { try await GPU.provide(.metal4, to: body) }.get { _ = try fileCall { unsafe setenv(setting, value, 1) } }
+        }
     }
 }
 
@@ -79,7 +71,7 @@ extension GPU {
             let residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
             residency.addAllocations(allocations)
             residency.commit()
-            defer { withExtendedLifetime((allocator, commands, residency, allocations)) {} }
+            defer { extendLifetime((allocator, commands, residency, allocations)) }
             commands.beginCommandBuffer(allocator: allocator)
             commands.useResidencySet(residency)
             do {
@@ -109,7 +101,7 @@ extension GPU {
         let arguments = try device.makeArgumentTable(descriptor: layout)
         buffers.enumerated().forEach { index, buffer in arguments.setAddress(buffer.gpuAddress, index: index) }
         textures.enumerated().forEach { index, texture in arguments.setTexture(texture.gpuResourceID, index: index) }
-        defer { withExtendedLifetime((pipeline, arguments)) {} }
+        defer { extendLifetime((pipeline, arguments)) }
         try await submit(kernel, resident: buffers + textures, sourceLocation: sourceLocation) { commands in
             let encoder = try #require(commands.makeComputeCommandEncoder(), sourceLocation: sourceLocation)
             let width = pipeline.threadExecutionWidth

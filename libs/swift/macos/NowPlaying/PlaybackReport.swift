@@ -45,7 +45,9 @@ extension Playback {
                     payload.contains(field) ? .some(try payload.superDecoder(forKey: field).singleValueContainer().decodeIfMatching(type)) : nil
                 }
                 func text(_ field: Field) throws(any Error) -> String?? { try change(field, as: String.self).map { text in text.flatMap { text in text.allSatisfy(\.isWhitespace) ? nil : text } } }
-                func seconds(_ field: Field) throws(any Error) -> TimeInterval?? { try change(field, as: Double.self).map { micros in micros.map { micros in micros / 1_000_000 } } }
+                func seconds(_ field: Field) throws(any Error) -> TimeInterval?? {
+                    try change(field, as: Double.self).map { micros in micros.flatMap { micros in micros.isFinite ? micros / 1_000_000 : nil } }
+                }
                 isPartial = try message.decode(Bool.self, forKey: .diff)
                 parentApplication = try text(.parentApplicationBundleIdentifier)
                 application = try text(.bundleIdentifier)
@@ -56,7 +58,7 @@ extension Playback {
                 duration = try seconds(.durationMicros).map { seconds in seconds.flatMap { seconds in seconds > 0 ? seconds : nil } }
                 elapsed = try seconds(.elapsedTimeMicros)
                 date = try seconds(.timestampEpochMicros).map { seconds in seconds.map(Date.init(timeIntervalSince1970:)) }
-                rate = try change(.playbackRate)
+                rate = try change(.playbackRate, as: Double.self).map { rate in rate.flatMap { $0.isFinite ? $0 : nil } }
                 isPlaying = try change(.playing)
             }
         }
@@ -137,15 +139,16 @@ extension Playback.Report {
         return switch event {
         case .message(let message): (continues(with: message) ? self : Self(options: options)).merging(message, at: now)
         case .seek(let id, let target): playback == nil ? self : following(base, attempts + [seek(id, to: target)])
-        case .sent(let id): following(base, attempts.map { attempt in attempt.id == id ? seek(id, to: attempt.target, sent: now) : attempt })
-        case .seekSucceeded(let id): attempts.firstIndex { attempt in attempt.id == id }.map { index in following(attempts[index].trajectory, Array(attempts[(index + 1)...])) } ?? self
+        case .sent(let id): following(base, attempts.map { attempt in attempt.id == id && attempt.trajectory.sent == nil ? seek(id, to: attempt.target, sent: now) : attempt })
+        case .seekSucceeded(let id):
+            attempts.firstIndex { attempt in attempt.id == id && attempt.trajectory.sent != nil }.map { index in following(attempts[index].trajectory, Array(attempts[(index + 1)...])) } ?? self
         case .seekRefused(let id): following(base, attempts.filter { attempt in attempt.id != id })
         }
     }
 
     func canDispatch(_ id: UInt64) -> Bool {
         let isAttributed = application != nil || (lastPrimary == nil && parentApplication != nil)
-        return isAttributed && title != nil && attempts.contains { attempt in attempt.id == id }
+        return isAttributed && title != nil && attempts.contains { attempt in attempt.id == id && attempt.trajectory.sent == nil }
     }
 
     // --- [MESSAGES]
@@ -176,8 +179,8 @@ extension Playback.Report {
                 (Trajectory(position: sample, measured: sample.seconds, sent: dispatched?.sent), self.attempts.filter { attempt in attempt.trajectory.sent == nil })
             default: (self.base, self.attempts)
             }
-        return report.following(
-            base?.following(rate: speed, at: now.date), attempts.map { attempt in Seek(id: attempt.id, target: attempt.target, trajectory: attempt.trajectory.following(rate: speed, at: now.date)) })
+        let moving = speed == self.speed ? attempts : attempts.map { attempt in Seek(id: attempt.id, target: attempt.target, trajectory: attempt.trajectory.following(rate: speed, at: now.date)) }
+        return report.following(base?.following(rate: speed, at: now.date), moving)
     }
 
     // --- [SAMPLES]
@@ -190,8 +193,8 @@ extension Playback.Report {
 
     private func supersedes(_ sample: Playback.Position, at now: Moment) -> Bool {
         dispatched.map { held in
-            let isSettling = held.sent.map { sent in sample.date < sent.date && sent.instant.duration(to: now.instant) < options.seekSettlingTime } ?? false
-            let isRecent = abs(now.date.timeIntervalSince(sample.date)) <= options.maximumSampleAge / .seconds(1)
+            let isSettling = held.sent.map { sent in sample.date < sent.date && sent.instant.duration(to: now.instant) < max(.zero, options.seekSettlingTime) } ?? false
+            let isRecent = abs(now.date.timeIntervalSince(sample.date)) <= max(.zero, options.maximumSampleAge) / .seconds(1)
             let isAwaited = attempts.contains { attempt in attempt.trajectory.sent != nil }
             return !isSettling && (isRecent || (sample.rate == held.position.rate && (isAwaited || sample.date >= held.position.date)))
         } ?? true

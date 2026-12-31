@@ -32,9 +32,10 @@ extension ViewportSurfaces {
     public func boarded(
         _ image: any MTLTexture, on plane: ViewportPlane, as board: viewport_board, over scene: (any MTLTexture)? = nil, before nearest: (any MTLTexture)? = nil, into picture: any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.requireMatchingExtent([points.texture, scene, nearest].compactMap(\.self), picture, sampling: [image])
         let record = try board.with { board throws(RenderingError) in (board.camera, board.plane) = (try view, try plane.record(from: camera.origin)) }
         let inputs: [viewport_board_role: (any MTLTexture)?] = [.picture: image, .scene: scene, .nearest: nearest]
         return Pass.Plan(
-            unsafe viewport_board_plan, record, size: points.texture.extent, reading: reading(inputs), writing: writing([viewport_board_role.result: picture]), library: EffectLibrary.planLibrary)
+            unsafe viewport_board_plan, record, size: picture.extent, reading: reading(inputs), writing: writing([viewport_board_role.result: picture]), library: EffectLibrary.planLibrary)
     }
 }

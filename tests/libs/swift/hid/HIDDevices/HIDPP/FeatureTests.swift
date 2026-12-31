@@ -351,8 +351,10 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
             #expect(submission.operation == .send)
             ["11 FF 0A 00 00 02", "11 FF 04 00 01 00 01"].forEach { notice in mouse.connection.deliver(notice) }
             let events = try await Array(mouse.connection.events().prefix(conversation.count + 1))
-            let notices = events.compactMap(\.notification).map { notice in "\(notice.kind)" }
-            expectNoDifference(notices, ["\(HIDPP.Event.Kind.hostRequest(from: 0, to: 2))", "\(HIDPP.Event.Kind.wireless(status: 1, request: 0, reason: 1))"])
+            let notices = events.compactMap(\.notification)
+            try #require(notices.count == 2)
+            let ordered = if case (.hostRequest(from: 0, to: 2), .wireless(status: 1, request: 0, reason: 1)) = (notices[0].kind, notices[1].kind) { true } else { false }
+            #expect(ordered)
         }
     }
 

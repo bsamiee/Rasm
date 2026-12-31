@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -21,6 +22,9 @@
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/limits.hxx"
+#include "graphics/scheduling/plan.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
@@ -78,8 +82,8 @@ struct Hand {
             return index == 0UZ || index + 1UZ == samples.size() ? 0.0F : std::remainder(bearing(current.place, after.place) - bearing(before.place, current.place), math_tau);
         case vector_driver_values: {
             const auto value = current.values;
-            const std::array lanes{value.x, value.y, value.z, value.w, value.x, 0.2126F * value.x + 0.7152F * value.y + 0.0722F * value.z};
-            return lanes[control.lane == field_lane_each ? lane : static_cast<std::size_t>(control.lane)];
+            const std::array lanes{value.x, value.y, value.z, value.w};
+            return control.lane == field_lane_luminance ? shading_luminance({.x = value.x, .y = value.y, .z = value.z}) : lanes[control.lane == field_lane_each ? lane : static_cast<std::size_t>(control.lane)];
         }
         case vector_driver_length:
             return length;
@@ -98,6 +102,7 @@ struct Passage {
     std::reference_wrapper<const field_control> control;
     std::size_t lane;
     bool wraps;
+    bool multiplies;
     float sample;
     float from{};
     float to{};
@@ -136,11 +141,16 @@ struct Outline_pen {
     std::span<const packed_float2> points;
     std::span<const float> weights;
     vector_outline made{};
-    bool complete{};
     vector_contour drawing{};
     std::optional<vector_verb> previous{};
 
-    auto trace(const vector_paths& paths, std::span<std::uint32_t> numbered) -> void {
+    auto outline(const vector_paths& paths, std::uint32_t* _Nullable before = nullptr) -> std::optional<vector_outline> {
+        const bool readable = paths.path_count <= (paths.paths != nullptr ? +vector_none : 0U) && paths.verb_count <= (paths.verbs != nullptr ? +vector_none : 0U)
+                              && paths.point_count <= (paths.points != nullptr ? 3UZ * paths.verb_count : 0UZ) && paths.weight_count <= (paths.weights != nullptr ? paths.verb_count : 0UZ);
+        return readable && trace(paths, borrowed(before, paths.path_count + 1UZ)) ? std::optional{made} : std::nullopt;
+    }
+
+    auto trace(const vector_paths& paths, std::span<std::uint32_t> numbered) -> bool {
         const auto listed = borrowed(paths.paths, paths.path_count);
         auto verbs = borrowed(paths.verbs, paths.verb_count);
         points = borrowed(paths.points, paths.point_count);
@@ -157,7 +167,7 @@ struct Outline_pen {
                 });
             });
         });
-        complete = drawn && verbs.empty() && points.empty() && weights.empty();
+        return drawn && verbs.empty() && points.empty() && weights.empty();
     }
 
     auto lift(bool closed) -> void {
@@ -225,15 +235,13 @@ namespace {
 
 auto at_station(vector_tip tip, float position, std::span<const Passage> controls, float share) -> vector_station {
     auto values = std::bit_cast<std::array<float, Passage::width>>(vector_station{.position = position, .left = 1.0F, .right = 1.0F, .tip = tip});
-    std::array<bool, Passage::width> written{};
     std::ranges::for_each(controls, [&](const Passage& passage) {
         const auto& control = passage.control.get();
         const float level = passage.level(share);
         const auto answer = field_response_at(control.response, packed_float4{level, level, level, level});
         const std::array lanes{answer.x, answer.y, answer.z, answer.w};
         const auto at = control.offset / sizeof(float) + passage.lane;
-        values[at] = written[at] ? lanes[passage.lane] * values[at] : lanes[passage.lane];
-        written[at] = true;
+        values[at] = passage.multiplies ? lanes[passage.lane] * values[at] : lanes[passage.lane];
     });
     return std::bit_cast<vector_station>(values);
 }
@@ -255,24 +263,22 @@ auto vector_controls(vector_tip tip,
         const Hand hand{.samples = line, .length = line.back().distance - line.front().distance, .seed = graphics::vector::seed_at(line.front().place)};
         const auto drivers = borrowed(controls, control_count);
         const auto segments = drivers.empty() ? 0UZ : std::max(line.size() - 1UZ, 1UZ);
-        const auto curved = std::ranges::any_of(drivers, [&](const field_control& control) {
-            const auto blend = control.response.blend;
-            return (control.response.knots.count > 1U && blend != field_blend_linear && blend != field_blend_step) || std::ranges::any_of(drivers, [&](const field_control& other) {
-                return &control != &other && control.offset >= other.offset && control.offset - other.offset < other.lanes * sizeof(float);
+        std::array<bool, Passage::width> written{};
+        std::vector<Passage> readings;
+        readings.reserve(drivers.size());
+        std::ranges::for_each(drivers, [&](const field_control& control) {
+            const auto first = control.offset / sizeof(float);
+            const auto lanes = first > 0UZ && first < Passage::width ? std::min({std::size_t{control.lanes}, sizeof(packed_float4) / sizeof(float), Passage::width - first}) : 0UZ;
+            const bool angular = control.field == vector_driver_azimuth || control.field == vector_driver_roll || control.field == vector_driver_heading;
+            std::ranges::for_each(std::views::indices(lanes), [&](std::size_t lane) {
+                readings.push_back({.control = control, .lane = lane, .wraps = angular, .multiplies = std::exchange(written[first + lane], true), .sample = hand.reading(control, 0UZ, lane)});
             });
         });
-        const auto divisions = curved ? 8UZ : 1UZ;
-        auto readings = drivers
-                        | std::views::transform([&](const field_control& control) {
-                              const auto first = control.offset / sizeof(float);
-                              const auto lanes = first > 0UZ && first < Passage::width ? std::min({std::size_t{control.lanes}, sizeof(packed_float4) / sizeof(float), Passage::width - first}) : 0UZ;
-                              const bool angular = control.field == vector_driver_azimuth || control.field == vector_driver_roll || control.field == vector_driver_heading;
-                              return std::views::indices(lanes) | std::views::transform([&, angular](std::size_t lane) {
-                                  return Passage{.control = control, .lane = lane, .wraps = angular, .sample = hand.reading(control, 0UZ, lane)};
-                              });
-                          })
-                        | std::views::join
-                        | std::ranges::to<std::vector>();
+        const auto curved = [](const Passage& passage) static {
+            const auto& response = passage.control.get().response;
+            return passage.multiplies || (response.knots.count > 1U && response.blend != field_blend_linear && response.blend != field_blend_step);
+        };
+        const auto divisions = std::ranges::any_of(readings, curved) ? 8UZ : 1UZ;
         std::vector<float> places;
         std::size_t first{};
         std::ranges::for_each(std::views::indices(segments), [&](std::size_t index) {
@@ -329,15 +335,17 @@ auto length(const vector_curve& curve, const Projective& space) -> double {
 }
 
 vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
-    Outline_pen pen{.curves = curves, .contours = contours};
-    pen.trace(paths, borrowed(contours_before, paths.path_count + 1UZ));
-    return pen.complete ? pen.made : vector_outline{};
+    return Outline_pen{.curves = curves, .contours = contours}.outline(paths, contours_before).value_or(vector_outline{});
 }
 
-auto graphics::vector::Outlined_paths::counted(const vector_paths& paths) -> vector_outline {
-    Outline_pen pen{};
-    pen.trace(paths, {});
-    return pen.complete ? pen.made : vector_outline{.curve_count = vector_none};
+auto graphics::vector::Outlined_paths::trace(const vector_paths& paths, float flatness) -> std::expected<Outlined_paths, scheduling_refusal> {
+    const auto needs = Outline_pen{}.outline(paths).value_or(vector_outline{.curve_count = vector_none});
+    return scheduling::every(scheduling::within("paths.verbs", needs.curve_count, 0U, std::uint32_t{vector_curve_limit}), scheduling::within("flatness", flatness, 0, scheduling::greatest_finite))
+        .and_then([&] {
+            const auto places = data::outcomes::borrowed(static_cast<const float*>(__builtin_assume_aligned(paths.points, alignof(float))), 2U * paths.point_count);
+            return scheduling::finite("paths.points", places, 2U);
+        })
+        .transform([&] { return Outlined_paths{paths, needs}; });
 }
 
 graphics::vector::Outlined_paths::Outlined_paths(const vector_paths& paths, vector_outline needs)

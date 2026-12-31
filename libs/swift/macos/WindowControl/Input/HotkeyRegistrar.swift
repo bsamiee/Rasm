@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Clocks
 internal import Concurrency
 internal import CoreHID
 internal import Desktop
@@ -66,6 +67,7 @@ internal import os
     }
 
     private let client: HotKeyClient
+    private let clock: AnyClock<Duration>
     private let broadcast: Broadcast<InputEvent>
     private let symbolic: SymbolicHotKeyReservation
     private let hyperKey: HyperKeyController
@@ -73,15 +75,15 @@ internal import os
     private nonisolated let suspended = Mutex(false)
     private var registered: OrderedDictionary<SystemShortcut, Registration> = [:]
     private var layouts: [KeyboardLayout] = []
-    private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
+    private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: AnyClock<Duration>.Instant)?
     private weak var eventTap: EventTapRouter?
 
     init(
         broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil,
-        boot: UUID? = try? ProcessInfo.processInfo.bootSessionUUID
+        boot: UUID? = try? ProcessInfo.processInfo.bootSessionUUID, clock: any Clock<Duration> = ContinuousClock()
     ) {
         let overrides = SystemOverrideJournal(at: journal, boot: boot, recovery: recovery)
-        (self.client, self.broadcast) = (client, broadcast)
+        (self.client, self.broadcast, self.clock) = (client, broadcast, AnyClock(clock))
         symbolic = SymbolicHotKeyReservation(client: client, journal: overrides)
         hyperKey = HyperKeyController(client: client, journal: overrides)
     }
@@ -161,9 +163,9 @@ internal import os
     }
 
     private func reservedShortcuts(cacheTTL: Duration) throws(WindowControlError) -> Set<SystemShortcut> {
-        let now = ContinuousClock.now
+        let now = clock.now
         switch reserved {
-        case let cached? where now - cached.fetchedAt < cacheTTL: return cached.shortcuts
+        case let cached? where cached.fetchedAt.duration(to: now) < cacheTTL: return cached.shortcuts
         case .some, nil:
             let shortcuts = try WindowControlError.catching { try client.reservedShortcuts() }
             reserved = (shortcuts, now)
@@ -194,7 +196,8 @@ internal import os
         let physical = Set(declared.bindings.lazy.filter { link in !link.trigger.key.followsLayout }.compactMap { link in try? link.resolved(on: []) })
         let retained = current.bindings.filter { link in physical.contains(link) && registered[link.trigger].map { entry in entry.link == link && entry.isLive } == true }
         (reserved, layouts) = (nil, [])
-        commit(registered.filter { _, entry in retained.contains(entry.link) }, cancellingHolds: true)
+        let links = Set(retained)
+        commit(registered.filter { _, entry in links.contains(entry.link) }, cancellingHolds: true)
         return BindingStore(bindings: retained)
     }
 
@@ -219,10 +222,13 @@ internal import os
     // --- [PRESSES]
 
     private func deliver(_ phase: GlobalHotKey.Phase, for shortcut: SystemShortcut, generation: UUID) {
-        let transition = registered[shortcut].flatMap { entry in entry.generation == generation ? delivery(of: phase, for: entry) : nil }
-        let wasHeld = registered[shortcut]?.isHeld == true
-        registered[shortcut]?.isHeld = transition?.isHeld ?? wasHeld
-        broadcast.enqueue(transition?.events ?? [])?()
+        let entry = registered[shortcut]
+        let transition = entry.flatMap { entry in entry.generation == generation ? delivery(of: phase, for: entry) : nil }
+        let current = registered[shortcut]
+        let applies = entry?.isSamePress(as: current) == true && entry?.isHeld == current?.isHeld
+        let accepted = applies ? transition : nil
+        registered[shortcut]?.isHeld = accepted?.isHeld ?? current?.isHeld ?? false
+        broadcast.enqueue(accepted?.events ?? [])?()
     }
 
     private func delivery(of phase: GlobalHotKey.Phase, for entry: Registration) -> (isHeld: Bool, events: [InputEvent])? {
@@ -244,7 +250,7 @@ internal import os
         let (tap, id, shortcut) = (eventTap, eventTap?.id, entry.link.trigger)
         let isTaken = tap.map { tap in tap.capturedKey(shortcut.keyCode) || tap.pressSecured(shortcut) } == true
         let isEligible =
-            !isTaken && acceptsInput && client.runLoopMode() != .eventTracking && entry.availability() == .registered && tap === eventTap && tap?.id == id
+            !isTaken && client.runLoopMode() != .eventTracking && entry.availability() == .registered && acceptsInput && tap === eventTap && tap?.id == id && tap?.capturedKey(shortcut.keyCode) != true
             && registered[shortcut].map { current in !current.isHeld && entry.isSamePress(as: current) } == true
         return isEligible ? InputEvent.hotKey(entry.link, phase: .pressed).targeted(at: tap?.desktop.focused) : nil
     }

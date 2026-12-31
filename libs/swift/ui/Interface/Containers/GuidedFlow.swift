@@ -26,12 +26,15 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     @Binding private var currentStepID: ID
 
     private let finishLabel: LocalizedStringResource?
+    private let progressLayout: StepProgressLayout?
     private let onAdvance: @MainActor (GuidedStep<ID>) async throws(any Error) -> Void
     private let onFinish: @MainActor (GuidedFlowOutcome) -> Void
     private let stepContent: (GuidedStep<ID>) -> StepContent
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.guidedStepHeading) private var heading
+    @Environment(\.guidedStepSubtitle) private var subtitleRole
 
     @State private var run = ActionRun()
     @State private var accepted: ObjectIdentifier?
@@ -40,12 +43,14 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
 
     public init(
-        steps: [GuidedStep<ID>], currentStepID: Binding<ID>, finishLabel: LocalizedStringResource? = nil, onAdvance: @escaping @MainActor (GuidedStep<ID>) async throws(any Error) -> Void = { _ in },
-        onFinish: @escaping @MainActor (GuidedFlowOutcome) -> Void, @ContentBuilder content: @escaping (GuidedStep<ID>) -> StepContent
+        steps: [GuidedStep<ID>], currentStepID: Binding<ID>, finishLabel: LocalizedStringResource? = nil, progressLayout: StepProgressLayout? = .horizontal,
+        onAdvance: @escaping @MainActor (GuidedStep<ID>) async throws(any Error) -> Void = { _ in }, onFinish: @escaping @MainActor (GuidedFlowOutcome) -> Void,
+        @ContentBuilder content: @escaping (GuidedStep<ID>) -> StepContent
     ) {
         self.steps = IdentifiedArray(steps, uniquingIDsWith: { first, _ in first })
         _currentStepID = currentStepID
         self.finishLabel = finishLabel
+        self.progressLayout = progressLayout
         self.onAdvance = onAdvance
         self.onFinish = onFinish
         self.stepContent = content
@@ -55,17 +60,18 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         let index = steps.index(id: currentStepID) ?? steps.startIndex
         let active = steps[index...].first
         let next = steps[index...].dropFirst().first
-        let showsHeader = steps.count > 1
+        let header = steps.count > 1 ? progressLayout : nil
+        let showsHeader = header != nil
 
         let scroll = ScrollView(.vertical) {
             active.map { step in
                 VStack(alignment: .leading, spacing: theme.spacing.md) {
                     HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
-                        step.systemImage.map { name in Image(systemName: name).font(theme.typography.title2).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
+                        step.systemImage.map { name in SystemSymbol(name).resolved.image.textRole(heading).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
                         VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                            Text(step.title).textRole(.title2).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader).accessibilityFocused($isTitleFocused)
-                            step.subtitle.map { subtitle in Text(subtitle).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
-                        }.firstTextMidlineGuide(role: .title2)
+                            Text(step.title).textRole(heading).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader).accessibilityFocused($isTitleFocused)
+                            step.subtitle.map { subtitle in Text(subtitle).textRole(subtitleRole).foregroundStyle(theme.colors.secondary) }
+                        }.firstTextMidlineGuide(role: heading)
                     }
                     stepContent(step).frame(maxWidth: .infinity, alignment: .leading)
                 }.id(step.id).transition(.opacity)
@@ -74,14 +80,14 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
             ).motionAnimation(.snappy, value: active?.id)
         }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).concentricScrollIndicators(edges: showsHeader ? [] : .top)
 
-        scroll.safeAreaBar(edge: .top, spacing: 0) { showsHeader ? progress(at: index) : nil }.safeAreaBar(edge: .bottom, spacing: 0) {
+        scroll.safeAreaBar(edge: .top, spacing: 0) { header.map { progress(at: index, layout: $0) } }.safeAreaBar(edge: .bottom, spacing: 0) {
             actions(for: active, previous: steps[..<index].last, next: next)
         }.fittedScrollHeight().onChange(of: [currentStepID, active?.id], initial: true) { previous, shown in
             currentStepID = active?.id ?? currentStepID
             isTitleFocused = previous.last != shown.last
             restart()
         }.onChange(of: accepted) { _, attempt in
-            let isCurrent = attempt == ObjectIdentifier(run)
+            let isCurrent = attempt != nil && attempt == run.progress.map(ObjectIdentifier.init) && active?.id == currentStepID && active?.canAdvance == true && answer == nil
             accepted = nil
             switch next {
             case let step? where isCurrent: move(to: step)
@@ -91,9 +97,9 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         }.onDisappear { run.cancel() }
     }
 
-    private func progress(at current: Int) -> some View {
+    private func progress(at current: Int, layout: StepProgressLayout) -> some View {
         StepProgress(
-            steps, layout: .horizontal,
+            steps, layout: layout,
             status: { step in
                 switch steps.index(id: step.id) ?? steps.endIndex {
                 case ..<current: .complete
@@ -117,21 +123,21 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                 previous.map { step in Button(.back) { move(to: step) }.disabled(run.isRunning) }
                 skipped.map { step in Button(.skip) { move(to: step) }.disabled(run.isRunning) }
                 step.map { step in
-                    AsyncActionButton(label, run: run, cancelsOnDisappear: true, onFailure: { _ in }) { () async throws(any Error) in
-                        let attempt = ObjectIdentifier(run)
+                    AsyncActionButton(label, run: run, cancelsOnDisappear: true, onFailure: { _ in }) { (progress: ProgressManager) async throws(any Error) in
                         try await onAdvance(step)
-                        accepted = attempt
-                    }.buttonStyle(.borderedProminent).disabled(!step.canAdvance).keyboardShortcut(.defaultAction)
+                        try Task.checkCancellation()
+                        accepted = run.progress === progress && currentStepID == step.id && answer == nil ? ObjectIdentifier(progress) : accepted
+                    }.disabled(!step.canAdvance || currentStepID != step.id).keyboardShortcut(.defaultAction)
                 }
             }
-        }.padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.md).padding(.bottom, theme.spacing.contentPadding)
+        }.disabled(answer != nil).padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.md).padding(.bottom, theme.spacing.contentPadding)
     }
 
     private func move(to step: GuidedStep<ID>) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { currentStepID = step.id } }
 
     private func restart() {
         run.cancel()
-        (run, answer) = (ActionRun(), nil)
+        (run, accepted) = (ActionRun(), nil)
     }
 
     private func finish(_ outcome: GuidedFlowOutcome) {
@@ -143,4 +149,11 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         case .some: ()
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var guidedStepHeading: Typography.Role = .title2
+    @Entry public var guidedStepSubtitle: Typography.Role = .callout
 }

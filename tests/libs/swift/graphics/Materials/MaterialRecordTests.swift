@@ -10,6 +10,21 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MaterialRecordTests {
+    @Test(
+        arguments: [
+            (.conductor, 4, true, [.conductor]), (.base_metalness, 1, true, [.conductor]), (.slope, 2, false, [.slope]), (.sky, 3, true, [.sky]), (.geometry_normal, 3, false, [.slope]),
+            (.resolved_roughness, 1, false, [.specular_roughness, .slope_variance]), (.coat_direction, 2, false, [.coat_roughness, .coat_anisotropy, .coat_slope_variance, .coat_slope_covariance]),
+            (.color, 4, false, [.base, .conductor, .conductor_weight, .haze, .haze_within, .geometry_opacity])
+        ] as [(material_property, UInt32, Bool, [material_property])]) func aChannelSelectsTheStoredTexelRowsItReads(
+            property: material_property, lanes: UInt32, stated: Bool, sources: [material_property]
+        )
+    {
+        let rows = sources.reduce(UInt64.zero) { mask, source in mask | (1 << (source.rawValue / 4)) }
+        #expect(property.rows == rows)
+        #expect(property.lanes == lanes)
+        #expect(property.isStated == stated)
+    }
+
     @Test func aViewHoldsItsPackedDirectionsSideBySide() {
         let places = [\.toward, \.up, \.distance, \.share] as [PartialKeyPath<material_view>]
         expectNoDifference(places.map(MemoryLayout<material_view>.offset(of:)), [0, 12, 24, 28])

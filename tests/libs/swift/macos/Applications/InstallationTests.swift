@@ -1,7 +1,13 @@
+internal import AppIntents
 internal import AppKit
 internal import CasePathsCore
 internal import CustomDump
+internal import Encoding
+internal import Files
+internal import Fixtures
 internal import Foundation
+internal import MachO
+internal import System
 internal import TestSupport
 internal import Testing
 
@@ -14,12 +20,19 @@ private struct Claim: Decodable, Equatable {
     let scope: String
 }
 
-private func write(_ plist: [String: Any], to file: URL) throws {
+private let invalidations: [FileEvent.Flags] = [.itemXattrMod, .itemInodeMetaMod, [.itemIsDir, .itemCreated, .itemRemoved]]
+
+func write(_ bytes: Data, to file: URL, at date: Date = .testEpoch) throws {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: file)
+    try bytes.write(to: file, options: .atomic)
+    try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path(percentEncoded: false))
 }
 
-private func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: String = "Contents/Info.plist") throws -> URL {
+private func write(_ plist: [String: Any], to file: URL) throws {
+    try write(PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0), to: file)
+}
+
+func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: String = "Contents/Info.plist") throws -> URL {
     let bundle = folder.appending(component: "\(name).app", directoryHint: .isDirectory)
     try write(["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated }, to: bundle.appending(path: information))
     return bundle
@@ -28,6 +41,10 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct InstallationTests {
+
+    private let root: URL
+
+    init() throws { root = try TemporaryFolder.current.url.resolvingSymlinksInPath() }
 
     // --- [READING]
 
@@ -39,64 +56,116 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
                 "CFBundleName": "Fixture", "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45", "LSUIElement": true, "ServerClaim": ["server": "fixture", "scope": "all"],
                 "CFBundleURLTypes": [["CFBundleURLSchemes": ["fix", "fix"]]], "CFBundleDocumentTypes": [["CFBundleTypeRole": "Editor", "LSItemContentTypes": ["com.example.doc"]]],
                 "UTExportedTypeDeclarations": types
-            ], in: TemporaryFolder.current.url)
-        let extracts = [
-            ("Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true,"parameters":[]}}}"#),
-            ("Resources/Metadata.appintents/extract.packagedata", #"{"includes":["9HelperKit"]}"#),
-            ("Frameworks/HelperKit.framework/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"parameters":[]}}}"#)
-        ]
-        try extracts.forEach { path, text in
-            let file = bundle.appending(component: "Contents").appending(path: path)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: file)
-        }
+            ], in: root)
         let installation = try Installation(at: bundle)
         expectNoDifference([installation.identifier, installation.name, installation.version, installation.build], ["com.example.fixture", "Fixture", "1.2.3", "45"])
         expectNoDifference(installation.activationPolicy, .accessory)
         expectNoDifference(installation.urlSchemes, ["fix"])
         expectNoDifference(installation.documentTypes, [.init(role: "Editor", extensions: ["fix"])])
-        let intents = try installation.appIntents
-        expectNoDifference(intents.map(\.identifier), ["run", "inspect"])
-        expectNoDifference(intents.map(\.title), ["Run", nil])
-        expectNoDifference(intents.map(\.openAppWhenRun), [true, false])
         expectNoDifference(try installation.infoPlistValue(Claim.self, forKey: "ServerClaim"), Claim(server: "fixture", scope: "all"))
+        expectNoDifference(try installation.infoPlistValue(Claim.self, forKey: "Missing"), nil)
     }
 
-    @Test func readsAnApplicationWrappedForAnotherDevice() throws {
-        let bundle = try TemporaryFolder.current.url.appending(component: "Reader.app")
-        let wrapped = try application("Reader", in: bundle.appending(component: "Wrapper"), information: "Info.plist")
-        try FileManager.default.createSymbolicLink(at: bundle.appending(component: "WrappedBundle"), withDestinationURL: wrapped)
-        expectNoDifference(try Installation(at: bundle).identifier, "com.example.reader")
+    @Test func intentOwnersAreTraversedOnceAndEachExtensionFindsItsOwnFramework() async throws {
+        let bundle = try application("Studio", in: root)
+        let contents = bundle.appending(component: "Contents")
+        let plugin = "PlugIns/Export.appex/Contents"
+        let framework = "Frameworks/Local.framework"
+        try write(["CFBundleIdentifier": "com.example.export", "CFBundlePackageType": "XPC!"], to: contents.appending(path: plugin + "/Info.plist"))
+        let mode = IntentModes.foreground(.immediate).rawValue
+        let extracts = [
+            ("Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true}}}"#),
+            ("Resources/Metadata.appintents/extract.packagedata", #"{"includes":["9HelperKit","9HelperKit","9Short"]}"#),
+            (plugin + "/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"export":{"identifier":"export"}},"includes":["5Local"]}"#),
+            ("Frameworks/HelperKit.framework/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"supportedModes":\#(mode)}}}"#),
+            (plugin + "/" + framework + "/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"save":{"identifier":"save","parameters":[{"name":"file","isOptional":false}]}}}"#),
+            ("Frameworks/HelperKit.framework/Resources/Metadata.appintents/extract.packagedata", #"{"includes":["9HelperKit"]}"#),
+            (framework + "/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"other":{"identifier":"other"}}}"#),
+            ("Frameworks/Short.framework/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"short":{"identifier":"short"}}}"#)
+        ]
+        try extracts.forEach { path, text in try write(Data(text.utf8), to: contents.appending(path: path)) }
+        let installation = try Installation(at: bundle)
+        let summary = try await installation.metadata(includingAppIntents: false)
+        let detail = try await installation.metadata()
+        #expect(summary.appIntents == nil)
+        let intents = try #require(detail.appIntents).get()
+        expectNoDifference(intents, [
+            .init(identifier: "run", title: "Run", openAppWhenRun: true, supportedModes: nil, parameters: []),
+            .init(identifier: "export", title: nil, openAppWhenRun: nil, supportedModes: nil, parameters: []),
+            .init(identifier: "inspect", title: nil, openAppWhenRun: false, supportedModes: [.immediate], parameters: []),
+            .init(identifier: "save", title: nil, openAppWhenRun: nil, supportedModes: nil, parameters: [.init(name: "file", isOptional: false)])
+        ])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let encoded = try [summary, detail].map(encoder.encode)
+        try FileManager.default.removeItem(at: bundle)
+        expectNoDifference(try [summary, detail].map(encoder.encode), encoded)
+    }
+
+    @Test func aMalformedExtractAffectsOnlyTheDetailedIntentField() async throws {
+        let bundle = try application("Broken", in: root)
+        try write(Data("{".utf8), to: bundle.appending(path: "Contents/Resources/Metadata.appintents/extract.actionsdata"))
+        let installation = try Installation(at: bundle)
+        let summary = try await installation.metadata(includingAppIntents: false)
+        let detail = try await installation.metadata()
+        #expect(summary.appIntents == nil)
+        #expect(detail.scriptable[case: \.failure] == nil)
+        let failure = try #require(detail.appIntents?[case: \.failure])
+        #expect(failure.is(\.foundation))
+        let wire = try JSONValue(encoding: detail)
+        expectNoDifference(wire["appIntents"], nil)
+        expectNoDifference(wire["unreadable"]?[case: \.array]?.count, 1)
     }
 
     @Test(arguments: [("café", true), ("CAFE", true), ("Coffee.app", true), ("tea", false)]) func findsAnApplicationByItsNameOrItsFile(text: String, found: Bool) throws {
-        let bundle = try application("Coffee", ["CFBundleDisplayName": "Café"], in: TemporaryFolder.current.url)
+        let bundle = try application("Coffee", ["CFBundleDisplayName": "Café"], in: root)
         #expect(try Installation(at: bundle).isNamed(text) == found)
     }
 
     @Test func refusesABundleWithoutAnInfoPlist() throws {
-        let bundle = try TemporaryFolder.current.url.appending(component: "Empty.app", directoryHint: .isDirectory)
+        let bundle = root.appending(component: "Empty.app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bundle.appending(component: "Contents"), withIntermediateDirectories: true)
         #expect(throws: ApplicationError.absent) { try Installation(at: bundle) }
     }
 
     @Test func aMetadataSummaryReadsNoIntentsAndADetailDoes() async throws {
-        let installation = try Installation(at: application("Meta", in: TemporaryFolder.current.url))
+        let installation = try Installation(at: application("Meta", in: root))
         #expect(try await installation.metadata(includingAppIntents: false).appIntents == nil)
         #expect(try await installation.metadata(includingAppIntents: true).appIntents == .success([]))
     }
 
     // --- [REPLACEMENT]
 
+    @Test func aChangeAtEitherEndOfTheBundlePathInvalidatesOnlyThatCopy() throws {
+        let copy = try Installation(at: application("Reader", in: root))
+        let path = try #require(FilePath(copy.url))
+        let parent = path.removingLastComponent()
+        #expect(copy.canReuse(after: [parent.appending("Reader.app.old")]))
+        #expect(!copy.canReuse(after: [parent]))
+        #expect(!copy.canReuse(after: [path]))
+        #expect(!copy.canReuse(after: [path.appending("Contents/Info.plist")]))
+    }
+
+    @Test func filteringPreservesOnlySelectedRevisionsAndEncodingOmitsThem() throws {
+        let copies = try ["Reader", "Writer"].map { name in try Installation(at: application(name, in: root)) }
+        let listing = Installation.Listing(installations: copies, unreadable: [], refreshes: [copies[0].url: 8, copies[1].url: 11])
+        let selected = listing.filter { $0.name == "Writer" }
+        expectNoDifference(selected.refreshes, [copies[1].url: 11])
+        let wire = try #require(JSONValue(encoding: selected)[case: \.object])
+        #expect(Set(wire.keys) == ["installations", "unreadable"])
+        expectNoDifference(wire["installations"]?[case: \.array]?.map { $0["name"] }, [.string("Writer")])
+        expectNoDifference(wire["unreadable"], .array([]))
+    }
+
     @Test(arguments: ["Contents/Info.plist", "Contents/Resources/InfoPlist.strings"]) func aFileReplacedAtItsOldDateIsReadAgain(path: String) throws {
-        let stamped = Date(timeIntervalSince1970: 1_700_000_000)
-        let bundle = try application("Fresh", in: TemporaryFolder.current.url)
+        let bundle = try application("Fresh", in: root)
         let file = bundle.appending(path: path)
         func name(_ name: String) throws {
             try write(["CFBundleIdentifier": "com.example.fresh", "CFBundlePackageType": "APPL", "CFBundleDisplayName": name], to: file)
-            try FileManager.default.setAttributes([.modificationDate: stamped], ofItemAtPath: file.path(percentEncoded: false))
         }
         try name("Original")
+        let cached = try #require(Bundle(url: bundle))
+        defer { extendLifetime(cached) }
         let held = try Installation(at: bundle)
         expectNoDifference(held.name, "Original")
         #expect(held.isCurrent)
@@ -105,48 +174,277 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
         expectNoDifference(try Installation(at: bundle).name, "Replaced")
     }
 
+    @Test func changingTheWrappedBundleChangesEverySelectedFileAtTheSameDates() async throws {
+        let outer = root.appending(component: "Reader.app", directoryHint: .isDirectory)
+        let link = outer.appending(component: "WrappedBundle")
+        func select(_ name: String, build: String) throws -> Installation {
+            let wrapped = try application(name, ["CFBundleVersion": build, "CFBundleExecutable": name], in: outer.appending(component: "Wrapper"), information: "Info.plist")
+            try write(["CFBundleDisplayName": "Café " + name], to: wrapped.appending(component: "InfoPlist.strings"))
+            try write(Data("#!/usr/bin/env bash\nexit 0\n".utf8), to: wrapped.appending(component: name))
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: wrapped)
+            let selected = try Installation(at: outer)
+            expectNoDifference(selected.url, outer.resolvingSymlinksInPath())
+            expectNoDifference(selected.executable, wrapped.resolvingSymlinksInPath().appending(component: name))
+            expectNoDifference(selected.architectures, nil)
+            return selected
+        }
+        let original = try select("Reader", build: "1")
+        try FileManager.default.removeItem(at: link)
+        let replacement = try select("Writer", build: "2")
+        expectNoDifference([original.identifier, original.name, original.build], ["com.example.reader", "Café Reader", "1"])
+        expectNoDifference([replacement.identifier, replacement.name, replacement.build], ["com.example.writer", "Café Writer", "2"])
+        #expect(!original.isCurrent)
+        #expect(replacement.isCurrent)
+        await #expect(throws: ApplicationError.absent) { try await original.metadata() }
+        try FileManager.default.removeItem(at: link.appending(component: "Info.plist"))
+        #expect(throws: ApplicationError.absent) { try Installation(at: outer) }
+    }
+
+    @Test func executableSlicesComeFromTheReplacementAtTheSameDate() throws {
+        let bundle = try application("Editor", ["CFBundleExecutable": "Editor"], in: root)
+        let file = bundle.appending(path: "Contents/MacOS/Editor")
+        func install(_ cpu: cpu_type_t, _ subtype: cpu_subtype_t) throws -> Installation {
+            let header = mach_header_64(magic: MH_MAGIC_64, cputype: cpu, cpusubtype: subtype, filetype: UInt32(MH_EXECUTE), ncmds: 0, sizeofcmds: 0, flags: 0, reserved: 0)
+            try write(withUnsafeBytes(of: header) { bytes in unsafe Data(bytes) }, to: file)
+            return try Installation(at: bundle)
+        }
+        let first = try install(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL)
+        let cached = try #require(Bundle(url: bundle))
+        defer { extendLifetime(cached) }
+        let second = try install(CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL)
+        #expect(!first.isCurrent)
+        expectNoDifference(first.architectures, [CPU_TYPE_ARM64])
+        expectNoDifference(second.architectures, [CPU_TYPE_X86_64])
+    }
+
     @Test func aBundleReplacedSinceItWasReadHasNoMetadata() async throws {
-        let bundle = try application("Fresh", in: TemporaryFolder.current.url)
+        let bundle = try application("Fresh", in: root)
         let held = try Installation(at: bundle)
         try write(["CFBundleIdentifier": "com.example.replaced", "CFBundlePackageType": "APPL"], to: bundle.appending(path: "Contents/Info.plist"))
         await #expect(throws: ApplicationError.absent) { try await held.metadata() }
     }
 
-    // --- [LISTING]
-
-    @Test(.timeLimit(.minutes(1)), arguments: [nil, "Coffee"]) func aFolderListsEachCopyOnceUnderEveryNameThatReachesIt(name: String?) async throws {
-        let folder = try TemporaryFolder.current.url
-        let coffee = try application("Coffee", in: folder)
-        let copy = try application("Coffee", in: folder.appending(component: "Older"))
-        try FileManager.default.createSymbolicLink(at: folder.appending(component: "Coffee Link.app"), withDestinationURL: coffee)
-        let listing = try await Installation.listing(named: name, in: .directories([folder]), includingRunningApplications: false)
-        expectNoDifference(Set(listing.installations.map(\.url)), Set([coffee, copy].map(Installation.resolvedDirectory)))
-        expectNoDifference(listing.installations.count, 2)
-        let opening = await Installation.search(named: name, in: .directories([folder]), configuration: .init(includesRunningApplications: false)).first { _ in true }
-        expectNoDifference(opening.map { Set($0.installations) }, Set(listing.installations))
+    @Test func aPreferredTableCanAppearAndExposeItsFallbackName() throws {
+        let bundle = try application("Tools", ["CFBundleName": "Original", "CFBundleDevelopmentRegion": "en"], in: root)
+        let resources = bundle.appending(path: "Contents/Resources")
+        let old = resources.appending(path: "en.lproj/InfoPlist.strings")
+        let preferred = resources.appending(component: "InfoPlist.strings")
+        try write(["CFBundleDisplayName": "Earlier"], to: old)
+        let original = try Installation(at: bundle)
+        expectNoDifference(original.name, "Earlier")
+        try write(["CFBundleDisplayName": "Café", "CFBundleName": "Fallback"], to: preferred)
+        #expect(!original.isCurrent)
+        expectNoDifference(try Installation(at: bundle).name, "Café")
+        try write(["CFBundleName": "Fallback"], to: preferred)
+        expectNoDifference(try Installation(at: bundle).name, "Fallback")
     }
 
-    @Test func aFolderThatCannotBeReadLeavesItsNeighborListed() async throws {
-        let folder = try TemporaryFolder.current.url
-        let readable = try application("Readable", in: folder)
-        let closed = folder.appending(component: "Closed", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path(percentEncoded: false)) }
-        let found = await Installation.applicationsOnDisk(in: [folder])
-        expectNoDifference(found.compactMap { entry in entry[case: \.success]?.lastPathComponent }, [readable.lastPathComponent])
-        expectNoDifference(found.compactMap { entry in entry[case: \.failure]?.url?.lastPathComponent }, ["Closed"])
+    // --- [LISTING]
+
+    @Test(arguments: [nil, "Coffee"]) @MainActor func folderIndexAndRunningCopiesAgreeWithTheFirstWatchDelivery(name: String?) async throws {
+        let folder = root.appending(component: "Applications", directoryHint: .isDirectory)
+        let coffee = try application("Coffee", in: folder)
+        let copy = try application("Coffee", in: folder.appending(component: "Older"))
+        let tea = try application("Tea", in: folder)
+        let indexed = try application("CoffeeShop", in: root)
+        let running = try application("CoffeeBar", in: root)
+        let link = root.appending(component: "Link.app")
+        let alias = root.appending(component: "Coffee.alias")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: coffee)
+        try URL.writeBookmarkData(coffee.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        expectNoDifference(try Installation(at: alias).url, coffee)
+        let once = ApplicationQuery(named: name, directories: [folder], indexed: { [alias, link, indexed] }, running: { [coffee, running] })
+        once.gather()
+        let listing = try await once.listing()
+        let expected = [coffee, copy, indexed, running] + (name == nil ? [tea] : [])
+        let additions = Recorded<URL>()
+        let launches = Recorded<URL>()
+        let live = ApplicationQuery(named: name, directories: [folder], indexed: { [alias, link] + additions.elements }, running: { [coffee] + launches.elements })
+        var results = live.search().makeAsyncIterator()
+        live.receive([:], needsRescan: true)
+        additions.append(indexed)
+        live.update([try #require(FilePath(indexed))])
+        launches.append(running)
+        live.runningChanged()
+        live.gather()
+        let opening = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(Set(opening.installations), Set(listing.installations))
+        [listing, opening].forEach { result in
+            expectNoDifference(Set(result.installations.map(\.url)), Set(expected))
+            expectNoDifference(result.installations.count, expected.count)
+            #expect(result.unreadable.isEmpty)
+            #expect(result.refreshes.isEmpty)
+        }
+    }
+
+    @Test func aFolderRefusalLeavesTheReadableNeighborListed() async throws {
+        let readable = try application("Readable", in: root)
+        let closed = root.appending(component: "Closed", directoryHint: .isDirectory)
+        let failure = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileReadNoPermission.rawValue)
+        let entries = await Installation.applicationsOnDisk(in: [root]) { folder, refused in
+            #expect(refused(closed, failure))
+            return FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.contentTypeKey], options: [.skipsPackageDescendants])
+        }
+        expectNoDifference(entries.compactMap { $0[case: \.success] }, [readable])
+        expectNoDifference(entries.compactMap { $0[case: \.failure] }, [.init(url: closed, failure: .foundation(failure))])
+    }
+
+    @Test @MainActor func aRefusedIndexStillListsTheReadableFolder() async throws {
+        let readable = try application("Readable", in: root)
+        let query = ApplicationQuery(directories: [root], indexed: { [] }, running: { [] })
+        query.gather(started: false)
+        let result = try await query.listing()
+        expectNoDifference(result.installations.map(\.url), [readable])
+        expectNoDifference(result.unreadable, [.init(url: nil, failure: .refused)])
+    }
+
+    @Test func thePreferredAliasPrecedesRankedHandlersAndAnUnreadableDefaultIsNeverReplaced() async throws {
+        let preferred = try application("Preferred", in: root)
+        let first = try application("First", in: root)
+        let last = try application("Last", in: root)
+        let alias = root.appending(component: "Preferred.alias")
+        try URL.writeBookmarkData(preferred.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        let handlers = try await Installation.openers(preferring: alias, among: [last, first, preferred, alias])
+        expectNoDifference(handlers.defaultURL, preferred)
+        expectNoDifference(handlers.listing.installations.map(\.url), [preferred, last, first])
+        try FileManager.default.removeItem(at: preferred.appending(path: "Contents/Info.plist"))
+        let unavailable = try await Installation.openers(preferring: alias, among: [last, first])
+        expectNoDifference(unavailable.defaultURL, preferred)
+        expectNoDifference(unavailable.listing.installations.map(\.url), [last, first])
+        expectNoDifference(unavailable.listing.unreadable, [.init(url: preferred, failure: .absent)])
     }
 
     // --- [WATCHING]
 
-    @Test(.timeLimit(.minutes(1))) func aWatchOpensWithACompleteListingAndEndsWithItsReader() async {
-        let configuration = Installation.SearchConfiguration(includesRunningApplications: false)
-        let opening = await Installation.search(in: .directories([]), configuration: configuration).first { _ in true }
-        expectNoDifference(opening, Installation.Listing(installations: [], unreadable: []))
-        let watch = await Installation.search(in: .directories([]), configuration: configuration)
-        let reading = Task { await watch.reduce(into: 0) { count, _ in count += 1 } }
-        reading.cancel()
-        let deliveries = await reading.value
-        #expect(deliveries <= 1)
+    @Test(arguments: [true, false]) @MainActor func aWatchWithNoFoldersEndsWithItsReader(includesRunning: Bool) async throws {
+        let running = try application("Running", in: root)
+        let query = ApplicationQuery(directories: [], indexed: { [] }, running: { includesRunning ? [running] : [] })
+        let watch = query.search()
+        query.gather()
+        let (first, end) = await Task {
+            var listings = watch.makeAsyncIterator()
+            let opening = await listings.next(isolation: #isolation)
+            Task.cancelCurrent()
+            return (opening, await listings.next(isolation: #isolation))
+        }.value
+        expectNoDifference(first, Installation.Listing(installations: includesRunning ? [try Installation(at: running)] : [], unreadable: []))
+        expectNoDifference(end, nil)
+    }
+
+    @Test(arguments: invalidations) @MainActor func mergedEventsAndRunningChangesPreserveOnlyAffectedRevisions(flags: FileEvent.Flags) async throws {
+        let folder = root.appending(component: "Library", directoryHint: .isDirectory)
+        let first = try application("First", in: folder)
+        let second = try application("Second", in: folder)
+        let other = try application("Other", in: root)
+        let path = try #require(FilePath(first))
+        let running = Recorded<URL>()
+        let reads = AsyncStream<Void>.makeStream()
+        var started = reads.stream.makeAsyncIterator()
+        let query = ApplicationQuery(
+            directories: [folder],
+            indexed: {
+                reads.continuation.yield()
+                return []
+            }, running: { running.elements })
+        var results = query.search(bufferCapacity: 1).makeAsyncIterator()
+        query.gather()
+        let initial = try #require(await results.next(isolation: #isolation))
+        _ = await started.next(isolation: #isolation)
+        expectNoDifference(Set(initial.installations.map(\.url)), [first, second])
+        #expect(initial.refreshes.isEmpty)
+        query.receive([path: flags])
+        _ = await started.next(isolation: #isolation)
+        running.append(other)
+        query.runningChanged()
+        _ = await started.next(isolation: #isolation)
+        query.update([])
+        _ = await started.next(isolation: #isolation)
+        let joined = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(Set(joined.installations.map(\.url)), [first, second, other])
+        let revision = try #require(joined.refreshes[first])
+        expectNoDifference(Set(joined.refreshes.keys), [first, other])
+        query.update([path])
+        let changed = try #require(await results.next(isolation: #isolation))
+        let newer = try #require(changed.refreshes[first])
+        #expect(newer > revision)
+        expectNoDifference(changed.refreshes[second], nil)
+        expectNoDifference(changed.refreshes[other], joined.refreshes[other])
+        let failure = FileError.watchFailed([path.removingLastComponent()])
+        query.receive(.failure(failure))
+        let failed = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(failed.unreadable, [.init(url: nil, failure: .file(failure))])
+        expectNoDifference(Set(failed.refreshes.keys), [first, second, other])
+        let remaining = failed.filter { $0.url != first }
+        expectNoDifference(Set(remaining.refreshes.keys), [second, other])
+        expectNoDifference(remaining.unreadable, failed.unreadable)
+    }
+
+    @Test @MainActor func unknownExecutableStatusRequiresFreshReadsUntilAbsenceIsConfirmed() async throws {
+        let unknown = try application("Unknown", ["CFBundleExecutable": "Unknown"], in: root)
+        let absent = try application("Absent", ["CFBundleExecutable": "Absent"], in: root)
+        let file = unknown.appending(path: "Contents/MacOS/Unknown")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: file)
+        let query = ApplicationQuery(directories: [root], indexed: { [] }, running: { [] })
+        var results = query.search().makeAsyncIterator()
+        query.gather()
+        let initial = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(Set(initial.installations.map(\.url)), [unknown, absent])
+        #expect(initial.refreshes.isEmpty)
+        let other = try application("Other", in: root)
+        let path = try #require(FilePath(other))
+        query.receive([path: [.itemIsDir, .itemCreated]])
+        let added = try #require(await results.next(isolation: #isolation))
+        let first = try #require(added.refreshes[unknown])
+        expectNoDifference(added.refreshes[absent], nil)
+        try FileManager.default.removeItem(at: other)
+        query.receive([path: [.itemIsDir, .itemRemoved]])
+        let removed = try #require(await results.next(isolation: #isolation))
+        let second = try #require(removed.refreshes[unknown])
+        #expect(second > first)
+        expectNoDifference(removed.refreshes[absent], nil)
+        try FileManager.default.removeItem(at: file)
+        query.update([path])
+        let repaired = try #require(await results.next(isolation: #isolation))
+        let confirmed = try #require(repaired.refreshes[unknown])
+        #expect(confirmed > second)
+        _ = try application("Other", in: root)
+        query.receive([path: [.itemIsDir, .itemCreated]])
+        let stable = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(stable.refreshes[unknown], confirmed)
+        expectNoDifference(stable.refreshes[absent], nil)
+        expectNoDifference(stable.installations.first { $0.url == unknown }, try Installation(at: unknown))
+    }
+
+    @Test @MainActor func aRedirectRetiresThePreviousCopyAndAnInvalidPlistCanRecoverAtTheSameDate() async throws {
+        let reader = try application("Reader", in: root)
+        let writer = try application("Writer", in: root)
+        let link = root.appending(component: "Selected.app")
+        let path = try #require(FilePath(link))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: reader)
+        let query = ApplicationQuery(directories: [], indexed: { [link] }, running: { [] })
+        var results = query.search().makeAsyncIterator()
+        query.gather()
+        let first = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(first.installations.map(\.url), [reader])
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: writer)
+        query.receive([path: [.itemIsSymlink, .itemRemoved, .itemCreated]])
+        let second = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(second.installations.map(\.url), [writer])
+        let revision = try #require(second.refreshes[writer])
+        try write(["CFBundlePackageType": "APPL"], to: writer.appending(path: "Contents/Info.plist"))
+        query.update([path])
+        let missing = try #require(await results.next(isolation: #isolation))
+        #expect(missing.installations.isEmpty)
+        #expect(missing.refreshes.isEmpty)
+        expectNoDifference(missing.unreadable, [.init(url: writer, failure: .absent)])
+        _ = try application("Writer", in: root)
+        query.receive([:], needsRescan: true)
+        let recovered = try #require(await results.next(isolation: #isolation))
+        expectNoDifference(recovered.installations.map(\.url), [writer])
+        #expect(recovered.unreadable.isEmpty)
+        let repaired = try #require(recovered.refreshes[writer])
+        #expect(repaired > revision)
     }
 }

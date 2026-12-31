@@ -126,9 +126,14 @@ extension Pass {
         let region = region ?? MTLRegionMake3D(0, 0, 0, max(1, target.width >> level), max(1, target.height >> level), max(1, target.depth >> level))
         let transfer = try target.transfer(into: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow)
         try RenderingError.require(bytes.byteCount >= transfer.required_bytes, .capacity(transfer.required_bytes, limit: bytes.byteCount))
-        let staging = try target.device.buffer(copying: Span<UInt8>(viewing: bytes.extracting(first: transfer.required_bytes)), label: "Upload")
+        let owned = bytes.extracting(first: transfer.required_bytes).withUnsafeBytes { source in unsafe Array(source) }
         let bytesPerImage = region.size.depth == 1 ? 0 : transfer.image_stride
-        return .copy(from: staging, bytesPerRow: transfer.row_stride, bytesPerImage: bytesPerImage, to: target, region: region, level: level, slice: slice, options: options)
+        return Self(
+            .transient { [stride = transfer.row_stride] pool throws(RenderingError) in
+                let staging = try pool.buffer(copying: owned)
+                let pass = Pass.copy(from: staging, bytesPerRow: stride, bytesPerImage: bytesPerImage, to: target, region: region, level: level, slice: slice, options: options)
+                return (staging, .success([pass]))
+            })
     }
 }
 
@@ -137,9 +142,9 @@ extension MTLTexture {
 
     package func transfer(into region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int, bytesPerImage: Int? = nil) throws(RenderingError) -> imaging_pixel_transfer {
         let block = imaging_pixel_layout(format: pixelFormat, options: options).block
-        try RenderingError.require(holds(region, level: level) && slice >= 0, .region)
+        try RenderingError.require(holds(region, level: level) && 0..<sliceCount ~= slice, .region)
         try RenderingError.require(
-            block.bytes > 0 && bytesPerRow > 0 && bytesPerRow.isMultiple(of: block.bytes) && bytesPerRow / block.bytes >= imaging_pixel_transfer_row_blocks(block, region.size.width), .parameters)
+            block.bytes > 0 && bytesPerRow > 0 && bytesPerRow.isMultiple(of: block.bytes) && bytesPerRow / block.bytes >= block.rowBlocks(width: region.size.width), .parameters)
         let stride = imaging_pixel_image_stride(packing: bytesPerImage.map { bytes in bytes == 0 ? .tight : .supplied } ?? .pitched, bytes: bytesPerImage ?? 0)
         let transfer = imaging_pixel_transfer(block: block, extent: region.size, rowStride: bytesPerRow, imageStride: stride)
         try RenderingError.require(transfer.required_bytes > 0, .parameters)

@@ -1,4 +1,4 @@
-import { Array, Data, DateTime, Equal, Filter, Function, HashMap, Number, Optic, Option, Order, Predicate, Record, RegExp, Result, Schema, String, Struct } from 'effect';
+import { Array, Data, DateTime, Effect, Equal, Filter, Function, HashMap, Number, Optic, Option, Order, Predicate, Record, RegExp, Result, Schema, String, Struct } from 'effect';
 import { Action } from '#/action';
 import { AutomationError } from '#/errors';
 import { InterfaceDescription } from '#/interface/description';
@@ -13,10 +13,14 @@ const WORD_CHAR = /[\p{L}\p{M}\p{N}]/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Policy = { readonly [K in keyof typeof POLICY]?: number };
+type User = typeof InterfaceSnapshot.User.Type;
+
 const Condition = InterfaceSnapshot.fields.conditions.value;
 const Opener = InterfaceSnapshot.fields.opener.from.schema;
 const StartingRoute = Action.RouteKind.pick(['accessibility', 'window']);
 const StoredKind = InterfaceSnapshot.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
+
 const Stats = Schema.Struct({
     seen: Schema.Natural,
     absent: Schema.Struct({ openings: Schema.Natural, chance: Schema.Finite, last: Schema.DateTimeUtcFromString }),
@@ -26,6 +30,8 @@ const Stats = Schema.Struct({
     firstBuild: Schema.OptionFromOptionalKey(Schema.String),
     lastBuild: Schema.OptionFromOptionalKey(Schema.String),
 });
+type Stats = typeof Stats.Type;
+
 const entryOf = <Conditions extends Schema.Top>(conditions: Conditions) =>
     Schema.Struct({
         container: Schema.Struct({
@@ -45,27 +51,25 @@ const entryOf = <Conditions extends Schema.Top>(conditions: Conditions) =>
                 presence: Schema.OptionFromOptionalKey(Schema.Struct({ present: conditions, absent: conditions })),
                 stats: Stats,
                 retired: Schema.OptionFromOptionalKey(Schema.String),
-                route: Schema.OptionFromOptionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), passed: Schema.OptionFromOptionalKey(StartingRoute), failed: Schema.Array(Action.RouteKind) })),
+                routes: Schema.toCodecJson(Schema.HashMap(Schema.OptionFromNullOr(Schema.String), Schema.Struct({ passed: Schema.OptionFromOptionalKey(StartingRoute), failed: Schema.Array(Action.RouteKind) }))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
             }),
         ),
     });
+
 const Entry = Condition.pipe(Schema.Array, entryOf);
+type Entry = typeof Entry.Type;
+type Control = Entry['controls'][string];
+
 const Application = Schema.Struct({
     builds: Schema.Array(Schema.String),
-    unversioned: Schema.optionalKey(Schema.Boolean),
+    unversioned: Schema.optionalKey(Schema.Literal(true)),
     options: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([InterfaceDescription.LocatorPath, InterfaceElement.cases.option.mapFields(Struct.omit(['_tag', 'ref', 'children']))]))),
     cursors: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Natural))),
 });
 
 const Proof = Schema.Struct({ address: Opener, outcome: Action.Outcome.fields.outcomes.value });
 
-type Stats = typeof Stats.Type;
-type Entry = typeof Entry.Type;
-type Control = Entry['controls'][string];
-type User = typeof InterfaceSnapshot.User.Type;
-type Policy = { readonly [K in keyof typeof POLICY]?: number };
 type Change = Data.TaggedEnum<{ Appeared: { readonly locator: string }; Changed: { readonly locator: string }; Relabeled: { readonly locator: string; readonly from: Option.Option<string>; readonly to: Option.Option<string> }; Retired: { readonly locator: string } }>;
-
 const Change = Data.taggedEnum<Change>();
 
 class InterfaceMap extends Data.Class<{ readonly application: typeof Application.Type; readonly containers: Readonly<Record<string, Entry>> }> {
@@ -75,18 +79,11 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
     static readonly Coverage = Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural });
     static readonly empty = new InterfaceMap({ application: { builds: [], options: {}, cursors: {} }, containers: {} });
 
-    // --- [LOOKUPS]
+    // --- [LOOKUP]
 
     get build() {
         return this.application.unversioned === true ? Option.none<string>() : Array.head(this.application.builds);
     }
-
-    static readonly #entries = Function.memoize((map: InterfaceMap) => {
-        const { build, containers } = map;
-        return Record.filter(containers, ({ container }) => Equal.equals(container.stats.lastBuild, build));
-    });
-
-    static readonly #menus = Function.memoize((map: InterfaceMap) => Record.filter(InterfaceMap.#entries(map), ({ container }) => container.kind === 'menu'));
 
     get cachedContainers() {
         const labels = Record.values(InterfaceMap.#menus(this)).flatMap(({ controls }) => Record.values(controls).flatMap(({ label, retired }) => (Option.isNone(retired) && Option.isSome(label) && label.value.source !== 'recognized' ? [label.value.text] : [])));
@@ -116,19 +113,22 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         return Array.match(opened, { onEmpty: Option.none, onNonEmpty: Function.flow(Array.max(Order.mapInput(DateTime.Order, Struct.get('at'))), Option.some) });
     }
 
-    route({ container, control }: typeof Opener.Type) {
-        return Record.get(this.containers, container).pipe(
-            Option.flatMap(({ controls }) => Record.get(controls, control)),
-            Option.flatMap(({ route }) => Option.filter(route, ({ build }) => Equal.equals(this.build, build))),
-            Option.flatMap(Struct.get('passed')),
-        );
+    route(address: typeof Opener.Type) {
+        return Option.getSuccess(controlAt(address).key('routes').getResult(this.containers)).pipe(Option.flatMap(HashMap.get(this.build)), Option.flatMap(Struct.get('passed')));
     }
 
     toolsWithCursor(digest: string) {
         return Option.flatMap(this.build, (build) => Option.flatMap(Record.get(this.application.cursors, build), Record.get(digest)));
     }
 
-    // --- [OBSERVING]
+    static readonly #entries = Function.memoize((map: InterfaceMap) => {
+        const { build, containers } = map;
+        return Record.filter(containers, ({ container }) => Equal.equals(container.stats.lastBuild, build));
+    });
+
+    static readonly #menus = Function.memoize((map: InterfaceMap) => Record.filter(InterfaceMap.#entries(map), ({ container }) => container.kind === 'menu'));
+
+    // --- [OBSERVATION]
 
     observe(read: InterfaceSnapshot, user: User, policy: Policy = {}): readonly [readonly Change[], InterfaceMap] {
         const isLate = Option.exists(Record.get(this.containers, read.container), ({ container }) => DateTime.isGreaterThan(container.stats.last, read.at));
@@ -185,7 +185,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         const redact = InterfaceMap.#redact(read, user);
         const redactValue = (value: typeof InterfaceElement.Scalar.Type) => (Predicate.isString(value) ? redact(value) : value);
         const conditions: InterfaceSnapshot['conditions'] = read.conditions.map(Condition.matchOrElse({ value: (condition) => ({ ...condition, value: redactValue(condition.value) }) }, Function.identity));
-        const versioned = { ...Struct.omit(this.application, ['unversioned']), ...(Option.isNone(build) && { unversioned: true }), builds: Array.take(Array.union(Option.toArray(build), this.application.builds), builds) };
+        const versioned = { ...Struct.omit(this.application, ['unversioned']), ...(Option.isNone(build) && Array.isReadonlyArrayNonEmpty(this.application.builds) && { unversioned: true as const }), builds: Array.take(Array.union(Option.toArray(build), this.application.builds), builds) };
         const application = Equal.equals(this.build, build) ? this.application : versioned;
         const storedEntry = Record.get(this.containers, container);
         const { controls: stored, container: last } = Option.getOrElse(storedEntry, () => ({ controls: {}, container: { openers: [], readings: [], stats: undefined } }));
@@ -193,9 +193,6 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
             prior === undefined
                 ? { seen: 1, absent: { openings: 0, chance: 1, last: opened }, first: read.at, last: read.at, lastOpened: opened, firstBuild: build, lastBuild: build }
                 : { ...prior, seen: prior.seen + (DateTime.isGreaterThan(opened, prior.lastOpened) ? 1 : 0), absent: { ...prior.absent, chance: 1 }, last: read.at, lastOpened: DateTime.max(prior.lastOpened, opened), lastBuild: build };
-
-        // --- [CONTROLS]
-
         const matchedControls = InterfaceMap.#matchPositional(stored, read, redact);
         const readControls = Record.map(read.controls, (shape, locator): Control => {
             const before = Record.get(matchedControls, locator);
@@ -216,7 +213,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
                 presence: before.pipe(Option.flatMap(Struct.get('presence')), Option.map(Struct.evolve({ present: Array.union(conditions) }))),
                 stats: nextStats(before.pipe(Option.map(Struct.get('stats')), Option.getOrUndefined)),
                 retired: Option.none(),
-                route: Option.flatMap(before, Struct.get('route')),
+                routes: Option.getOrUndefined(before)?.routes ?? HashMap.empty(),
             };
         });
         const recent = Array.take(application.builds, retiredBuilds);
@@ -231,9 +228,6 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
             return read.truncated || Option.isSome(control.retired) ? Result.succeed(kept) : InterfaceMap.#miss(control, read, { conditions, before, significance });
         });
         const controls = { ...readControls, ...keptControls, ...(Option.isSome(build) && retiring) };
-
-        // --- [CONTAINER]
-
         const cause = last.stats !== undefined && DateTime.isLessThanOrEqualTo(opened, last.stats.lastOpened) ? Option.none() : read.opener;
         const openers = Option.match(cause, {
             onNone: () => last.openers,
@@ -290,19 +284,21 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
     recordRoute({ address, outcome }: typeof Proof.Type): InterfaceMap {
         const { build } = this;
-        const path = controlAt(address).key('route');
+        const path = controlAt(address).key('routes');
         const attempt = Result.getSuccess(outcome).pipe(
             Option.map(({ proof, route, tried }) => ({ passed: Option.liftPredicate(route?._tag, isStartingRoute).pipe(Option.filter(() => isProven(proof))), failed: tried.filter(({ failure }) => !isUncertain(failure)).map(Struct.get('route')) })),
             Option.filter(({ passed, failed }) => Option.isSome(passed) || Array.isReadonlyArrayNonEmpty(failed)),
         );
-        return Option.match(Option.all({ attempt, route: Option.getSuccess(path.getResult(this.containers)) }), {
+        return Option.match(Option.all({ attempt, routes: Option.getSuccess(path.getResult(this.containers)) }), {
             onNone: () => this,
-            onSome: ({ attempt: { passed, failed }, route }) => {
-                const prior = Option.filter(route, (proven) => Equal.equals(proven.build, build));
+            onSome: ({ attempt: { passed, failed }, routes }) => {
+                const prior = HashMap.get(routes, build);
                 const remembered = Option.flatMap(prior, Struct.get('passed')).pipe(Option.filter((previous) => !failed.includes(previous)));
                 const best = Option.orElse(passed, () => remembered);
                 const failures = Array.union(Option.match(prior, { onNone: Array.empty, onSome: Struct.get('failed') }), failed);
-                return new InterfaceMap({ application: this.application, containers: path.replace(Option.some({ build, passed: best, failed: Array.difference(failures, Option.toArray(best)) }), this.containers) });
+                const retained = HashMap.filter(routes, (_, version) => Option.isNone(version) || this.application.builds.includes(version.value));
+                const next = HashMap.set(retained, build, { passed: best, failed: Array.difference(failures, Option.toArray(best)) });
+                return new InterfaceMap({ application: this.application, containers: path.replace(next, this.containers) });
             },
         });
     }
@@ -336,6 +332,7 @@ const subjectOf = Condition.matchOrElse({ value: (condition): readonly string[] 
 const isSameShape = Schema.toEquivalence(InterfaceSnapshot.fields.controls.value.mapFields(Struct.omit(['label', 'options', 'opens'])));
 const isAlike = Schema.toEquivalence(InterfaceSnapshot.fields.controls.value.mapFields(Struct.pick(['parent', 'role', 'kind', 'help'])));
 const controlAt = ({ container, control }: typeof Opener.Type) => Optic.id<InterfaceMap['containers']>().at(container).key('controls').at(control);
+
 const describedOptions = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls').forEach((control) => control.optionalKey('options').notUndefined()));

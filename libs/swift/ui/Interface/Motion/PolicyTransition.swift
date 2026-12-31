@@ -38,10 +38,12 @@ public struct SlideTransition: Transition, Sendable {
 }
 
 public struct ReboundTransition: Transition, Sendable {
+    @Environment(\.layoutDirection) private var direction
+
     fileprivate let edge: Edge
     fileprivate let limit: CGFloat
 
-    public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(Rebound(edge: edge, limit: limit, travel: phase.isIdentity ? 0 : 1)) }
+    public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(Rebound(edge: edge.physical(in: direction), limit: limit, travel: phase.isIdentity ? 0 : 1)) }
 }
 
 public struct TurnTransition: Transition, Sendable {
@@ -91,7 +93,7 @@ nonisolated struct Rebound: GeometryEffect {
         let outward = edge.outwardNormal
         let away = max(0, travel)
         let length = 1 + CGFloat(RubberBand(resistance: 1).offset(for: Double(min(0, travel)), dimension: Double(min(1, limit))))
-        let (x, y) = edge.isHorizontal ? (length, 1 / length) : (1 / length, length)
+        let (x, y) = edge.oriented(length, 1 / length)
         let wall = CGPoint(x: size.width * (1 - outward.dx) / 2, y: size.height * (1 - outward.dy) / 2)
         let place = CGAffineTransform(translationX: wall.x + outward.dx * away * size.width, y: wall.y + outward.dy * away * size.height)
         return ProjectionTransform(place.scaledBy(x: x, y: y).translatedBy(x: -wall.x, y: -wall.y))

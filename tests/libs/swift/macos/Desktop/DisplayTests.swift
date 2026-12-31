@@ -27,7 +27,7 @@ private let transactions: [(refuses: Bool, cancel: CGError, complete: CGError, f
 private final class StoredDefaults: UserDefaults {
     private let stored: [String: Bool]
 
-    init?(_ stored: [String: Bool] = [:]) {
+    init?(_ stored: [String: Bool]) {
         self.stored = stored
         super.init(suiteName: nil)
     }
@@ -56,25 +56,17 @@ struct DisplayTests {
 
     // --- [SYSTEM_TILING]
 
-    @Test func settingsNobodyChangedMeanMacOSAnswersEveryEdgeItself() throws {
-        let untouched = try #require(StoredDefaults())
-        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, separateSpaces: true)
-        expectNoDifference(tiling, [.edges, .top, .optionKey, .missionControlAtTop])
-    }
-
-    @Test func displaysSharingOneSpaceTurnTilingOffAndLeaveMissionControl() throws {
-        let untouched = try #require(StoredDefaults())
-        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, separateSpaces: false)
-        expectNoDifference(tiling, .missionControlAtTop)
-    }
-
     @Test(arguments: [
-        ("EnableTilingByEdgeDrag", Display.SystemTiling.edges), ("EnableTopTilingByEdgeDrag", .top), ("EnableTilingOptionAccelerator", .optionKey),
-        ("enterMissionControlByTopWindowDrag", .missionControlAtTop)
-    ]) func eachSettingTurnedOffTakesItsOwnAnswerAlone(key: String, option: Display.SystemTiling) throws {
-        let changed = try #require(StoredDefaults([key: false]))
-        let tiling = Display.SystemTiling(windowManager: changed, dock: changed, separateSpaces: true)
-        expectNoDifference(tiling, Display.SystemTiling([.edges, .top, .optionKey, .missionControlAtTop]).subtracting(option))
+        (true, [:], [:], [.edges, .top, .optionKey, .missionControlAtTop]),
+        (false, [:], [:], .missionControlAtTop),
+        (true, ["EnableTilingByEdgeDrag": false], [:], [.top, .optionKey, .missionControlAtTop]),
+        (true, ["EnableTopTilingByEdgeDrag": false], [:], [.edges, .optionKey, .missionControlAtTop]),
+        (true, ["EnableTilingOptionAccelerator": false], [:], [.edges, .top, .missionControlAtTop]),
+        (true, [:], ["enterMissionControlByTopWindowDrag": false], [.edges, .top, .optionKey])
+    ] as [(Bool, [String: Bool], [String: Bool], Display.SystemTiling)]) func eachSettingAffectsOnlyItsOwnEdgeAndDomain(separateSpaces: Bool, windowManager: [String: Bool], dock: [String: Bool], expected: Display.SystemTiling) throws {
+        let manager = try #require(StoredDefaults(windowManager))
+        let dock = try #require(StoredDefaults(dock))
+        expectNoDifference(Display.SystemTiling(windowManager: manager, dock: dock, separateSpaces: separateSpaces), expected)
     }
 
     // --- [STEPS]
@@ -171,18 +163,17 @@ struct DisplayTests {
     // --- [MENU_BAR]
 
     @Test(
-        arguments: [(500, 1300, 763..<949, [500..<763, 949..<1300]), (900, 1300, 763..<949, [949..<1300]), (500, 800, 763..<949, [500..<763]), (500, 1300, nil, [500..<1300]), (1400, 1300, nil, [])]
-            as [(Double, Double, Range<Double>?, [Range<Double>])]) func theMenuBarIsFreeBetweenItsItemsExceptBehindTheNotch(
-            left: Double, right: Double, notch: Range<Double>?, expected: [Range<Double>]
-        )
-    {
+        arguments: [
+            (300, 1300, 763..<949, [300..<763, 949..<1300], 300..<763), (500, 1300, 763..<949, [500..<763, 949..<1300], 949..<1300),
+            (900, 1300, 763..<949, [949..<1300], 949..<1300), (500, 800, 763..<949, [500..<763], 500..<763),
+            (500, 1300, nil, [500..<1300], 500..<1300), (1400, 1300, nil, [], nil)
+        ] as [(Double, Double, Range<Double>?, [Range<Double>], Range<Double>?)])
+    func theMenuBarOffersTheWidestUnoccupiedSpan(left: Double, right: Double, notch: Range<Double>?, spans: [Range<Double>], widest: Range<Double>?) {
         let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
-        expectNoDifference(MenuBarClearance(displayID: 1, displayBounds: bounds, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: right, notch: notch).clearSpans, expected)
-    }
-
-    @Test(arguments: [(300, 300..<763), (500, 949..<1300)] as [(Double, Range<Double>)]) func theWiderSideOfTheNotchIsOffered(left: Double, expected: Range<Double>) {
-        let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
-        expectNoDifference(MenuBarClearance(displayID: 1, displayBounds: bounds, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: 1300, notch: 763..<949).clearSpan, expected)
+        let clearance = MenuBarClearance(displayID: 1, displayBounds: bounds, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: right, notch: notch)
+        expectNoDifference(clearance.clearSpans, spans)
+        expectNoDifference(clearance.clearSpan, widest)
+        expectNoDifference(clearance.unobstructedWidth, widest.map { $0.upperBound - $0.lowerBound } ?? 0)
     }
 
     @Test func menuBarClearanceTranslatesOnceAndRefusesChangedWidthOrDisplay() throws {
@@ -290,13 +281,16 @@ struct DisplayTests {
             try Display.apply(
                 [.mirror(1, of: nil), .mirror(2, of: 1)], begin: { seen.append("begin") },
                 stage: { change, _ throws(DesktopError) in
-                    let name =
-                        switch change {
-                        case .mirror(let id, _): String(id.rawValue)
-                        case .mode, .origin: "other"
+                    switch change {
+                    case .mirror(let id, let target):
+                        seen.append(String(id.rawValue))
+                        expectNoDifference(target, id == 1 ? nil : 1)
+                        switch id {
+                        case 2 where refuses: throw unsupported
+                        default: ()
                         }
-                    seen.append(name)
-                    try (refuses && name == "2" ? Result<Void, DesktopError>.failure(unsupported) : .success(())).get()
+                    case .mode, .origin: Issue.record("Expected a mirror change")
+                    }
                 },
                 cancel: { _ in
                     seen.append("cancel")

@@ -4,17 +4,27 @@ private import Synchronization
 
 public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
     public struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
-        fileprivate var elements: AsyncStream<Element>.Iterator?
-        fileprivate let ending: Ending
+        fileprivate enum Input {
+            case stream(AsyncStream<Element>.Iterator, Ending)
+            case pull(@Sendable () async -> Result<Element?, Failure>)
+        }
+
+        fileprivate var input: Input?
 
         public mutating func next() async throws(Failure) -> Element? { try await next(isolation: #isolation) }
 
         public mutating func next(isolation actor: isolated (any Actor)?) async throws(Failure) -> Element? {
-            switch await elements?.next(isolation: actor) {
-            case let element?: return element
-            case nil:
-                try elements.take().flatMap { _ in ending.outcome.result }?.get()
-                return nil
+            switch input.take() {
+            case nil: return nil
+            case .pull(let next):
+                let value = try await next().get()
+                input = value.map { _ in .pull(next) }
+                return value
+            case .stream(var elements, let ending):
+                let value = await elements.next(isolation: actor)
+                input = value.map { _ in .stream(elements, ending) }
+                try (value == nil ? ending.outcome.result : nil)?.get()
+                return value
             }
         }
     }
@@ -50,7 +60,7 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         public init() {}
 
         public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> ThrowingStream {
-            let (stream, continuation) = ThrowingStream.makeStream(bufferingPolicy: bufferingPolicy)
+            let (stream, continuation) = ThrowingStream.makeStream(bufferingPolicy: bufferingPolicy, shared: outcome)
             elements.add(subscriber(continuation), initial: initial)
             return stream
         }
@@ -58,7 +68,7 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         public func stream<StartFailure: Error>(
             initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: () throws(StartFailure) -> @Sendable () -> Void
         ) throws(StartFailure) -> ThrowingStream {
-            let (stream, continuation) = ThrowingStream.makeStream(bufferingPolicy: bufferingPolicy)
+            let (stream, continuation) = ThrowingStream.makeStream(bufferingPolicy: bufferingPolicy, shared: outcome)
             try elements.add(subscriber(continuation), initial: initial, source: start)
             return stream
         }
@@ -87,8 +97,8 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         let outcome = Deferred<Void, Failure>()
         let termination = Mutex(Termination())
 
-        func terminate(_ reason: AsyncStream<Element>.Continuation.Termination) {
-            outcome.resolve(with: .success(()))
+        func terminate(_ reason: AsyncStream<Element>.Continuation.Termination, shared: Deferred<Void, Failure>?) {
+            outcome.resolve(with: shared?.result ?? .success(()))
             let (producer, cleanup) = termination.withLock { held in
                 held.reason = reason
                 return (held.producer.take(), held.cleanup.take())
@@ -105,7 +115,11 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         self.init(
             elements: AsyncStream(
                 unfolding: {
-                    do throws(Failure) { return try await produce() } catch {
+                    do throws(Failure) {
+                        let value = try await produce()
+                        (value == nil ? ending.outcome : nil)?.resolve()
+                        return value
+                    } catch {
                         ending.outcome.resolve(with: .failure(error))
                         return nil
                     }
@@ -131,14 +145,18 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         self = stream
     }
 
-    package init(pulling next: @escaping @Sendable () async -> Result<Element?, Failure>) { open = { Self(unfolding: { () async throws(Failure) in try await next().get() }).makeAsyncIterator() } }
+    package init(pulling next: @escaping @Sendable () async -> Result<Element?, Failure>) { open = { AsyncIterator(input: .pull(next)) } }
 
-    private init(elements: AsyncStream<Element>, ending: Ending) { open = { AsyncIterator(elements: elements.makeAsyncIterator(), ending: ending) } }
+    private init(elements: AsyncStream<Element>, ending: Ending) { open = { AsyncIterator(input: .stream(elements.makeAsyncIterator(), ending)) } }
 
     public static func makeStream(bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> (stream: Self, continuation: Continuation) {
+        makeStream(bufferingPolicy: bufferingPolicy, shared: nil)
+    }
+
+    private static func makeStream(bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy, shared: Deferred<Void, Failure>?) -> (stream: Self, continuation: Continuation) {
         let (elements, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         let ending = Ending()
-        continuation.onTermination = ending.terminate
+        continuation.onTermination = { reason in ending.terminate(reason, shared: shared) }
         return (Self(elements: elements, ending: ending), Continuation(elements: continuation, ending: ending))
     }
 

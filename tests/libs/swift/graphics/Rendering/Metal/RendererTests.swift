@@ -53,7 +53,7 @@ private let shaders = """
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
         func submitted(_ buffers: [Pass.Binding: Pass.Argument], reading input: any MTLTexture) async throws {
             let textures = Pass.bindings([output, input])
-            _ = try await renderer.run([Pass("scaled", bindings: textures.merging(buffers) { $1 }, library: .pipeline(library))])
+            _ = try await renderer.run([Pass("scaled", bindings: textures.merging(buffers) { _, buffer in buffer }, library: .pipeline(library))])
         }
         await #expect(throws: RenderingError.unmet(.binding(name: "gain", index: 0))) { try await submitted([:], reading: input) }
         await #expect(throws: RenderingError.unmet(.argument(.buffer(5)))) { try await submitted([.buffer(0): .value(Float(2)), .buffer(5): .value(Float(2))], reading: input) }

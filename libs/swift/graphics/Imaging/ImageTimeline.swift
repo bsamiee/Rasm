@@ -64,15 +64,18 @@ public struct ImageTimeline: Equatable, Sendable {
     var times: [Duration] { (0..<count).map(time(of:)) }
 
     public func time(of index: Int) -> Duration {
-        let (share, rest) = span.attoseconds.quotientAndRemainder(dividingBy: Int128(max(count, 1)))
-        let even = Duration(attoseconds: share * Int128(index) + rest * Int128(index) / Int128(max(count, 1)))
-        return start + (loops ? even : mark(index))
+        switch loops {
+        case false: return start + mark(index)
+        case true:
+            let steps = Int128(max(count, 1))
+            let (share, rest) = span.attoseconds.quotientAndRemainder(dividingBy: steps)
+            return start + Duration(attoseconds: share * Int128(index) + rest * Int128(index) / steps)
+        }
     }
 
     func index(at time: Duration, strictly: Bool = false) -> Int {
-        let after = (0..<count).partitioningIndex { index in self.time(of: index) > time }
-        let same = [after - 1, after].first { index in (0..<count).contains(index) && self.time(of: index).isNear(time) }
-        return max(0, same.map { index in strictly ? index - 1 : index } ?? after - 1)
+        let after = (0..<count).partitioningIndex { index in strictly ? self.time(of: index) >= time : self.time(of: index) > time }
+        return max(0, after - 1)
     }
 
     private func mark(_ index: Int) -> Duration { marks?[index] ?? interval.offset(index) }
@@ -109,14 +112,5 @@ extension ImageTimeline.Interval {
             ? Self(parts: 0)
             : whole == framesPerSecond
                 ? Self(parts: 1, perSecond: Int128(whole)) : isBroadcast ? Self(parts: 1_001, perSecond: Int128(nominal) * 1_000) : Self(parts: (Duration.seconds(1) / framesPerSecond).attoseconds)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Duration {
-    func isNear(_ other: Self) -> Bool {
-        let (own, other) = (self / .seconds(1), other / .seconds(1))
-        return abs(own - other) <= 4 * max(abs(own), abs(other), 1).ulp
     }
 }

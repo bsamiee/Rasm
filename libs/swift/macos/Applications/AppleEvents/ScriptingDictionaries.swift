@@ -22,6 +22,14 @@ public final class ScriptingDictionaries: Sendable {
         case fallback(URL, modified: Duration)
         case running(ProcessInstance)
         case terminology
+
+        var isCurrent: Bool {
+            switch self {
+            case .file(let url, let version): (try? url.status()?.contentVersion) == version
+            case .fallback(let url, let modified): (try? url.status().map { Duration($0.st_mtim) }) == modified
+            case .running, .terminology: true
+            }
+        }
     }
 
     private struct Key: Hashable, Sendable {
@@ -33,22 +41,38 @@ public final class ScriptingDictionaries: Sendable {
         let key: Key
         let revision: UInt64?
         let prompting: Bool
+        let allowsPrompt: Bool
         let deadline: ContinuousClock.Instant?
+    }
+
+    private enum Destination: Hashable, Sendable {
+        case source(Key)
+        case file(URL)
     }
 
     private struct Parses: Sendable {
         var kept: BoundedCache<Key, ScriptingDictionary>
-        private(set) var revision: UInt64 = 0
+        var revision: UInt64 = 0
+        var refreshing: [Destination: UInt64] = [:]
 
-        mutating func refresh(_ key: Key) -> (revision: UInt64, dropped: ScriptingDictionary?) {
-            revision += 1
-            return (revision, kept.removeValue(forKey: key))
+        mutating func begin(_ key: Key, at destination: Destination, observed: UInt64?) -> (id: UInt64, dropped: ScriptingDictionary?) {
+            switch observed {
+            case let observed?: return (observed, nil)
+            case nil:
+                revision += 1
+                refreshing[destination] = revision
+                return (revision, kept.removeValue(forKey: key))
+            }
         }
 
-        mutating func publish(_ dictionary: ScriptingDictionary, for key: Key, readAt start: UInt64, refreshing: Bool) -> [(key: Key, value: ScriptingDictionary)] {
-            let displaced = revision == start ? kept.insert(dictionary, forKey: key).displaced : []
-            revision += refreshing ? 1 : 0
-            return displaced
+        func owns(_ destination: Destination, id: UInt64, refresh: Bool) -> Bool { refresh ? refreshing[destination] == id : revision == id && refreshing[destination] == nil }
+
+        mutating func finish(_ destination: Destination, id: UInt64, refresh: Bool) -> Bool {
+            let owned = owns(destination, id: id, refresh: refresh)
+            let retiring = refresh && owned
+            refreshing[destination] = retiring ? nil : refreshing[destination]
+            revision += retiring ? 1 : 0
+            return owned
         }
     }
 
@@ -77,6 +101,7 @@ public final class ScriptingDictionaries: Sendable {
         of application: RunningApplication, in installation: Installation? = nil, refreshing: Bool = false, prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> ScriptingDictionary {
         let limit = cutoff(deadline)
+        try ApplicationError.checkDeadline(limit)
         let selected = try await blocking { () throws(ApplicationError) in
             try application.requireLive()
             let selected = if let installation { installation } else { try application.installation }
@@ -85,77 +110,108 @@ public final class ScriptingDictionaries: Sendable {
         }
         let sources = DefinitionSources(of: selected, receiver: application, cacheDirectory: discovery.cacheDirectory, by: limit)
         let dictionary = try await dictionary(for: sources, refreshing: refreshing, prompting: prompting, by: limit)
-        try application.requireLive()
+        try await blocking { () throws(ApplicationError) in
+            try application.requireLive()
+            try ApplicationError.require(selected.runs(application.application), .absent)
+        }
+        try ApplicationError.checkDeadline(limit)
         return dictionary
     }
 
     func dictionary(for sources: DefinitionSources, refreshing: Bool = false, prompting: Bool = false, by deadline: ContinuousClock.Instant?) async throws(ApplicationError) -> ScriptingDictionary {
+        try ApplicationError.checkDeadline(deadline)
         let installation = sources.installation
         let isDynamic = installation.scriptingDefinitionIsDynamic
+        let known = installation.canReuse(after: [])
+        let reusable = known && !isDynamic
         @Sendable func read(
-            _ source: Source, prompts: Bool = false, _ define: @escaping @Sendable (_ start: UInt64) async throws(ApplicationError) -> ScriptingDictionary?
+            _ source: Source, prompts: Bool = false, cache: URL? = nil, _ define: @escaping @Sendable (UInt64) async throws(ApplicationError) -> ScriptingDictionary?
         ) async throws(ApplicationError) -> ScriptingDictionary? {
             try ApplicationError.checkDeadline(deadline)
             let key = Key(installation: installation, source: source)
-            let (held, revision) = parses.withLock { parses in (refreshing || isDynamic ? nil : parses.kept[key], parses.revision) }
-            switch held {
-            case .some: return held
-            case nil:
-                let request = Request(key: key, revision: refreshing ? nil : revision, prompting: prompts, deadline: deadline)
-                return try await readings.value(for: request) { [self] () async throws(ApplicationError) in
-                    let (start, dropped) = refreshing ? parses.withLock { $0.refresh(key) } : (revision, nil)
-                    var dictionary = try await define(start)
-                    dictionary?.isDynamic = isDynamic
-                    let displaced = isDynamic ? nil : dictionary.map { dictionary in parses.withLock { $0.publish(dictionary, for: key, readAt: start, refreshing: refreshing) } }
+            let destination = cache.map(Destination.file) ?? .source(key)
+            let (held, revision) = parses.withLock { parses in (refreshing || !reusable ? nil : parses.kept[key], refreshing ? nil : parses.revision) }
+            @Sendable func current(_ dictionary: ScriptingDictionary?) async throws(ApplicationError) -> ScriptingDictionary? {
+                let fresh = try await dictionary != nil && reusable ? blocking { () throws(ApplicationError) in installation.isCurrent && source.isCurrent } : false
+                try ApplicationError.checkDeadline(deadline)
+                return fresh ? dictionary : nil
+            }
+            @Sendable func load() async throws(ApplicationError) -> ScriptingDictionary? {
+                let (start, dropped) = parses.withLock { $0.begin(key, at: destination, observed: revision) }
+                var retained: ScriptingDictionary?
+                defer {
+                    let displaced = parses.withLock { parses in parses.finish(destination, id: start, refresh: refreshing) ? retained.map { parses.kept.insert($0, forKey: key).displaced } : nil }
                     extendLifetime((dropped, displaced))
-                    return dictionary
                 }
+                var dictionary = try await define(start)
+                dictionary?.isDynamic = isDynamic
+                retained = try await current(dictionary)
+                return dictionary
+            }
+            let request = Request(key: key, revision: revision, prompting: prompts, allowsPrompt: prompting, deadline: deadline)
+            return switch try await current(held) {
+            case let held?: held
+            case _ where !known || (refreshing && isDynamic): try await load()
+            default: try await readings.value(for: request, load)
             }
         }
         @Sendable func file(_ url: URL, as source: @Sendable (Stat) -> Source) async throws(ApplicationError) -> ScriptingDictionary? {
-            switch try await blocking({ () throws(ApplicationError) in try ApplicationError.catching(url.status(), as: ApplicationError.file)?.contentVersion }) {
+            try ApplicationError.checkDeadline(deadline)
+            return switch try await blocking({ () throws(ApplicationError) in try ApplicationError.catching(url.status(), as: ApplicationError.file)?.contentVersion }) {
             case let version?: try await read(source(version)) { _ async throws(ApplicationError) in try await blocking { () throws(ApplicationError) in try ScriptingDictionary(contentsOf: url) } }
             case nil: nil
             }
         }
-        @Sendable func reply(prompts: Bool) async throws(ApplicationError) -> ScriptingDictionary? {
+        let receiver = Deferred<(@Sendable (Bool) async throws(ApplicationError) -> ScriptingDictionary?)?, Never>()
+        @Sendable func live() async throws(ApplicationError) -> ScriptingDictionary? {
+            try ApplicationError.checkDeadline(deadline)
             let receivers = try await sources.running()
             let candidates = receivers.count > 1 ? receivers.map { $0.process.rawValue }.sorted() : []
             try ApplicationError.require(candidates.isEmpty, .unmatched(SearchError(subject: "running process", reason: .ambiguous, query: installation.identifier, candidates: candidates)))
-            return switch receivers.first {
-            case (let process, let definition)?:
-                try await read(.running(process), prompts: prompts) { [self] start async throws(ApplicationError) in
-                    let bytes = try await definition(prompts)
-                    let dictionary = try await blocking { () throws(ApplicationError) in try ScriptingDictionary(definition: bytes) }
-                    try await store(bytes, at: sources.cache, readAt: start)
-                    return dictionary
+            let reply: (@Sendable (Bool) async throws(ApplicationError) -> ScriptingDictionary?)? = receivers.first.map { process, definition in
+                { @Sendable prompts async throws(ApplicationError) in
+                    try await read(.running(process), prompts: prompts, cache: sources.cache) { [self] start async throws(ApplicationError) in
+                        let bytes = try await definition(prompts)
+                        let dictionary = try await blocking { () throws(ApplicationError) in try ScriptingDictionary(definition: bytes) }
+                        try await store(bytes, at: sources.cache, for: installation, readAt: start, refresh: refreshing, by: deadline)
+                        return dictionary
+                    }
                 }
-            case nil: nil
             }
+            receiver.resolve(reply)
+            return try await reply?(false)
         }
         @Sendable func disk() async throws(ApplicationError) -> ScriptingDictionary? {
-            let isAmbiguous = try await isDynamic ? sources.running().count > 1 : false
-            return switch sources.cache {
-            case let cache? where !isAmbiguous: try await file(cache) { version in .file(cache, version) }
+            switch sources.cache {
+            case let cache? where !isDynamic || !refreshing && receiver.isResolved: try await file(cache) { version in .file(cache, version) }
             default: nil
             }
         }
-        let live: [@Sendable () async throws(ApplicationError) -> ScriptingDictionary?] = [{ () async throws(ApplicationError) in try await reply(prompts: false) }, disk]
-        let declared: [@Sendable () async throws(ApplicationError) -> ScriptingDictionary?] = installation.definitionFiles.map { url in
+        let definitions = try await blocking { () throws(ApplicationError) in installation.definitionFiles }
+        let declared: [@Sendable () async throws(ApplicationError) -> ScriptingDictionary?] = definitions.map { url in
             { () async throws(ApplicationError) in try await file(url) { version in .file(url, version) } }
         }
         let terminology = { @Sendable () async throws(ApplicationError) -> ScriptingDictionary? in
-            try await read(.terminology) { _ async throws(ApplicationError) in try await sources.terminology().map(ScriptingDictionary.init(definition:)) }
+            try await read(.terminology) { _ async throws(ApplicationError) in
+                let bytes = try await sources.terminology()
+                return try await blocking { () throws(ApplicationError) in try bytes.map(ScriptingDictionary.init(definition:)) }
+            }
         }
-        let fallbacks: [@Sendable () async throws(ApplicationError) -> ScriptingDictionary?] = discovery.fallbackDefinition(installation).map { url in
-            { () async throws(ApplicationError) in try await file(url) { version in .fallback(url, modified: Duration(version.st_mtim)) } }
-        }
-        let sequence = isDynamic ? live + declared : declared + [terminology] + live
-        return try await NSAppleEventDescriptor.withDeadline(deadline) { () async throws(ApplicationError) in
-            do throws(ApplicationError) { return try await Self.first(of: sequence[...]) } catch where error != .cancelled && error != .deadlineExpired {
+        let sequence: [@Sendable () async throws(ApplicationError) -> ScriptingDictionary?] = isDynamic ? [live, disk] + declared : declared + [terminology, live, disk]
+        return try await NSAppleEventDescriptor.withDeadline(deadline) { [discovery] () async throws(ApplicationError) in
+            do throws(ApplicationError) { return try await Self.first(of: sequence[...], targetingInstance: sources.targetsInstance) } catch
+                where error != .cancelled && error != .deadlineExpired && !(sources.targetsInstance && error == .notRunning)
+            {
                 let failure = error
+                try ApplicationError.checkDeadline(deadline)
+                let files = try await blocking { () throws(ApplicationError) in discovery.fallbackDefinition(installation) }
+                let fallbacks: [@Sendable () async throws(ApplicationError) -> ScriptingDictionary?] = files.map { url in
+                    { () async throws(ApplicationError) in try await file(url) { version in .fallback(url, modified: Duration(version.st_mtim)) } }
+                }
                 do throws(ApplicationError) { return try await Self.first(of: fallbacks[...]) } catch where error != .cancelled && error != .deadlineExpired {
-                    let prompted = try await prompting && failure.requiresConsent ? reply(prompts: true) : nil
+                    try ApplicationError.checkDeadline(deadline)
+                    let retry = prompting && failure.requiresConsent ? receiver.result?.get() : nil
+                    let prompted = try await retry?(true)
                     let combined = error == .undeclared ? failure : failure == .undeclared ? error : failure.adding([error])
                     return try ApplicationError.require(prompted, or: combined)
                 }
@@ -163,17 +219,16 @@ public final class ScriptingDictionaries: Sendable {
         }
     }
 
-    private func store(_ bytes: Data, at cache: URL?, readAt start: UInt64) async throws(ApplicationError) {
+    private func store(_ bytes: Data, at cache: URL?, for installation: Installation, readAt start: UInt64, refresh: Bool, by deadline: ContinuousClock.Instant?) async throws(ApplicationError) {
         switch cache {
         case let cache?:
             try await writes.withLock(for: cache) { () async throws(ApplicationError) in
                 try await blocking { () throws(ApplicationError) in
-                    do throws(FileError) {
-                        switch parses.withLock({ parses in parses.revision }) {
-                        case start: try cache.writeAtomically(bytes, durability: .atomic)
-                        default: ()
-                        }
-                    } catch { Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error) }
+                    let current = installation.isCurrent && parses.withLock { $0.owns(.file(cache), id: start, refresh: refresh) }
+                    try ApplicationError.checkDeadline(deadline)
+                    do throws(FileError) { try (current ? cache : nil)?.writeAtomically(bytes, durability: .atomic) } catch {
+                        Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error)
+                    }
                 }
             }
         case nil: ()
@@ -181,16 +236,16 @@ public final class ScriptingDictionaries: Sendable {
     }
 
     private static func first(
-        of readings: ArraySlice<@Sendable () async throws(ApplicationError) -> ScriptingDictionary?>, refused: ApplicationError? = nil
+        of readings: ArraySlice<@Sendable () async throws(ApplicationError) -> ScriptingDictionary?>, targetingInstance: Bool = false, refused: ApplicationError? = nil
     ) async throws(ApplicationError) -> ScriptingDictionary {
         let read = try ApplicationError.require(readings.first, or: refused ?? .undeclared)
         switch await Result(catching: read) {
         case .success(let dictionary?): return dictionary
-        case .success(nil): return try await first(of: readings.dropFirst(), refused: refused)
-        case .failure(let failure) where failure == .cancelled || failure == .deadlineExpired: throw failure
+        case .success(nil): return try await first(of: readings.dropFirst(), targetingInstance: targetingInstance, refused: refused)
+        case .failure(let failure) where failure == .cancelled || failure == .deadlineExpired || targetingInstance && failure == .notRunning: throw failure
         case .failure(let failure):
             let replaces = refused.map { $0.is(\.unmatched) || failure.requiresConsent && !$0.requiresConsent } ?? true
-            return try await first(of: readings.dropFirst(), refused: replaces ? failure : refused)
+            return try await first(of: readings.dropFirst(), targetingInstance: targetingInstance, refused: replaces ? failure : refused)
         }
     }
 
@@ -288,6 +343,7 @@ extension RunningApplication {
 struct DefinitionSources: Sendable {
     let installation: Installation
     let cache: URL?
+    var targetsInstance = false
     let running: @Sendable () async throws(ApplicationError) -> [(process: ProcessInstance, definition: @Sendable (_ prompting: Bool) async throws(ApplicationError) -> Data)]
     let terminology: @Sendable () async throws(ApplicationError) -> Data?
 }
@@ -298,6 +354,7 @@ extension DefinitionSources {
         self.init(
             installation: installation,
             cache: directory.flatMap { directory in installation.build.map { build in directory.appending(component: Self.fingerprint(installation.url, build)).appendingPathExtension("sdef") } },
+            targetsInstance: receiver != nil,
             running: { () async throws(ApplicationError) in
                 let receivers = if let receiver { [receiver] } else { try await installation.runningInstances }
                 return receivers.map { application in

@@ -416,10 +416,10 @@ extension InterfaceQuery.Selection {
                 keys: categories, direction: direction, start: start?.bound(to: client), limit: capacity + 1, text: text, visibleOnly: visible, immediateDescendantsOnly: immediate)
             do throws(AccessibilityError) {
                 return try await root.read(in: scope, via: client) { element throws(AccessibilityError) -> TraversalPlan in
-                    try start?.requireCurrent(in: scope)
+                    _ = try predicate.start?.handle(in: client, relativeTo: root.bound(to: client))
                     let found = try element.unprotected { () throws(AccessibilityError) in try element.search(predicate) } ?? []
                     try start?.requireCurrent(in: scope)
-                    let page = found.prefix(capacity).filter { $0 != root.element && $0 != start?.element }
+                    let page = Array(found.lazy.filter { $0 != root.element && $0 != start?.element }.prefix(capacity))
                     let targets = SessionElement.scoped(page, in: scope)
                     let selected = page.compactMap { targets[$0] }
                     let limits: [(reason: TraversalLimit, reached: Bool)] = [(.nodes, found.count > capacity), (.unavailable, selected.count < page.count)]
@@ -444,7 +444,7 @@ extension InterfaceQuery.Selection {
         func readProtection() throws(AccessibilityError) -> (batch: AXUIElement.Attributes, withheld: InterfaceQuery.Results.Observation<AXElementHandle>?) {
             let read = element.attributes(required, required: Set(required), decoding: decoding)
             let protection = Result(catching: read.isProtected)
-            try (protection.failure?.cause == .cancelled ? .cancelled : nil as AccessibilityError?)?.raise()
+            try protection.failure.flatMap { $0.cause == .cancelled ? $0 : nil }?.raise()
             return try (protection.failure != nil && visit.node == root ? read.answered() : read, .init(withholding: protection))
         }
         let first = try readProtection()
@@ -530,7 +530,7 @@ extension InterfaceQuery.Selection {
         let target = visit.node.bound(to: client)
         let related = projectedHandles.compactMap { scoped[$0] }.map { ($0.element, $0.bound(to: client)) }
         let bindings = Dictionary(uniqueKeysWithValues: [(visit.node.element, target)] + related)
-        let more = fields.contains { field in field.nextOffset != nil || (field.remaining ?? 0) > arrayLimit }
+        let more = fields.contains { field in field.truncated || field.nextOffset != nil || (field.remaining ?? 0) > arrayLimit }
         let clipped = protected == nil && (decoding.truncated || more || omitted)
         let cuts: [(TraversalLimit, Bool)] = [(.array, clipped), (.results, nested.count == handles)]
         let match: InterfaceQuery.Match? =
@@ -538,7 +538,7 @@ extension InterfaceQuery.Selection {
         let failedTest = testedNames.contains { name in tested.error(for: name) != nil || !observed(name, by: protected).isAnswered }
         let completeFields = fields.allSatisfy { field in
             switch (field.remaining, field.observation.value?.list) {
-            case _ where field.error != nil || field.countError != nil: false
+            case _ where field.error != nil || field.countError != nil || !field.referenceErrors.isEmpty: false
             case (let count?, let page?): page.count == min(arrayLimit, count) && (field.name != .children || page.allSatisfy { $0.element != nil })
             case (let count?, nil) where count > 0: false
             default: field.observation.isAnswered
@@ -560,7 +560,9 @@ extension ApplicationSession {
         try requireOpen()
         let target = try scopedElement(reference)
         let isModal = open.values.contains { container in container.modal && !container.closed }
+        let asked = accessibility.currentInstant()
         let location = try await placement(of: isModal ? target : nil)
+        try requireCurrent(.element(ref: reference), target: target, since: asked)
         try requireReachable(control: isModal ? reference : nil, window: location?.window, point: location?.point)
         let answer = try await AutomationError.catching {
             try await target.read(in: instance.process, via: accessibility, call: .action) { element throws(AccessibilityError) -> (isEnabled: Bool, offered: [String]?) in
@@ -582,9 +584,9 @@ extension ApplicationSession {
                 let placed = try element.attributes([.window, .activationPoint, .position, .size]).answered()
                 let point = placed.values[.activationPoint]?.point ?? placed.values.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }
                 let window: CGWindowID? =
-                    switch try element.reportedWindow {
+                    switch try element.associatedWindow(for: target?.receiver.pid) {
                     case let number?: number
-                    case nil: try placed.element(.window)?.reportedWindow
+                    case nil: try placed.element(.window)?.associatedWindow()
                     }
                 return (window, point)
             }
@@ -610,11 +612,12 @@ extension ApplicationSession {
         let root = try await queryRoot(selection.root)
         try requireOpen()
         let start = try resolveSearchStart(selection.candidates, under: root)
+        let asked = accessibility.currentInstant()
         let found = try await AutomationError.catching {
             try await selection.matches(under: root, in: instance.process, via: accessibility, budget: policy.limits.walk, handles: policy.limits.handles, startingAt: start)
         }
-        try requireOpen()
-        try AutomationError.catching { try root.requireCurrent(in: instance.process) }
+        try requireCurrent(selection.root, target: root, since: asked)
+        try AutomationError.require(try resolveSearchStart(selection.candidates, under: root) == start, .unanswered)
         let identities = OrderedSet(found.matches.map(\.target)).union(found.matches.flatMap(\.references))
         let (references, cuts) = bind(identities)
         let matches = found.matches.compactMap { $0.bindReferences(references) }
@@ -629,6 +632,16 @@ extension ApplicationSession {
             return start
         default: return nil
         }
+    }
+
+    func requireCurrent(_ root: InterfaceQuery.Root, target: SessionElement, since asked: ContinuousClock.Instant) throws(AutomationError) {
+        try requireOpen(since: asked)
+        let current =
+            switch root {
+            case .element(let ref): try scopedElement(ref) == target
+            default: target.isCurrent(in: instance.process)
+            }
+        try AutomationError.require(current, .unanswered)
     }
 
     func queryRoot(_ root: InterfaceQuery.Root) async throws(AutomationError) -> SessionElement {
@@ -704,7 +717,7 @@ extension ApplicationSession {
         let outcomes = await page.windows.concurrentMap(maxConcurrent: max(1, service.policy.maxConcurrentRequests)) { candidate in
             await Result { () async throws(AccessibilityError) -> (target: SessionElement, direct: Bool)? in
                 try await candidate.read(in: scope, via: service) { element throws(AccessibilityError) -> (target: SessionElement, direct: Bool)? in
-                    let reported = try element.reportedWindow
+                    let reported = try element.associatedWindow(for: candidate.receiver.pid)
                     let projected = reported.flatMap { records.projected($0, receiver: candidate.receiver.pid, owner: candidate.owner.pid)?.id }
                     switch reported {
                     case number? where candidate.owner == app.owner || candidate.receiver == app.owner: return (candidate, true)
@@ -785,6 +798,7 @@ extension ApplicationSession {
         }
         let target = try await queryRoot(root)
         try requireOpen()
+        let asked = accessibility.currentInstant()
         let client = accessibility
         let process = instance.process
         let element = target.bound(to: client)
@@ -842,7 +856,7 @@ extension ApplicationSession {
             case .indexForChildInNavigationOrder(let reference): try await index(names.indexForChildUIElementInNavigationOrder, of: reference)
             case .convertRelativeFrame(let frame): try await observe(names.convertRelativeFrame, passing: frame, projecting: AttributeValue.rect(value:))
             }
-        try requireOpen()
+        try requireCurrent(root, target: target, since: asked)
         let identities = OrderedSet([element]).union(observation.value?.references ?? [])
         let (references, limits) = bind(identities)
         let reference = try AutomationError.require(references[element], or: .system(.noSuchProcess))
@@ -867,12 +881,17 @@ extension ApplicationSession {
 
     func bind(_ element: AXUIElement) -> ElementReference? {
         switch policy.limits.handles {
-        case 1...: SessionElement(element, in: instance.process).map(bind)
-        default: nil
+        case 1...:
+            let bound = try? elementReferences.binding(for: element)
+            return bound.flatMap(SessionElement.init).flatMap { $0.isCurrent(in: instance.process) ? bind($0) : nil }
+        default: return nil
         }
     }
 
-    func bind(_ target: SessionElement) -> ElementReference { .bound(ElementReference.Slot(session: referenceScope, slot: elementReferences.bind(target))) }
+    func bind(_ target: SessionElement) -> ElementReference {
+        let id = intern(target.bound(to: accessibility))
+        return .bound(ElementReference.Slot(session: referenceScope, slot: elementReferences.bind(target, id: id)))
+    }
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
 
     func scopedElement(_ reference: ElementReference, matching expected: (id: ElementID, binding: Element)? = nil) throws(AutomationError) -> SessionElement {

@@ -1,12 +1,12 @@
-import Color
-import CoreGraphics
-import EffectsLayout
-import QuartzCore
-import SwiftUI
-import Testing
-import simd
+internal import Color
+internal import CoreGraphics
+internal import EffectsLayout
+internal import QuartzCore
+internal import SwiftUI
+internal import Testing
+internal import simd
 
-@testable import Effects
+@testable internal import Effects
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -67,7 +67,8 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
         host.show(RegionLineLayer.Drawing([line], in: CGSize(width: 180, height: 48), along: LeadingBar(layoutDirectionBehavior: behavior), over: region, context: EffectContext(isRTL: true)))
         let stroke = try #require(host.layer.sublayers?.first?.mask?.sublayers?.last as? CAShapeLayer)
         let frame: CGRect = try #require(stroke.path).boundingBoxOfPath
-        #expect(frame.minX == span.lowerBound && frame.maxX == span.upperBound)
+        #expect(frame.minX == span.lowerBound)
+        #expect(frame.maxX == span.upperBound)
     }
 
     @Test func anOutlineKeepsItsCornerAndCurveAtEveryScale() {

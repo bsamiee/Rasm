@@ -22,7 +22,7 @@ extern "C" {
 
 enum { imaging_measured_columns = 7 };
 
-enum : uint32_t { imaging_ranks_limit = 1U << 8U, imaging_palette_limit = 1U << 8U, imaging_palette_turn_limit = 1U << 6U };
+enum : uint32_t { imaging_measurement_row_limit = 1U << 14U, imaging_ranks_limit = 1U << 8U, imaging_palette_limit = 1U << 8U, imaging_palette_turn_limit = 1U << 6U };
 
 enum : uint32_t { imaging_scope_limit = 8U, imaging_scope_planes = 4U, imaging_scope_most_marks = 256U, imaging_scope_most_bins = 65536U };
 
@@ -236,7 +236,7 @@ typedef struct imaging_part {
 #ifndef __METAL_VERSION__
 
 typedef struct imaging_ranks {
-    const float* _Nonnull shares MEANING("Shares of the ranked pixels, from 0 for the least to 1 for the greatest. The ranks of a band name their places here");
+    const float* _Nonnull COUNTED_BY(count) shares MEANING("Shares of the ranked pixels, from 0 for the least to 1 for the greatest. The ranks of a band name their places here");
     size_t count PARAMETER(parameter_unit_one, 1, imaging_ranks_limit, "Shares in the list");
     imaging_ranks_order order;
     uint32_t lanes MEANING("1 for the first three lanes of the pixel at each share, 0 for the value it ranks by");
@@ -244,20 +244,20 @@ typedef struct imaging_ranks {
 
 typedef struct imaging_scope_view {
     imaging_scope_drawing drawing MEANING("Its pixels and marks follow from the region of the scope and the list below");
-    const imaging_scope_mark* _Nullable marks MEANING("Graticule, skin line and gamut edges, drawn in order");
+    const imaging_scope_mark* _Nullable COUNTED_BY(mark_count) marks MEANING("Graticule, skin line and gamut edges, drawn in order");
     size_t mark_count PARAMETER(parameter_unit_one, 0, imaging_scope_most_marks, "Marks in the list");
     uint32_t width MEANING("Pixels of the drawing");
     uint32_t height;
 } imaging_scope_view;
 
 typedef struct imaging_measurement {
-    const imaging_measured* _Nonnull rows MEANING("Readings of one picture, each into the row of its place in this list. Ranks, scores, palettes, tiles and patches are taken of the first");
+    const imaging_measured* _Nonnull COUNTED_BY(row_count) rows MEANING("Readings of one picture, each into the row of its place in this list. Ranks, scores, palettes, tiles and patches are taken of the first");
     size_t row_count;
     uint32_t single MEANING("1 for a table one texel wide, which holds the column each reading names with its weight in alpha. 0 for every column");
     const imaging_followed* _Nullable followed;
     const imaging_ranks* _Nullable ranks;
     const imaging_palette* _Nullable palette;
-    const imaging_scope_view* _Nullable scopes MEANING("Scopes of the picture, all counted as each pixel is read once");
+    const imaging_scope_view* _Nullable COUNTED_BY(scope_count) scopes MEANING("Scopes of the picture, all counted as each pixel is read once");
     size_t scope_count;
     const imaging_tiles* _Nullable tiles;
     const imaging_patches* _Nullable patches;
@@ -285,7 +285,7 @@ static_assert(sizeof(imaging_running_sum) == 12U && alignof(imaging_running_sum)
 MEANING("Passes that answer what a picture holds: readings and their course over time, ranks, scores, a palette, a scope, the tones of tiles, the patches of a chart and a digest. Only the "
         "roles asked for are worked out. A part of a picture answers all but its course over time, scores, tones of tiles and sums that run along a line. A palette and ranks in lanes then need "
         "samples, and any other rank is exact for a picture in halves and at most 1/2048 of itself too low for another") size_t
-imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, SCHEDULING_OUTPUT);
 
 MEANING("Role of the drawing, the counts or the cells of a scope, by its place among the scopes from 0 and the role the first one has") static inline uint32_t imaging_scope_role(
     const uint32_t scope, const imaging_measurement_role role) {

@@ -45,7 +45,7 @@ extension Installation.AppIntent {
         let modes = action.supportedModes.map(IntentModes.init(rawValue:))
         self.init(
             identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
-            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } }, parameters: action.parameters ?? [])
+            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } }, parameters: action.parameters)
     }
 
     static func declared(by application: Bundle) throws(ApplicationError) -> [Self] {
@@ -60,12 +60,14 @@ extension Installation.AppIntent {
                     try ApplicationError.checkCancellation()
                     let extracts = try Extract.read(owner, by: decoder)
                     let folders = [owner, application].flatMap { bundle in [bundle.privateFrameworksURL, bundle.sharedFrameworksURL].compactMap(\.self) }
-                    let included = extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include in
+                    let included = extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include -> Bundle? in
                         let digits = include.prefix(while: \.isNumber)
-                        let name = include.dropFirst(digits.count).utf8.prefix(Int(digits) ?? 0)
-                        return folders.lazy.compactMap { folder in
-                            name.count == Int(digits) ? Bundle(url: folder.appending(component: String(decoding: name, as: UTF8.self)).appendingPathExtension(for: .framework)) : nil
-                        }.first
+                        let length = Int(digits) ?? 0
+                        let bytes = include.dropFirst(digits.count).utf8.prefix(length)
+                        return String(validating: bytes, as: UTF8.self).flatMap { name in
+                            bytes.count == length && !name.isEmpty && !name.contains("/") && !name.contains("\0") && name != "." && name != ".."
+                                ? folders.lazy.compactMap { folder in Bundle(url: folder.appending(component: name).appendingPathExtension(for: .framework)) }.first : nil
+                        }
                     }
                     state.owners.merge(included.map { framework in (location(of: framework), framework) }) { known, _ in known }
                     let actions = extracts.flatMap { extract in (extract.actions ?? [:]).sorted { first, second in first.key < second.key }.map(\.value) }
@@ -100,7 +102,24 @@ private struct Extract: Decodable {
         let title: Title?
         let openAppWhenRun: Bool?
         let supportedModes: Int?
-        let parameters: [Installation.AppIntent.Parameter]?
+        let parameters: [Installation.AppIntent.Parameter]
+
+        private enum CodingKeys: CodingKey {
+            case identifier
+            case title
+            case openAppWhenRun
+            case supportedModes
+            case parameters
+        }
+
+        init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            identifier = try fields.decode(forKey: .identifier)
+            title = try fields.decode(forKey: .title)
+            openAppWhenRun = try fields.decode(forKey: .openAppWhenRun)
+            supportedModes = try fields.decode(forKey: .supportedModes)
+            parameters = try fields.decode(forKey: .parameters, default: [])
+        }
     }
 
     let actions: [String: Action]?

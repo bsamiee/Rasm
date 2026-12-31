@@ -14,12 +14,15 @@ import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
 import { Array, ByteSize, Effect, Layer } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { ifmibdata, proc_fdinfo, proc_taskinfo, rusage_info_v6, vm_statistics64 } = sdk.structs;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PAGE_SIZE = BigUint64Array.of(4096n);
-const TASK = Uint32Array.of(259);
 const SENT = 2 ** 20;
-const { ifmibdata, proc_fdinfo, proc_taskinfo, rusage_info_v6, vm_statistics64 } = sdk.structs;
+const TASK = Uint32Array.of(259);
 
 const exchanged = Effect.scoped(
     Effect.gen(function* () {

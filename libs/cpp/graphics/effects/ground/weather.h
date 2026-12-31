@@ -138,8 +138,7 @@ static_assert(sizeof(effect_ground_weather_frame) == 712U);
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]]
-MEANING("Passes that wet, flood, dry, snow under or thaw a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_ground_weather_plan(
-    const effect_ground_weather_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Passes that wet, flood, dry, snow under or thaw a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_ground_weather_plan(const effect_ground_weather_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

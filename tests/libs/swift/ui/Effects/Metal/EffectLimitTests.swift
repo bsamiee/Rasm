@@ -1,6 +1,5 @@
 internal import Color
 internal import CoreGraphics
-internal import CustomDump
 internal import Fixtures
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
@@ -23,7 +22,7 @@ internal import Testing
         let effect = Grade([try .fill(.black)]).limited(to: .picture(picture, lane: .y), least: 0.25)
         let output = try await effect.drawn(over: source, as: .rgba32)
         let expected = Raster(width: 2, height: 1, values: [SIMD4<Float>(0.75, 0.75, 0.75, 1), SIMD4(0, 0, 0, 1)])
-        expectNoDifference(output.snapped(to: expected, within: 0.002), expected)
+        try output.expect(matches: expected, within: 0.002)
     }
 
     @Test func aMultipliedLayerDarkensByTheShareOfItsMaskInLinearLight() async throws {
@@ -33,6 +32,6 @@ internal import Testing
         let effect = Grade([.exposure(stops: -1)]).limited(to: .picture(.texture(mask), lane: .x), blend: .multiply, space: .sceneLinear())
         let output = try await effect.drawn(over: source, as: .rgba32, context: EffectContext(destination: .extendedLinearSRGB))
         let expected = Raster(width: 3, height: 1, values: ([0.5, 0.3125, 0.125] as [Float]).map { level in SIMD4(level, level, level, 1) })
-        expectNoDifference(output.snapped(to: expected, within: 0.002), expected)
+        try output.expect(matches: expected, within: 0.002)
     }
 }

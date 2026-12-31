@@ -8,6 +8,7 @@ import { Record, Schema, SchemaTransformation, Struct } from 'effect';
 const Pair = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Corner = Pair.pipe(Schema.decodeTo(Point, SchemaTransformation.transform<Point, typeof Pair.Type>({ decode: Point.fromTuple, encode: Point.toTuple })));
 const Corners = Schema.Struct(Record.map(Quad.fields, () => Corner)).pipe(Schema.decodeTo(Quad));
+
 const Bounds = Schema.Tuple([Pair, Pair]).pipe(
     Schema.decodeTo(
         Box,
@@ -22,6 +23,7 @@ const Bounds = Schema.Tuple([Pair, Pair]).pipe(
     ),
     Schema.optionalKey,
 );
+
 const Word = Schema.Struct({ text: Schema.String, quad: Schema.optionalKey(Corners), confidence: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) });
 const Line = Schema.Struct({ ...Word.fields, words: Schema.Array(Word), alternatives: Schema.optionalKey(Schema.Array(Word)), languages: Schema.Array(Schema.String), direction: Schema.optionalKey(Schema.String), ...Struct.Record(['isTitle', 'shouldWrapToNextLine'], Schema.optionalKey(Schema.Boolean)) });
 

@@ -94,11 +94,11 @@ extension HIDPP.Device {
         try await turn(until: deadline) { turn async throws(DeviceError) in
             let feature = try await turn.require(3)
             let info = try await turn.query(feature, 0, isLong: feature.revision >= 1)
+            try turn.remember(HIDPP.Identity(reading: info, serial: nil))
             let hasSerial = feature.revision >= 4 && info[14] & 1 != 0
             let serial = await turn.outcome(when: hasSerial) { () async throws(DeviceError) in try await turn.query(feature, 2, isLong: true).bytes(0..<12) }
-            let identity = HIDPP.Identity(reading: info, serial: serial)
-            try turn.remember(identity)
-            return identity
+            try turn.with { _ in () }
+            return HIDPP.Identity(reading: info, serial: serial)
         }
     }
 
@@ -113,7 +113,7 @@ extension HIDPP.Device {
 
     public func battery(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Battery {
         try await turn(until: deadline) { turn async throws(DeviceError) in
-            let capabilities = HIDPP.Battery.Capabilities(reading: try await turn.query(turn.require(0x1004), 0))
+            let capabilities = HIDPP.Battery.Capabilities(reading: try await turn.query(0x1004))
             try turn.directory(target) { $0.battery = capabilities }
             return HIDPP.Battery(reading: try await turn.query(capabilities.reading.feature, 1), capabilities: capabilities)
         }
@@ -182,7 +182,7 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func names() async throws(DeviceError) -> HIDPP.Names {
-        func info(_ id: UInt16, _ function: UInt8) async -> Result<HIDPP.Reading, DeviceError> { await Result { () async throws(DeviceError) in try await query(require(id), function) } }
+        func info(_ id: UInt16, _ function: UInt8) async -> Result<HIDPP.Reading, DeviceError> { await Result { () async throws(DeviceError) in try await query(id, function) } }
         func name(_ info: Result<HIDPP.Reading, DeviceError>, _ function: UInt8, lengthAt offset: Int = 0, echo: Int = 0) async -> Result<String, DeviceError> {
             await Result { () async throws(DeviceError) in
                 let info = try info.get()

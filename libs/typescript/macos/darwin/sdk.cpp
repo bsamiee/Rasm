@@ -128,6 +128,9 @@ auto table(const std::string_view names, const auto& row, const auto&... values)
     return std::apply([&](const auto&... name) { return object(entry(name, row(values))...); }, listed);
 }
 
+constexpr auto constant = [](const auto& value) static { return +value; };
+constexpr auto string = [](const auto& value) static { return text(value); };
+
 template <typename Member>
 auto field(const std::size_t offset) -> std::string {
     return object(entry("offset", offset), entry("type", text(ffi<Member>)));
@@ -143,10 +146,6 @@ auto image(auto resolve) -> std::string {
     return resolve(found) != 0 && found.dli_fname != nullptr ? text(found.dli_fname) : "null";
 }
 
-constexpr auto constant = [](const auto& value) static { return +value; };
-
-constexpr auto string = [](const auto& value) static { return text(value); };
-
 template <typename Result, bool Nonthrowing, typename... Parameters>
 auto signature(std::string_view name, Result (*function)(Parameters...) noexcept(Nonthrowing)) -> std::string {
     const auto library = function != nullptr ? image([function](Dl_info& found) { return dladdr(std::bit_cast<const void*>(function), &found); }) : text("@rpath/libDarwinExports.dylib");
@@ -160,8 +159,10 @@ auto signature(std::string_view name, Result (*function)(Parameters...) noexcept
 #define GROUP(group, ...) entry(#group, object(__VA_ARGS__))
 #define CONSTANTS(group, ...) entry(#group, table(#__VA_ARGS__, constant, __VA_ARGS__))
 #define STRINGS(group, ...) entry(#group, table(#__VA_ARGS__, string, __VA_ARGS__))
+
 #define SYMBOLS(group, ...) \
     entry(#group, table(#__VA_ARGS__, [](const auto& symbol) static { return image([&](Dl_info& found) { return dladdr(static_cast<const void*>(&symbol), &found); }); }, __VA_ARGS__))
+
 #define FUNCTION(symbol) signature(#symbol, &(symbol))
 #define BUNDLED(symbol) signature(#symbol, decltype(&(symbol)){})
 #define LAYOUT(record, ...) entry(#record, []<typename Record>() static { return object(entry("size", sizeof(Record)) __VA_OPT__(, ) __VA_ARGS__); }.operator()<record>())
@@ -174,7 +175,7 @@ auto signature(std::string_view name, Result (*function)(Parameters...) noexcept
 
 auto main() -> int {
     std::print("{:-<90}\n\nconst sdk = {} as const;\n\n{:-<90}\n\nexport {{ sdk }};\n",
-        "// --- [CONSTANTS] ",
+        "// --- [VALUES] ",
         object(GROUP(structs,
                    LAYOUT(ifmibdata,
                        GROUP(fields,

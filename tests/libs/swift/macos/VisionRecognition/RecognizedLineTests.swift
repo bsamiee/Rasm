@@ -14,9 +14,16 @@ struct RecognizedLineTests {
         spans.map { span in text.index(text.startIndex, offsetBy: span.lowerBound)..<text.index(text.startIndex, offsetBy: span.upperBound) }
     }
 
-    @Test(arguments: [("(Save),  now!", ["(", "Save", "),", "now", "!"]), ("…", ["…"]), ("", [])]) func aLineSplitsIntoItsWordsAndTheMarksBetweenThem(text: String, words: [String]) {
-        let ranges = NLTokenizer(unit: .word).wordRanges(in: text, language: Locale.Language(identifier: "en"))
-        expectNoDifference(text.mapWords(in: ranges) { word in String(word) }, words)
+    @Test(arguments: [("(Save),  now!", [1..<5, 9..<12], ["(", "Save", "),", "now", "!"]), ("…", [], ["…"]), ("", [], []), ("   ", [], []), ("東京タワー 入口", [], ["東京タワー", "入口"])])
+    func aLineSplitsIntoItsWordsAndTheMarksBetweenThem(text: String, spans: [Range<Int>], words: [String]) {
+        expectNoDifference(text.mapWords(in: ranges(spans, in: text)) { word in String(word) }, words)
+    }
+
+    @Test func aTokenizerReplacesItsPreviousTextAndLanguage() {
+        let tokenizer = NLTokenizer(unit: .word)
+        let text = "(Save),  now!"
+        expectNoDifference(tokenizer.wordRanges(in: text, language: Locale.Language(identifier: "en")), ranges([1..<5, 9..<12], in: text))
+        expectNoDifference(tokenizer.wordRanges(in: "", language: nil), [])
     }
 
     @Test func aRepeatedWordKeepsItsOwnPlace() {
@@ -40,18 +47,20 @@ struct RecognizedLineTests {
         expectNoDifference(seen, ["(", "Save"])
     }
 
-    @Test(
-        arguments: [
-            (.rightToLeft, false, 0, ["alternatives", "confidence", "direction", "isTitle", "languages", "shouldWrapToNextLine", "text", "words"]),
-            (nil, nil, nil, ["alternatives", "isTitle", "languages", "text", "words"])
-        ] as [(RecognizedTextObservation.Direction?, Bool?, Float?, [String])]) func anEncodedLineLeavesOutWhatVisionDidNotSay(
-            direction: RecognizedTextObservation.Direction?, wraps: Bool?, confidence: Float?, keys: [String]
-        ) throws
-    {
-        let line = RecognizedLine(text: "Save", confidence: confidence, quad: nil, words: [], alternatives: [], languages: [], direction: direction, isTitle: false, shouldWrapToNextLine: wraps)
-        let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(line))
-        expectNoDifference(fields.keys.sorted(), keys)
-        expectNoDifference(fields["direction"], direction.map { _ in .string("rightToLeft") })
-        expectNoDifference(fields["confidence"]?.double, confidence.map(Double.init))
+    @Test(arguments: [
+        (.rightToLeft, false, 0, ["direction": JSONValue.string("rightToLeft"), "confidence": .integer(0), "shouldWrapToNextLine": .bool(false)]),
+        (nil, nil, nil, [:])
+    ] as [(RecognizedTextObservation.Direction?, Bool?, Float?, [String: JSONValue])]) func anEncodedLineLeavesOutWhatVisionDidNotSay(
+        direction: RecognizedTextObservation.Direction?, wraps: Bool?, confidence: Float?, extras: [String: JSONValue]
+    ) {
+        let alternatives = ["Safe", "Sage"].map { text in RecognizedLine.Word(text: text, quad: nil, confidence: 0.5) }
+        let line = RecognizedLine(
+            text: "Save", confidence: confidence, quad: nil, words: [.init(text: "Save", quad: nil, confidence: nil)], alternatives: alternatives, languages: [], direction: direction, isTitle: true,
+            shouldWrapToNextLine: wraps)
+        let fields: [String: JSONValue] = [
+            "text": .string("Save"), "languages": .array([]), "isTitle": .bool(true), "words": .array([.object(["text": .string("Save")])]),
+            "alternatives": .array([.object(["text": .string("Safe"), "confidence": .number(0.5)]), .object(["text": .string("Sage"), "confidence": .number(0.5)])])
+        ]
+        expectNoDifference(try JSONValue(encoding: line), .object(fields.merging(extras) { current, _ in current }))
     }
 }

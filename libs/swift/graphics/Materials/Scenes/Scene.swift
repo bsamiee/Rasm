@@ -11,6 +11,8 @@ public import ParametersLayout
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
+internal import Synchronization
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,8 +93,12 @@ extension MaterialSurface: Equatable {
             var body = unsafe lent?() ?? stated(in: arena)
             let most = Int.max / MemoryLayout<packed_float3>.stride
             try unsafe RenderingError.require(body.positions != nil && body.triangles != nil, .requiredInput)
-            try unsafe RenderingError.require((1...most).contains(body.vertex_count) && (1...(most / 3)).contains(body.triangle_count), .parameters)
+            try unsafe RenderingError.require((1...most).contains(body.vertex_count) && (1...(Int(UInt32.max) / 3)).contains(body.triangle_count), .parameters)
             unsafe body.frame = arena.stored(frame) ?? body.frame
+            try unsafe body.frame.map { pointer throws(RenderingError) in
+                let frame = unsafe pointer.pointee
+                try RenderingError.require(frame.axes.determinant.isNormal && SIMD3(frame.origin).isFinite, .parameters)
+            }
             let (corners, faces) = unsafe (3 * body.triangle_count, body.triangle_count)
             let (perCorner, perFace) = ([normals?.count, coordinates?.count].compactMap(\.self), [slots?.count, parts?.count].compactMap(\.self))
             let isCounted = triangles.count == corners && perCorner.allSatisfy { count in count == corners } && perFace.allSatisfy { count in count == faces }
@@ -189,12 +195,16 @@ extension MaterialSurface: Equatable {
                 reflections: reflections.map(library.unretained), changes: changes.map(library.unretained), identities: identities.map(library.unretained), follows: follows.map(library.unretained))
         }
 
-        fileprivate func cleaning(on device: any MTLDevice) throws(RenderingError) -> (guides: Picture, run: @Sendable () async throws(RenderingError) -> Void)? {
+        fileprivate func cleaning(on device: any MTLDevice, reusing saved: () -> Picture?) throws(RenderingError) -> (guides: Picture, run: @Sendable () async throws(RenderingError) -> Void)? {
             try cleaned.map { cleaned throws(RenderingError) in
                 try RenderingError.require(cleaned.denoiser.queue.device === device, .sameDevice)
                 try RenderingError.requireMatchingExtent([radiance], cleaned.picture)
                 try RenderingError.requireDisjoint(planes, from: cleaned.picture)
-                let guides = try Picture(radiance: device.linearPlane(as: radiance), reflected: device.linearPlane(as: radiance))
+                let guides =
+                    switch saved() {
+                    case let previous? where previous.radiance.extent == radiance.extent: previous
+                    default: try Picture(radiance: device.linearPlane(as: radiance), reflected: device.linearPlane(as: radiance))
+                    }
                 let subject = Denoiser.Subject.beauty(guides: Denoiser.Guides(albedo: guides.radiance, normal: guides.reflected, state: .clean))
                 let request = Denoiser.Request(radiance, into: cleaned.picture, subject: subject, quality: .high)
                 return (guides, { () async throws(RenderingError) in try await cleaned.denoiser.denoise(request) })
@@ -205,6 +215,7 @@ extension MaterialSurface: Equatable {
     let library: MaterialLibrary
     private let handle: material_scene
     private let turns = AsyncLock()
+    private let guides = Mutex<Picture?>(nil)
 
     @concurrent public init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) async throws(RenderingError) {
         let library = try RenderingError.require(owner ?? shapes.lazy.flatMap(\.surfaces).firstNonNil(\.source)?.library, or: .unmet(.requiredInput))
@@ -235,15 +246,19 @@ extension MaterialSurface: Equatable {
     }
 
     public func shot(_ view: material_view, aspect: Float = 1) -> material_shot { withExtendedLifetime(self) { unsafe library.runtime.scene_shot_read(handle, view, aspect) } }
-    public func samples(in radiance: any MTLTexture) -> UInt32 { withExtendedLifetime(self) { unsafe library.runtime.scene_samples_read(handle, radiance) } }
+    public func samples(in radiance: any MTLTexture) throws(RenderingError) -> UInt32 {
+        try RenderingError.require(radiance.device === library.device, .sameDevice)
+        return withExtendedLifetime(self) { unsafe library.runtime.scene_samples_read(handle, radiance) }
+    }
 
     @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
-        let cleaning = try picture.cleaning(on: library.requiredDevice)
+        let cleaning = try picture.cleaning(on: library.requiredDevice) { guides.withLock { held in exchange(&held, with: nil) } }
         let drawings = [(shots: shots, picture: picture)] + (cleaning.map { cleaning in [(shots: shots.map(\.guiding), picture: cleaning.guides)] } ?? [])
         try await withLighting(studio) { () async throws(RenderingError) in
             try await drawings.async.forEach { drawing async throws(RenderingError) in try await draw(drawing.shots, by: studio, into: drawing.picture, pace: pace) }
         }
         try await cleaning?.run()
+        cleaning.map { completed in extendLifetime(guides.withLock { held in exchange(&held, with: completed.guides) }) }
     }
 
     func withLighting<Value>(_ studio: Studio?, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
@@ -256,8 +271,10 @@ extension MaterialSurface: Equatable {
         }
     }
 
-    func draw(_ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, settled: (scheduling_status) -> Void = { _ in }) async throws(RenderingError) {
-        try await AtomicCell.stopping { signal throws(RenderingError) in
+    func draw(
+        _ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, until cancelled: AtomicCell<UInt32> = .init(0), settled: (scheduling_status) -> Void = { _ in }
+    ) async throws(RenderingError) {
+        try await AtomicCell.stopping(signal: cancelled) { signal throws(RenderingError) in
             defer { extendLifetime((self, studio, picture)) }
             let record = try unsafe picture.record(in: library)
             try withUnsafePointer(to: record) { record throws(RenderingError) in
@@ -287,6 +304,8 @@ extension MaterialSurface: Equatable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary { public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } } }
+
+extension mesh_frame { var axes: simd_float3x3 { simd_float3x3(SIMD3(x), SIMD3(y), SIMD3(z)) } }
 
 extension material_shot {
     fileprivate var guiding: Self {

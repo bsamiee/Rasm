@@ -6,6 +6,7 @@ internal import Fixtures
 internal import Foundation
 internal import Host
 internal import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Synchronization
 internal import TestSupport
@@ -90,7 +91,7 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 2))
         try await queue.render(CIImage(color: .white).cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1)).composited(over: black), to: drawn)
         let copied = try await pixels(of: drawn)
-        expectNoDifference(copied.values.map { pixel in pixel.x > 0.5 }, [true, false])
+        try copied.expect(matches: Raster(width: 1, height: 2, values: [.one, SIMD4(0, 0, 0, 1)]), within: 0.002)
     }
 
     @Test func coreImageReadsWhatAPassWroteBeforeIt() async throws {
@@ -103,7 +104,7 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         let picture = try #require(CIImage(mtlTexture: uploaded, options: [.colorSpace: space]))
         try await queue.render(picture, to: drawn, waitingFor: submission)
         let expected = SIMD4<Float16>(0.2, 0.4, 0.8, 1)
-        expectNoDifference(try drawn.raster(.rgba16)[0, 0].snapped(to: expected, within: 0.01), expected)
+        try drawn.raster(.rgba16).expect(matches: Raster(width: 1, height: 1, values: [expected]), within: 0.01)
     }
 
     // --- [PYRAMIDS]
@@ -126,7 +127,17 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         let pyramid = try await queue.pyramid(of: RasterRevision(picture), levels: 3)
         let pixels = try await self.pixels(of: #require(pyramid.levels.last))
         let (dark, light) = (SIMD4<Float16>(0, 0, 0, 1), SIMD4<Float16>(repeating: 1))
-        expectNoDifference([pixels[0, 0].snapped(to: dark, within: 0.002), pixels[1, 1].snapped(to: light, within: 0.002)], [dark, light])
+        try pixels.expect(matches: Raster(width: 2, height: 2, values: [dark, dark, light, light]), within: 0.002)
+    }
+
+    @Test(arguments: [(.mean, SIMD4(0.25, 0.25, 0.25, 1)), (.least, SIMD4(0, 0, 0, 1)), (.greatest, SIMD4(repeating: 1)), (.range, SIMD4(0, 1, 0, 1))] as [(imaging_pyramid_reduction, SIMD4<Float16>)])
+    func theLastLevelKeepsItsParentAndTheRequestedReduction(reduction: imaging_pyramid_reduction, expected: SIMD4<Float16>) async throws {
+        let background = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+        let picture = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2)).composited(over: background)
+        let level = try #require(try await queue.pyramid(of: RasterRevision(picture), reducing: reduction).levels.last)
+        #expect(level.parentTexture?.mipmapLevelCount == 3)
+        let pixels = try await self.pixels(of: level)
+        try pixels.expect(matches: Raster(width: 1, height: 1, values: [expected]), within: 0.002)
     }
 
     @Test func aPyramidEndsAtOnePixelAndFadesNoEdge() async throws {
@@ -135,7 +146,7 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         expectNoDifference(pyramid.levels.map { level in SIMD2(level.width, level.height) }, [SIMD2(11, 5), SIMD2(5, 2), SIMD2(2, 1), SIMD2(1, 1)])
         let white = SIMD4<Float16>(repeating: 1)
         let pixels = try await self.pixels(of: #require(pyramid.levels.last))
-        expectNoDifference(pixels[0, 0].snapped(to: white, within: 0.002), white)
+        try pixels.expect(matches: Raster(width: 1, height: 1, values: [white]), within: 0.002)
     }
 
     // --- [SIZES]

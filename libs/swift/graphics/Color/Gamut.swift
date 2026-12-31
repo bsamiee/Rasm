@@ -59,13 +59,6 @@ extension Gamut {
         }
     }
 
-    private struct QuartzSpace: Sendable {
-        let gamut: Gamut
-        let isLinear: Bool
-        let isExtended: Bool
-        let space: CGColorSpace?
-    }
-
     private static let sRGBBasis = Basis(red: SIMD2(0.64, 0.33), green: SIMD2(0.30, 0.60), blue: SIMD2(0.15, 0.06))
     private static let displayP3Basis = Basis(red: SIMD2(0.680, 0.320), green: SIMD2(0.265, 0.690), blue: SIMD2(0.150, 0.060))
     private static let rec2020Basis = Basis(red: SIMD2(0.708, 0.292), green: SIMD2(0.170, 0.797), blue: SIMD2(0.131, 0.046))
@@ -78,19 +71,21 @@ extension Gamut {
     private static let a98RGBOutline = Outline(a98RGBBasis)
     private static let proPhotoOutline = Outline(proPhotoBasis)
 
-    private static let spaces: [QuartzSpace] = allCases.flatMap { gamut in
-        let space = CGColorSpace(name: gamut.profile.name)
-        return [
-            QuartzSpace(gamut: gamut, isLinear: false, isExtended: false, space: space),
-            QuartzSpace(gamut: gamut, isLinear: true, isExtended: false, space: space.flatMap(CGColorSpaceCreateLinearized)),
-            QuartzSpace(gamut: gamut, isLinear: false, isExtended: true, space: space.flatMap(CGColorSpaceCreateExtended)),
-            QuartzSpace(gamut: gamut, isLinear: true, isExtended: true, space: space.flatMap(CGColorSpaceCreateExtendedLinearized))
-        ]
+    private static let srgb = forms(CGColorSpace.sRGB, CGColorSpace.linearSRGB, CGColorSpace.extendedSRGB, CGColorSpace.extendedLinearSRGB)
+    private static let p3 = forms(CGColorSpace.displayP3, CGColorSpace.linearDisplayP3, CGColorSpace.extendedDisplayP3, CGColorSpace.extendedLinearDisplayP3)
+    private static let itur = forms(CGColorSpace.itur_2020, CGColorSpace.linearITUR_2020, CGColorSpace.extendedITUR_2020, CGColorSpace.extendedLinearITUR_2020)
+    private static let adobe = forms(CGColorSpace.adobeRGB1998)
+    private static let romm = forms(CGColorSpace.rommrgb)
+
+    private static func forms(_ name: CFString, _ linear: CFString? = nil, _ extended: CFString? = nil, _ both: CFString? = nil) -> [CGColorSpace?] {
+        let base = CGColorSpace(name: name)
+        func space(_ name: CFString?, _ transform: (CGColorSpace) -> CGColorSpace?) -> CGColorSpace? { name.flatMap { name in CGColorSpace(name: name) } ?? base.flatMap(transform) }
+        return [base, space(linear, CGColorSpaceCreateLinearized), space(extended, CGColorSpaceCreateExtended), space(both, CGColorSpaceCreateExtendedLinearized)]
     }
 
     public init?(_ space: CGColorSpace) {
-        switch Self.spaces.first(where: { form in form.space == space }) {
-        case let form?: self = form.gamut
+        switch Self.allCases.first(where: { gamut in gamut.profile.spaces().contains(space) }) {
+        case let gamut?: self = gamut
         case nil: return nil
         }
     }
@@ -102,14 +97,14 @@ extension Gamut {
 
     public var maximumChroma: Double { profile.outline().maximumChroma }
 
-    private var profile: (name: CFString, basis: () -> Basis, outline: () -> Outline, transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double)) {
+    private var profile: (spaces: () -> [CGColorSpace?], basis: () -> Basis, outline: () -> Outline, transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double)) {
         let standard = (2.4, 0.055, 12.92, 0.04045)
         return switch self {
-        case .sRGB: (CGColorSpace.sRGB, { Self.sRGBBasis }, { Self.sRGBOutline }, standard)
-        case .displayP3: (CGColorSpace.displayP3, { Self.displayP3Basis }, { Self.displayP3Outline }, standard)
-        case .rec2020: (CGColorSpace.itur_2020, { Self.rec2020Basis }, { Self.rec2020Outline }, (1 / 0.45, 0.09929682680944, 4.5, 0.081242858298635))
-        case .a98RGB: (CGColorSpace.adobeRGB1998, { Self.a98RGBBasis }, { Self.a98RGBOutline }, (563.0 / 256, 0, 1, 0))
-        case .proPhoto: (CGColorSpace.rommrgb, { Self.proPhotoBasis }, { Self.proPhotoOutline }, (1.8, 0, 16, 1.0 / 32))
+        case .sRGB: ({ Self.srgb }, { Self.sRGBBasis }, { Self.sRGBOutline }, standard)
+        case .displayP3: ({ Self.p3 }, { Self.displayP3Basis }, { Self.displayP3Outline }, standard)
+        case .rec2020: ({ Self.itur }, { Self.rec2020Basis }, { Self.rec2020Outline }, (1 / 0.45, 0.09929682680944, 4.5, 0.081242858298635))
+        case .a98RGB: ({ Self.adobe }, { Self.a98RGBBasis }, { Self.a98RGBOutline }, (563.0 / 256, 0, 1, 0))
+        case .proPhoto: ({ Self.romm }, { Self.proPhotoBasis }, { Self.proPhotoOutline }, (1.8, 0, 16, 1.0 / 32))
         }
     }
 
@@ -135,9 +130,7 @@ extension Gamut {
 
     // --- [QUARTZ]
 
-    public func colorSpace(linear: Bool = false, extended: Bool = false) -> CGColorSpace? {
-        Self.spaces.first { form in form.gamut == self && form.isLinear == linear && form.isExtended == extended }?.space
-    }
+    public func colorSpace(linear: Bool = false, extended: Bool = false) -> CGColorSpace? { profile.spaces()[(extended ? 2 : 0) + (linear ? 1 : 0)] }
 
     // --- [BOUNDARY]
 

@@ -24,12 +24,12 @@ public struct ChartExport: Sendable {
         let renderer = { @MainActor in
             let output = ImageRenderer(content: picture().frame(width: style.width, height: style.height))
             output.isObservationEnabled = false
-            output.allowedDynamicRange = .standard
+            output.allowedDynamicRange = style.dynamicRange
             output.scale = style.scale
             return output
         }
-        image = { renderer().cgImage }
-        document = { Self.page(renderer(), scale: style.scale) }
+        image = { style.isRenderable ? renderer().cgImage : nil }
+        document = { style.isRenderable ? Self.page(renderer(), scale: style.scale) : nil }
     }
 
     public var text: String { table().map { row in row.map(Self.field).joined(separator: ",") }.joined(separator: "\r\n") }
@@ -46,8 +46,8 @@ public struct ChartExport: Sendable {
     @MainActor func copy(to pasteboard: NSPasteboard) throws(CocoaError) {
         let item = NSPasteboardItem()
         let (csv, pdf, png) = (text, try data(as: .pdf), try data(as: .png))
-        let parts: [(type: NSPasteboard.PasteboardType, data: Data)] = [(.init(UTType.commaSeparatedText.identifier), Data(csv.utf8)), (.pdf, pdf), (.png, png), (.string, Data(csv.utf8))]
-        try CocoaError.require(parts.allSatisfy { part in item.setData(part.data, forType: part.type) }, CocoaError(.fileWriteUnknown))
+        let parts: [(type: NSPasteboard.PasteboardType, data: Data)] = [(.init(UTType.commaSeparatedText.identifier), Data(csv.utf8)), (.pdf, pdf), (.png, png)]
+        try CocoaError.require(item.setString(csv, forType: .string) && parts.allSatisfy { part in item.setData(part.data, forType: part.type) }, CocoaError(.fileWriteUnknown))
         pasteboard.clearContents()
         try CocoaError.require(pasteboard.writeObjects([item]), CocoaError(.fileWriteUnknown))
     }
@@ -94,10 +94,10 @@ struct PaperContent<Content: View>: NSViewRepresentable {
             case (let paper?, let content?, let environment?) where !paper.isDrawingToScreen && !bounds.isEmpty:
                 let renderer = ImageRenderer(content: content().environment(\.self, environment))
                 renderer.isObservationEnabled = false
-                renderer.allowedDynamicRange = .standard
+                renderer.allowedDynamicRange = environment.chartStyle.export?.dynamicRange
                 renderer.proposedSize = ProposedViewSize(bounds.size)
                 renderer.render { _, draw in draw(paper.cgContext) }
-            default: break
+            default: ()
             }
         }
     }
@@ -120,6 +120,8 @@ struct PaperContent<Content: View>: NSViewRepresentable {
 
 private struct ChartExporting<Picture: View>: ViewModifier {
     @Environment(\.self) private var environment
+    @Environment(\.chartStyle.export) private var options
+    @Environment(\.locale) private var locale
 
     @State private var chosen: ChartExport?
     @State private var isExporting = false
@@ -138,12 +140,17 @@ private struct ChartExporting<Picture: View>: ViewModifier {
     }
 
     @ContentBuilder private func offering(_ content: Content) -> some View {
-        switch environment.chartStyle.export {
+        switch options {
         case let style?:
-            let export = ChartExport(title.resolved(in: environment.locale), style: style, table: table) { [environment, picture] in picture().environment(\.self, environment) }
-            content.copyable([export]).draggable(export).contextMenu {
-                Button(LocalizedStringResource("Copy Chart", bundle: .module), systemImage: "doc.on.doc") { report { () throws(any Error) in try export.copy(to: .general) } }
-                Button(LocalizedStringResource("Export Chart…", bundle: .module), systemImage: "square.and.arrow.up") { (chosen, isExporting) = (export, true) }.disabled(chosen != nil)
+            let export = ChartExport(title.resolved(in: locale), style: style, table: table) { [environment, picture] in picture().environment(\.self, environment) }
+            let offered = content.copyable([export]).draggable(export)
+            if style.showsMenu {
+                offered.contextMenu {
+                    Button(LocalizedStringResource("Copy Chart", bundle: .module), systemImage: "doc.on.doc") { report { () throws(any Error) in try export.copy(to: .general) } }
+                    Button(LocalizedStringResource("Export Chart…", bundle: .module), systemImage: "square.and.arrow.up") { (chosen, isExporting) = (export, true) }.disabled(chosen != nil)
+                }
+            } else {
+                offered
             }
         case nil: content
         }

@@ -1,3 +1,4 @@
+internal import Accessibility
 internal import AppKit
 internal import Charts
 internal import CoreGraphics
@@ -18,13 +19,23 @@ internal import UniformTypeIdentifiers
 
 private struct LeftwardChart: View {
     @Edited var point: SIMD2<Double>
+    var logarithmic = false
     let found: (ChartHandle<Int>, ChartProxy, ChartPlotFrames?) -> Void
 
     var body: some View {
         let scale = NumericScale(in: 0...100, step: 1)
         let handle = ChartHandle(id: 0, point: $point, x: AdjustableAxis("Across", on: scale), y: AdjustableAxis("Up", on: scale), reset: nil)
-        Chart { ForEach([0.0, 100], id: \.self) { place in PointMark(x: .value("Across", place), y: .value("Up", place)) } }.chartXScale(domain: .automatic(reversed: true)).chartOverlay { proxy in
-            GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { found(handle, proxy, ChartPlotFrames(proxy, in: geometry)) } }
+        Chart { ForEach([logarithmic ? 1.0 : 0.0, 100], id: \.self) { place in PointMark(x: .value("Across", place), y: .value("Up", place)) } }.chartXScale(
+            domain: .automatic(includesZero: false, reversed: true), type: logarithmic ? .log : .linear
+        ).chartOverlay { proxy in GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { found(handle, proxy, ChartPlotFrames(proxy, in: geometry)) } } }
+    }
+
+    static func withPlot(logarithmic: Bool = false, _ body: (ChartHandle<Int>, ChartProxy, ChartPlotFrames) throws -> Void) throws {
+        var measured: (ChartHandle<Int>, ChartProxy, ChartPlotFrames?)?
+        let chart = Self(point: Edited(.constant(SIMD2(20, 80))), logarithmic: logarithmic) { handle, proxy, frames in measured = (handle, proxy, frames) }
+        try withExtendedLifetime(Offscreen().host(chart, size: CGSize(width: 300, height: 200))) {
+            let (handle, proxy, frames) = try #require(measured)
+            try body(handle, proxy, #require(frames))
         }
     }
 }
@@ -47,7 +58,11 @@ private func activity(in zone: String, from first: DateComponents, through last:
     return try #require(ActivityCalendar(.init(days: days, range: date(first)...date(last), calendar: calendar)))
 }
 
-extension ActivityCalendar { fileprivate func days(_ dates: [Date]) -> [Int] { dates.map { date in calendar.component(.day, from: date) } } }
+extension SeriesText where Position == Date {
+    fileprivate convenience init(_ moments: OrderedSet<Date>, in calendar: Calendar) {
+        self.init(positions: .init("Time"), values: .init("Load"), domain: moments, locale: .testPOSIX, calendar: calendar)
+    }
+}
 
 extension DateComponents { fileprivate static func day(_ year: Int, _ month: Int, _ day: Int, hour: Int? = nil) -> Self { Self(year: year, month: month, day: day, hour: hour) } }
 
@@ -59,14 +74,14 @@ struct ChartTests {
 
     @Test(arguments: [("GMT", 0.125, 0.875), ("GMT", 0.125125, 0.12525), ("Asia/Tokyo", 0, 3_600)]) func neighboringMomentsNeverReadAlike(zone: String, first: Double, second: Double) throws {
         let moments = [first, second].map { offset in Date.testEpoch + offset }
-        let text = try SeriesText<Date>(positions: ChartDimension("Time"), values: ChartDimension("Load"), domain: OrderedSet(moments), locale: .testPOSIX, calendar: gregorian(in: zone))
+        let text = try SeriesText<Date>(OrderedSet(moments), in: gregorian(in: zone))
         #expect(text.position(moments[0]) != text.position(moments[1]))
     }
 
-    @Test func theHourThatComesTwiceReadsApart() throws {
+    @Test(arguments: [0, 30]) func theHourThatComesTwiceReadsApart(minute: Int) throws {
         let calendar = try gregorian(in: "America/Chicago")
-        let first = try #require(try gregorian().date(from: .day(2025, 11, 2, hour: 6)))
-        let text = SeriesText<Date>(positions: ChartDimension("Time"), values: ChartDimension("Load"), domain: [first, first + 3_600], locale: .testPOSIX, calendar: calendar)
+        let first = try #require(try gregorian().date(from: DateComponents(year: 2025, month: 11, day: 2, hour: 6, minute: minute)))
+        let text = SeriesText<Date>([first, first + 3_600], in: calendar)
         #expect(calendar.component(.hour, from: first) == calendar.component(.hour, from: first + 3_600))
         #expect(text.position(first) != text.position(first + 3_600))
     }
@@ -74,25 +89,48 @@ struct ChartTests {
     @Test func aMomentReadsAsTheDayOfItsOwnTimeZone() throws {
         let calendar = try gregorian(in: "Asia/Tokyo")
         let midnight = try #require(calendar.date(from: .day(2026, 12, 24)))
-        let text = SeriesText<Date>(positions: ChartDimension("Time"), values: ChartDimension("Load"), domain: [midnight, midnight + 86_400], locale: .testPOSIX, calendar: calendar)
-        #expect(text.position(midnight).contains("24"))
+        let text = SeriesText<Date>([midnight, midnight + 86_400], in: calendar)
+        let adjacent = SeriesText<Date>([midnight, midnight + 3_600], in: calendar)
+        #expect(adjacent.position(midnight) != adjacent.position(midnight + 3_600))
+        let expected = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: .testPOSIX, calendar: calendar, timeZone: calendar.timeZone)
+        expectNoDifference(text.domain.map(text.position), text.domain.map(expected.format))
+    }
+
+    @MainActor @Test func repeatedCategoriesKeepTheirKeysAndTheirSpokenOrder() throws {
+        let data: ChartData<String> = [ChartSeries("Heat", samples: [.init("B", 1), .init("A", 2), .init("B", 3)])]
+        let positions = ChartDimension<String>("Zone") { _, _ in "Room" }
+        let text = try SeriesText(positions: positions, values: .init("Load"), domain: data.positions, locale: .testPOSIX, calendar: gregorian())
+        let speech = data.speech(as: text, style: .points, columns: 4, range: 1...3, description: nil, direction: .leftToRight)
+        let chart = speech.makeChartDescriptor()
+        let axis = try #require(chart.xAxis as? AXCategoricalDataAxisDescriptor)
+        expectNoDifference(axis.categoryOrder, ["1: Room", "2: Room"])
+        expectNoDifference(chart.series.map(\.dataPoints.count), [3])
+        let readings = SeriesReadings(data, positions: positions, values: text.values, calendar: text.calendar)
+        expectNoDifference(Array(readings.positions), ["B", "A"])
+        expectNoDifference(readings.neighbor(of: "B", toward: .right), "A")
+        expectNoDifference(readings.reading(of: "B", in: .testPOSIX)?.entries.map(\.text), ["1", "3"])
     }
 
     // --- [EXPORT]
 
-    @MainActor @Test(arguments: [(false, []), (true, ["1.0,\"Heat, \"\"north\"\"\r\nwall\","])] as [(Bool, [String])]) func aTableQuotesItsTextAndLeavesAGapEmpty(includingGaps: Bool, gap: [String]) {
+    @MainActor @Test(arguments: [(false, []), (true, ["1.0,\"Heat, \"\"north\"\"\r\nwall\","])] as [(Bool, [String])]) func aTableQuotesItsTextAndLeavesAGapEmpty(
+        includingGaps: Bool, gap: [String]
+    ) throws {
         let rows = ["Hour,Series,Value", "0.0,\"Heat, \"\"north\"\"\r\nwall\",1.5"] + gap + ["2.0,\"Heat, \"\"north\"\"\r\nwall\",-3.0"]
-        expectNoDifference(Self.export(includingGaps: includingGaps).text, rows.joined(separator: "\r\n"))
+        let export = Self.export(includingGaps: includingGaps)
+        let expected = rows.joined(separator: "\r\n")
+        expectNoDifference(export.text, expected)
+        expectNoDifference(try export.data(as: .commaSeparatedText), Data(expected.utf8))
     }
 
-    @MainActor @Test func aPictureAndAPageTakeTheSizeOfTheirStyle() throws {
-        let export = Self.export(.init(width: 320, height: 180, scale: 2))
+    @MainActor @Test(arguments: [(320, 180), (960, 540)]) func aPictureAndAPageTakeTheSizeOfTheirStyle(width: Int, height: Int) throws {
+        let export = Self.export(.init(width: CGFloat(width), height: CGFloat(height), scale: 2))
         let source = try #require(CGImageSourceCreateWithData(try export.data(as: .png) as CFData, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        expectNoDifference([image.width, image.height], [640, 360])
+        expectNoDifference([image.width, image.height], [width * 2, height * 2])
         let provider = try #require(CGDataProvider(data: try export.data(as: .pdf) as CFData))
         let page = try #require(CGPDFDocument(provider)?.page(at: 1))
-        expectNoDifference(page.getBoxRect(.mediaBox), CGRect(x: 0, y: 0, width: 320, height: 180))
+        expectNoDifference(page.getBoxRect(.mediaBox), CGRect(x: 0, y: 0, width: width, height: height))
     }
 
     @MainActor @Test func aCopyThatCannotBeDrawnLeavesThePasteboardAsItWas() throws {
@@ -100,18 +138,23 @@ struct ChartTests {
         defer { pasteboard.releaseGlobally() }
         let export = Self.export()
         try export.copy(to: pasteboard)
-        #expect(throws: CocoaError.self) { try Self.export(.init(width: 0, height: 100, scale: 2)).copy(to: pasteboard) }
+        let failure = try #require(throws: CocoaError.self) { try Self.export(.init(width: 0, height: 100, scale: 2)).copy(to: pasteboard) }
+        expectNoDifference(failure.code, .fileWriteUnknown)
         expectNoDifference(pasteboard.string(forType: .string), export.text)
         expectNoDifference(pasteboard.data(forType: .init(UTType.commaSeparatedText.identifier)), Data(export.text.utf8))
-        let types = pasteboard.types ?? []
-        expectNoDifference([NSPasteboard.PasteboardType.pdf, .png].filter { type in !types.contains(type) }, [])
+        #expect(pasteboard.data(forType: .pdf)?.isEmpty == false)
+        #expect(pasteboard.data(forType: .png)?.isEmpty == false)
     }
 
-    @Test func aDatedTableKeepsWhatItsTimestampRoundsAway() {
+    @Test func aDatedTableKeepsWhatItsTimestampRoundsAway() throws {
         let moments = [0.125125, 0.12525].map(Date.init(timeIntervalSinceReferenceDate:))
-        let rows = ChartData([ChartSeries("Pulse", samples: [.init(moments[0], 4), .init(moments[1], nil)])]).table(
+        let table = ChartData([ChartSeries("Pulse", samples: [.init(moments[0], 4), .init(moments[1], nil)])]).table(
             positions: "Time", series: "Series", values: "Value", includingGaps: true, locale: .testPOSIX
-        ).dropFirst()
+        )
+        try #require(table.map(\.count) == [4, 4, 4])
+        expectNoDifference(table.first, ["Time", "Series", "Value", "Seconds since 2001-01-01 00:00 UTC"])
+        let rows = table.dropFirst()
+        expectNoDifference(rows.map { $0[0] }, Array(repeating: "2001-01-01T00:00:00.125Z", count: 2))
         expectNoDifference(rows.map { row in row[2] }, ["4.0", ""])
         expectNoDifference(rows.map { row in Double(row[3]) }, moments.map(\.timeIntervalSinceReferenceDate))
     }
@@ -144,32 +187,29 @@ struct ChartTests {
         let data = HistogramData([0, 1e-9, 2e-9, 1e9], binCount: binCount, maximumBinCount: 50)
         #expect(data.bins.count <= 50)
         expectNoDifference([data.bins.first?.range.lowerBound, data.bins.last?.range.upperBound], [0, 1e9])
-        expectNoDifference(data.bins.map(\.count).reduce(0, +), 4)
+        expectNoDifference(data.bins.reduce(0) { $0 + $1.count }, 4)
     }
 
     @Test(arguments: [[-Double.greatestFiniteMagnitude, 0, Double.greatestFiniteMagnitude], [1, 1.0.nextUp], [0, Double.leastNonzeroMagnitude]]) func aHistogramHoldsSpansNoStrideDivides(
         samples: [Double]
     ) {
         let data = HistogramData(samples)
-        expectNoDifference(data.bins.map(\.count).reduce(0, +), samples.count)
+        expectNoDifference(data.bins.reduce(0) { $0 + $1.count }, samples.count)
         expectNoDifference(samples.filter { sample in data.index(containing: sample) == nil }, [])
     }
 
     // --- [ACTIVITY]
 
-    @Test(arguments: [(3, [50, 10], [0, 1, 1, 1, 1, 2, 2]), (1, nil, [0, 0, 0, 0, 0, 0, 0])] as [(Int, [Int]?, [Int])]) func aDayTakesTheLevelOfTheLimitItReaches(
+    @Test(arguments: [(3, [50, 10], [0, 1, 1, 1, 2, 2]), (5, nil, [0, 1, 2, 3, 4, 4]), (1, nil, [0, 0, 0, 0, 0, 0])] as [(Int, [Int]?, [Int])]) func aDayTakesTheLevelOfItsThresholdOrQuantile(
         steps: Int, limits: [Int]?, levels: [Int]
     ) throws {
-        let counts = [0, 1, 2, 4, 9, 10, 90]
+        let counts = [0, 1, 2, 4, 37, 90]
         expectNoDifference(try counts.map(activity(counts).levels(steps: steps, thresholds: limits)), levels)
     }
 
-    @Test func busyDaysStandApartFromQuietOnesWithoutLimits() throws {
-        let counts = [0, 1, 2, 4, 37, 90]
-        let levels = try counts.map(activity(counts).levels(steps: 5, thresholds: nil))
-        #expect(levels == levels.sorted())
-        expectNoDifference([levels.first, levels.last], [0, 4])
-        #expect(levels[4] > levels[3])
+    @Test func aCountOnTheThresholdUsesTheHigherLevel() throws {
+        let counts = [9, 10, 49, 50]
+        expectNoDifference(try counts.map(activity(counts).levels(steps: 4, thresholds: [50, 10])), [1, 2, 2, 3])
     }
 
     @Test(arguments: [([-2, Double.nan, 0.7, 2], [0, 0.7, 1]), ([Double.infinity], [0, 0.25, 0.5, 0.75, 1])]) func aRampKeepsTheStopsItCanMix(stops: [Double], usable: [Double]) {
@@ -197,11 +237,16 @@ struct ChartTests {
         expectNoDifference(readings.neighbor(of: sunday, toward: .down), monday)
     }
 
+    private static var apia: ActivityCalendar {
+        get throws { try activity(in: "Pacific/Apia", from: .day(2011, 12, 18), through: .day(2011, 12, 31)) }
+    }
+
     @Test func aDayTheCalendarLeftOutHasNoCellAndIsPassedOver() throws {
-        let model = try activity(in: "Pacific/Apia", from: .day(2011, 12, 18), through: .day(2011, 12, 31))
+        let model = try Self.apia
         let readings = ActivityReadings(model: model, locale: .testPOSIX)
         let (before, week) = (model.days(inWeek: 0), model.days(inWeek: 1))
-        expectNoDifference(model.days(week), [25, 26, 27, 28, 29, 31])
+        try #require(before.count == 7)
+        try #require(week.map { model.calendar.component(.day, from: $0) } == [25, 26, 27, 28, 29, 31])
         expectNoDifference([6, 7].map { weekday in model.date(week: 1, weekday: weekday) }, [nil, model.lastDay])
         expectNoDifference([readings.neighbor(of: week[4], toward: .down), readings.neighbor(of: week[5], toward: .up)], [week[5], week[4]])
         expectNoDifference([5, 6].map { day in readings.neighbor(of: before[day], toward: .right) }, [nil, week[5]])
@@ -211,6 +256,28 @@ struct ChartTests {
     @Test func aWeekScrolledPartlyOutOfTheWindowIsReadAtTheMiddleOfWhatShows() throws {
         let readings = ActivityReadings(model: try activity(Array(repeating: 1, count: 21)), locale: .testPOSIX, ratio: 0.5, window: 0.5...2.25)
         expectNoDifference([0, 1, 2].map(readings.exposed), [0.5...0.75, 1.25...1.75, nil])
+    }
+
+    @MainActor @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft]) func pointerHitsOnlyTheFilledPartOfAnExistingDay(direction: LayoutDirection) throws {
+        let model = try Self.apia
+        let readings = ActivityReadings(model: model, locale: .testPOSIX, ratio: 0.5)
+        var measured: ChartProxy?
+        let chart = Chart { PointMark(x: .value("Week", 1.5), y: .value("Day", 7)) }.chartXScale(domain: 0.0...2.0, range: .plotDimension(padding: 0), type: .linear).chartYScale(
+            domain: Array((1...7).reversed()), type: .category
+        ).chartOverlay { proxy in GeometryReader { geometry in Color.clear.onChange(of: geometry.size, initial: true) { measured = proxy } } }
+        let host = Offscreen(layoutDirection: direction).host(chart, size: CGSize(width: 300, height: 200))
+        try withExtendedLifetime(host) {
+            let proxy = try #require(measured)
+            func hit(_ week: Double, _ weekday: Int) throws -> Date? {
+                let x = try #require(proxy.position(forX: week))
+                let y = try #require(proxy.position(forY: weekday))
+                return readings.position(at: CGPoint(x: x, y: y), in: proxy)
+            }
+            expectNoDifference(try hit(1.5, 7), model.lastDay)
+            expectNoDifference(try hit(1.5, 6), nil)
+            expectNoDifference(try hit(1.125, 7), nil)
+            expectNoDifference(try hit(0.5, 7), model.days(inWeek: 0).last)
+        }
     }
 
     // --- [DOMAINS]
@@ -224,18 +291,92 @@ struct ChartTests {
     }
 
     @MainActor @Test func aHandleOnAnAxisThatGrowsLeftwardReadsBackItsPlaceAndTurnsItsKeys() throws {
-        var found: (handle: ChartHandle<Int>, proxy: ChartProxy, frames: ChartPlotFrames?)?
-        let host = Offscreen().host(LeftwardChart(point: Edited(.constant(SIMD2(20, 80)))) { handle, proxy, frames in found = (handle, proxy, frames) }, size: CGSize(width: 300, height: 200))
-        try withExtendedLifetime(host) {
-            let (handle, proxy, frames) = try #require(found)
-            let shown = try #require(frames)
+        try LeftwardChart.withPlot { handle, proxy, shown in
             let place = try #require(handle.location(of: SIMD2(20, 80), on: proxy, in: shown, inset: 0, direction: .leftToRight))
-            #expect(place.x > shown.container.midX && place.y < shown.container.midY)
-            let strays = try zip(handle.tracks, [20.0, 80]).map { track, value in abs(try #require(handle.value(at: place, on: track, of: proxy, in: shown)) - value) }
-            expectNoDifference(strays.filter { stray in stray > 1e-6 }, [])
+            #expect(place.x > shown.container.midX)
+            #expect(place.y < shown.container.midY)
+            try #require(handle.tracks.count == 2)
+            try zip(handle.tracks, [20.0, 80]).forEach { track, value in
+                let measured = try #require(handle.value(at: place, on: track, of: proxy, in: shown))
+                #expect(abs(measured - value) <= 1e-6)
+            }
             let mapping = ChartDomains.Mapping(proxy, in: shown)
             let turned = [LayoutDirection.leftToRight, .rightToLeft].map { direction in handle.directions(for: mapping, in: direction).reversed }
             expectNoDifference(turned, [.horizontal, []])
+            let end = CGPoint(x: shown.container.maxX, y: shown.container.maxY)
+            #expect(shown.includes(end))
+            #expect(!shown.includes(CGPoint(x: end.x.nextUp, y: end.y)))
+            #expect(!shown.includes(CGPoint(x: end.x, y: end.y.nextUp)))
+        }
+    }
+
+    @MainActor @Test func aReversedLogarithmicTrackInvertsTheDisplayedDistance() throws {
+        try LeftwardChart.withPlot(logarithmic: true) { handle, proxy, shown in
+            let track = try #require(handle.tracks.first)
+            let first = try #require(proxy.position(forX: 1.0))
+            let last = try #require(proxy.position(forX: 100.0))
+            #expect(first > last)
+            let center = (first + last) / 2
+            let cursor = shown.location(of: CGPoint(x: center, y: 0))
+            let midpoint = try #require(handle.value(at: cursor, on: track, of: proxy, in: shown))
+            #expect(abs(midpoint - 10) < 1e-6)
+            let right = shown.location(of: CGPoint(x: center + (first - last) * 0.075, y: 0))
+            let value = try #require(handle.value(at: right, on: track, of: proxy, in: shown))
+            #expect(abs(value - pow(10.0, 0.85)) < 1e-6)
+            let projected = try #require(handle.coordinate(of: value, on: track, in: proxy))
+            #expect(abs(projected + shown.plot.minX - right.x) < 1e-6)
+        }
+    }
+
+    @MainActor @Test(arguments: [false, true]) func aPairOfCoordinatesIsOneReversibleEdit(cancel: Bool) async throws {
+        let original = SIMD2(20.0, 80.0)
+        var writes: [SIMD2<Double>] = []
+        var point: EditSession<SIMD2<Double>>?
+        let source = Binding(get: { writes.last ?? original }, set: { writes.append($0) })
+        let chart = LeftwardChart(point: Edited(source)) { handle, _, _ in point = handle.point }.editCommit(.atEnd).undoable("Point")
+        try await Offscreen().withWindow(chart, size: CGSize(width: 300, height: 200)) { window in
+            let undo = try #require(window.undoManager)
+            let session = try #require(point)
+            let hold = try #require(session.claim())
+            hold.part(\.x).set(90)
+            hold.part(\.y).set(10)
+            let final = SIMD2(90.0, 10.0)
+            expectNoDifference(session.value, final)
+            #expect(writes.isEmpty)
+            hold.end(reverting: cancel)
+            hold.set(.zero)
+            hold.end()
+            expectNoDifference(writes, cancel ? [] : [final])
+            #expect(undo.canUndo == !cancel)
+            undo.undo()
+            expectNoDifference(source.wrappedValue, original)
+            #expect(!undo.canUndo)
+            #expect(undo.canRedo == !cancel)
+        }
+    }
+
+    @MainActor @Test func aStaleReleaseCannotUnpinEitherChart() throws {
+        try LeftwardChart.withPlot { _, proxy, frames in
+            let mapping = ChartDomains.Mapping(proxy, in: frames)
+            let (left, right) = (ChartDomains(), ChartDomains())
+            let (first, second) = (UUID(), UUID())
+            let a = ChartDomains.Bounds(x: 0...100, y: 0...100, length: 10, leading: 30)
+            let b = ChartDomains.Bounds(x: 1...50, y: 2...20, length: nil, leading: nil)
+            left.measure(mapping, bounds: a) { _ in }
+            right.measure(mapping, bounds: b) { _ in }
+            #expect(left.begin(mapping, for: first))
+            #expect(!left.begin(mapping, for: second))
+            #expect(right.begin(mapping, for: second))
+            left.measure(mapping, bounds: b) { _ in }
+            left.end(second)
+            right.end(first)
+            expectNoDifference(left.held, a)
+            expectNoDifference(right.held, b)
+            left.end(first)
+            expectNoDifference(left.held, nil)
+            expectNoDifference(right.held, b)
+            right.end(second)
+            expectNoDifference(right.held, nil)
         }
     }
 }

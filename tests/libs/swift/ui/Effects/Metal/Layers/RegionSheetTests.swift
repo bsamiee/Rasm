@@ -1,13 +1,13 @@
-import EffectsLayout
-import Fixtures
-import Imaging
-@unsafe @preconcurrency import Metal
-import Rendering
-import SwiftUI
-import TestSupport
-import Testing
+internal import EffectsLayout
+internal import Fixtures
+internal import Imaging
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
 
-@testable import Effects
+@testable internal import Effects
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ extension RegionSheet {
         #expect(border.opening(in: .idle) > 0)
         #expect(whole.opening(in: .idle) < 0)
         let (framed, full) = (try await RegionSheet(groups: [border]).drawn(), try await RegionSheet(groups: [whole]).drawn())
-        #expect(zip(framed.values, full.values).allSatisfy { left, right in left == right })
+        try framed.expect(matches: full, within: 0)
     }
 
     @Test func eachCornerKeepsItsOwnRadius() async throws {
@@ -63,7 +63,8 @@ extension RegionSheet {
         let regions = [16, 34].map { x in effect_layer_region(CGRect(x: x, y: 24, width: 14, height: 16), radius: 2) }
         let image = try await RegionSheet(groups: [RegionGroup(regions, flow: flow, layer: LayerBody(surface: nil, styles: [.fill(.stated(.red))]))]).drawn()
         #expect((image[32, 32].w > 0) == isFilled)
-        #expect(image[22, 32].w > 0.99 && image[42, 32].w > 0.99)
+        #expect(image[22, 32].w > 0.99)
+        #expect(image[42, 32].w > 0.99)
     }
 
     @Test(arguments: [(Angle.zero, SIMD2(60, 32), SIMD2(3, 32)), (.degrees(90), SIMD2(32, 60), SIMD2(32, 3)), (.degrees(225), SIMD2(3, 3), SIMD2(60, 60))]) func aWashGrowsTowardItsSide(

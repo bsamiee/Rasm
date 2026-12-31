@@ -1,6 +1,7 @@
 internal import AccessibilityControl
 internal import Algorithms
 internal import AppKit
+internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Desktop
@@ -89,11 +90,11 @@ public struct WindowHit: Hashable, Sendable {
 
         fileprivate init(_ window: [String: Any]) {
             ownerName = window[kCGWindowOwnerName as String] as? String
-            backingStore = (window[kCGWindowStoreType as String] as? UInt32).flatMap(CGWindowBackingType.init(rawValue:))
-            sharingState = (window[kCGWindowSharingState as String] as? UInt32).flatMap(CGWindowSharingType.init(rawValue:))
-            memoryUsage = window[kCGWindowMemoryUsage as String] as? UInt64
-            isInVideoMemory = window[kCGWindowBackingLocationVideoMemory as String] as? Bool
-            isOnscreen = window[kCGWindowIsOnscreen as String] as? Bool
+            backingStore = ServerTransport.integer(window[kCGWindowStoreType as String]).flatMap(CGWindowBackingType.init(rawValue:))
+            sharingState = ServerTransport.integer(window[kCGWindowSharingState as String]).flatMap(CGWindowSharingType.init(rawValue:))
+            memoryUsage = ServerTransport.integer(window[kCGWindowMemoryUsage as String])
+            isInVideoMemory = WindowRecord.flag(window[kCGWindowBackingLocationVideoMemory as String])
+            isOnscreen = WindowRecord.flag(window[kCGWindowIsOnscreen as String])
         }
     }
 
@@ -141,11 +142,12 @@ public struct WindowHit: Hashable, Sendable {
 extension WindowRecord {
     public init(quartz window: [String: Any], reading fields: Fields = .all) throws(WindowServerError) {
         let bounds = (window[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+        let alpha = (window[kCGWindowAlpha as String] as? NSNumber).flatMap { JSONValue($0).double }
         self.init(
             id: try Self.required(kCGWindowNumber, Self.number(window[kCGWindowNumber as String])) { $0 != kCGNullWindowID },
-            ownerPID: try Self.required(kCGWindowOwnerPID, window[kCGWindowOwnerPID as String] as? pid_t) { $0 > 0 }, bounds: try Self.required(kCGWindowBounds, bounds, \.isMeasured),
-            level: try Self.required(kCGWindowLayer, window[kCGWindowLayer as String] as? Int32), title: fields.read(.title, window[kCGWindowName as String] as? String),
-            alpha: try Self.required(kCGWindowAlpha, window[kCGWindowAlpha as String] as? Float, (0...1).contains), isOrderedIn: window[kCGWindowIsOnscreen as String] as? Bool == true)
+            ownerPID: try Self.required(kCGWindowOwnerPID, ServerTransport.integer(window[kCGWindowOwnerPID as String])) { $0 > 0 }, bounds: try Self.required(kCGWindowBounds, bounds, \.isMeasured),
+            level: try Self.required(kCGWindowLayer, ServerTransport.integer(window[kCGWindowLayer as String])), title: fields.read(.title, window[kCGWindowName as String] as? String),
+            alpha: try Float(Self.required(kCGWindowAlpha, alpha, (0...1).contains)), isOrderedIn: Self.flag(window[kCGWindowIsOnscreen as String]) == true)
         hasPrivateMetadata = false
         hasParentInformation = false
         metadata = fields.read(.metadata, Metadata(window))
@@ -156,10 +158,10 @@ extension WindowRecord {
         let bounds = SLSWindowIteratorGetBounds?(window) ?? .null
         let opacity = SLSWindowIteratorGetAlpha?(window) ?? Self.alpha(of: id, on: connection)
         switch (pid, bounds, opacity) {
-        case (1..., let bounds, let alpha?) where bounds.isMeasured && alpha.isFinite: self.init(id: id, ownerPID: pid, bounds: bounds, alpha: alpha)
+        case (1..., let bounds, let alpha?) where bounds.isMeasured && (0...1).contains(alpha): self.init(id: id, ownerPID: pid, bounds: bounds, alpha: alpha)
         default: return nil
         }
-        let radii = fields.read(.cornerRadii, unsafe SLSWindowIteratorGetResolvedCornerRadii?(window)?.takeRetainedValue() as? [NSNumber])?.map(\.doubleValue)
+        let radii = fields.read(.cornerRadii, unsafe SLSWindowIteratorGetResolvedCornerRadii?(window)?.takeRetainedValue() as? [NSNumber])?.map { JSONValue($0).double ?? .nan }
         hasPrivateMetadata = SLSWindowIteratorGetTags != nil
         (parentID, hasParentInformation) =
             switch SLSWindowIteratorGetParentID?(window) {
@@ -172,7 +174,9 @@ extension WindowRecord {
         title = fields.read(.title, unsafe SLSWindowIteratorCopyTitle?(window)?.takeRetainedValue() as String?)
         isOrderedIn = (SLSWindowIteratorGetAttributes?(window) ?? 0) & (1 << 1) != 0
         tags = WindowTags(rawValue: SLSWindowIteratorGetTags?(window) ?? 0)
-        cornerRadii = radii.flatMap { radii in radii.count == 4 ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil }
+        cornerRadii = radii.flatMap { radii in
+            radii.count == 4 && radii.allSatisfy({ $0.isFinite && $0 >= 0 }) ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil
+        }
         spaceIDs = fields.read(.spaces, ServerTransport.spaceRecords(unsafe SLSWindowIteratorCopySpaces?(window)?.takeRetainedValue())?.map(\.id))
     }
 
@@ -189,7 +193,9 @@ extension WindowRecord {
         return record
     }
 
-    private static func number(_ value: Any?) -> CGWindowID? { value as? CGWindowID ?? (value as? Int32).map(CGWindowID.init(bitPattern:)) }
+    private static func flag(_ value: Any?) -> Bool? { (value as? NSNumber).flatMap { JSONValue($0).bool } }
+
+    private static func number(_ value: Any?) -> CGWindowID? { ServerTransport.integer(value) ?? ServerTransport.integer(value).map(CGWindowID.init(bitPattern:)) }
 
     private static func required<Value>(_ key: CFString, _ value: Value?, _ accepts: (Value) -> Bool = { _ in true }) throws(WindowServerError) -> Value {
         try WindowServerError.require(value.flatMap { accepts($0) ? $0 : nil }, or: .invalidValue(.text(key as String)))
@@ -203,6 +209,9 @@ extension WindowRecord {
 
 @MemberwiseInit(.public) public struct WindowFilterPolicy: Codable, Equatable, Sendable {
     public static let standard = Self()
+    public static let strict = Self(
+        allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent", "NotificationCenter", "notificationcenterui"],
+        anyOfTags: [.document, .floating], excludeChildren: true)
 
     public var minSize: CGSize = CGSize(width: 48, height: 48)
     public var allowedLevels: ClosedRange<Int32> = 0...0
@@ -367,7 +376,7 @@ extension ServerTransport {
         case ([]?, _, _): []
         case (_, let advance?, let identify?):
             (unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, options)?.takeRetainedValue()).flatMap { result in unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue()
-            }.map { window in sequence(state: window) { current in advance(current) ? identify(current) : nil }.filter { $0 != kCGNullWindowID }.compactMap { id in read(window, id) } }
+            }.map { window in sequence(state: window) { current in advance(current) ? identify(current) : nil }.compactMap { id in id == kCGNullWindowID ? nil : read(window, id) } }
         default: nil
         }
     }

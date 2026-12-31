@@ -29,14 +29,15 @@ internal import simd
     public var knee: CGFloat = 0.2
     public var softening: CGFloat = 0
 
-    public var drivers: EffectDriver {
+    private var luminance: FieldPicture? {
         switch measure {
-        case .picture(let luminance, _): outline.drivers.union(luminance.drivers)
-        case .content, .level: outline.drivers
+        case .picture(let luminance, _): luminance
+        case .content, .level: nil
         }
     }
 
-    public var authoredColors: [EffectColor] { [text, color].compactMap(\.self) }
+    public var drivers: EffectDriver { outline.drivers.union(luminance?.drivers ?? []) }
+    public var authoredColors: [EffectColor] { [text, color].compactMap(\.self) + outline.authoredColors + (luminance?.authoredColors ?? []) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context

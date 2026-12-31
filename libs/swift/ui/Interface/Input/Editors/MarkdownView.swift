@@ -64,7 +64,7 @@ public struct MarkdownImage: View {
     private let url: URL
     private let description: String
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.colors.secondary) private var secondary
 
     public init(_ url: URL, description: String) { (self.url, self.description) = (url, description) }
 
@@ -76,9 +76,9 @@ public struct MarkdownImage: View {
                     image
                     image.resizable().scaledToFit()
                 }
-            default: Text(verbatim: description).foregroundStyle(theme.colors.secondary)
+            default: Text(verbatim: description).foregroundStyle(secondary)
             }
-        }.accessibilityLabel(Text(verbatim: description))
+        }.accessibilityLabel(Text(verbatim: description)).accessibilityHidden(description.isEmpty)
     }
 }
 
@@ -121,10 +121,10 @@ public struct MarkdownImage: View {
     private func render(_ request: Request, order: Int) async {
         let known = parsed.flatMap { parsed in parsed.baseURL == request.baseURL ? parsed.blocks : nil } ?? [:]
         let rendered = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
-        (Task.isCancelled ? nil : rendered).map { sections, blocks in
+        (Task.isCancelled || request.baseURL != requested.baseURL ? nil : rendered).map { sections, blocks in
             parsed = (request.baseURL, blocks)
             Self.cache[request] = sections
-            shown = order > shown?.order ?? 0 && request.baseURL == requested.baseURL ? (request, sections, order) : shown
+            shown = order > shown?.order ?? 0 ? (request, sections, order) : shown
         }
     }
 }
@@ -146,6 +146,7 @@ private struct MarkdownNodesView<Picture: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
+    @Environment(\.fontResolutionContext) private var context
 
     var body: some View { LazyVStack(alignment: .leading, spacing: spacing) { ForEach(nodes) { node in content(node) } } }
 
@@ -177,7 +178,7 @@ private struct MarkdownNodesView<Picture: View>: View {
 
         case .thematicBreak: Divider()
 
-        case .table(let columns): MarkdownTableView(MarkdownTable(node, columns: columns), picture: style.picture)
+        case .table(let columns): MarkdownTableView(MarkdownTable(node, columns: columns, typography: theme.typography, context: context), picture: style.picture)
 
         default: MarkdownLine(node: node, picture: style.picture)
         }
@@ -198,13 +199,13 @@ private struct MarkdownLine<Picture: View>: View {
     let node: MarkdownNode
     let picture: (URL, String) -> Picture
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.spacing.xs) private var spacing
 
     var body: some View {
         switch node.children.first {
         case nil: Text(node.text)
         case .some:
-            FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
+            FlowLayout(spacing: spacing, lineSpacing: spacing) {
                 ForEach(node.children) { part in
                     switch part.picture {
                     case let url?: picture(url, String(part.text.characters))
@@ -221,13 +222,13 @@ private struct MarkdownTaskBox: View {
     let title: String
     let toggle: (@MainActor (Bool) -> Void)?
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.colors) private var colors
 
     var body: some View {
         switch toggle {
         case let toggle?: Toggle(isOn: Binding(get: { isCompleted }, set: toggle)) { Text(verbatim: title) }.toggleStyle(.checkbox).labelsHidden()
         case nil:
-            Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? theme.colors.accent : theme.colors.secondary).accessibilityLabel(Text(verbatim: title))
+            Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? colors.accent : colors.secondary).accessibilityLabel(Text(verbatim: title))
                 .accessibilityValue(Text(isCompleted ? "Completed" : "Not completed", bundle: .module))
         }
     }
@@ -239,6 +240,8 @@ private struct MarkdownCodeBlockView: View {
         let code: String
         let highlighter: CodeHighlighter.ID?
 
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.language == rhs.language && lhs.highlighter == rhs.highlighter && lhs.code.hasSameBytes(as: rhs.code) }
+
         func extends(_ earlier: Self) -> Bool { language == earlier.language && highlighter == earlier.highlighter && code.utf8.starts(with: earlier.code.utf8) }
     }
 
@@ -248,23 +251,32 @@ private struct MarkdownCodeBlockView: View {
     let isCurrent: Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.editorBehavior.codeBlockHeader) private var header
+    @Environment(\.editorBehavior.codeBlockChrome) private var chrome
 
     @State private var colored: (request: Request, spans: [CodeSyntaxSpan])?
 
     var body: some View {
         let shape = theme.surfaceShape(.control)
+        let decorated = chrome != .hidden
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            HStack(spacing: theme.spacing.xs) {
-                request.language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
-                Spacer(minLength: 0)
-                CopyButton(Text(.copyCode), text: request.code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon).disabled(!isCurrent)
+            switch header {
+            case .hidden: EmptyView()
+            case .visible, .automatic:
+                HStack(spacing: theme.spacing.xs) {
+                    request.language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
+                    Spacer(minLength: 0)
+                    CopyButton(Text(.copyCode), text: request.code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon).disabled(!isCurrent)
+                }
             }
 
             ScrollView(.horizontal) {
                 Text(styled).accessibilityTextContentType(.sourceCode).textRole(.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(theme.spacing.sm).background(syntax[.codeCanvas].swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(id: request) {
+        }.padding(decorated ? theme.spacing.xs : 0).background(decorated ? syntax[.codeCanvas].swiftUIColor : .clear, in: shape).hairlineBorder(
+            theme.colors.borderSubtle, in: shape, widthMultiplier: decorated ? 1 : 0
+        ).task(id: request) {
             let next: (request: Request, spans: [CodeSyntaxSpan])? = await highlight?.spans(of: request.code, language: request.language).map { spans in (request, spans) }
             colored = Task.isCancelled ? colored : next
         }
@@ -288,7 +300,6 @@ private struct MarkdownTable {
         let id: Int
         let alignment: HorizontalAlignment
         let title: AttributedString
-        let words: (header: AttributedString, body: AttributedString)
     }
 
     struct Cell: Identifiable {
@@ -298,27 +309,30 @@ private struct MarkdownTable {
         let node: MarkdownNode?
     }
 
-    let columns: [Column]
+    let least: [CGFloat]
     let cells: [Cell]
 
-    init(_ node: MarkdownNode, columns styles: [PresentationIntent.TableColumn]) {
+    @MainActor init(_ node: MarkdownNode, columns styles: [PresentationIntent.TableColumn], typography: Typography, context: Font.Context) {
         let rows = node.children.map(\.cells)
         let headers = node.children.prefix { row in row.kind == .tableHeaderRow }.count
-        let columns = styles.enumerated().map { index, style in
-            let texts = rows.map { row in row[index]?.text ?? AttributedString() }
-            return Column(
-                id: index, alignment: style.alignment.horizontal, title: texts.prefix(headers).first ?? AttributedString(),
-                words: (Self.words(in: texts.prefix(headers)), Self.words(in: texts.dropFirst(headers))))
-        }
-        self.columns = columns
+        let columns = styles.enumerated().map { index, style in Column(id: index, alignment: style.alignment.horizontal, title: rows.prefix(headers).first?[index]?.text ?? AttributedString()) }
         cells = rows.enumerated().flatMap { row, line in columns.map { column in Cell(id: row * columns.count + column.id, row: row + 1 - headers, column: column, node: line[column.id]) } }
+        least = columns.map { column in
+            rows.enumerated().compactMap { row, cells in cells[column.id].map { cell in Self.minimum(cell.text, role: row < headers ? .headline : .reading, typography: typography, context: context) }
+            }.max() ?? 0
+        }
     }
 
-    private static func words(in texts: some Sequence<AttributedString>) -> AttributedString {
-        texts.reduce(into: AttributedString()) { words, text in
-            text.runs.forEach { run in words.append(AttributedString(String(text[run.range].characters.map { character in character.isWhitespace ? "\n" : character }), attributes: run.attributes)) }
-            words.append(AttributedString("\n"))
+    @MainActor private static func minimum(_ text: AttributedString, role: Typography.Role, typography: Typography, context: Font.Context) -> CGFloat {
+        let words = NSMutableAttributedString(string: "")
+        let base = typography.font(for: role)
+        let tracking = CGFloat(typography.styles[role]?.tracking ?? 0) * base.resolve(in: context).pointSize
+        text.runs.forEach { run in
+            let font = base.formatted(run.inlinePresentationIntent ?? []).resolve(in: context).ctFont as NSFont
+            let split = String(text[run.range].characters.map { character in character.isWhitespace ? "\n" : character })
+            words.append(NSAttributedString(string: split, attributes: [.font: font, .tracking: tracking]))
         }
+        return words.size().width.rounded(.up)
     }
 }
 
@@ -327,6 +341,7 @@ private struct MarkdownTableView<Picture: View>: View {
     let picture: (URL, String) -> Picture
 
     @Environment(\.theme) private var theme
+    @Environment(\.editorBehavior.tableSurface) private var surface
 
     @State private var room = CGFloat.infinity
 
@@ -334,13 +349,7 @@ private struct MarkdownTableView<Picture: View>: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            MarkdownTableLayout(columns: table.columns.count, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
-                ForEach(table.columns) { column in
-                    ZStack {
-                        Text(column.words.header).textRole(.headline)
-                        Text(column.words.body)
-                    }.fixedSize().hidden().accessibilityHidden(true)
-                }
+            MarkdownTableLayout(least: table.least, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
                 Divider()
                 ForEach(table.cells) { cell in
                     MarkdownLine(node: cell.node ?? .empty, picture: picture).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.column.alignment, vertical: .top)).textRole(
@@ -354,7 +363,7 @@ private struct MarkdownTableView<Picture: View>: View {
             geometry.size.width
         } action: { width in
             room = width
-        }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.surfaceShape(.control))
+        }.padding(surface == nil ? 0 : theme.spacing.xs).surface(surface, in: theme.surfaceShape(.control))
     }
 }
 

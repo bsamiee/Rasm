@@ -9,7 +9,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct EditedProbe<Value: Equatable>: View {
+struct EditedProbe<Value: Equatable>: View {
     @Edited private var value: Value
     private let report: (EditSession<Value>) -> Void
 
@@ -64,6 +64,13 @@ struct NumericScaleTests {
         #expect(marks.map(\.value) == [0, 3, 6, 9, 10])
     }
 
+    @Test func aNeutralCannotIntroduceAnExtraStopOnARequiredGrid() throws {
+        let grid = try #require(NumericScale(in: 0...10, position: .linear, stops: .grid(3), neutral: 4, neutralReach: 1))
+        #expect(!grid.isStop(4))
+        #expect(grid.snap(4) == 3)
+        #expect(grid.restricted(to: 4...5).isEmpty)
+    }
+
     // --- [STOPS]
 
     @Test func everyValueSnapsToTheNearestOfTheStopsDrawn() async {
@@ -113,6 +120,7 @@ struct NumericScaleTests {
     func aFineMoveIsDrawnToNoValueAndStillEndsOnARequiredStop(stops: NumericScale.Stops, isFine: Bool, expected: Double) throws {
         let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: stops)).attracting([4.5], within: 0.1)
         #expect(scale.snap(4.4, bypassingAttraction: isFine) == expected)
+        #expect(scale.snap(4.5, bypassingAttraction: isFine) == (stops == .grid(3) ? 6 : 4.5))
     }
 
     @Test(
@@ -243,8 +251,8 @@ struct NumericFormatTests {
 struct AdjustmentTests {
     private let steps = AdjustableAxis(Text(verbatim: "Value"), on: NumericScale(in: 0...100, step: 1)) { _, _ in Text(verbatim: "") }
 
-    private func adjustment(_ parts: [AdjustableAxis], _ pointer: AdjustmentPointer, layoutDirection: LayoutDirection = .leftToRight) -> Adjustment {
-        Adjustment(parts: parts, pointer: pointer, metrics: AdjustmentMetrics(), distance: 10, size: CGSize(width: 100, height: 100), layoutDirection: layoutDirection, thumbRadius: 5)
+    private func adjustment(_ parts: [AdjustableAxis], _ pointer: AdjustmentPointer, layoutDirection: LayoutDirection = .leftToRight, metrics: AdjustmentMetrics = .init()) -> Adjustment {
+        Adjustment(parts: parts, pointer: pointer, metrics: metrics, distance: 10, size: CGSize(width: 100, height: 100), layoutDirection: layoutDirection, thumbRadius: 5)
     }
 
     private func drag(_ adjustment: Adjustment, _ values: SIMD2<Double>, from start: CGFloat, to end: CGFloat, modifiers: EventModifiers = []) -> SIMD2<Double> {
@@ -272,6 +280,37 @@ struct AdjustmentTests {
 
     // --- [HAND]
 
+    @Test(
+        arguments: [
+            (1, EventModifiers(), false, AdjustmentMetrics.Activation.step(at: 1.25)), (2, [], true, .edit), (2, [], false, nil), (3, [], true, nil), (1, .option, false, .reset),
+            (2, .option, true, nil), (1, .control, false, nil), (1, .command, false, nil)
+        ] as [(Int, EventModifiers, Bool, AdjustmentMetrics.Activation?)]) func aCenteredBarWaitsForOneClickAndEditsOnAMatchingSecondClick(
+            count: Int, modifiers: EventModifiers, repeats: Bool, expected: AdjustmentMetrics.Activation?
+        )
+    {
+        var press = Contact(start: .zero, location: .zero, localLocation: .zero, timestamp: 0.875, modifiers: modifiers)
+        press.clickCount = count
+        let activation = AdjustmentMetrics().centered.activation(for: press, isRepeat: repeats, canEdit: true, canReset: true, doubleClickInterval: 0.375)
+        #expect(activation == expected)
+    }
+
+    @Test(arguments: [(10, 3), (40, 4), (90, 5)] as [(CGFloat, Double)]) func aCenteredBarStepsTowardTheClick(x: CGFloat, expected: Double) {
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...10, step: 1))
+        let bar = adjustment([axis], .position(), metrics: AdjustmentMetrics().centered)
+        #expect(bar.step(0, toward: CGPoint(x: x, y: 50), factor: 1, values: SIMD2(4, 0)).x == expected)
+    }
+
+    @Test(arguments: [(EventModifiers.shift, 55.0), ([.shift, .command], 51), (.option, 60)]) func centeredPrecisionAndAttractionAreIndependent(modifiers: EventModifiers, expected: Double) {
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([55], within: 0.045))
+        let bar = adjustment([axis], .position(), metrics: AdjustmentMetrics().centered)
+        #expect(drag(bar, SIMD2(50, 0), from: 50, to: 60, modifiers: modifiers).x == expected)
+    }
+
+    @Test func cancellingFineMovementAlsoRestoresAttractionInTheDefaultControl() {
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([62], within: 0.03))
+        #expect(drag(adjustment([axis], .position()), SIMD2(50, 0), from: 50, to: 60, modifiers: [.shift, .option]).x == 62)
+    }
+
     @Test func aRulerFollowsTheHandAndALabelCountsWithIt() {
         #expect(drag(adjustment([steps], .steps(every: 10)), SIMD2(50, 0), from: 40, to: 60).x == 52)
         #expect(drag(adjustment([steps], .steps(every: 10, movesScale: true)), SIMD2(50, 0), from: 40, to: 60).x == 48)
@@ -293,6 +332,16 @@ struct AdjustmentTests {
     @Test func aRangeKeepsItsLeastSpan() {
         #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: 10).map(\.range) == [0...70, 30...100])
         #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: .nan).map(\.range) == [0...80, 20...100])
+        #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: 110).map(\.isEmpty) == [true, true])
+    }
+
+    @Test(arguments: [(-4.0...13, [-3.0, 10, 12], true), (11...13, [12], false)]) func fieldLimitsPreserveTheGridBeyondTheTrack(limits: ClosedRange<Double>, admitted: [Double], moves: Bool) throws {
+        let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: .grid(3)))
+        let field = scale.field(in: limits)
+        #expect(admitted.map(field.snap) == admitted)
+        #expect(scale.fraction(of: 12) == 1)
+        #expect(scale.restricted(to: limits).canMove == moves)
+        #expect(field.isStop(12))
     }
 
     // --- [KEYS]
@@ -391,6 +440,31 @@ struct AdjustmentTests {
         #expect(changes == [true, false, true, false])
     }
 
+    @Test(arguments: [true, false]) func anEditStartedByACallbackKeepsOwnership(replaceOnBegin: Bool) throws {
+        @Binding(storing: 1.0) var value: Double
+        var changes: [Bool] = []
+        var replace: (() -> Void)?
+        var successor: EditSession<Double>?
+        let field = try session(
+            of: Edited($value) { editing in
+                changes.append(editing)
+                let begin = editing == replaceOnBegin ? replace.take() : nil
+                begin?()
+            })
+        replace = { successor = field.begin() }
+        let first = field.begin()
+        first.end()
+        let current = try #require(successor)
+        current.set(7)
+        first.begin().set(99)
+        first.end(reverting: true)
+        #expect(current.isActive)
+        #expect(value == 7)
+        current.end(reverting: true)
+        #expect(value == 1)
+        #expect(changes == [true, false, true, false])
+    }
+
     @Test func aFieldWritesNothingWhileAnotherHandHoldsItsValue() throws {
         @Binding(storing: 1.0) var value: Double
         let field = try session(of: Edited($value))
@@ -411,7 +485,9 @@ struct AdjustmentTests {
         #expect(field.claim()?.value == nil)
         #expect(value == 7)
         hand.end()
-        #expect(field.claim()?.value == 7)
+        let next = try #require(field.claim())
+        #expect(next.value == 7)
+        next.end()
     }
 
     @Test(arguments: [(false, 5, true), (true, 3, false)] as [(Bool, Double, Bool)]) func aPanelInsideAnEditKeepsOrTakesBackItsOwnChangeAlone(reverting: Bool, written: Double, animated: Bool) throws {
@@ -441,18 +517,55 @@ struct AdjustmentTests {
         #expect(animations == [false])
     }
 
-    @Test func aPartOfAnInheritedPairIsWrittenWholeAtTheEndAlone() throws {
+    @Test(arguments: [(false, false, [6.0]), (true, false, []), (false, true, [])] as [(Bool, Bool, [Double])]) func oneRadialInvocationSettlesItsTargetOnlyOnce(
+        cancelled: Bool, replaced: Bool, expected: [Double]
+    ) throws {
+        var writes: [Double] = []
+        let value = try session(of: Edited(Binding(get: { writes.last ?? 4 }, set: { writes.append($0) })), commit: .atEnd)
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...10, step: 1))
+        var revision = 1
+        let invocation = RadialMenu<Int>.Invocation { _ in (revision, value, axis) }
+        let changed = [0, 1].map { slot in invocation.adjust(slot) { current, part in part.admitted.neighbor(of: current, by: 1) } }
+        #expect(changed == [true, true])
+        #expect(writes.isEmpty)
+        #expect(value.value == 6)
+        revision = replaced ? 2 : 1
+        let first = invocation.end(reverting: cancelled)
+        let repeated = invocation.end(reverting: !cancelled)
+        #expect(first)
+        #expect(!repeated)
+        #expect(!value.isActive)
+        #expect(writes == expected)
+    }
+
+    @Test(arguments: [(1.0, false), (5, false), (5, true)]) func anInheritedPairIsOverriddenOnlyByExplicitCommit(proposed: Double, reverts: Bool) async throws {
         var writes: [SIMD2<Double>?] = []
         let source = Binding<SIMD2<Double>?>(get: { writes.last ?? nil }, set: { pair in writes.append(pair) })
-        let pair = try session(of: Edited(source), commit: .atEnd).map({ own in own ?? SIMD2(1, 2) }, { next, _ in next })
-        pair.part(\.x).begin().end()
-        #expect(writes.isEmpty)
-        let hand = pair.part(\.x).begin()
-        hand.set(5)
-        #expect(pair.value == SIMD2(5, 2))
-        #expect(writes.isEmpty)
-        hand.end()
-        #expect(writes == [SIMD2(5, 2)])
+        var root: EditSession<SIMD2<Double>?>?
+        let probe = EditedProbe(Edited(source)) { root = $0 }.editCommit(.atEnd).undoable("Point")
+        try await Offscreen().withWindow(probe, size: CGSize(width: 100, height: 100)) { window in
+            let undo = try #require(window.undoManager)
+            let pair = try #require(root).map({ own in own ?? SIMD2(1, 2) }, { next, _ in next })
+            let x = pair.part(\.x)
+            x.begin().end()
+            #expect(writes.isEmpty)
+            #expect(!undo.canUndo)
+            let hand = x.begin()
+            hand.set(proposed)
+            hand.set(proposed)
+            let accepted = SIMD2(proposed, 2)
+            #expect(pair.value == accepted)
+            #expect(writes.isEmpty)
+            hand.end(reverting: reverts)
+            #expect(writes == (reverts ? [] : [accepted]))
+            #expect(undo.canUndo == !reverts)
+            undo.undo()
+            #expect(source.wrappedValue == nil)
+            #expect(!undo.canUndo)
+            #expect(undo.canRedo == !reverts)
+            undo.redo()
+            #expect(writes == (reverts ? [] : [accepted, nil, accepted]))
+        }
     }
 }
 

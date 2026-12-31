@@ -195,6 +195,15 @@ auto nonempty(const Pass& pass) -> bool { return pass.counted || simd_all(grid_d
 
 auto counts_groups(const Pass& pass) -> bool { return pass.unit != scheduling_unit_threads; }
 
+auto fits_indirect(const Pass& pass) -> bool {
+    return std::ranges::all_of(pass.counted, [&](const Range& range) {
+        const bool draw = pass.kernel.raster && pass.kernel.raster->primitive != scheduling_primitive_mesh;
+        const auto bytes = draw ? sizeof(MTLDrawPrimitivesIndirectArguments)
+                           : pass.kernel.raster || counts_groups(pass) ? sizeof(MTLDispatchThreadgroupsIndirectArguments) : sizeof(MTLDispatchThreadsIndirectArguments);
+        return range.offset % alignof(std::uint32_t) == 0U && range.offset <= range.buffer.length && bytes <= range.buffer.length - range.offset && (range.length == 0U || bytes <= range.length);
+    });
+}
+
 auto dispatch_work(simd_ulong3 group, simd_ulong3 threads, std::size_t width, double weight) -> double {
     const auto lanes = [&](this const auto& self, std::size_t axis, std::size_t occupied) -> double {
         const auto groups = [&] {
@@ -346,6 +355,7 @@ auto valid_drawing(const Drawing& drawing) -> std::expected<void, Failure> {
         {{.holds = !drawing.draws.empty() && simd_all(extent_of(drawing) > 0U), .reason = "a render pass needs a draw and a target"},
             {.holds = drawing.colors.size() <= std::size_t{scheduling_color_limit}, .reason = "a render pass has more color targets than the device offers"},
             {.holds = std::ranges::all_of(drawing.draws, agrees), .reason = "a draw is compiled for other targets than its render pass has"},
+            {.holds = std::ranges::all_of(drawing.draws, fits_indirect, &Draw::pass), .reason = "the indirect draw arguments need an aligned range inside the buffer"},
             {.holds = std::ranges::all_of(stages, [](const Bound_stage& stage) static { return stage.slotted(buffer_slots); }), .reason = "exceeds the argument slots available to a draw"},
             {.holds = std::ranges::all_of(stages, [](const Bound_stage& stage) static { return stage.fits(); }), .reason = "the requested range falls outside the bound Metal buffer"}});
 }
@@ -595,6 +605,7 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
     const bool scratch = (!slots.scratch || needed > 0U) && needed <= memory - std::min(memory, statically_used);
     return valid({{.holds = allowed, .reason = "requests a group outside the pipeline's dimensions"},
                      {.holds = fits, .reason = "exceeds the kernel's coordinate range"},
+                     {.holds = fits_indirect(pass), .reason = "the indirect dispatch arguments need an aligned range inside the buffer"},
                      {.holds = bindings.slotted(shading_grid_origin_slot), .reason = "exceeds the argument slots available to the kernel"},
                      {.holds = fits && bindings.fits(origin.x + extent.x), .reason = "the requested range falls outside the bound Metal buffer"},
                      {.holds = reachable != scheduling_axis_flags_none || simd_all(origin == 0U), .reason = "has no grid origin binding"},
@@ -839,7 +850,9 @@ auto Workloads::learn(double elapsed, bool trial) const -> void {
 
 auto Mapping::pages_of(id<MTLAllocation> allocation) -> id<MTLHeap> _Nullable { return static_cast<id<MTLHeap>>(objc_getAssociatedObject(allocation, @selector(placementSparsePageSize))); }
 
-extern "C" auto scheduling_placement_heap(const void* texture) noexcept -> void* _Nullable { return (__bridge void*)Mapping::pages_of(Placement::of((__bridge id<MTLTexture>)texture).root); }
+extern "C" auto scheduling_placement_heap(id<MTLTexture> texture) noexcept -> id<MTLHeap> _Nullable {
+    return texture.isSparse ? Mapping::pages_of(Placement::of(texture).root) : nil;
+}
 
 auto Mapping::open(const Memory& memory, const Shape& shape, std::span<const scheduling_region> boxes) -> std::expected<Mapping, Failure> {
     const auto device = memory.device;
@@ -849,23 +862,24 @@ auto Mapping::open(const Memory& memory, const Shape& shape, std::span<const sch
     const auto tile = [device sparseTileSizeWithTextureType:descriptor.textureType pixelFormat:descriptor.pixelFormat sampleCount:1 sparsePageSize:page];
     const auto bytes = [device sparseTileSizeInBytesForSparsePageSize:page];
     std::vector<MTL4UpdateSparseTextureMappingOperation> tiles{};
-    const auto append = [](void* context, std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) {
-        auto& operation = static_cast<decltype(tiles)*>(context)->emplace_back();
+    const auto append = [&](std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) {
+        auto& operation = tiles.emplace_back();
         operation.mode = MTLSparseTextureMappingModeMap;
         operation.textureRegion = MTLRegionMake3D(x, y, z, width, 1U, 1U);
         operation.heapOffset = offset;
     };
-    const auto count = scheduling_tiles(boxes.data(), boxes.size(), tile.width, tile.height, tile.depth, append, &tiles);
-    auto pages = [MTLHeapDescriptor new];
-    pages.type = MTLHeapTypePlacement;
-    pages.storageMode = MTLStorageModePrivate;
-    pages.maxCompatiblePlacementSparsePageSize = page;
-    pages.size = std::saturating_mul(count, std::size_t{bytes});
-    return valid({{.holds = tile.width != 0U && bytes != 0U, .cause = Cause::unsupported, .reason = "the device has no tiles of this shape and format"},
-                     {.holds = count != 0U, .cause = Cause::out_of_memory, .reason = "the pages of a sparse volume exceed the memory left"}})
+    const auto count = tile_rows(boxes, {tile.width, tile.height, tile.depth}, append);
+    std::size_t size{};
+    return valid({{.holds = tile.width != 0U && tile.height != 0U && tile.depth != 0U && bytes != 0U, .cause = Cause::unsupported, .reason = "the device has no tiles of this shape and format"},
+                     {.holds = count != 0U && !__builtin_mul_overflow(count, bytes, &size), .cause = Cause::out_of_memory, .reason = "the pages of a sparse volume exceed the memory left"}})
         .and_then([&] { return required([device newTextureWithDescriptor:descriptor], "a placement sparse volume"); })
         .and_then([&](id<MTLTexture> texture) {
-            return memory.allocate<id<MTLHeap>>(pages.size, [&] { return [device newHeapWithDescriptor:pages]; }).transform([&](id<MTLHeap> heap) {
+            auto pages = [MTLHeapDescriptor new];
+            pages.type = MTLHeapTypePlacement;
+            pages.storageMode = MTLStorageModePrivate;
+            pages.maxCompatiblePlacementSparsePageSize = page;
+            pages.size = size;
+            return memory.allocate<id<MTLHeap>>(size, [&] { return [device newHeapWithDescriptor:pages]; }).transform([&](id<MTLHeap> heap) {
                 objc_setAssociatedObject(texture, @selector(placementSparsePageSize), heap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 return Mapping{.texture = texture, .heap = heap, .tiles = std::move(tiles)};
             });

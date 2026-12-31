@@ -11,7 +11,13 @@ public import SwiftUI
 
     @ObservationIgnored private var live: UUID?
     @ObservationIgnored private var turn: Task<Void, Never>?
-    @ObservationIgnored fileprivate weak var host: NSView?
+    @ObservationIgnored fileprivate weak var host: WindowAttachmentView.Host? {
+        didSet {
+            oldValue?.attachment = nil
+            host?.attachment = self
+            schedule()
+        }
+    }
     @ObservationIgnored fileprivate var onChange: (@MainActor (NSWindow?) -> Void)?
     @ObservationIgnored fileprivate var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
 
@@ -19,9 +25,9 @@ public import SwiftUI
 
     var window: NSWindow? { id.flatMap { _ in observation?.observer.window } }
 
-    fileprivate func reconcile() {
-        let settled = live.flatMap { _ in observation?.observer.window }
-        (live, turn) = (unsafe host?.window) === settled ? (live, turn) : (nil, turn ?? Task { @MainActor [weak self] in self?.attach() })
+    fileprivate func schedule() {
+        live = nil
+        turn = turn ?? Task { @MainActor [weak self] in self?.attach() }
     }
 
     private func attach() {
@@ -40,10 +46,11 @@ public import SwiftUI
     private func receive(_ event: WindowEvent, _ state: WindowState) {
         let (current, isShown) = (observation, live != nil)
         live = event == .willClose ? nil : live
-        onEvent?(event, state)
+        let deliver = turn == nil ? onEvent : nil
+        deliver?(event, state)
         switch event {
         case _ where turn != nil || observation !== current: ()
-        case .willClose: show(nil)
+        case .willClose where live == nil: show(nil)
         case _ where !isShown && event.reveals(state): show(current?.observer.window)
         default: ()
         }
@@ -64,7 +71,10 @@ private struct WindowAttachmentView: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            attachment?.reconcile()
+            switch attachment {
+            case let owner? where (unsafe window) !== owner.observation?.observer.window: owner.schedule()
+            case .some, nil: ()
+            }
         }
     }
 
@@ -75,29 +85,28 @@ private struct WindowAttachmentView: NSViewRepresentable {
     func makeNSView(context _: Context) -> Host {
         let host = Host()
         host.isHidden = true
-        host.attachment = attachment
         attachment.host = host
-        attachment.reconcile()
         return host
     }
 
-    func updateNSView(_: Host, context _: Context) { (attachment.onChange, attachment.onEvent) = (onChange, onEvent) }
-
-    static func dismantleNSView(_ view: Host, coordinator _: ()) {
-        let attachment = view.attachment.take()
-        attachment?.host = attachment?.host === view ? nil : attachment?.host
-        attachment?.reconcile()
+    func updateNSView(_ view: Host, context _: Context) {
+        view.attachment?.onChange = onChange
+        view.attachment?.onEvent = onEvent
     }
+
+    static func dismantleNSView(_ view: Host, coordinator _: ()) { view.attachment?.host = nil }
 }
 
 private struct WindowObserverModifier: ViewModifier {
     let onChange: (@MainActor (NSWindow?) -> Void)?
     let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
 
+    @Environment(\.windowObserver) private var inherited
+
     @State private var attachment = WindowAttachment()
 
     func body(content: Content) -> some View {
-        let observer = attachment.observation?.observer
+        let observer = attachment.observation?.observer ?? inherited
         return content.environment(attachment).environment(\.windowObserver, observer).modifier(WindowActivity(observer: observer)).background {
             WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent).allowsHitTesting(false).accessibilityHidden(true)
         }

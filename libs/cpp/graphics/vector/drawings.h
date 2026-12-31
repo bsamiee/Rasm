@@ -23,7 +23,12 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U };
+enum : uint32_t {
+    vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U,
+    vector_item_limit = 1U << 24U,
+    vector_hit_limit = 4096U,
+    vector_reach_limit = 1024U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,8 +116,8 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_process : uint32
 typedef struct vector_query {
     uint32_t view MEANING("View the points lie in");
     uint32_t point_count MEANING("0 where nothing is asked");
-    uint32_t hit_count PARAMETER(parameter_unit_one, 1U, 4096U, "Rows each point receives, from the topmost node down") USUAL(1U, 16U);
-    float reach PARAMETER(parameter_unit_pixel, 0.0F, 1024.0F, "Pixels from a node at which it still counts, beside the view as far as its spread. 0 finds only what a point lies on")
+    uint32_t hit_count PARAMETER(parameter_unit_one, 1U, vector_hit_limit, "Rows each point receives, from the topmost node down") USUAL(1U, 16U);
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, vector_reach_limit, "Pixels from a node at which it still counts, beside the view as far as its spread. 0 finds only what a point lies on")
         USUAL(0.0F, 16.0F);
 } vector_query;
 
@@ -141,33 +146,33 @@ extern "C" {
 
 typedef struct vector_drawing {
     vector_paths paths MEANING("Outlines the shapes and clips name, which may share them");
-    const vector_node* _Nullable nodes MEANING("From the lowest to the topmost, a group before the nodes in it");
+    const vector_node* _Nullable COUNTED_BY(node_count) nodes MEANING("From the lowest to the topmost, a group before the nodes in it");
     size_t node_count;
-    const vector_shape* _Nullable shapes;
+    const vector_shape* _Nullable COUNTED_BY(shape_count) shapes;
     size_t shape_count;
-    const vector_group* _Nullable groups;
+    const vector_group* _Nullable COUNTED_BY(group_count) groups;
     size_t group_count;
-    const vector_instances* _Nullable instances;
+    const vector_instances* _Nullable COUNTED_BY(instances_count) instances;
     size_t instances_count;
-    const vector_placement* _Nullable placements;
+    const vector_placement* _Nullable COUNTED_BY(placement_count) placements;
     size_t placement_count;
-    const vector_stroke* _Nullable strokes;
+    const vector_stroke* _Nullable COUNTED_BY(stroke_count) strokes;
     size_t stroke_count;
-    const float* _Nullable dashes;
+    const float* _Nullable COUNTED_BY(dash_count) dashes;
     size_t dash_count;
-    const vector_station* _Nullable stations;
+    const vector_station* _Nullable COUNTED_BY(station_count) stations;
     size_t station_count;
-    const vector_paint* _Nullable paints;
+    const vector_paint* _Nullable COUNTED_BY(paint_count) paints;
     size_t paint_count;
-    const vector_stop* _Nullable stops;
+    const vector_stop* _Nullable COUNTED_BY(stop_count) stops;
     size_t stop_count;
-    const vector_mesh_point* _Nullable mesh_points;
+    const vector_mesh_point* _Nullable COUNTED_BY(mesh_point_count) mesh_points;
     size_t mesh_point_count;
-    const vector_color_site* _Nullable sites;
+    const vector_color_site* _Nullable COUNTED_BY(site_count) sites;
     size_t site_count;
-    const float* _Nullable levels MEANING("Curves of masks");
+    const float* _Nullable COUNTED_BY(level_count) levels MEANING("Curves of masks");
     size_t level_count;
-    METAL_OBJECT(MTLTexture) const _Nonnull* _Nullable images MEANING("Every texture a paint names, in any order");
+    METAL_OBJECT(MTLTexture) const _Nonnull* _Nullable COUNTED_BY(image_count) images MEANING("Every texture a paint names, in any order");
     size_t image_count;
     shading_color_encoding encoding MEANING("Color space of a page of light");
     uint32_t inks MEANING("0 for light, otherwise up to eight inks. Every three tints take the RGB channels of one paint row, with 0 for bare paper");
@@ -175,8 +180,7 @@ typedef struct vector_drawing {
 } vector_drawing;
 
 typedef struct vector_change {
-    packed_float4 bounds MEANING("Least and greatest corner, in the drawing, of all that looks different. The least lies past the greatest where nothing does, so changes that follow each other join "
-                                 "by the least and the greatest of both");
+    packed_float4 bounds MEANING("Least and greatest corners of all that looks different in the drawing. Omit the entire change when either axis is inverted");
     float margin MEANING("Pixels beyond the bounds that lines sized in pixels reach");
     float viewport_margin MEANING("Share of the longer viewport side beyond the bounds");
 } vector_change;
@@ -204,9 +208,9 @@ typedef struct vector_view {
 
 typedef struct vector_viewing {
     const void* drawing MEANING("Block of vector_drawing_write");
-    const vector_view* _Nullable views;
+    const vector_view* _Nullable COUNTED_BY(view_count) views;
     size_t view_count;
-    const void* _Nullable counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first. Without the resources that plan made they state the room to count with, so a page "
+    const void* _Nullable SIZED_BY(counts_size) counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first. Without the resources that plan made they state the room to count with, so a page "
                                          "that moves is counted once");
     size_t counts_size;
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
@@ -251,13 +255,13 @@ static_assert(sizeof(vector_view) == 112U && alignof(vector_view) == 4U && sizeo
 
 [[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, null for an empty one. changed receives what looks different "
                          "from it, once storage holds the block") size_t
-vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, vector_change* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, vector_change* _Nullable changed, void* _Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Cuts a view to the pixels that show a change, with its place in the results the whole view was drawn into. The extent is 0 where it shows none of it") vector_view
 vector_view_changed(vector_view view, vector_change change);
 
 [[gnu::nothrow]] MEANING("States the passes that draw the views") size_t vector_picture_plan(
-    const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const vector_viewing* viewing, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

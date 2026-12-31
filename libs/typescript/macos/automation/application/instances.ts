@@ -5,9 +5,6 @@ import { Instance } from '#/application/instance';
 
 class Instances extends Data.Class<{ readonly entries: readonly Instance[] }> {
     static readonly empty = new Instances({ entries: [] });
-    static readonly #byInstance = Function.memoize(({ entries }: Instances) => Record.fromIterableBy(entries, Struct.get('instance')));
-    static readonly #running = Function.memoize(({ entries }: Instances) => entries.filter(Instance.isRunning));
-    static readonly #byIdentifier = Function.memoize((instances: Instances) => Map.groupBy(instances.running, Struct.get('identifier')));
 
     get running() {
         return Instances.#running(this);
@@ -25,6 +22,10 @@ class Instances extends Data.Class<{ readonly entries: readonly Instance[] }> {
         const [sameBundle, otherBundles] = Array.partition(Instances.#byIdentifier(this).get(identifier) ?? [], (each) => (each.url.href === url.href ? Result.succeed(each) : Result.fail(each)));
         return { sameBundle, otherBundles };
     }
+
+    static readonly #running = Function.memoize(({ entries }: Instances) => entries.filter(Instance.isRunning));
+    static readonly #byInstance = Function.memoize(({ entries }: Instances) => Record.fromIterableBy(entries, Struct.get('instance')));
+    static readonly #byIdentifier = Function.memoize((instances: Instances) => Map.groupBy(instances.running, Struct.get('identifier')));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

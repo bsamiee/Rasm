@@ -33,7 +33,7 @@ public struct BoundedCache<Key: Hashable, Value> {
         }
         _modify {
             var value = removeValue(forKey: key)
-            defer { self[key] = value }
+            defer { _ = value.map { admit($0, forKey: key, replacing: nil) } }
             yield &value
         }
     }
@@ -44,7 +44,7 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     public mutating func value<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> Value { try resolve(forKey: key, orInsert: make).value }
 
-    mutating func resolve<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> (value: Value, displaced: [(key: Key, value: Value)]) {
+    package mutating func resolve<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> (value: Value, displaced: [(key: Key, value: Value)]) {
         switch self[key] {
         case let held?: return (held, [])
         case nil:
@@ -63,23 +63,22 @@ public struct BoundedCache<Key: Hashable, Value> {
     private mutating func admit(_ value: Value, forKey key: Key, replacing: Int?) -> (displaced: [(key: Key, value: Value)], absent: ArraySlice<(key: Key, value: Value)>) {
         var displaced = replacing.map { [remove(at: $0)] } ?? []
         let (stated, isPinned) = policy?(key, value) ?? (cost: 1, pinned: false)
-        let candidateCost = max(0, stated)
-        let charge = Int128(candidateCost)
+        let candidate = (key: key, value: value, cost: max(0, stated))
+        let charge = Int128(candidate.cost)
         let countLimit = capacity ?? .max
         let node = links.endIndex
         let neighbors: (older: Int, newer: Int)
-        switch (CollectionOfOne(key).contains(key), isPinned) {
-        case (true, true):
-            neighbors = (node, node)
-            pinnedCost += charge
-        case (true, false) where (count < countLimit || links[0].newer != 0) && !exceedsLimit(pinnedCost + charge): neighbors = link(node)
+        switch candidate.key {
+        case key where isPinned || ((count < countLimit || links[0].newer != 0) && !exceedsLimit(pinnedCost + charge)):
+            neighbors = isPinned ? (node, node) : link(node)
+            pinnedCost += isPinned ? charge : 0
         default:
             displaced.append((key, value))
             return (displaced, displaced[...])
         }
 
         indices[key] = entries.endIndex
-        entries.append((key, value, candidateCost))
+        entries.append(candidate)
         links.append(neighbors)
         cost += charge
 
@@ -107,10 +106,12 @@ public struct BoundedCache<Key: Hashable, Value> {
         }
         let tail = links.removeLast()
         var removed = entries.removeLast()
-        (index..<entries.endIndex).prefix(1).forEach { vacated in
-            swap(&entries[vacated], &removed)
+        switch index {
+        case entries.endIndex: break
+        default:
+            swap(&entries[index], &removed)
             links[node] = tail.newer == links.endIndex ? (node, node) : link(node, between: tail)
-            indices[entries[vacated].key] = vacated
+            indices[entries[index].key] = index
         }
         return (removed.key, removed.value)
     }
@@ -129,12 +130,12 @@ public struct BoundedCache<Key: Hashable, Value> {
         let node = index + 1
         let (older, newer) = links[node]
         switch newer {
-        case 0, node: return index
+        case 0, node: break
         default:
             connect(older, to: newer)
             links[node] = link(node)
-            return index
         }
+        return index
     }
 
     private mutating func connect(_ older: Int, to newer: Int) { (links[older].newer, links[newer].older) = (newer, older) }

@@ -20,14 +20,6 @@ extension ActionStep {
             let doubleClick: Duration
             let keyRepeat: (delay: Duration, interval: Duration)?
             let keyboard: (primary: KeyboardLayout?, layouts: [KeyboardLayout])?
-
-            @MainActor init(reading layout: KeyboardLayout.Source?, displays: Bool) {
-                let (delay, interval) = (Duration.seconds(NSEvent.keyRepeatDelay), Duration.seconds(NSEvent.keyRepeatInterval))
-                self.displays = displays ? Display.screens() : []
-                doubleClick = .seconds(NSEvent.doubleClickInterval)
-                keyRepeat = delay > .zero && interval > .zero ? (delay, interval) : nil
-                keyboard = layout.map { layout in KeyboardLayout.candidates(from: layout) }
-            }
         }
 
         let policy: ActionPolicy
@@ -45,11 +37,12 @@ extension ActionStep {
         {
             try held.withLock { contacts throws(AutomationError) in
                 let exact = contacts[input.contact]
-                let scrolls = contacts.values.filter { contact in contact.contact.wheel?.unit == .pixel && contact.matches(windows) && allowed.contains(contact.route.kind) }
-                let isLifting = input.pacing.edge == .up
-                let isScrollLift = isLifting && exact == nil && input.contact.wheel?.unit == .pixel
-                try AutomationError.require(isLifting ? !isScrollLift || scrolls.count <= 1 : exact == nil, .refused)
-                return try (isScrollLift ? scrolls.first : isLifting ? exact : nil).map { contact throws(AutomationError) in try contact.lifted(by: input, on: target, in: windows, through: allowed) }
+                let lifting = input.pacing.edge == .up
+                try AutomationError.require(lifting || exact == nil, .refused)
+                let seeking = lifting && exact == nil && input.contact.wheel?.unit == .pixel
+                let matches = seeking ? Array(contacts.values.lazy.filter { $0.contact.wheel?.unit == .pixel && $0.matches(windows) && allowed.contains($0.route.kind) }.prefix(2)) : []
+                try AutomationError.require(matches.count <= 1, .refused)
+                return try (exact ?? matches.first)?.lifted(by: input, on: target, in: windows, through: allowed)
             }
         }
 
@@ -59,13 +52,20 @@ extension ActionStep {
 
         func heldKeys(besides lifted: HeldContact?) -> [(code: CGKeyCode, window: CGWindowID, receiver: ProcessInstance)] {
             held.withLock { contacts in
-                contacts.values.filter { contact in contact.contact != lifted?.contact }.compactMap { contact in
-                    contact.stroke.flatMap { stroke in stroke.code == Key.unmappedCode ? nil : (code: stroke.code, window: contact.window.id, receiver: contact.receiver) }
+                contacts.values.lazy.filter { $0.contact != lifted?.contact }.compactMap { contact in
+                    contact.stroke.flatMap { stroke in stroke.code == Key.unmappedCode ? nil : (stroke.code, contact.window.id, contact.receiver) }
                 }
             }
         }
 
-        func settle(_ ended: HeldContact?) { held.withLock { contacts in contacts = contacts.filter { key, contact in key != ended?.contact || contact.release !== ended?.release } } }
+        func settle(_ ended: HeldContact?) {
+            held.withLock { contacts in
+                switch ended {
+                case let ended? where contacts[ended.contact]?.release === ended.release: contacts[ended.contact] = nil
+                default: ()
+                }
+            }
+        }
 
         func drain() -> [AutomationError] {
             let contacts = held.withLock { contacts in exchange(&contacts, with: [:]) }
@@ -74,16 +74,16 @@ extension ActionStep {
 
         // --- [PLANNING]
 
-        func timeline(for inputs: [Input<Sample>], clickState: Int64, releasing held: HeldContact?) async throws(AutomationError) -> sending InputTimeline {
+        func timeline(for inputs: [Input<Sample>], releasing held: HeldContact?) async throws(AutomationError) -> sending InputTimeline {
             _ = try await AutomationError.catching { try await LoginSession.require(clock: clock) }
             try AutomationError.require(CGPreflightPostEventAccess(), Permission.postEvent.missing.map(AutomationError.privacy) ?? .refused)
-            let translated = inputs.filter { input in held?.stroke == nil && input.contact.key?.followsLayout == true }
+            let translated = inputs.lazy.filter { input in held?.stroke == nil && input.contact.key?.followsLayout == true }
             let isShortcut = translated.contains { input in !input.modifiers.isDisjoint(with: [.command, .control]) }
             let layout: KeyboardLayout.Source? = translated.isEmpty ? nil : isShortcut ? .selectedOrASCII : .selected
             let isPointing = inputs.contains { input in !input.isPixelLift && (!input.path.isEmpty || input.contact.wheel != nil) }
             let host = await MainActor.run { Host(reading: layout, displays: isPointing) }
             var generator = SystemRandomNumberGenerator()
-            return try assemble(inputs, clickState: clickState, releasing: held, on: host, using: &generator) { () throws(AutomationError) in
+            return try assemble(inputs, clickState: held?.clickState ?? 1, releasing: held, on: host, using: &generator) { () throws(AutomationError) in
                 try AutomationError.require(CGEventSource(stateID: .privateState), or: .refused)
             }
         }
@@ -92,20 +92,13 @@ extension ActionStep {
             _ inputs: [Input<Sample>], clickState: Int64, releasing held: HeldContact?, on host: Host, using generator: inout some RandomNumberGenerator & Sendable,
             creating create: () throws(AutomationError) -> sending CGEventSource
         ) throws(AutomationError) -> sending InputTimeline {
-            var owed: PendingReleases? = try held == nil ? PendingReleases(source: create()) : held?.release.take()
-            let plan = Result { () throws(AutomationError) in
-                let (source, holdsPen) = try (AutomationError.require(owed?.source, or: .refused), owed?.holdsPen)
-                return try schedule(inputs, clickState: clickState, releasing: held, holdingPen: held == nil ? nil : holdsPen, on: host, from: source, using: &generator)
-            }
-            switch owed.take() {
-            case nil: throw .refused
-            case .some(let owed):
-                switch plan {
-                case .success(let plan): return InputTimeline(owed: owed, events: plan.events, partials: plan.partials, dwellAfterLastEvent: plan.dwell)
-                case .failure(let error):
-                    held?.release.restore(owed)
-                    throw error
-                }
+            let owed = try held == nil ? PendingReleases(source: create()) : AutomationError.require(held?.release.take(), or: .refused)
+            do throws(AutomationError) {
+                let plan = try schedule(inputs, clickState: clickState, releasing: held, holdingPen: held == nil ? nil : owed.holdsPen, on: host, from: owed.source, using: &generator)
+                return InputTimeline(owed: owed, events: plan.events, partials: plan.partials, dwellAfterLastEvent: plan.dwell)
+            } catch {
+                held?.release.restore(owed)
+                throw error
             }
         }
 
@@ -114,13 +107,11 @@ extension ActionStep {
         ) throws(AutomationError) -> (events: [InputTimeline.TimedEvent], partials: [InputTimeline.Partial], dwell: Duration) {
             let timing = policy.inputTiming
             let chunks = try inputs.map { input throws(AutomationError) in
-                let (events, stroke) = try input.timeline(
+                let (events, partial) = try input.timeline(
                     doubleClick: host.doubleClick, keyRepeat: host.keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
                     layout: { character, modifiers in host.keyboard.flatMap { maps in KeyboardLayout.strokes(for: character, holding: modifiers, on: maps) } }, clickState: clickState,
                     using: &generator, source: source, timing: timing, releasing: held?.stroke, holdingPen: input.contact.button == nil ? nil : holdingPen)
                 let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
-                let lastClick = events.last { sample in sample.transition?.control.isButton == true }?.event.getIntegerValueField(.mouseEventClickState)
-                let partial = input.owesRelease ? InputTimeline.Partial(contact: input.contact, stroke: stroke, modifiers: input.modifiers, clickState: lastClick ?? clickState) : nil
                 return events.last.map { last in (partial: partial, events: events, dwell: dwell, end: last.offset + dwell) }
             }.compactMap(\.self)
             let shifts = chunks.dropLast().reductions(Duration.zero) { shift, chunk in shift + chunk.end + timing.textStrokeSpacing }
@@ -136,6 +127,16 @@ extension ActionStep {
             let shown = displays.filter { display in display.bounds.contains(CGPoint(x: at.x, y: at.y)) }
             return try AutomationError.require(shown.compactMap(\.refreshInterval).max(), or: shown.isEmpty ? .outsideDisplays : .absent)
         }
+    }
+}
+
+extension ActionStep.InputEnvironment.Host {
+    @MainActor init(reading layout: KeyboardLayout.Source?, displays: Bool) {
+        let (delay, interval) = (Duration.seconds(NSEvent.keyRepeatDelay), Duration.seconds(NSEvent.keyRepeatInterval))
+        self.displays = displays ? Display.screens() : []
+        doubleClick = .seconds(NSEvent.doubleClickInterval)
+        keyRepeat = delay > .zero && interval > .zero ? (delay, interval) : nil
+        keyboard = layout.map { layout in KeyboardLayout.candidates(from: layout) }
     }
 }
 
@@ -158,27 +159,6 @@ extension ActionStep {
             try AutomationError.require(allowed.contains(route.kind), .undelivered(routes: []))
             try AutomationError.require(matches(windows) && (!input.contact.isKeyboard || target == nil || target == self.target), .refused)
             return self
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Input {
-    fileprivate var owesRelease: Bool {
-        switch contact {
-        case .button, .key, .text, .modifiers: pacing.edge == .down
-        case .wheel(_, let unit): pacing.edge == .down && (unit == .pixel || !modifiers.isEmpty)
-        case .hover: pacing.edge == .down && !modifiers.isEmpty
-        }
-    }
-}
-
-extension InputTimeline.Control {
-    fileprivate var isButton: Bool {
-        switch self {
-        case .button: true
-        case .key, .modifier, .wheel, .pen: false
         }
     }
 }

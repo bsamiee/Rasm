@@ -46,13 +46,15 @@ public struct GPUSubmission: Sendable {
 
     public func completion() async throws(RenderingError) -> GPUCommitMetrics {
         let last = try await result.value()
-        let commands = (earlier ?? []) + [last]
-        let measured = commands.filter { command in command.gpuStartTime > 0 && command.gpuEndTime > command.gpuStartTime }.sorted { first, second in first.gpuStartTime < second.gpuStartTime }
-        let start = measured.first?.gpuStartTime ?? 0
-        let (end, idle) = measured.reduce((start, CFTimeInterval.zero)) { span, command -> (CFTimeInterval, CFTimeInterval) in
-            (max(span.0, command.gpuEndTime), span.1 + max(0, command.gpuStartTime - span.0))
-        }
-        return earlier == nil ? last : GPUCommitMetrics(id: last.id, gpuStartTime: start, gpuEndTime: end, passTimings: commands.flatMap(\.passTimings), idleTime: idle)
+        return earlier.map { earlier in
+            let commands = earlier + [last]
+            let measured = commands.filter { command in command.gpuStartTime > 0 && command.gpuEndTime > command.gpuStartTime }.sorted { first, second in first.gpuStartTime < second.gpuStartTime }
+            let start = measured.first?.gpuStartTime ?? 0
+            let (end, idle) = measured.reduce((start, CFTimeInterval.zero)) { span, command -> (CFTimeInterval, CFTimeInterval) in
+                (max(span.0, command.gpuEndTime), span.1 + max(0, command.gpuStartTime - span.0))
+            }
+            return GPUCommitMetrics(id: last.id, gpuStartTime: start, gpuEndTime: end, passTimings: commands.flatMap(\.passTimings), idleTime: idle)
+        } ?? last
     }
 
     func following(_ commands: [GPUCommitMetrics]) -> Self {
@@ -189,9 +191,7 @@ public final class FrameRing: Sendable {
         try await waitForEvents(waitingFor)
         return try await SubmissionWaits.retrying { waits async throws(RenderingError) in
             try await waitingForMemory { () async throws(RenderingError) in
-                try await turn.withLock { () async throws(RenderingError) in
-                    try await submit(request, at: revision) { graph throws(RenderingError) in try waits.collecting { () throws(RenderingError) in try encode(&graph) } }
-                }
+                try await turn.withLock { () async throws(RenderingError) in try await submit(request, at: revision, collecting: waits, encode) }
             }
         }
     }
@@ -201,27 +201,26 @@ public final class FrameRing: Sendable {
         retainsResources: Bool = false, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission? {
         let request = SubmissionRequest(presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
-        let waits = SubmissionWaits()
-        let sent =
-            try waitingFor.allSatisfy(\.isSatisfied)
-            ? turn.withLockIfAvailable { () throws(RenderingError) in
-                try trySubmit(request, drawable: drawable) { graph throws(RenderingError) in try waits.collecting { () throws(RenderingError) in try encode(&graph) } }
-            } : nil
+        let sent = try waitingFor.allSatisfy(\.isSatisfied) ? turn.withLockIfAvailable { () throws(RenderingError) in try trySubmit(request, drawable: drawable, encode) } : nil
         return sent ?? nil
     }
 
-    func submit(_ request: SubmissionRequest, at revision: UInt64, _ encode: (inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> GPUSubmission {
+    func submit(
+        _ request: SubmissionRequest, at revision: UInt64, collecting waits: SubmissionWaits, _ encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) async throws(RenderingError) -> GPUSubmission {
         try requireHistory(revision)
         var place = Place(try await schedule.acquire(), of: schedule, pacedBy: clock)
         try await place.enter(request.pace)
-        return try send(request, from: &place) { graph throws(RenderingError) in
+        return try send(request, from: &place, collecting: waits) { graph throws(RenderingError) in
             try requireHistory(revision)
             try encode(&graph)
             try requireHistory(revision)
         }
     }
 
-    func trySubmit(_ request: SubmissionRequest, drawable: (() -> (any CAMetalDrawable)?)?, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
+    func trySubmit(
+        _ request: SubmissionRequest, drawable: (() -> (any CAMetalDrawable)?)?, collecting waits: SubmissionWaits = SubmissionWaits(), _ encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission? {
         switch try schedule.tryAcquire() {
         case nil: return nil
         case let slot?:
@@ -230,13 +229,16 @@ public final class FrameRing: Sendable {
             var request = request
             request.drawable = turn.flatMap { _ in drawable?() }
             switch turn {
-            case .some where drawable == nil || request.drawable != nil: do throws(RenderingError) { return try send(request, from: &place, encode) } catch .unmet(.exclusiveFrame) { return nil }
+            case .some where drawable == nil || request.drawable != nil:
+                do throws(RenderingError) { return try send(request, from: &place, collecting: waits, encode) } catch .unmet(.exclusiveFrame) { return nil }
             case .some, nil: return nil
             }
         }
     }
 
-    private func send(_ request: SubmissionRequest, from place: inout Place, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
+    private func send(
+        _ request: SubmissionRequest, from place: inout Place, collecting waits: SubmissionWaits, _ encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission {
         let commands = try RenderingError.require(device.makeCommandBuffer(), or: .unavailable(.commandBuffer(place.slot)))
         let options = MTL4CommandBufferOptions()
         options.logState = logState
@@ -252,7 +254,9 @@ public final class FrameRing: Sendable {
             commandQueue: commandQueue, commandBuffer: commands, slot: slot, tracker: tracker, history: history, fence: fence, passLimit: passLimit, renderer: request.renderer,
             library: request.library)
         let answer = Deferred<GPUCommitMetrics, RenderingError>()
-        let sent = Result { () throws(RenderingError) in try register(request, from: &graph, in: &place, answering: answer, encode) }
+        let sent = Result { () throws(RenderingError) in
+            try waits.collecting(on: request.renderer) { () throws(RenderingError) in try register(request, from: &graph, in: &place, answering: answer, encode) }
+        }
         var recorded = graph.tracker
         let (plans, submitted) = (graph.plans, graph.submittedHistory)
         var returned: FrameSlot? = graph.slot
@@ -304,7 +308,8 @@ public final class FrameRing: Sendable {
                     answer.resolve(with: .failure(error))
                 }
             }, signal: { [signals = request.isFinal ? request.signaling : []] in signals.forEach { signal in signal.event.signaledValue = signal.value } },
-            retire: { [self, drawable = request.drawable, measurements = graph.measurements] in
+            retire: { [self, drawable = request.drawable, measurements = graph.measurements, part = request.isFinal ? nil : graph.plans] in
+                part?.relinquish(.retired)
                 withExtendedLifetime((self, commands, retentions, measurements, drawable)) { residency.release(resident, recycling: true) }
             })
         return (id, turn, retentions)
@@ -335,7 +340,7 @@ public final class FrameRing: Sendable {
 
     package func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { wait in !wait.isSatisfied }
-        _ = try await pending.concurrentMap(maxConcurrent: max(pending.count, 1)) { wait async throws(RenderingError) in
+        try await pending.concurrentForEach(maxConcurrent: max(pending.count, 1)) { wait async throws(RenderingError) in
             let signaled = Deferred<Void, RenderingError>()
             wait.event.notify(.shared(), atValue: wait.value) { _, _ in signaled.resolve() }
             let reached: Void? = try await Task.withDeadline(in: wait.timeout) { () async throws(RenderingError) in try await signaled.value() }
@@ -358,6 +363,7 @@ public final class FrameRing: Sendable {
 
     private func trim() {
         let free = schedule.freeSlots
+        residency.releaseIdleMemory()
         transients.removeAll()
         history.prepared.removeAll()
         Renderer.releaseUploads(on: device)
@@ -365,6 +371,24 @@ public final class FrameRing: Sendable {
     }
 
     // --- [COMPLETION]
+
+    func execute<Value>(at revision: UInt64, _ start: (@escaping @Sendable (NSError?) -> Void) -> Value) async throws(RenderingError) -> Value {
+        let done = Deferred<FrameSchedule.Feedback, RenderingError>()
+        let value = try await turn.withLock { () async throws(RenderingError) in
+            var place = Place(try await schedule.acquire(), of: schedule, pacedBy: clock)
+            try await place.enter(.frame)
+            try requireHistory(revision)
+            let committed = try place.commit()
+            let id = try schedule.begin(on: place.slot, publishing: true, answer: { _, outcome in done.resolve(with: outcome) })
+            place.handOver()
+            let value = start { [self] error in schedule.complete(id, with: clock.land(committed, from: 0, to: 0, error: error)) }
+            schedule.published(id)
+            return value
+        }
+        _ = try await done.value()
+        try requireHistory(revision)
+        return value
+    }
 
     func drained() async throws(RenderingError) { try await schedule.drained() }
     func waitForRetirement() async throws(RenderingError) { try await schedule.waitForRetirement() }

@@ -18,9 +18,9 @@ public import SwiftUI
     var drivers: EffectDriver { center.drivers.union(turnsPerSecond != 0 && foil.strength > 0 ? .clock : []) }
 
     func record(in frame: EffectFrame) -> effect_layer_foil {
-        let middle = center.point(in: frame.bounds.size, following: frame.context.interaction)
+        let middle = center.point(in: frame.bounds.size, following: frame.context.decorativeInteraction)
         return foil.with { foil in
-            (foil.center, foil.span) = (SIMD2(Float(middle.x), Float(middle.y)), Float(max(frame.points(span), Double(frame.pixelSize.width))))
+            (foil.center, foil.span) = (SIMD2(Float(middle.x), Float(middle.y)), Float(max(frame.points(span), Double(frame.pixelSpan))))
             foil.turn = Float(frame.context.cycle(turnsPerSecond, offset: Double(foil.turn)))
         }
     }

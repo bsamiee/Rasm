@@ -38,8 +38,8 @@ public struct AudioDevice: Equatable, Identifiable, Sendable {
 
         func reading(_ word: UInt32) -> Self? {
             switch self {
-            case .volume: .volume(Float(bitPattern: word))
-            case .muted: .muted(word != 0)
+            case .volume: (0...1).contains(Float(bitPattern: word)) ? .volume(Float(bitPattern: word)) : nil
+            case .muted: word <= 1 ? .muted(word != 0) : nil
             case .listeningMode: ListeningMode(rawValue: word).map(Self.listeningMode)
             case .defaultDevice: .defaultDevice(word)
             }
@@ -91,16 +91,13 @@ extension AudioDevice {
     public static var all: [Self] { get throws(HostError) { try AudioSystem.shared.allDevices() } }
 
     public static func changes() -> some AsyncSequence<Result<[Self], HostError>, Never> & Sendable {
-        AudioSystem.shared.observations(of: .devices) { system throws(HostError) in
-            let devices = try system.allDevices()
-            return (devices, devices.map(\.objectID))
-        }
+        AudioSystem.shared.observations(of: .devices) { system throws(HostError) in try system.allDevices() }
     }
 
     public func channelCount(in direction: AudioHardwareDirection) -> Result<Int, HostError> { channelCounts[direction] ?? .failure(.unsupported(.audioDevices)) }
 
     public func canBeDefault(for route: Route) -> Result<Bool, HostError> {
-        channelCount(in: route.direction).flatMap { count in isAlive && count > 0 ? eligibility[route] ?? .failure(.unsupported(.audioRoute(route))) : .success(false) }
+        channelCount(in: route.direction).flatMap { count in isAlive && !isHidden && count > 0 ? eligibility[route] ?? .failure(.unsupported(.audioRoute(route))) : .success(false) }
     }
 
     // --- [REQUESTS]
@@ -121,10 +118,7 @@ extension AudioDevice.Route {
     public var current: AudioDevice? { get throws(HostError) { try AudioSystem.shared.current(self) } }
 
     public func changes() -> some AsyncSequence<Result<AudioDevice?, HostError>, Never> & Sendable {
-        AudioSystem.shared.observations(of: address) { system throws(HostError) in
-            let device = try system.current(self)
-            return (device, device.map { device in [device.objectID] } ?? [])
-        }
+        AudioSystem.shared.observations(of: address) { system throws(HostError) in try system.current(self) }
     }
 
     public func select(uid: String, until deadline: ContinuousClock.Instant) async throws(HostError) -> AudioDevice {

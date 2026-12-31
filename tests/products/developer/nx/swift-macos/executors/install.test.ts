@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
@@ -15,7 +16,7 @@ const located = (path: string): string => (existsSync(path) ? realpathSync(path)
 
 const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
 
-const installCommand = (applications: string) => ({ command: ['sh', '-c', 'for setting; do case $setting in DSTROOT=*) bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS";; esac; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
+const installCommand = (applications: string) => ({ command: ['bash', '-c', 'for setting; do [[ $setting == DSTROOT=* ]] && bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS"; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -26,13 +27,15 @@ describe(installExecutor, () => {
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
         const launched = join(workspace.root, 'Applications', bundle);
         mkdirSync(dirname(launched), { recursive: true });
-        execFileSync('osacompile', ['-o', launched, '-e', 'delay 60'], { stdio: 'pipe' });
+        execFileSync('osacompile', ['-s', '-o', launched, '-e', 'return'], { stdio: 'pipe' });
         execFileSync('plutil', ['-replace', 'LSUIElement', '-bool', 'YES', join(launched, 'Contents', 'Info.plist')]);
         execFileSync('codesign', ['--force', '--sign', '-', launched], { stdio: 'pipe' });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const child = spawn(join(launched, 'Contents', 'MacOS', 'applet'), { stdio: 'ignore' });
-        onTestFinished(() => {
+        const closed = once(child, 'close');
+        onTestFinished(async () => {
             child.kill();
+            await closed;
         });
         await vi.waitFor(
             () => {

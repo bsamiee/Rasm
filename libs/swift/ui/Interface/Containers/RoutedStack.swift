@@ -1,3 +1,4 @@
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 internal import Observation
@@ -86,7 +87,7 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     public init(_ plan: NavigationPlan<Route> = NavigationPlan(), presents: @escaping @MainActor (Route) -> Bool = { _ in false }) {
         self.presents = presents
         state = State(history: NavigationHistory(path: plan.path), pages: plan.path.map { _ in NavigationPage(in: self) }, presentation: plan.presentation.map(entry))
-        root.receive(Route.self, by: UUID()) { [weak self] route async throws(any Error) in try self?.show(route).get() }
+        root.receive(Route.self, by: UUID()) { [weak self] route async throws(any Error) in try (self?.show(route) ?? .failure(.inactive)).get() }
     }
 
     public var plan: NavigationPlan<Route> { NavigationPlan(path: state.history.path, presentation: state.presentation?.route) }
@@ -110,7 +111,7 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
 
     @discardableResult public func present(_ route: Route) -> Result<Void, NavigationError> { commit(state.history, presenting: entry(for: route)) }
 
-    public func canStep(_ direction: NavigationDirection, by count: Int = 1) -> Bool { successor(direction, by: count).map { refusal(of: $0) == nil } ?? false }
+    public func canStep(_ direction: NavigationDirection, by count: Int = 1) -> Bool { successor(direction, by: count).flatMap { retainedDepth(for: $0).success } != nil }
 
     @discardableResult public func step(_ direction: NavigationDirection, by count: Int = 1) -> Result<Void, NavigationError> {
         successor(direction, by: count).map { commit($0) } ?? .failure(.historyEnded)
@@ -152,20 +153,20 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     }
 
     @discardableResult private func commit(_ history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> Result<Void, NavigationError> {
-        let kept = sharedDepth(with: history)
-        let refusal = refusal(of: history, presenting: sheet, ignoringLocks: ignoringLocks)
-        let pages = state.pages.prefix(kept) + history.path.dropFirst(refusal == nil ? kept : history.path.count).map { _ in NavigationPage(in: self) }
-        let updated = refusal == nil ? State(history: history, pages: Array(pages), presentation: sheet) : state
-        restoration = updated == state ? restoration : .live
-        state = updated
-        return refusal.map(Result.failure) ?? .success(())
+        retainedDepth(for: history, presenting: sheet, ignoringLocks: ignoringLocks).map { depth in
+            let pages = state.pages.prefix(depth) + history.path.dropFirst(depth).map { _ in NavigationPage(in: self) }
+            let updated = State(history: history, pages: Array(pages), presentation: sheet)
+            restoration = updated == state ? restoration : .live
+            state = updated
+        }
     }
 
-    private func sharedDepth(with history: NavigationHistory<Route>) -> Int { zip(state.history.path, history.path).prefix { (shown: Route, next: Route) in shown == next }.count }
-
-    private func refusal(of history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> NavigationError? {
-        let departing = state.pages.dropFirst(sharedDepth(with: history)) + [presented].compactMap { $0 == sheet ? nil : $0?.page }
-        return parent?.isActive == false ? .inactive : !ignoringLocks && departing.contains(where: \.isHeld) ? .locked : nil
+    private func retainedDepth(for history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> Result<Int, NavigationError> {
+        let shown = state.history.path
+        let common = 0..<min(shown.count, history.path.count)
+        let depth = common.first { shown[$0] != history.path[$0] } ?? common.upperBound
+        let held = !ignoringLocks && (presented != sheet && presented?.page.isHeld == true || state.pages.dropFirst(depth).contains(where: \.isHeld))
+        return parent?.isActive == false ? .failure(.inactive) : held ? .failure(.locked) : .success(depth)
     }
 
     // --- [TREE]
@@ -261,9 +262,10 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
         ).sheet(item: Binding(get: { routes.presented }, set: { updated, transaction in withTransaction(transaction) { mounted()?.replaceSheet(updated, from: sheet) } })) { entry in
             destination(entry.route).environment(\.navigationPage, entry.page).interactiveDismissDisabled(entry.page.isHeld)
         }.id(site.model).onChange(of: site, initial: true) {
-            mount.stack?.detach(from: mount.id)
-            routes.attach(to: parent, by: owner)
+            let previous = (stack: mount.stack, id: mount.id)
             (mount.stack, mount.site, mount.id) = (routes, site, owner)
+            previous.stack?.detach(from: previous.id)
+            routes.attach(to: parent, by: owner)
         }
     }
 }

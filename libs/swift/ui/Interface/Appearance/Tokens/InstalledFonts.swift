@@ -1,4 +1,5 @@
 internal import AppKit
+private import Containers
 private import CoreText
 internal import Foundation
 internal import Observation
@@ -12,10 +13,9 @@ final class InstalledFonts: Observable, Sendable {
         let locale: Locale
     }
 
-    private struct Known {
-        let set = UUID()
-        var pitches: [String: Bool?] = [:]
-        var names: [Listing: [String]] = [:]
+    private final class Known: Sendable {
+        let pitches = Mutex(BoundedCache<String, Bool?>(capacity: 512))
+        let names = Mutex(BoundedCache<Listing, [String]>(capacity: 16))
     }
 
     static let shared = InstalledFonts()
@@ -34,33 +34,14 @@ final class InstalledFonts: Observable, Sendable {
         return state.withLock(\.self)
     }
 
-    func isFixedPitch(_ name: String) -> Bool? {
-        let known = known
-        return known.pitches[name]
-            ?? {
-                let pitch = NSFont(name: name, size: 0)?.isFixedPitch
-                keep({ $0.pitches[name] = .some(pitch) }, from: known.set)
-                return pitch
-            }()
-    }
+    func isFixedPitch(_ name: String) -> Bool? { known.pitches.value(forKey: name) { NSFont(name: name, size: 0)?.isFixedPitch } }
 
-    @MainActor func names(for role: Typography.Role, in locale: Locale = .current) -> [String] {
-        let (known, listing) = (known, Listing(isFixedPitch: role == .code, locale: locale))
-        return known.names[listing]
-            ?? {
-                let manager = NSFontManager.shared
-                let installed = listing.isFixedPitch ? manager.availableFontNames(with: .fixedPitchFontMask) ?? [] : manager.availableFonts
-                let names = installed.sorted(using: String.Comparator(options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale))
-                keep({ $0.names[listing] = names }, from: known.set)
-                return names
-            }()
-    }
-
-    private func keep(_ change: (inout Known) -> Void, from set: UUID) {
-        state.withLock { current in
-            var updated = current
-            change(&updated)
-            current = current.set == set ? updated : current
+    @MainActor func names(for role: Typography.Role, in locale: Locale) -> [String] {
+        let listing = Listing(isFixedPitch: role == .code, locale: locale)
+        return known.names.value(forKey: listing) {
+            let manager = NSFontManager.shared
+            let installed = listing.isFixedPitch ? manager.availableFontNames(with: .fixedPitchFontMask) ?? [] : manager.availableFonts
+            return installed.sorted(using: String.Comparator(options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale))
         }
     }
 

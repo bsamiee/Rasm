@@ -37,22 +37,24 @@ struct PixelBudgetTests {
         executor.runUntilIdle()
         expectNoDifference(entered.elements, [4])
         await #expect(throws: RenderingError.cancelled) { try await waiting[0].value }
+        try await waiting[1].value
     }
 
-    @Test func aCancelledHolderKeepsItsShareUntilItsWorkReturns() throws {
+    @Test func aCancelledHolderKeepsItsShareUntilItsWorkReturns() async throws {
         let (budget, executor) = (PixelBudget(bytes: 10), ManualExecutor())
         defer { executor.release() }
         let (working, entered) = (Deferred<Void, Never>(), Deferred<Void, Never>())
         let holder = Task(executorPreference: executor) { try await budget.holding(6) { () async throws(RenderingError) in _ = await working.wait() } }
         executor.runUntilIdle()
-        let next = Task(executorPreference: executor) { try await budget.holding(5) { () async throws(RenderingError) in entered.resolve() } }
+        let next = Task(executorPreference: executor) { try await budget.holding(5) { () async throws(RenderingError) in _ = entered.resolve() } }
         holder.cancel()
         executor.runUntilIdle()
         #expect(!entered.isResolved)
         working.resolve()
         executor.runUntilIdle()
         #expect(entered.isResolved)
-        next.cancel()
+        try await holder.value
+        try await next.value
     }
 
     @Test func aShareGrantedToATaskThatLeftComesBackWhole() async throws {
@@ -66,9 +68,9 @@ struct PixelBudgetTests {
         executor.runUntilIdle()
         await #expect(throws: RenderingError.cancelled) { try await waiting.value }
         let entered = Deferred<Void, Never>()
-        let whole = Task(executorPreference: executor) { try await budget.holding(10) { () async throws(RenderingError) in entered.resolve() } }
+        let whole = Task(executorPreference: executor) { try await budget.holding(10) { () async throws(RenderingError) in _ = entered.resolve() } }
         executor.runUntilIdle()
         #expect(entered.isResolved)
-        whole.cancel()
+        try await whole.value
     }
 }

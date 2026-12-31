@@ -35,11 +35,11 @@ public struct TextureProfile: Equatable, Sendable {
 
         var packing: [Lane] { lanes + (lanes.count == 2 ? [lanes[1]] : []) }
 
-        func reading(in library: MaterialLibrary) -> @Sendable (Projection) -> SIMD4<Float> {
+        func reading<Surface: Sendable>(in library: MaterialLibrary, from texel: @escaping @Sendable (Surface, material_property) -> material_texel) -> @Sendable (Surface) -> SIMD4<Float> {
             let parts = Array(OrderedDictionary(grouping: packing.enumerated()) { row in row.element.property })
-            return { texel in
+            return { surface in
                 parts.reduce(into: SIMD4<Float>.zero) { held, part in
-                    let value = library.values(part.key, of: part.key.isProjected ? texel.seen : texel.own)
+                    let value = library.values(part.key, of: texel(surface, part.key))
                     part.value.forEach { place, lane in held[place] = value[lane.index] }
                 }
             }
@@ -55,11 +55,6 @@ public struct TextureProfile: Equatable, Sendable {
                 file.offset[row.offset] = (lane.isInverted ? 1 : 0) - range.lowerBound * file.gain[row.offset]
             }
         }
-    }
-
-    struct Projection: Sendable {
-        let own: material_texel
-        let seen: material_texel
     }
 
     public var name: String
@@ -105,7 +100,7 @@ private enum TextureInverse {
         }
     }
 
-    func value(of output: TextureProfile.Lane, from held: SIMD4<Float>, supplying supplied: Set<Int>, beside texel: material_texel) -> Float {
+    func value(of output: TextureProfile.Lane, from held: SIMD4<Float>, beside texel: material_texel) -> Float {
         switch self {
         case .color where output.property == .geometry_opacity: return held.w
         case .color where output.property == .base && output.index == 3: return 1
@@ -115,7 +110,7 @@ private enum TextureInverse {
         case .color: return held[output.index]
         case .facing:
             let (way, lying): (Float, Float) = (output.index == 0 ? -held.x : held.y, held.x * held.x + held.y * held.y)
-            let outward: Float = supplied.contains(2) ? held.z : max(0, 1 - lying).squareRoot()
+            let outward: Float = held.z > 0 ? held.z : max(0, 1 - lying).squareRoot()
             return way / max(outward, 0.001)
         case .width(_, let variance):
             let square: Float = held.x * held.x
@@ -135,27 +130,26 @@ private struct TextureReader: Sendable {
         let place: Int
         let lane: TextureProfile.Lane
         let step: Float
-    }
+        let identity: (@Sendable (Float) -> Float)?
 
-    private struct Group: Sendable {
-        let inverse: TextureInverse
-        let samples: [Sample]
-        let supplied: Set<Int>
-        let outputs: [TextureProfile.Lane]
+        func read(_ files: [SIMD4<Float>]) -> Float {
+            let value = files[file][place]
+            return identity?(value) ?? value
+        }
     }
 
     private let initial: material_texel
     private let direct: [Sample]
-    private let derived: [Group]
+    private let derived: [(inverse: TextureInverse, samples: [Sample], outputs: [TextureProfile.Lane])]
     private let isRaised: Bool
 
     init(_ samples: [Sample], beside constants: [Int: Float], isRaised: Bool) {
         let direct = samples.filter { sample in sample.lane.property.inverse == nil }
         let stated = Set(direct.map(\.lane.component)).union(constants.keys)
         derived = Dictionary(grouping: samples, by: \.lane.property).sorted { one, other in one.key.rawValue < other.key.rawValue }.compactMap { property, samples in
-            let supplied = Set(samples.map(\.lane.index))
-            return property.inverse.map { inverse in
-                Group(inverse: inverse, samples: samples, supplied: supplied, outputs: inverse.outputs(of: supplied).filter { lane in !stated.contains(lane.component) })
+            property.inverse.flatMap { inverse in
+                let outputs = inverse.outputs(of: Set(samples.map(\.lane.index))).filter { lane in !stated.contains(lane.component) }
+                return outputs.isEmpty ? nil : (inverse, samples, outputs)
             }
         }
         initial = constants.reduce(into: material_texel_unformed()) { texel, row in texel[row.key] = row.value }
@@ -163,10 +157,10 @@ private struct TextureReader: Sendable {
     }
 
     func texel(from files: [SIMD4<Float>]) -> material_texel {
-        let stated = direct.reduce(into: initial) { held, sample in held[sample.lane.component] = files[sample.file][sample.place] }
+        let stated = direct.reduce(into: initial) { held, sample in held[sample.lane.component] = sample.read(files) }
         var texel = derived.reduce(into: stated) { held, group in
             let value = group.samples.reduce(into: SIMD4<Float>.zero) { value, sample in value[sample.lane.index] = files[sample.file][sample.place] }
-            group.outputs.forEach { lane in held[lane.component] = group.inverse.value(of: lane, from: value, supplying: group.supplied, beside: held) }
+            group.outputs.forEach { lane in held[lane.component] = group.inverse.value(of: lane, from: value, beside: held) }
         }
         texel.coat_height = isRaised ? texel.height : texel.coat_height
         return texel
@@ -175,6 +169,11 @@ private struct TextureReader: Sendable {
 
 extension TextureProfile {
     struct Packing: Sendable {
+        struct Projection: Sendable {
+            let own: material_texel
+            let seen: material_texel
+        }
+
         struct Credit: Sendable {
             let channel: MaterialLibrary.Channel
             let gate: Int?
@@ -210,12 +209,15 @@ extension TextureProfile {
         private let reads: [@Sendable (Projection) -> SIMD4<Float>]
         private let constants: [Int: Float]
         private let white: Float?
-        private let folded: SIMD4<Float>
+        private let folded: SIMD4<Float>?
         private let isJoined: Bool
+        private let isRaised: Bool
         private let reader: TextureReader
 
         init(_ profile: TextureProfile, of found: MaterialFindings, fitting bounds: [material_property: MeasuredPicture.Bounds]) {
             let (library, lanes, mattering) = (found.library, profile.files.flatMap(\.lanes), found.mattering)
+            let (isRaised, properties) = (profile.isRaised, profile.properties)
+            self.isRaised = isRaised
             func owner(_ channel: MaterialLibrary.Channel) -> material_property { library.weights[channel.property]?.lane.property ?? channel.property }
             let layers: [material_property] = [.coat, .subsurface, .transmission, .fluorescence]
             let sunk = profile.holds(.color, 0..<3) ? Set(layers.filter { layer in !profile.holds(layer, 0..<4) && found.range(layer, lane: 3).upperBound > 0 }) : []
@@ -230,7 +232,7 @@ extension TextureProfile {
             }
 
             let stated = Set(lanes.filter { lane in lane.property.inverse == nil }.map(\.component))
-            let kept = found.independent.filter { channel in !sunk.contains(owner(channel)) && !(isJoined && owner(channel) == .haze && !profile.properties.contains(channel.property)) }
+            let kept = library.independent.filter { channel in !sunk.contains(owner(channel)) && !(isJoined && owner(channel) == .haze && !properties.contains(channel.property)) }
             let uniform = Dictionary(kept.flatMap(\.components).compactMap { component in found.constant(at: component).map { value in (component, value) } }) { first, _ in first }
             let known = stated.union(uniform.keys)
             let blended = Dictionary(grouping: lanes, by: \.property).filter { property, _ in
@@ -243,10 +245,10 @@ extension TextureProfile {
             let constants = uniform.filter { component, _ in !replaced.contains(component) }
 
             let samples = profile.samples(in: ranges)
-            let isCovered = profile.isRaised && found.seen.contains(.covered)
+            let isCovered = isRaised && found.seen.contains(.covered)
             func shows(_ lane: Lane, _ channel: MaterialLibrary.Channel) -> Bool {
                 switch (lane.property, channel.property) {
-                case (.height, .coat_height): profile.isRaised
+                case (.height, .coat_height): isRaised
                 case (.height, .height): !isCovered
                 case (.color, .geometry_opacity): lane.index == 3
                 case (.color, _) where lane.index == 3: false
@@ -255,35 +257,36 @@ extension TextureProfile {
             }
             credits = mattering.map { channel in
                 let shown = samples.filter { sample in shows(sample.lane, channel) }
-                let files = profile.files.filter { file in file.lanes.contains { lane in shows(lane, channel) } }
+                let files = Set(shown.map(\.file)).sorted().map { index in profile.files[index].suffix }
                 let constant = channel.components.count { component in constants[component] != nil }
                 let isHeld = !shown.isEmpty || constant > 0
                 return Credit(
-                    channel: channel, gate: library.weights[channel.property]?.lane.component, files: files.map(\.suffix), step: shown.map(\.step).max() ?? 0, isHeld: isHeld,
+                    channel: channel, gate: library.weights[channel.property]?.lane.component, files: files, step: channel.property.isIdentity ? 0 : shown.map(\.step).max() ?? 0, isHeld: isHeld,
                     isOpen: isHeld && constant < channel.lanes)
             }
             reader = TextureReader(
-                samples.filter { sample in library.properties[sample.lane.property]?.isIdentity != true || sample.step <= 1 },
-                beside: white.map { white in constants.merging([luminance: white]) { _, white in white } } ?? constants, isRaised: profile.isRaised && constants[Lane(.coat_height).component] == nil)
-            reads = profile.files.map { file in file.reading(in: library) }
-            folded = SIMD4(layers.map { layer in sunk.contains(layer) ? 1 : 0 })
+                samples, beside: white.map { white in constants.merging([luminance: white]) { _, white in white } } ?? constants, isRaised: isRaised && constants[Lane(.coat_height).component] == nil)
+            reads = profile.files.map { file in file.reading(in: library) { value, property in property.isProjected ? value.seen : value.own } }
+            folded = sunk.isEmpty ? nil : SIMD4(layers.map { layer in sunk.contains(layer) ? 1 : 0 })
             (self.profile, self.found, self.constants, self.white, self.isJoined) = (profile, found, constants, white, isJoined)
         }
 
-        var rows: UInt64 { found.library.rows(of: profile.sources) | (folded == .zero ? 0 : found.library.exchangedRows) }
+        var rows: UInt64 { profile.sources.rows | (folded == nil ? 0 : found.library.exchangedRows) }
 
         var creditedRows: UInt64 {
             let open = credits.filter(\.isOpen)
             let own = open.map(\.channel.property) + open.compactMap { credit in found.library.weights[credit.channel.property]?.lane.property }
-            return open.isEmpty ? 0 : rows | found.library.rows(of: own + [.conductor])
+            return open.isEmpty ? 0 : rows | own.rows | material_property.conductor.rows
         }
 
         func projected(_ texel: material_texel) -> Projection {
             var seen = texel
-            let light: Float = white.map { white in white > 0 ? texel.surface.emission.w / white : 0 } ?? 1
-            seen.height = profile.isRaised ? texel.coat_height : texel.height
-            seen.surface.emission *= SIMD4(light, light, light, 1)
-            unsafe found.library.runtime.layers_fold(&seen, folded == .zero ? 0 : 1, folded, isJoined)
+            seen.height = isRaised ? texel.coat_height : texel.height
+            white.map { white in
+                let light: Float = white > 0 ? texel.surface.emission.w / white : 0
+                seen.surface.emission *= SIMD4(light, light, light, 1)
+            }
+            folded.map { folded in unsafe found.library.runtime.layers_fold(&seen, 1, folded, isJoined) }
             return Projection(own: texel, seen: seen)
         }
 
@@ -328,11 +331,12 @@ extension TextureProfile {
     private func samples(in ranges: [[ClosedRange<Float>]]) -> [TextureReader.Sample] {
         let named = files.enumerated().sorted { one, other in one.element.suffix.utf8.lexicographicallyPrecedes(other.element.suffix.utf8) }
         let ranked = named.flatMap { index, file in
-            file.lanes.enumerated().map { place, lane in
+            let output = file.stored(as: file.suffix, in: ranges[index])
+            return file.lanes.enumerated().map { place, lane in
                 let span = ranges[index][place].upperBound - ranges[index][place].lowerBound
-                let most: UInt16 = file.depth == .sixteen ? .max : UInt16(UInt8.max)
+                let identity: (@Sendable (Float) -> Float)? = lane.property.isIdentity ? { @Sendable value in output.identity(value, at: place) } : nil
                 let rank: (Int, Int, Int) = (file.depth == .sixteen ? 0 : 1, file.isColor && place < 3 ? 1 : 0, lane.isInverted ? 1 : 0)
-                return (rank: rank, sample: TextureReader.Sample(file: index, place: place, lane: lane, step: span / Float(most)))
+                return (rank: rank, sample: TextureReader.Sample(file: index, place: place, lane: lane, step: span / output.full, identity: identity))
             }
         }
         return ranked.sorted { one, other in one.rank < other.rank }.map(\.sample).uniqued(on: \.lane.component)

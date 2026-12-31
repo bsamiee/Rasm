@@ -1,4 +1,5 @@
 public import AppKit
+internal import Clocks
 internal import Color
 public import Foundation
 public import SwiftUI
@@ -20,11 +21,13 @@ public struct SecretField: View {
     private let copyLifetime: Duration?
 
     @Environment(\.theme) private var theme
+    @Environment(\.continuousClock) private var clock
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
 
     @State private var isRevealed = false
     @State private var caret: NSRange?
+    @State private var selection: TextSelection?
     @State private var place = ViewReference()
 
     @FocusState private var focus: Focus?
@@ -37,37 +40,58 @@ public struct SecretField: View {
     public var body: some View {
         HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
             Group {
-                if isRevealed {
-                    TextField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = caret == nil ? focus : .revealed }
+                if isRevealed, reveal != .never {
+                    TextField(text: $text, selection: $selection, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = caret == nil ? focus : .revealed }
                 } else {
                     SecureField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .masked).onAppear { focus = caret == nil ? focus : .masked }
                 }
             }.windowAnchor(place.follow).textFieldStyle(.plain).textContentType(contentType).autocorrectionDisabled().writingToolsBehavior(.disabled)
 
             (text.isEmpty ? nil : copyLifetime).map { lifetime in
-                CopyButton(Text(.copySecret)) { NSPasteboard.general.writeSecret(text, expiringAfter: lifetime) != nil }.labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle))
-                    .actionPresentation(.icon)
+                CopyButton(Text(.copySecret)) { NSPasteboard.general.writeSecret(text, expiringAfter: lifetime, on: clock.timeline) != nil }.labelStyle(.iconOnly).imageScale(.small).buttonStyle(
+                    .surface(in: .circle)
+                ).actionPresentation(.icon)
             }
             let toggle: (title: LocalizedStringResource, symbol: String) = isRevealed ? (LocalizedStringResource.hideValue, "eye.slash") : (LocalizedStringResource.showValue, "eye")
             reveal == .never
                 ? nil
                 : IconButton(toggle.title, systemImage: toggle.symbol) {
-                    let (active, end) = (editor, NSRange(location: text.utf16.count, length: 0))
-                    (caret, isRevealed) = active?.hasMarkedText() == true ? (caret, isRevealed) : (active?.selectedRange() ?? (focus == nil ? end : nil), !isRevealed)
+                    let end = NSRange(location: text.utf16.count, length: 0)
+                    let range: NSRange? =
+                        switch (focus, selection?.indices) {
+                        case (.revealed, .selection(let range)?): NSRange(range, in: text)
+                        case (.masked, _): maskedEditor?.selectedRange() ?? end
+                        case (.toggle, _): nil
+                        default: end
+                        }
+                    let composing = (focus == .revealed || focus == .masked) && NSTextInputContext.isComposing
+                    (caret, isRevealed) = composing ? (caret, isRevealed) : (range, !isRevealed)
                 }.imageScale(.small).foregroundStyle(.theme(.secondary)).focused($focus, equals: .toggle).padding(.vertical, -theme.controls.fieldVerticalInset)
         }.fieldFrame().onChange(of: focus) { previous, current in
             switch (current, caret) {
-            case (.masked, let range?), (.revealed, let range?):
-                editor.map { editor in Range(range).map { editor.setSelectedRange(NSRange($0.clamped(to: 0..<editor.string.utf16.count))) } }
+            case (.revealed, let range?):
+                selection = Range(range, in: text).map { TextSelection(range: $0) }
                 caret = nil
+            case (.masked, let range?):
+                maskedEditor.map { editor in Range(range).map { editor.setSelectedRange(NSRange($0.clamped(to: 0..<editor.string.utf16.count))) } }
+                (selection, caret) = (nil, nil)
             default: conceal(when: reveal == .untilResigned && current == nil && previous != .masked)
             }
-        }.onChange(of: isEnabled && appearsActive) { _, isActive in conceal(when: reveal == .untilResigned && !isActive) }.onChange(of: reveal) { conceal(when: reveal == .never) }
+        }.onChange(of: isEnabled && appearsActive) { _, isActive in conceal(when: reveal == .untilResigned && !isActive) }.onChange(of: reveal) {
+            conceal(when: reveal == .never || reveal == .untilResigned && focus == nil)
+        }.onDisappear { conceal(when: reveal == .untilResigned) }
     }
 
-    private var editor: NSTextView? { focus == .masked || focus == .revealed ? (unsafe place.view?.window)?.firstResponder as? NSTextView : nil }
+    private var maskedEditor: NSTextView? {
+        place.view.flatMap { anchor in
+            let editor = (unsafe anchor.window)?.firstResponder as? NSTextView
+            let control = FocusRestoreStack.unwrapResponder(editor)
+            let overlaps = control.map { view in anchor.convert(anchor.bounds, to: view).intersects(view.bounds) } == true
+            return focus == .masked && overlaps ? editor : nil
+        }
+    }
 
-    private func conceal(when resigned: Bool) { (isRevealed, caret) = (isRevealed && !resigned, resigned ? nil : caret) }
+    private func conceal(when resigned: Bool) { (isRevealed, caret, selection) = resigned ? (false, nil, nil) : (isRevealed, caret, selection) }
 }
 
 @MainActor private final class SecretExpiry {

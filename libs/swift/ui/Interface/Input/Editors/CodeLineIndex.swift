@@ -57,11 +57,7 @@ struct CodeLineIndex: Equatable, Sendable {
 
     // --- [POSITIONS]
 
-    func lineStart(forLine line: Int) -> Int {
-        let clamped = min(max(line, 0), lineCount - 1)
-        let (index, local) = rope.find(at: clamped, in: LineCountMetric(), preferEnd: false)
-        return rope.offset(of: index, in: UTF16Metric()) + rope[index].prefixUTF16(upTo: local)
-    }
+    func lineStart(forLine line: Int) -> Int { lineRange(forLine: line).location }
 
     func lineIndex(atUTF16Offset offset: Int) -> Int {
         switch offset {

@@ -77,7 +77,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
         const float4 answered = colors.across(value, slope);
         const auto tinted = [&] {
             const int2 cell = metal::clamp(lattice.cell(place), int2(0), int2(lattice.counts) - 1);
-            const float4 tint = tints.read(lattice.texel(uint2(cell), picture.get_width()));
+            const float4 tint = tints.read(lattice.texel(uint2(cell), tints.get_width()));
             return float4(tint.rgb, tint.a * answered.a);
         };
         const float light = metal::is_null_texture(tones) ? 1.0F : metal::mix(settings.tones.x, settings.tones.y, graphics::charts::stretched(tones, at, extent)[uint(settings.tone) & 3U]);
@@ -234,7 +234,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
         const device uint* const counts = reinterpret_cast<const device uint*>(bins + cells) + (size_t(at.y) * settings.lattice.columns + at.x) * categories;
         return fold(Steps<chart_most_categories>(categories), Tint{float4(0.0F), 0.0F}, [&](const uint category, const Tint held) {
             const float count = float(counts[category]);
-            return count > 0.0F ? Tint{held.sum + premultiply(float4(knots[settings.category.first + category].value), count), held.count + count} : held;
+            return count > 0.0F ? Tint{held.sum + premultiply(float4(knots[size_t(settings.category.first) + category].value), count), held.count + count} : held;
         });
     };
     const Tint tint = graphics::charts::merged(settings.lattice, cell, told, [](const Tint own, const Tint beside, const float share) {

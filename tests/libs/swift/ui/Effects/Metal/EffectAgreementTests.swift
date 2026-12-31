@@ -1,5 +1,6 @@
 internal import Color
 internal import CoreGraphics
+internal import CoreImage
 internal import Fixtures
 internal import Imaging
 internal import ImagingLayout
@@ -14,7 +15,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-enum EffectRecipe: CaseIterable {
+enum EffectRecipe: String, CaseIterable, Codable {
     case blur, fillAtHalfInfluence, fillMultiplied, fillWithinABox, fillOfTheLightHalfOfAWarp, grade, warp, sort, sortAlongMotion
 
     func effects() throws(RenderingError) -> [any InlineSurfaceEffect & ComputeEffect] {
@@ -43,7 +44,7 @@ enum EffectRecipe: CaseIterable {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct EffectAgreementTests {
+@Suite(.gpu) struct EffectAgreementTests {
     private static let size = CGSize(width: 24, height: 16)
     private static let scale: CGFloat = 3
     private static let context = EffectContext(pixelLength: 1 / scale, destination: .sRGB)
@@ -56,7 +57,26 @@ struct EffectAgreementTests {
         return try Offscreen(scale: scale).raster(of: drawn, size: size)
     }
 
-    @Test(.gpu, arguments: EffectRecipe.allCases) func aViewAndATextureShowTheSamePicture(_ recipe: EffectRecipe) async throws {
+    @MainActor @Test(arguments: [false, true]) func aDrawingKeepsItsHighlightsAndStaysInsideItsCell(isPacked: Bool) async throws {
+        let bright = FieldPicture.made(
+            DrawnPicture.drawing(.init(1)) { context, size in
+                let area = CGRect(x: 0, y: 0, width: 3 * size.width, height: size.height)
+                context.fill(Path(area), with: .color(Color(.sRGBLinear, red: 1.5, green: 0, blue: 0)))
+            })
+        let clear = FieldPicture.made(DrawnPicture.drawing(.init(2)) { _, _ in })
+        let packed = try PackedPictures(isPacked ? [bright, clear] : [bright], in: EffectFrame(size: CGSize(width: 4, height: 4)))
+        let renderer = ImageRenderer(content: try #require(packed.image))
+        renderer.colorMode = .extendedLinear
+        renderer.allowedDynamicRange = nil
+        let image = CIImage(cgImage: try #require(renderer.cgImage))
+        let context = CIContext(options: [.workingFormat: CIFormat.RGBAf.rawValue])
+        let values = try await context.floatPixels(of: image, in: image.extent, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let actual = Raster(width: Int(image.extent.width), height: Int(image.extent.height), values: values)
+        let expected = Raster<SIMD4<Float>>(width: isPacked ? 10 : 4, height: 4) { x, _ in x < 4 ? SIMD4(1.5, 0, 0, 1) : .zero }
+        try actual.expect(matches: expected, within: 0.005)
+    }
+
+    @Test(arguments: EffectRecipe.allCases) func aViewAndATextureShowTheSamePicture(_ recipe: EffectRecipe) async throws {
         let effects = try recipe.effects()
         let card = try await Self.viewed([])
         let shown = try await Self.viewed(effects)

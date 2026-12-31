@@ -5,7 +5,7 @@ private import Synchronization
 
 final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     private struct State: Sendable {
-        var pending: Pending<Key, Element>
+        var pending: Pending<Key, Element>?
         var space: Deferred<Void, Never>?
     }
 
@@ -13,30 +13,35 @@ final class Backlog<Key: Hashable & Sendable, Element: Sendable>: Sendable {
     private let state: Mutex<State>
 
     init(capacity: Int = .max, limit: Int = .max) {
-        self.limit = limit
+        self.limit = max(1, limit)
         state = Mutex(State(pending: Pending(capacity: capacity)))
     }
 
     @discardableResult func append(_ element: Element, for key: Key?) -> Deferred<Void, Never>? {
         let (displaced, space) = state.withLock { held in
-            let displaced = held.pending.append(element, for: key)
-            held.space = key == nil && held.pending.unkeyed >= limit ? Deferred() : nil
+            let displaced = held.pending?.append(element, for: key)
+            held.space = held.pending?.unkeyed == limit ? Deferred() : nil
             return (displaced, held.space)
         }
         extendLifetime(displaced)
         return space
     }
 
+    func cancel() {
+        let (pending, space) = state.withLock { held in (held.pending.take(), held.space.take()) }
+        space?.resolve()
+        extendLifetime(pending)
+    }
+
     func next<Arrivals: AsyncIteratorProtocol>(after arrivals: inout Arrivals, isolation actor: isolated (any Actor)? = #isolation) async throws(Arrivals.Failure) -> (missed: Int, element: Element)? {
-        switch take() {
-        case let ready?: ready
-        case nil: try await arrivals.next(isolation: actor) == nil ? nil : next(after: &arrivals, isolation: actor)
-        }
+        var ready = take()
+        while ready == nil, case .some = try await arrivals.next(isolation: actor) { ready = take() }
+        return ready ?? take()
     }
 
     private func take() -> (missed: Int, element: Element)? {
         let (next, space) = state.withLock { held -> ((missed: Int, key: Key?, element: Element)?, Deferred<Void, Never>?) in
-            let next = Task.isCancelled ? nil : held.pending.popFirst()
+            let next = Task.isCancelled ? nil : held.pending?.popFirst()
             return (next, next.flatMap { next in next.key == nil ? held.space.take() : nil })
         }
         space?.resolve()
@@ -55,10 +60,11 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
 
     mutating func append(_ element: Element, for key: Key?) -> (key: Key?, element: Element)? {
         let isFull = key.map { key in positions[key] == nil && positions.count == capacity } == true
-        let vacated: Key? = isFull ? slots.lazy.compactMap { slot -> Key? in slot.record?.key }.first : key
+        let vacated = isFull ? positions.min { first, second in first.value &- head < second.value &- head }?.key : key
         let displaced = vacated.flatMap { key in positions.removeValue(forKey: key) }.flatMap { position in
-            slots[position &- head].missed += isFull ? 1 : 0
-            return slots[position &- head].record.take()
+            let index = position &- head
+            slots[index].missed = Int(clamping: UInt(slots[index].missed) + (isFull ? 1 : 0))
+            return slots[index].record.take()
         }
         insert((key, element), missed: 0)
         compact()
@@ -67,7 +73,7 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
 
     mutating func popFirst() -> (missed: Int, key: Key?, element: Element)? {
         slots.firstIndex { slot in slot.record != nil }.flatMap { index in
-            let missed = slots[...index].reduce(0) { missed, slot in missed + slot.missed }
+            let missed = slots[...index].reduce(0) { missed, slot in Int(clamping: UInt(missed) + UInt(slot.missed)) }
             let record = slots[index].record
             slots.removeFirst(index + 1)
             head &+= index + 1
@@ -95,10 +101,8 @@ private struct Pending<Key: Hashable & Sendable, Element: Sendable>: Sendable {
             slots.count < 2 * (positions.count + unkeyed)
             ? self
             : slots.reduce(into: (missed: 0, dense: Self(capacity: capacity))) { folded, slot in
-                switch slot.record {
-                case let record?: folded.dense.insert(record, missed: exchange(&folded.missed, with: 0) + slot.missed)
-                case nil: folded.missed += slot.missed
-                }
+                folded.missed = Int(clamping: UInt(folded.missed) + UInt(slot.missed))
+                slot.record.map { folded.dense.insert($0, missed: exchange(&folded.missed, with: 0)) }
             }.dense
     }
 }

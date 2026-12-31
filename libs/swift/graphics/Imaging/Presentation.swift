@@ -10,18 +10,11 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ImagePresentation: Sendable {
-    public struct ColorMapping: Sendable {
-        public var source: shading_color_pixel
-        public var destination: shading_color_pixel
-        public var highlights: HighlightMapping?
-        public var frame: UInt32
-
-        public init(from source: shading_color_pixel, to destination: shading_color_pixel, highlights: HighlightMapping? = nil, frame: UInt32 = 0) {
-            self.source = source
-            self.destination = destination
-            self.highlights = highlights
-            self.frame = frame
-        }
+    @MemberwiseInit(.public) public struct ColorMapping: Sendable {
+        @Init(label: "from") public var source: shading_color_pixel
+        @Init(label: "to") public var destination: shading_color_pixel
+        public var highlights: HighlightMapping? = nil
+        public var frame: UInt32 = 0
 
         fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> imaging_present_color {
             let peaks = try highlights?.peaks() ?? (source: 0, destination: 0)
@@ -69,7 +62,7 @@ internal import simd
             try RenderingError.require(depth.device === source.device, .sameDevice)
             try RenderingError.require(depth.textureType == .type2D, .textureType(.type2D))
             try RenderingError.requireDisjoint([depth], from: target)
-            try RenderingError.require(projection.silhouette_threshold >= 0, .parameters)
+            try RenderingError.require(projection.silhouette_threshold.isFinite && projection.silhouette_threshold >= 0, .parameters)
             record.worn = 1
         case nil:
             try RenderingError.require(projection.sheet_depth.isFinite && projection.sheet_depth > 0, .parameters)

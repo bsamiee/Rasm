@@ -48,6 +48,7 @@ public struct ScratchArena: ~Copyable, Sendable {
     }
 
     public mutating func allocate<Element: BitwiseCopyable>(_ values: Span<Element>, alignment: Int = MemoryLayout<Element>.alignment) throws(RenderingError) -> ScratchSlice {
+        try RenderingError.require(alignment > 0 && alignment.nonzeroBitCount == 1, .parameters)
         let limit = device.maxBufferLength / MemoryLayout<Element>.stride
         try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
         let slice = try reserve(values.count * MemoryLayout<Element>.stride, alignment: max(alignment, MemoryLayout<Element>.alignment))
@@ -58,7 +59,7 @@ public struct ScratchArena: ~Copyable, Sendable {
     private mutating func reserve(_ byteCount: Int, alignment: Int) throws(RenderingError) -> ScratchSlice {
         let bytes = max(byteCount, 1)
         let limit = device.maxBufferLength
-        let alignment = min(max(alignment, MemoryLayout<SIMD4<UInt32>>.alignment), limit).nextPowerOfTwo
+        let alignment = max(alignment, MemoryLayout<SIMD4<UInt32>>.alignment)
         try RenderingError.require(bytes <= limit - (alignment - 1), .capacity(max(bytes, alignment), limit: limit))
         func offset(in buffer: any MTLBuffer, after end: Int) -> Int { end + Int((0 &- (buffer.gpuAddress &+ UInt64(end))) & UInt64(alignment - 1)) }
         switch active.map({ ($0.slab, offset(in: $0.slab, after: $0.end)) }) {
@@ -66,8 +67,8 @@ public struct ScratchArena: ~Copyable, Sendable {
             active = (slab, start + bytes)
             return ScratchSlice(buffer: slab, offset: start, byteCount: byteCount)
         default:
-            let next = min(active.map { active in 2 * active.slab.length } ?? initialCapacity, limit)
-            let needed = bytes + alignment - 1
+            let next = active.map { active in active.slab.length + min(active.slab.length, limit - active.slab.length) } ?? min(initialCapacity, limit)
+            let needed = bytes + (alignment - 1)
             let length = needed > next ? min(needed.nextPowerOfTwo, limit) : next
             let slab = try slabs.lend(length) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: length, options: .storageModeShared, label: "Scratch") }
             let start = offset(in: slab, after: 0)
@@ -83,7 +84,10 @@ public struct ScratchArena: ~Copyable, Sendable {
         slabs.beginFrame()
     }
 
-    mutating func discardFrame() { slabs.discardFrame() }
+    mutating func discardFrame() {
+        active = nil
+        slabs.discardFrame()
+    }
 
     mutating func removeAll() {
         active = nil

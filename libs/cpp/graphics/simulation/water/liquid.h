@@ -108,7 +108,7 @@ extern "C" {
 // --- [PASS_ORDER]
 
 [[gnu::nothrow]] MEANING("Advance liquid parcels and their affine motion through an incompressible grid. Supply parcels to draw without advancing") RECORD(simulation_liquid_role) size_t
-    simulation_liquid_plan(const simulation_liquid_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    simulation_liquid_plan(const simulation_liquid_step* frame, SCHEDULING_OUTPUT);
 
 // --- [SOLVER]
 

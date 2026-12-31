@@ -73,8 +73,11 @@ internal import MemberwiseInit
 
     private func suggestions(for text: String, locale: Locale) -> (entries: [String], count: Int) {
         let matcher = SearchMatcher(text, locale: locale)
-        let breaker = WordBreaker(locale: matcher.folding.locale)
-        let spelled = SearchMatcher.select(candidates, limit: nearestLimit) { matcher.isEmpty ? 0 : matcher.hit(in: SearchableCandidate(title: $0), breaker: breaker)?.distance }
+        lazy var breaker = WordBreaker(locale: matcher.folding.locale)
+        let spelled =
+            matcher.isEmpty
+            ? (entries: Array(candidates.prefix(max(0, nearestLimit))), count: candidates.count)
+            : SearchMatcher.select(candidates, limit: nearestLimit) { matcher.hit(in: SearchableCandidate(title: $0), breaker: breaker)?.distance }
         return spelled.count == 0 ? misspellings(of: text.lowercased()) : spelled
     }
 

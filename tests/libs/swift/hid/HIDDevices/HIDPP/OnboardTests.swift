@@ -23,7 +23,8 @@ private let refusedChanges: [(changes: [HIDPP.Profile.Change], issues: [HIDPP.Pr
             .button(index: 3, shifted: false, assignment: .mouse(4)), .button(index: 3, shifted: false, assignment: .consumer(0x0224)), .button(index: 2, shifted: true, assignment: .mouse(2)),
             .name("ABCDEFGHIJKLMNOPQRSTUVW🖱")
         ], [.conflict(0, 1), .unsupported(2), .invalid(3)]
-    ), ([.name("A\0B"), .reportInterval(0), .shiftedDPIIndex(5), .resolution(index: 2, dpi: 0)], [.invalid(0), .invalid(1), .invalid(2), .invalid(3)])
+    ), ([.name("Café"), .name("Cafe\u{301}")], [.conflict(0, 1)]),
+    ([.name("A\0B"), .reportInterval(0), .shiftedDPIIndex(5), .resolution(index: 2, dpi: 0)], [.invalid(0), .invalid(1), .invalid(2), .invalid(3)])
 ]
 
 private let refusedStores: [(index: UInt8, prior: [Exchange], live: [Exchange], error: DeviceError)] = [
@@ -36,7 +37,10 @@ private let refusedStores: [(index: UInt8, prior: [Exchange], live: [Exchange], 
 private func erased(_ count: Int) -> String { Array(repeating: "FF", count: count).joined(separator: " ") }
 
 private func edited(_ edits: KeyValuePairs<Int, String>) -> Data {
-    edits.reduce(into: capturedSector) { sector, edit in sector.replaceSubrange(edit.key..<(edit.key + wire(edit.value).count), with: wire(edit.value)) }
+    edits.reduce(into: capturedSector) { sector, edit in
+        let bytes = wire(edit.value)
+        sector.replaceSubrange(edit.key..<(edit.key + bytes.count), with: bytes)
+    }
 }
 
 private func onboard(mode: String = "01", selected: String = "02", layout: String = "0A", entries: String = "00 01 00 00 00 02 01 00 FF FF") -> [Exchange] {
@@ -150,8 +154,8 @@ private func dpiIndex(_ index: String) -> Exchange { "11 FF 12 Bt > 11 FF 12 Bt 
             let edit = try await mouse.store(edits, expecting: mouse.profile(at: 2, until: deadline), until: deadline)
             let attempt = try #require(edit.attempt)
             #expect(attempt.stopped == nil)
-            #expect(attempt.writes.map(\.storage) == Array(repeating: .sector(2), count: 18))
-            #expect(attempt.writes.flatMap(\.fields).compactMap { field in field as? HIDPP.Field } == Array(repeating: .profileData, count: 18))
+            #expect(attempt.writes.map(\.storage) == Array(repeating: .sector(2), count: store.count))
+            #expect(attempt.writes.map(\.fields) as? [[HIDPP.Field]] == Array(repeating: [.profileData], count: store.count))
             expectNoDifference(hex(attempt.prior.image), hex(capturedSector))
             expectNoDifference(hex(try attempt.readback.get().image), hex(storedSector))
             #expect(edit.matchesRequestedImage == true)

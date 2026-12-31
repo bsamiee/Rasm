@@ -1,5 +1,6 @@
 public import Color
 public import CoreGraphics
+public import Desktop
 public import Effects
 internal import MemberwiseInit
 public import Rendering
@@ -16,14 +17,23 @@ public import SwiftUI
         public var nearestSamplingMinimumZoom: CGFloat = 2
         public var pixelGrid: CanvasGridPolicy? = CanvasGridPolicy.pixelGrid
         public var maximumPreviewPixelDimension: Int = 2_560
+        public var rubberBand: RubberBand? = .standard
+        public var zoomTapCount: Int = 2
+        public var zoomInputKinds: GestureInputKinds = [.pointer, .directTouch]
+        public var showsZoomPointer: Bool = true
     }
 
     public static let standard = Self()
     public static let defaultSnappingViewportRadii: ClosedRange<CGFloat> = 8...12
     public static let defaultSnappingSwitchingDistance: CGFloat = 2
+    public static let defaultAlignmentTolerance: CGFloat = 6
+    public static let defaultAlignmentSearchMargin: CGFloat = 400
 
     public var grid: CanvasGridPolicy = CanvasGridPolicy.standard
     public var wheelPolicy: CanvasWheelPolicy = CanvasWheelPolicy.standard
+    public var deceleration: DecelerationCurve = DecelerationCurve()
+    public var coastStopThreshold: Double = 0.5
+    public var touchReleaseWindow: Duration = VelocityEstimator.Method.window().span
     public var panDragMinimumDistance: CGFloat = 10
     public var handleDragMinimumDistance: CGFloat = 0
     public var keyboardNudgeStep: CGFloat = 1
@@ -62,7 +72,10 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var canvasStyle: CanvasStyle = .standard }
+extension EnvironmentValues {
+    @Entry public var canvasStyle: CanvasStyle = .standard
+    @Entry public var canvasNavigation: CanvasNavigation = .standard
+}
 
 extension View { public func canvasStyle(_ style: CanvasStyle) -> some View { environment(\.canvasStyle, style) } }
 

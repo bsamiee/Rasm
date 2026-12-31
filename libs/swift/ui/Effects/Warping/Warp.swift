@@ -25,6 +25,7 @@ public protocol WarpStep: DrawnEffect {
 
 extension WarpStep {
     public var drivers: EffectDriver { share.drivers }
+    public var authoredColors: [EffectColor] { share.authoredColors }
     public var share: Varying { 1 }
     public var border: Warp.Border { .open }
     public var edges: Warp.Edges { .mirrored }
@@ -88,7 +89,11 @@ public struct Warp: DrawnEffect {
         let frame: EffectFrame
         var map: WarpMap
 
-        var record: AuthoredRecord { map.step(share: step.share, border: step.border) }
+        func record() throws(RenderingError) -> AuthoredRecord {
+            let record = try map.step(share: step.share, border: step.border)
+            try RenderingError.require(count: record.members.count, within: 0...Int(imaging_warp_most_answers), at: "steps[\(index)]", of: "values that follow a field")
+            return record
+        }
     }
 
     private struct Reading: Hashable {
@@ -119,6 +124,7 @@ public struct Warp: DrawnEffect {
     }
 
     public var drivers: EffectDriver { EffectDriver(steps.map(\.step.drivers)).union(outer) }
+    public var authoredColors: [EffectColor] { steps.flatMap(\.step.authoredColors) + numbers.flatMap(\.following.authoredColors) + share.authoredColors }
 
     private var outer: EffectDriver { EffectDriver(numbers.map(\.following.field.drivers)).union(share.drivers) }
 
@@ -154,9 +160,7 @@ public struct Warp: DrawnEffect {
         let whole = imaging_warp_box(low: .zero, high: extent)
         var (sampling, bytes) = (stated, chains.dropFirst().reduce(chains[0]) { chain, next in chain.followed(by: next) }.bytes)
         (sampling.moments, bytes.count) = (UInt32(chains.count), RecordArena.aligned(bytes.count))
-        let farthest = withUnsafePointer(to: sampling) { sampling in
-            unsafe bytes.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, whole).farthest }
-        }
+        let farthest = unsafe imaging_warp_reach(&sampling, bytes.bytes, extent, whole).farthest
         return simd_min(farthest, extent)
     }
 
@@ -165,12 +169,9 @@ public struct Warp: DrawnEffect {
         let undrawn = numbers.first { number in number.record != Self.record && !places.contains { place in place.map.record == number.record } }
         let maps = moments.firstNonNil { places in RenderingError.Refusal.count(places.count, within: 0...Int(imaging_warp_most_maps), at: "steps", of: "maps at one moment") }
         let rows = places.firstNonNil { place in RenderingError.Refusal.count(place.map.rows, within: 0...Int(imaging_warp_most_rows), at: "steps[\(place.index)]", of: "rows") }
-        let answers = places.firstNonNil { place in
-            RenderingError.Refusal.count(place.record.members.count, within: 0...Int(imaging_warp_most_answers), at: "steps[\(place.index)]", of: "values that follow a field")
-        }
         let pictures: RenderingError? = isHeld ? nil : places.map(\.map.picture).shared.refusal
         let long: RenderingError? = rows.map { rows in isHeld ? .refused(rows) : .textureInputs }
-        let faults: [RenderingError?] = [places.firstNonNil(\.map.refusal), undrawn?.absent, maps.map(RenderingError.refused), long, answers.map(RenderingError.refused), pictures]
+        let faults: [RenderingError?] = [places.firstNonNil(\.map.refusal), undrawn?.absent, maps.map(RenderingError.refused), long, pictures]
         return faults.firstNonNil(\.self)
     }
 
@@ -189,24 +190,26 @@ public struct Warp: DrawnEffect {
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        let reaches: [PictureWindows.Reach] = moments(in: frame, of: sampled(in: frame)).map { places in
-            places.compactMap(\.map.measures).reduce(PictureWindows.Reach.zero) { held, next in held + next }
-        }
+        let sampling = sampled(in: frame)
+        let moments = moments(in: frame, of: sampling)
+        let reaches: [PictureWindows.Reach] = moments.map { places in places.compactMap(\.map.measures).reduce(PictureWindows.Reach.zero) { held, next in held + next } }
         let measured: PictureWindows.Reach = reaches.reduce(.zero) { held, next in held.covering(next) }
-        return try reach(of: draws(in: frame), in: frame) + measured
+        return try reach(of: [drawn(moments, by: sampling, in: frame, isHeld: false)], in: frame) + measured
     }
 
     private func drawn(_ moments: [[Place]], by sampling: imaging_warp_sampling, in frame: EffectFrame, isHeld: Bool) -> EffectDraw {
         let (extent, places) = (frame.bounds.size.extent, Array(moments.joined()))
         let refusal = refusal(of: moments, isHeld: isHeld)
-        func chain(_ places: some Collection<Place>) -> AuthoredRecord { .step(places.map(\.record)) }
-        func warped() -> EffectDraw {
-            let chains: [AuthoredRecord] = moments.map { places in chain(places) }
-            let measured: [[AuthoredRecord]] = moments.flatMap { places -> [[AuthoredRecord]] in
-                places.indices.filter { index in places[index].map.measures != nil }.map { last in [chain(places[...last])] }
+        func warped() throws(RenderingError) -> EffectDraw {
+            let records = try moments.map { places throws(RenderingError) in try places.map { place throws(RenderingError) in try place.record() } }
+            let chains = try records.map { rows throws(RenderingError) in try AuthoredRecord.step(rows) }
+            let measured = try moments.indices.map { index throws(RenderingError) in
+                let places = moments[index]
+                return try places.indices.filter { last in places[last].map.measures != nil }.map { last throws(RenderingError) in
+                    reach(of: sampling, over: [try .step(records[index][...last])], extent: extent)
+                }
             }
-            let reaches: [SIMD2<Float>] = ([chains] + measured).map { chains in reach(of: sampling, over: chains, extent: extent) }
-            let farthest: SIMD2<Float> = reaches.reduce(.zero) { farthest, reach in simd_max(farthest, reach) }
+            let farthest = measured.joined().reduce(reach(of: sampling, over: chains, extent: extent)) { farthest, reach in simd_max(farthest, reach) }
             let record = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
             let picture: FieldPicture? = isHeld ? nil : places.map(\.map.picture).shared.picture
             let draw = EffectDraw(
@@ -217,7 +220,11 @@ public struct Warp: DrawnEffect {
         return switch refusal {
         case _ where places.isEmpty: .unchanged
         case let refusal?: EffectDraw.unchanged.refused(by: refusal)
-        case nil: warped()
+        case nil:
+            switch Result(catching: warped) {
+            case .success(let draw): draw
+            case .failure(let error): EffectDraw.unchanged.refused(by: error)
+            }
         }
     }
 

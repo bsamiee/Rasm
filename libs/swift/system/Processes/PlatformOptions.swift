@@ -20,14 +20,18 @@ extension PlatformOptions {
     }
 
     public func spawning(startSuspended: Bool = false, inheriting descriptors: [FileDescriptor] = []) -> Self {
-        let suspension = startSuspended ? Int16(POSIX_SPAWN_START_SUSPENDED) : 0
+        let suspension = startSuspended ? Int16(POSIX_SPAWN_START_SUSPENDED) : nil
         var options = self
         let configured = unsafe preSpawnProcessConfigurator
         unsafe options.preSpawnProcessConfigurator = { attributes, actions in
             try unsafe configured?(&attributes, &actions)
-            var flags: Int16 = 0
-            try checkPOSIX(unsafe posix_spawnattr_getflags(&attributes, &flags))
-            try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags | suspension))
+            switch suspension {
+            case let flag?:
+                var flags: Int16 = 0
+                try checkPOSIX(unsafe posix_spawnattr_getflags(&attributes, &flags))
+                try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags | flag))
+            case nil: break
+            }
             try descriptors.forEach { descriptor in try checkPOSIX(unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)) }
         }
         return startSuspended || !descriptors.isEmpty ? options : self

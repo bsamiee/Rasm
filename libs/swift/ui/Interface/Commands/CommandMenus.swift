@@ -44,28 +44,30 @@ public struct CommandMenus: Commands {
     }
 
     private let catalog: [CommandSection]
-    private let shortcuts: [Command.ID: [CommandShortcut]]
+    private let inventory: CommandInventory
 
-    public init(_ catalog: [CommandSection] = [], shortcuts: [Command.ID: [CommandShortcut]] = [:]) { (self.catalog, self.shortcuts) = (catalog, shortcuts) }
+    public init(_ catalog: [CommandSection] = [], shortcuts: [Command.ID: [CommandShortcut]] = [:]) {
+        self.catalog = catalog
+        inventory = CommandInventory(catalog.flatMap(\.commands), shortcuts: shortcuts)
+    }
 
     public var body: some Commands {
-        let menus = Self.menus(of: catalog, shortcuts: shortcuts, in: .shared)
+        let menus = Self.menus(of: catalog, inventory: inventory, in: .shared)
         Menus(menus: menus[...])
     }
 
-    static func menus(of catalog: [CommandSection], shortcuts: [Command.ID: [CommandShortcut]] = [:], in routing: KeyWindowCommands) -> [Menu] {
+    static func menus(of catalog: [CommandSection], inventory: CommandInventory? = nil, in routing: KeyWindowCommands) -> [Menu] {
         let offered = routing.centers.flatMap { center in
             center.groups.map { group in
                 let commands = group.ids.compactMap { id in routing.owner(of: id) === center ? center.inventory[id] : nil }
-                let entries = commands.map { command in Entry(command: command, center: center, shortcut: routing.available(center.inventory.shortcut(for: command), in: center)) }
+                let entries = commands.map { command in Entry(command: command, center: center, shortcut: routing.shortcut(for: command, from: center.inventory, in: center)) }
                 return Menu(title: group.title, placement: center.placement(of: group), entries: entries)
             }
         }
         let live = Dictionary(offered.flatMap(\.entries).map { entry in (entry.id, entry) }, uniquingKeysWith: { first, _ in first })
-        let declared = CommandInventory(catalog.flatMap(\.commands), shortcuts: shortcuts)
+        let declared = inventory ?? CommandInventory(catalog.flatMap(\.commands))
         let standing = catalog.map { section in
-            let entries = section.commands.compactMap { command in
-                live[command.id] ?? declared[command.id].map { Entry(command: $0, center: nil, shortcut: routing.available(declared.shortcut(for: $0))) }
+            let entries = section.commands.compactMap { command in live[command.id] ?? declared[command.id].map { Entry(command: $0, center: nil, shortcut: routing.shortcut(for: $0, from: declared)) }
             }
             return Menu(title: section.title, placement: section.placement, entries: entries)
         }
@@ -143,7 +145,7 @@ struct CommandLabel: View {
             Label {
                 Text(command.title)
             } icon: {
-                SystemSymbol(symbol).resolved.image
+                SystemSymbol(symbol).resolved.image.accessibilityHidden(true)
             }
         case nil: Text(command.title)
         }

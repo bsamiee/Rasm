@@ -127,28 +127,36 @@ public struct EffectBudget: Hashable, Sendable {
 }
 
 struct EffectPolicy: DynamicProperty {
-    @Environment(\.renderActivity) var activity
+    private var renderLoad = RenderLoad()
     @Environment(\.motionPolicy) var motion
-    @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedUsage
-    @Environment(\.renderActivityPolicy) private var activityPolicy
-    @Environment(\.powerMonitor) private var powerMonitor
     @Environment(\.effectBudgets) private var budgets
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.effectTime) var heldTime
 
     @MainActor var isWindowVisible: Bool { windowVisibility?.isEffectivelyVisible ?? true }
-    @MainActor var effectiveActivity: RenderActivity { activity.merged(with: activityPolicy.activity(under: load)) }
     @MainActor var headroom: Float { Float(windowObserver?.screenHeadroom ?? 1) }
-    @MainActor var budget: EffectBudget { budget() }
+    @MainActor var budget: EffectBudget { resolved().budget }
 
-    @MainActor private var load: PowerMonitor.Load { (powerMonitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage) }
     @MainActor private var windowVisibility: WindowVisibility? { windowObserver?.visibility }
 
-    @MainActor func budget(isVisible: Bool = true) -> EffectBudget {
+    @MainActor func resolved(isVisible: Bool = true) -> (activity: RenderActivity, budget: EffectBudget) {
+        let (activity, resolve) = resolution(isVisible: isVisible)
+        return (activity, resolve(nil))
+    }
+
+    @MainActor func resolution(isVisible: Bool) -> (activity: RenderActivity, budget: (SurfaceCapabilities?) -> EffectBudget) {
+        let (load, effectiveActivity) = renderLoad.resolved
         let demand = EffectFrameDemand(renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, motionPolicy: motion, load: load)
-        let resolved = EffectBudget.resolve(demand: demand, configuration: budgets)
-        return heldTime == nil ? resolved : resolved.with(activity: .paused)
+        return (
+            effectiveActivity,
+            { [budgets, heldTime] display in
+                var request = demand
+                (request.capabilities, request.requiresInteractiveMetal) = (display, display != nil)
+                let resolved = EffectBudget.resolve(demand: request, configuration: budgets)
+                return heldTime == nil ? resolved : resolved.with(activity: .paused)
+            }
+        )
     }
 }
 

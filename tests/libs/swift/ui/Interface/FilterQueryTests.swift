@@ -21,7 +21,7 @@ private struct Record: Sendable {
     let score: Int
     let ratio: Double
     let due: Date?
-    let status: String
+    let status: String?
     let tags: Set<String>
     let done: Bool
 }
@@ -50,15 +50,17 @@ struct FilterQueryTests {
             (.score, .number(.init(.equal, 4.5)), [false, false]), (.score, .number(.init(.notEqual, 4.5)), [true, true]), (.score, .number(.init(.less, 4.5)), [false, true]),
             (.score, .number(.init(.atMost, 4.5)), [false, true]), (.score, .number(.init(.greater, 4.5)), [true, false]), (.score, .number(.init(.atLeast, 4.5)), [true, false]),
             (.score, .number(.init(.atMost, 4)), [false, true]), (.score, .number(.init(.greater, 4)), [true, false]), (.score, .number(.init(.atLeast, 5)), [true, false]),
-            (.score, .number(.init(between: 4.2...5)), [true, false]), (.ratio, .number(.init(between: 0.25...0.3)), [false, true]), (.due, .date(.init(.equal, day(0, hour: 23))), [true, false]),
-            (.due, .date(.init(.notEqual, day(0))), [false, true]), (.due, .date(.init(.less, day(0, hour: 23))), [false, false]), (.due, .date(.init(.less, day(1))), [true, false]),
-            (.due, .date(.init(.greater, day(0))), [false, false]), (.due, .date(.init(.atMost, day(0))), [true, false]), (.due, .date(.init(between: day(-1)...day(0))), [true, false]),
-            (.due, .date(.init(between: day(-2)...day(-1))), [false, false]), (.status, .choice(.init(["open"])), [true, false]), (.status, .choice(.init(["open"], excludes: true)), [false, true]),
-            (.status, .choice(.init()), [true, true]), (.tags, .choice(.init(["ui"])), [true, false]), (.tags, .choice(.init(["ui"], excludes: true)), [false, true]),
-            (.done, .flag(true), [false, true]), (.done, .number(.init(.equal, 1)), [false, false])
+            (.score, .number(.init(between: 4.2...5)), [true, false]), (.score, .number(.init(between: 4.5...Double.greatestFiniteMagnitude)), [true, false]),
+            (.score, .number(.init(between: -Double.greatestFiniteMagnitude...4.5)), [false, true]), (.ratio, .number(.init(between: 0.25...0.3)), [false, true]),
+            (.due, .date(.init(.equal, day(0, hour: 23))), [true, false]), (.due, .date(.init(.notEqual, day(0))), [false, true]), (.due, .date(.init(.less, day(0, hour: 23))), [false, false]),
+            (.due, .date(.init(.less, day(1))), [true, false]), (.due, .date(.init(.greater, day(0))), [false, false]), (.due, .date(.init(.atMost, day(0))), [true, false]),
+            (.due, .date(.init(between: day(-1)...day(0))), [true, false]), (.due, .date(.init(between: day(-2)...day(-1))), [false, false]), (.status, .choice(.init(["open"])), [true, false]),
+            (.status, .choice(.init(["open"], excludes: true)), [false, true]), (.status, .choice(.init()), [true, true]), (.tags, .choice(.init(["ui"])), [true, false]),
+            (.tags, .choice(.init(["ui"], excludes: true)), [false, true]), (.done, .flag(true), [false, true]), (.done, .number(.init(.equal, 1)), [false, false])
         ] as [(Field, FilterCondition, [Bool])]) private func conditionsAdmitAndRefuseByTheirRelation(field: Field, condition: FilterCondition, admitted: [Bool]) throws
     {
-        let predicate = FilterQuery<Field>(criteria: [.init(fieldID: field, condition: condition)]).predicate(over: Record.fields, calendar: calendar)
+        let predicate = FilterQuery<Field>(criteria: [.init(fieldID: field, condition: condition)]).predicate(
+            over: Record.fields, calendar: calendar, locale: Locale(identifier: "en_US"), now: .testEpoch)
         expectNoDifference(try records.map(predicate.evaluate), admitted)
     }
 
@@ -69,7 +71,7 @@ struct FilterQueryTests {
         let interval = try #require(period.interval(at: day(0, hour: 15), in: calendar))
         expectNoDifference([interval.start, interval.end], [start, end])
         let predicate = FilterQuery<Field>(criteria: [.init(fieldID: .due, condition: .period(period))]).predicate(over: Record.fields, calendar: calendar, now: day(0, hour: 15))
-        expectNoDifference(try predicate.evaluate(records[0]), interval.start <= day(0, hour: 9) && day(0, hour: 9) < interval.end)
+        expectNoDifference(try records.map(predicate.evaluate), [start <= day(0, hour: 9) && day(0, hour: 9) < end, false])
     }
 
     @Test(arguments: [(FilterRelation.equal, [false, true]), (.notEqual, [true, false]), (.greater, [true, false]), (.atMost, [false, true]), (.between, [true, true])])
@@ -111,12 +113,13 @@ struct FilterQueryTests {
         expectNoDifference(try stored.filtered(records, over: Record.fields, searching: \.title, calendar: calendar).map(\.title), ["Café Launch"])
     }
 
-    @Test(arguments: [(FilterCondition.Comparison(between: 2.0...4.0), 5.0, 1.0, 5.0...5.0, 1.0...4.0), (FilterCondition.Comparison(.less, 2.0), 5.0, 1.0, 5.0...5.0, 1.0...2.0)])
-    func movingOneEndCarriesTheOther(start: FilterCondition.Comparison<Double>, lower: Double, upper: Double, raised: ClosedRange<Double>, lowered: ClosedRange<Double>) {
+    @Test(arguments: [(FilterCondition.Comparison(between: 2.0...4.0), 1.0...4.0), (FilterCondition.Comparison(.less, 2.0), 1.0...1.0)]) func movingOneEndCarriesTheOther(
+        start: FilterCondition.Comparison<Double>, lowered: ClosedRange<Double>
+    ) {
         var (up, down) = (start, start)
-        up.value = lower
-        down.value = upper
-        expectNoDifference([up.range, down.range], [raised, start.relation == .between ? lowered : upper...upper])
+        up.value = 5
+        down.value = 1
+        expectNoDifference([up.range, down.range], [5...5, lowered])
     }
 
     @Test(arguments: [(.less, .greatestFiniteMagnitude, true), (.equal, 9_223_372_036_854_775_808, false), (.greater, -.greatestFiniteMagnitude, true)] as [(FilterRelation, Double, Bool)])
@@ -126,14 +129,43 @@ struct FilterQueryTests {
         expectNoDifference(try predicate.evaluate(record), isAdmitted)
     }
 
-    @Test(arguments: [(.equals, "I"), (.contains, "xIx"), (.startsWith, "Ix"), (.endsWith, "xI")] as [(FilterCondition.Match.Relation, String)]) func aLetterMatchesByTheCaseRulesOfItsLanguage(
-        relation: FilterCondition.Match.Relation, title: String
-    ) throws {
-        let record = Record(title: title, score: 0, ratio: 0, due: nil, status: "", tags: [], done: false)
-        let predicates = [("en_US", "i"), ("tr_TR", "i"), ("tr_TR", "ı")].map { locale, text in
-            FilterQuery<Field>(criteria: [.init(fieldID: .title, condition: .text(.init(relation, text)))]).predicate(over: Record.fields, calendar: calendar, locale: Locale(identifier: locale))
+    @Test(arguments: [
+        (FilterCondition.Match.Relation.equals, "I", [true, false, true]), (.contains, "xIx", [true, false, true]), (.doesNotContain, "xIx", [false, true, false]),
+        (.startsWith, "Ix", [true, false, true]), (.endsWith, "xI", [true, false, true]), (.startsWith, "xI", [false, false, false]), (.endsWith, "Ix", [false, false, false])
+    ]) func aLetterMatchesByTheCaseRulesOfItsLanguage(relation: FilterCondition.Match.Relation, title: String, expected: [Bool]) throws {
+        let sample = Record(title: title, score: 0, ratio: 0, due: nil, status: title, tags: [], done: false)
+        try [Field.title, .status].forEach { field in
+            let cases = [("en_US", "i"), ("tr_TR", "i"), ("tr_TR", "ı")].map { identifier, text in
+                (FilterQuery<Field>(criteria: [.init(fieldID: field, condition: .text(.init(relation, text)))]), Locale(identifier: identifier))
+            }
+            let predicates = cases.map { query, locale in query.predicate(over: Record.fields, calendar: calendar, locale: locale, now: .testEpoch) }
+            let found = try cases.map { query, locale in try query.filtered([sample], over: Record.fields, searching: \.title, calendar: calendar, locale: locale, now: .testEpoch).count }
+            expectNoDifference(found, expected.map { $0 ? 1 : 0 })
+            expectNoDifference(try predicates.map { predicate in try predicate.evaluate(sample) }, expected)
         }
-        expectNoDifference(try predicates.map { predicate in try predicate.evaluate(record) }, [true, false, true])
+    }
+
+    @Test(arguments: [(FilterCondition.Match(.isEmpty), [true, true, true, false]), (.init(.equals, ""), [true, true, true, true]), (.init(.doesNotContain, "x"), [true, true, true, false])])
+    func anEmptyCriterionAndAnEmptyFieldHaveDifferentMeanings(match: FilterCondition.Match, expected: [Bool]) throws {
+        let query = FilterQuery<Field>(criteria: [.init(fieldID: .status, condition: .text(match))])
+        let predicate = query.predicate(over: Record.fields, calendar: calendar, locale: Locale(identifier: "en_US"), now: .testEpoch)
+        let samples = [nil, "", " \t", "x"].map { status in Record(title: "", score: 0, ratio: 0, due: nil, status: status, tags: [], done: false) }
+        expectNoDifference(try samples.map { sample in try predicate.evaluate(sample) }, expected)
+    }
+
+    @Test(arguments: [(" \n", [], [5]), ("audit", [5], []), ("launch", [5], [5])] as [(String, [Int], [Int])]) func searchReadsOnlyEligibleRecordsWhenThereAreWords(
+        text: String, reads: [Int], matches: [Int]
+    ) throws {
+        let query = FilterQuery<Field>(searchText: text, criteria: [.init(fieldID: .done, condition: .flag(false))])
+        var visited: [Int] = []
+        let results = try query.filtered(
+            records, over: Record.fields,
+            searching: { record in
+                visited.append(record.score)
+                return record.title
+            }, calendar: calendar, locale: Locale(identifier: "en_US"), now: .testEpoch)
+        expectNoDifference(visited, reads)
+        expectNoDifference(results.map(\.score), matches)
     }
 
     @Test(arguments: [("en_US", ["Istanbul", "İzmir"]), ("tr_TR", ["İzmir"])]) func aSearchFollowsTheCaseRulesOfItsLanguage(locale: String, found: [String]) throws {

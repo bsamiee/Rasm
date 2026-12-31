@@ -141,7 +141,9 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
 
         func tokenField(_: NSTokenField, completionsForSubstring text: String, indexOfToken _: Int, indexOfSelectedItem selected: UnsafeMutablePointer<Int>?) -> [Any]? {
             unsafe selected?.pointee = -1
-            return host.suggestions(text).filter { [kept] token in !kept.contains(token) }.map(host.list.label)
+            let shown = Set(kept)
+            let candidates = shown.count < host.list.limit ?? .max ? host.suggestions(text) : []
+            return candidates.lazy.filter { !shown.contains($0) }.uniqued().map(host.list.label)
         }
 
         func tokenField(_: NSTokenField, writeRepresentedObjects entries: [Any], to pasteboard: NSPasteboard) -> Bool {

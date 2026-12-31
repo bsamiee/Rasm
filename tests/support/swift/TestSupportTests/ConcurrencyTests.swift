@@ -117,7 +117,8 @@ internal import Testing
 
     // --- [SERVICE]
 
-    @Test(arguments: [Result<Int, Refusal>.success(8_080), .failure(Refusal("body"))]) func aServiceClosesBeforeItsBodyReturns(answer: Result<Int, Refusal>) async throws {
+    @Test(arguments: [true, false]) func aServiceClosesBeforeItsBodyReturns(succeeds: Bool) async throws {
+        let answer: Result<Int, Refusal> = succeeds ? .success(8_080) : .failure(Refusal("body"))
         let closing = Deferred<Void, Never>()
         let release = Deferred<Void, Never>()
         let returned = Atomic(false)

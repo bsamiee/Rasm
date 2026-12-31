@@ -37,12 +37,20 @@ struct SurfaceCapabilitiesTests {
         expectNoDifference(SurfaceCapabilities(maximumFramesPerSecond: 120, potentialHeadroom: 4).fallbacks(for: asked), [])
     }
 
-    @Test(arguments: [(6, 1, 1), (2, 4, 2), (6, 4, 4)] as [(Float, Float, Float)]) func aPictureIsShownNoBrighterThanItAsksOrItsDisplayAllows(asked: Float, allowed: Float, shown: Float) {
-        let pixels = PixelContract(dynamicRange: .edr(headroom: asked))
-        let capabilities = SurfaceCapabilities(potentialHeadroom: allowed)
-        expectNoDifference(capabilities.resolvedPixels(for: pixels).dynamicRange.effectiveHeadroom, shown)
-        expectNoDifference(capabilities.resolvedHeadroom(for: pixels, dynamicRange: .high), CGFloat(shown))
-        expectNoDifference(capabilities.resolvedHeadroom(for: pixels, dynamicRange: .standard), 1)
+    @Test(
+        arguments: [(6, 1, nil, 0, true, 1), (2, 4, nil, 0, true, 2), (6, 4, nil, 0, true, 4), (6, 5, 4, 2, true, 2), (6, 5, 4, 2, false, 4), (6, 5, 2, 4, true, 2)]
+            as [(Float, Float, Float?, Float, Bool, CGFloat)]) func aPictureFitsTheRequestedDisplayLimits(
+            requested: Float, potential: Float, current: Float?, reference: Float, usesReference: Bool, shown: CGFloat
+        )
+    {
+        let capabilities = SurfaceCapabilities(potentialHeadroom: potential, currentHeadroom: current, referenceHeadroom: reference)
+        let pixels = PixelContract(dynamicRange: .edr(headroom: requested))
+        let settings = MetalSurfaceConfiguration(pixels: pixels, usesReferenceHeadroom: usesReference)
+        let resolved = capabilities.resolved(settings, budget: .full, isFocused: true, enlarges: false)
+        #expect(resolved.usesReferenceHeadroom == (usesReference && reference > 0))
+        #expect(resolved.pixels.dynamicRange.effectiveHeadroom == min(requested, potential))
+        #expect(capabilities.resolvedHeadroom(for: resolved.pixels, dynamicRange: .high, usesReferenceHeadroom: resolved.usesReferenceHeadroom) == shown)
+        #expect(capabilities.resolvedHeadroom(for: resolved.pixels, dynamicRange: .standard) == 1)
     }
 
     @Test(

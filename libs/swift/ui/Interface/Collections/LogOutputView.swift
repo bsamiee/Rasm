@@ -6,6 +6,16 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LogOutputView<ID: Hashable & Sendable>: View {
+    private let console: LogConsole<ID>
+
+    public init(_ output: LogOutput<ID>, wrapsLines: Bool = true, pasteboard: NSPasteboard.Name? = .find, followWithin screens: CGFloat = 0.01, showsControls: Bool = true, showsFrame: Bool = true) {
+        console = LogConsole(output: output, wrapsLines: wrapsLines, followDistance: screens.nonnegativeFinite ?? 0, pasteboard: pasteboard, showsControls: showsControls, showsFrame: showsFrame)
+    }
+
+    public var body: some View { console.id(ObjectIdentifier(console.output)) }
+}
+
+private struct LogConsole<ID: Hashable & Sendable>: View {
     private enum Place {
         case bottom
         case travelling
@@ -14,10 +24,12 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
 
     private static var bottom: ScrollPosition { ScrollPosition(idType: Int.self, edge: .bottom) }
 
-    private let output: LogOutput<ID>
-    private let wrapsLines: Bool
-    private let followDistance: CGFloat
-    private let pasteboard: NSPasteboard.Name?
+    let output: LogOutput<ID>
+    let wrapsLines: Bool
+    let followDistance: CGFloat
+    let pasteboard: NSPasteboard.Name?
+    let showsControls: Bool
+    let showsFrame: Bool
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
@@ -38,22 +50,15 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
 
     @Namespace private var column
 
-    public init(_ output: LogOutput<ID>, wrapsLines: Bool = true, pasteboard: NSPasteboard.Name? = .find, followWithin screens: CGFloat = 0.01) {
-        self.output = output
-        self.wrapsLines = wrapsLines
-        self.pasteboard = pasteboard
-        followDistance = screens
-    }
-
     // --- [RENDERING]
 
-    public var body: some View {
+    var body: some View {
         let shape = theme.surfaceShape(.control)
         let (axes, edges): (Axis.Set, Edge.Set) = wrapsLines ? (.vertical, .vertical) : ([.horizontal, .vertical], .all)
         let time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute().second()
-        let isSelecting = output.transcript.selection != nil
+        let isSelecting = !isQueryFocused && output.transcript.selection != nil
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            controls(time)
+            showsControls || isSearching ? controls(time) : nil
             ScrollView(axes) { lines(time) }.accessibilityRotor(Text(.errors)) {
                 ForEach(output.transcript.blockIDs, id: \.self) { id in
                     ForEach(output.transcript[block: id]?.errors ?? []) { row in AccessibilityRotorEntry(Text(verbatim: row.line.text), id: row.id) { jump(to: row.id, anchor: .center) } }
@@ -63,21 +68,23 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                     ? Text(output.isEmpty ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource.noMatches).foregroundStyle(theme.colors.secondary) : nil
             }.scrollEdgeEffectStyle(.soft, for: edges).concentricScrollIndicators(edges: edges).scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($position).defaultScrollAnchor(
                 .bottom, for: .initialOffset
-            ).defaultScrollAnchor(place == .bottom ? .bottom : nil, for: .sizeChanges).background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
-                .onScrollPhaseChange { _, phase, context in
-                    place =
-                        switch (phase, place) {
-                        case (.interacting, _): .travelling
-                        case (.idle, .travelling): context.geometry.isNear(.bottom, within: followDistance) ? .bottom : .held
-                        default: place
-                        }
-                }.onChange(of: place) { _, place in position = place == .bottom ? Self.bottom : position }
-        }.focusable().focused($isFocused).focusEffectDisabled().offersReload().onCommand(#selector(NSResponder.selectAll(_:)), perform: output.matchCount == 0 ? nil : { output.selectAll() })
-            .onCommand(#selector(NSText.copy(_:)), perform: isSelecting ? { copy(output.selectedRows, time) } : nil).onExitCommand(perform: isSelecting ? { output.deselectAll() } : nil).onFieldKey(
-                [.upArrow, .downArrow], perform: step
-            ).onFindCommand(perform: openSearch).onChange(of: output.isEmpty) { rest = nil }.onChange(of: ObjectIdentifier(output)) {
-                (place, position, isSearching, rest, pressed, dragged, copying, rows) = (.bottom, Self.bottom, false, nil, nil, nil, nil, LogRows())
-            }.task(id: copying?.id) { await deliver(copying) }
+            ).defaultScrollAnchor(place == .bottom ? .bottom : nil, for: .sizeChanges).background {
+                showsFrame ? shape.fill(theme.colors.canvas).hairlineBorder(theme.colors.borderSubtle, in: shape) : nil
+            }.onScrollPhaseChange { _, phase, context in
+                place =
+                    switch (phase, place) {
+                    case (.interacting, _): .travelling
+                    case (.idle, .travelling): context.geometry.isNear(.bottom, within: followDistance) ? .bottom : .held
+                    default: place
+                    }
+            }.onChange(of: place) { _, place in position = place == .bottom ? Self.bottom : position }
+        }.focusable().focused($isFocused).focusEffectDisabled().offersReload().onCommand(
+            #selector(NSResponder.selectAll(_:)), perform: isQueryFocused || output.matchCount == 0 ? nil : { output.selectAll() }
+        ).onCommand(#selector(NSText.copy(_:)), perform: isSelecting ? { copy(output.selectedRows, time) } : nil).onExitCommand(perform: isSelecting ? { output.deselectAll() } : nil).onFieldKey(
+            [.upArrow, .downArrow], perform: step
+        ).onFindCommand(perform: openSearch).onChange(of: output.isEmpty) { _, empty in rest = empty ? nil : rest }.task(id: copying?.id) { [copying] in await deliver(copying) }.onDisappear {
+            copying = nil
+        }
     }
 
     private func controls(_ time: Date.FormatStyle) -> some View {
@@ -121,13 +128,12 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(output.transcript.blockIDs, id: \.self) { id in
                 output.transcript[block: id].map { block in
-                    LogBlock(block: block, selected: output.transcript.selection?.rows.clamped(to: block.numbers), time: time, wrapsLines: wrapsLines, rows: rows, column: column)
+                    LogBlock(block: block, selected: output.transcript.selection?.rows.clamped(to: block.numbers), time: time, wrapsLines: wrapsLines, rows: rows, column: column).equatable()
                 }
             }
         }.scrollTargetLayout().textSelection(.enabled).font(theme.typography.code).padding(theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).simultaneousGesture(
             click
         ).pointerDrag(Drag.Configuration(isCancellableByScrollGesture: false, allowsSimultaneousRecognition: true), coordinateSpace: .named(column), onTransition: drag).coordinateSpace(.named(column))
-            .id(ObjectIdentifier(output))
     }
 
     private func line(at height: CGFloat) -> Int? { rows.number(at: height, where: isShown) }
@@ -137,21 +143,20 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     private func jump(to row: Int, anchor: UnitPoint? = nil) { (place, position) = (.held, ScrollPosition(id: row, anchor: anchor)) }
 
     private func drag(_ transition: Drag.Transition) {
-        let lines = transition.sample.flatMap { sample in
-            line(at: sample.location.y).map { end in (start: dragged.flatMap { isShown($0) ? $0 : nil } ?? line(at: sample.startLocation.y) ?? end, end: end) }
-        }
-        dragged = transition.phase == .active ? lines?.start : nil
+        let lines = transition.sample.flatMap { sample in line(at: sample.location.y).map { end in (start: dragged ?? line(at: sample.startLocation.y) ?? end, end: end) } }
+        dragged = transition.phase == .active ? lines?.start ?? dragged : nil
         switch (transition.phase, lines) {
-        case (.active, let lines?), (.ended, let lines?):
+        case (.active, let lines?) where isShown(lines.start), (.ended, let lines?) where isShown(lines.start):
             pressed = lines.start
             select(from: lines.start, to: lines.start == lines.end ? nil : lines.end)
-        case (.idle, _), (.pending, _), (.cancelled, _), (_, nil): ()
+        default: ()
         }
     }
 
     private func select(from anchor: Int?, to focus: Int?) {
         switch (anchor, focus) {
         case (let anchor?, let focus?):
+            place = .held
             output.select(from: anchor, to: focus)
             isFocused = true
         case (nil, _), (_, nil): output.deselectAll()
@@ -159,7 +164,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     }
 
     private func step(_ press: KeyPress) -> Bool {
-        let isStepping = output.transcript.selection != nil && press.heldModifiers.isSubset(of: .shift)
+        let isStepping = !isQueryFocused && output.transcript.selection != nil && press.heldModifiers.isSubset(of: .shift)
         let row = isStepping ? output.stepSelection(by: press.key == .upArrow ? -1 : 1, extending: press.heldModifiers == .shift) : nil
         (place, position) = row.map { row in (.held, ScrollPosition(id: row)) } ?? (place, position)
         return isStepping
@@ -210,7 +215,7 @@ struct TranscriptCopy<ID: Hashable & Sendable>: Identifiable, Sendable {
     }
 
     @concurrent func text() async -> String {
-        rows.flatMap { rows in Task.isCancelled ? [] : rows.map { row in row.line.timestamp.map { date in "\(date.formatted(time)) \(row.line.text)" } ?? row.line.text } }.joined(separator: "\n")
+        rows.lazy.prefix { _ in !Task.isCancelled }.joined().map { row in row.line.timestamp.map { date in "\(date.formatted(time)) \(row.line.text)" } ?? row.line.text }.joined(separator: "\n")
     }
 
     @discardableResult @MainActor func write(_ text: String) -> Bool {
@@ -222,9 +227,10 @@ struct TranscriptCopy<ID: Hashable & Sendable>: Identifiable, Sendable {
 @MainActor private final class LogRows {
     var frames: [Int: CGRect] = [:]
 
-    func number(at height: CGFloat, where isShown: (Int) -> Bool) -> Int? {
-        frames.filter { number, _ in isShown(number) }.min { first, second in max(first.value.minY - height, height - first.value.maxY) < max(second.value.minY - height, height - second.value.maxY) }?
-            .key
+    func number(at height: CGFloat, where isShown: @escaping @MainActor (Int) -> Bool) -> Int? {
+        frames.lazy.filter { number, _ in isShown(number) }.min { first, second in
+            max(first.value.minY - height, height - first.value.maxY) < max(second.value.minY - height, height - second.value.maxY)
+        }?.key
     }
 }
 
@@ -256,7 +262,10 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
         }
     }
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.block.revision == rhs.block.revision && lhs.selected == rhs.selected && lhs.time == rhs.time && lhs.wrapsLines == rhs.wrapsLines }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rows === rhs.rows && lhs.column == rhs.column && lhs.block.id == rhs.block.id && lhs.block.revision == rhs.block.revision && lhs.selected == rhs.selected && lhs.time == rhs.time
+            && lhs.wrapsLines == rhs.wrapsLines
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

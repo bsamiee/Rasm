@@ -74,6 +74,15 @@ struct SurfaceFaultTests {
 
     // --- [DEMAND]
 
+    @Test func aFrameThatTookLongerThanItsRefreshIsStillShown() {
+        var demand = SurfaceDemand(.display)
+        let slow = demand.begin(at: 0)
+        demand.complete(slow, overrun: 3)
+        #expect(demand.allows(slow))
+        let shown = demand.answer(slow, isShown: true)
+        #expect(shown)
+    }
+
     @Test func aStillSurfaceStopsDrawingAFrameTheScreenNeverShows() {
         var demand = SurfaceDemand(.demand)
         let drawn = (0..<5).map { _ in Self.draws(&demand) }
@@ -98,12 +107,14 @@ struct SurfaceFaultTests {
         demand.take(.look)
         #expect(!demand.isLatest(first))
         let endsFirst = demand.end(first)
-        #expect(endsFirst && demand.awaitsFrame)
+        #expect(endsFirst)
+        #expect(demand.awaitsFrame)
         let second = demand.begin(at: 0)
         #expect(demand.isLatest(second))
         _ = demand.answer(second, isShown: true)
         let endsSecond = demand.end(second)
-        #expect(endsSecond && !demand.awaitsFrame)
+        #expect(endsSecond)
+        #expect(!demand.awaitsFrame)
     }
 
     @Test func aFrameBegunForAnotherSizeIsDrawnAnew() {
@@ -111,12 +122,16 @@ struct SurfaceFaultTests {
         let old = demand.begin(at: 0)
         demand.take(.size)
         let (isShown, ends) = (demand.answer(old, isShown: true), demand.end(old))
-        #expect(!isShown && !ends && !demand.allows(old) && !demand.isCurrent(old))
+        #expect(!isShown)
+        #expect(!ends)
+        #expect(!demand.allows(old))
+        #expect(!demand.isCurrent(old))
         #expect(demand.wantsFrame)
         let next = demand.begin(at: 0)
         _ = demand.answer(next, isShown: true)
         let endsNext = demand.end(next)
-        #expect(endsNext && !demand.wantsFrame)
+        #expect(endsNext)
+        #expect(!demand.wantsFrame)
     }
 
     @Test func aRequestTheScreenNeverShowsIsDrawnAgainWhenItsWindowComesBack() {

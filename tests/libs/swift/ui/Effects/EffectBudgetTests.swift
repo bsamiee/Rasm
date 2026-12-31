@@ -13,7 +13,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-enum CrowdedDrawing: CaseIterable {
+enum CrowdedDrawing: String, CaseIterable, Codable {
     case points, colors, spells, lenses, drives
 
     var limit: Int {

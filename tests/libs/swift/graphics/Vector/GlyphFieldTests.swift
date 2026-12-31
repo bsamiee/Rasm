@@ -12,15 +12,15 @@ internal import simd
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct GlyphFieldTests {
-    private static func line(_ text: String, in font: String) -> CTLine {
-        let font = CTFontCreateWithName(font as CFString, 16, nil)
+    private static func line(_ text: String) throws -> CTLine {
+        let font = try #require(CTFontCreateUIFontForLanguage(.system, 16, nil))
         return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
     }
 
     // --- [BITMAPS]
 
     @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
-        let line = Self.line(emoji, in: "AppleColorEmoji")
+        let line = try Self.line(emoji)
         let scale: CGFloat = 16
         let shaped = try GlyphField.shaped(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
         let glyph = try #require(shaped.first?.shape.bitmap)
@@ -54,7 +54,7 @@ struct GlyphFieldTests {
 
     @Test(arguments: [("AB", "AB", [0, 1]), ("x\u{301}y", "x\u{301}y", [0, 1]), ("AB", "", [nil, nil])] as [(String, String, [Int?])]) func aCharacterIsOneShapeHoweverManyGlyphsDrawIt(
         drawn: String, source: String, ranks: [Int?]
-    ) throws { expectNoDifference(try GlyphField.shaped(in: [(line: Self.line(drawn, in: "Helvetica"), clipTransform: matrix_identity_float4x4)], source: source, color: .one).map(\.rank), ranks) }
+    ) throws { expectNoDifference(try GlyphField.shaped(in: [(line: Self.line(drawn), clipTransform: matrix_identity_float4x4)], source: source, color: .one).map(\.rank), ranks) }
 
     // --- [TEXELS]
 
@@ -74,7 +74,7 @@ struct GlyphFieldTests {
     }
 
     @Test func theLinesOfAFieldShareItsTexels() throws {
-        let lines = ["🎱", "🖤"].map { emoji in (line: Self.line(emoji, in: "AppleColorEmoji"), clipTransform: matrix_identity_float4x4) }
+        let lines = try ["🎱", "🖤"].map { emoji in (line: try Self.line(emoji), clipTransform: matrix_identity_float4x4) }
         let sizes = try GlyphField.shaped(in: lines, source: "", color: .one).compactMap(\.shape.bitmap?.size)
         let texels = sizes.reduce(0) { sum, size in sum + Int(size.x * size.y) }
         let last = try #require(sizes.last)

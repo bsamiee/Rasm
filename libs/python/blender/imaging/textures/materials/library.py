@@ -153,20 +153,20 @@ class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False,
     @override
     def failure(self, error: object, /) -> Mapping[str, object]:
         """Reads and releases the error of an edit, a design or a call that forms it, which owns its texts."""
-        held = self.read("material_error_read", error)
-        cases = self.records.listing.interface.cases["material_refusal"]
-        refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
-        limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
-        details = {
-            "message": held.message.decode(),
-            "control": held.place.decode() or None,
-            "row": held.row - 1 if held.row else None,
-            "refusal": refusal,
-            "value": held.value if refusal in {"outside", "approved"} else None,
-            **limits,
-        }
-        self.functions["material_error_destroy"](error)
-        return details
+        try:
+            held = self.read("material_error_read", error)
+            cases = self.records.listing.interface.cases["material_refusal"]
+            refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
+            return {
+                "message": held.message.decode(),
+                "control": held.place.decode() or None,
+                "row": held.row - 1 if held.row else None,
+                "refusal": refusal,
+                "value": held.value if refusal in {"outside", "approved"} else None,
+                **({"least": held.least, "most": held.most} if refusal == "outside" else {}),
+            }
+        finally:
+            self.functions["material_error_destroy"](error)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -72,8 +72,9 @@ enum ComputeCommand: Sendable {
         let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .dispatch, device: device, records: records, planned: pass.planned)
         try PassResourceUsage.validateTextureBindings(bound.usages)
         try bound.requireMemory(on: device, beside: pipeline.staticThreadgroupMemoryLength)
-        let persistent = try request?.optimizeForPersistentKernel == true ? Pass.Grid.persistent(on: pipeline) : nil
-        let grid = try RenderingError.require(stated ?? persistent ?? bound.outputGrid, or: .unmet(.requiredInput))
+        let grid = try stated.value { () throws(RenderingError) in
+            try request?.optimizeForPersistentKernel == true ? Pass.Grid.persistent(on: pipeline) : RenderingError.require(bound.outputGrid, or: .unmet(.requiredInput))
+        }
         self = .dispatch(pipeline, bound, try grid.launch(on: pipeline, upperBound: pass.planned?.upperBound, isMultiple: request?.threadGroupSizeIsMultipleOfThreadExecutionWidth == true))
     }
 
@@ -96,7 +97,7 @@ enum ComputeCommand: Sendable {
             let table = try bindings.table(in: &frame, residency: &scope.recording.residency)
             try scope.record(accessing: usages) { scope in
                 scope.setComputePipelineState(pipeline)
-                scope.encoder.setArgumentTable(table)
+                scope.setArgumentTable(table)
                 bindings.threadgroupMemory.forEach { memory in scope.encoder.setThreadgroupMemoryLength(memory.length, index: memory.index) }
                 launch.encode(in: scope.encoder)
             }
@@ -154,7 +155,8 @@ extension Pass.Grid {
         func indirect<Arguments: BitwiseCopyable>(_ type: Arguments.Type, _ buffer: any MTLBuffer, _ offset: Int, group: MTLSize?) throws(RenderingError) -> ComputeCommand.Launch {
             try RenderingError.require(buffer.device === pipeline.device, .sameDevice)
             try RenderingError.require(upperBound?.isCountable(by: group ?? .one) ?? true, .parameters)
-            return .indirect(buffer.gpuAddress + UInt64(offset), arguments: try PassResourceUsage(arguments: type, in: buffer, at: offset, stages: .dispatch), group: group, upperBound: upperBound)
+            let arguments = try PassResourceUsage(arguments: type, in: buffer, at: offset, stages: .dispatch)
+            return .indirect(buffer.gpuAddress + UInt64(offset), arguments: arguments, group: group, upperBound: upperBound)
         }
         func group() throws(RenderingError) -> MTLSize {
             let group = try threadsPerThreadgroup(of: pipeline)

@@ -32,16 +32,22 @@ private struct AlignedColumns: ViewModifier {
 
 private struct AlignedColumn: ViewModifier {
     @Environment(\.columnWidths) private var widths
+    @State private var ideal: CGFloat?
 
     let column: Int
     let alignment: HorizontalAlignment
     let width: ColumnWidth
 
     func body(content: Content) -> some View {
-        let limits = widths.map { widths in width.limits(sharing: widths[column]) }
-        content.fixedSize(horizontal: widths != nil && width == .fitted, vertical: false).reportsIdealWidth { ideal in
-            Color.clear.preference(key: ColumnWidthsKey.self, value: width == .filling ? [:] : [column: ideal])
-        }.frame(minWidth: limits?.minimum, maxWidth: limits?.maximum, alignment: Alignment(horizontal: alignment, vertical: .center)).layoutPriority(limits?.priority ?? 0)
+        switch widths {
+        case nil: content
+        case let widths?:
+            let limits = width.limits(sharing: widths[column])
+            let reports = width != .filling
+            content.reportsIdealWidth({ ideal = $0 }, enabled: reports).preference(key: ColumnWidthsKey.self, value: reports ? ideal.map { [column: $0] } ?? [:] : [:]).frame(
+                minWidth: limits.minimum, maxWidth: limits.maximum, alignment: Alignment(horizontal: alignment, vertical: .center)
+            ).layoutPriority(limits.priority)
+        }
     }
 }
 

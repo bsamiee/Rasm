@@ -3,8 +3,18 @@ internal import Effects
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import Synchronization
 internal import Vector
 internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private final class Specializations: Sendable {
+    let library: PipelineLibrary
+    let ordinal = Atomic<Int>(0)
+
+    init() throws(RenderingError) { library = try PipelineLibrary(device: Stage.defaultDevice, bundle: EffectLibrary.bundle) }
+}
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -31,16 +41,33 @@ func registerHostCalls() {
         }.register()
     }
 
-    ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
-        BenchmarkCase<PipelineLibrary, any MTLComputePipelineState>(
-            "PipelineLibrary", function, 1, "pipelines", moves: [.timed], input: { _ in try PipelineLibrary(device: Renderer.shared.device, bundle: EffectLibrary.bundle) },
-            run: .asynchronous { library in
-                let (stated, named, descriptor) = (MTL4LibraryFunctionDescriptor(), MTL4SpecializedFunctionDescriptor(), MTL4ComputePipelineDescriptor())
-                (stated.library, stated.name) = (library.library, function)
-                (named.functionDescriptor, named.specializedName) = (stated, "\(function)_\(UInt64.random(in: .min ... .max))")
-                descriptor.computeFunctionDescriptor = named
-                return try await library.pipeline(from: descriptor, label: function)
+    let kernels: KeyValuePairs<String, (buffers: [Int], textures: [Int])> = ["effect_layer_body": ([0, 1], []), "effect_layer_styles": ([0, 1], []), "viewport_reflected": ([0], [5, 6])]
+    kernels.forEach { function, slots in
+        @Sendable func reflects(_ pipeline: any MTLComputePipelineState) -> Bool {
+            let bindings = pipeline.reflection?.bindings ?? []
+            func includes(_ type: MTLBindingType, _ index: Int, _ access: MTLBindingAccess) -> Bool {
+                bindings.contains { binding in binding.type == type && binding.index == index && binding.access == access }
             }
-        ) { _, pipeline in pipeline.reflection?.bindings.contains { binding in binding.type == .texture } ?? false }.register()
+            return includes(.texture, 0, .writeOnly) && slots.buffers.allSatisfy { includes(.buffer, $0, .readOnly) } && slots.textures.allSatisfy { includes(.texture, $0, .readOnly) }
+        }
+        BenchmarkCase(
+            "PipelineLibrary", function, 1, "pipelines", moves: [.timed], input: { _ in try Specializations() },
+            run: .asynchronous { input in
+                let (stated, named, descriptor) = (MTL4LibraryFunctionDescriptor(), MTL4SpecializedFunctionDescriptor(), MTL4ComputePipelineDescriptor())
+                let number = input.ordinal.wrappingAdd(1, ordering: .relaxed).oldValue
+                (stated.library, stated.name) = (input.library.library, function)
+                (named.functionDescriptor, named.specializedName) = (stated, "\(function)_\(number)")
+                descriptor.computeFunctionDescriptor = named
+                return try await input.library.pipeline(from: descriptor, label: function)
+            }
+        ) { _, pipeline in reflects(pipeline) }.register()
+        BenchmarkCase(
+            "PipelineLibrary", "lookup-\(function)", 1, "pipelines", moves: [.timed],
+            input: { _ in
+                let library = try PipelineLibrary(device: Stage.defaultDevice, bundle: EffectLibrary.bundle)
+                let request = ComputeRequest(function)
+                return (library: library, request: request, prepared: try await library.pipeline(for: request))
+            }, run: .asynchronous { input in try await input.library.pipeline(for: input.request) }
+        ) { input, pipeline in pipeline === input.prepared && reflects(pipeline) }.register()
     }
 }

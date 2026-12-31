@@ -59,11 +59,19 @@ extension [DesktopEvent] {
         expectNoDifference(lost.elements, [6])
     }
 
-    @Test func aBusyReaderKeepsTheReversalBeforeLift() async {
+    @Test func aBusyReaderKeepsTheReversalBeforeLift() async throws {
         let path: [(TouchRecognizer.Transition, CGFloat, Int)] = [(.began, 0.75, 0), (.changed, 0.55, 50), (.changed, 0.65, 100), (.ended(.lifted), 0.65, 110)]
         let events = path.map { transition, x, time in DesktopFixtures.swipe(transition, at: x, time: .milliseconds(time)) }
         let received = await events.deliveredToBusyReader(limit: events.count)
         expectNoDifference(received, events)
+        let gestures = received.compactMap { event in event[case: \.input]?[case: \.trackpadGesture] }
+        let origin = try #require(gestures.first).centroid.x
+        let lifted = try #require(gestures.last)
+        func position(_ gesture: TrackpadGestureEvent) -> CGPoint { CGPoint(x: (origin - gesture.centroid.x) * 1_000, y: 0) }
+        let tracker = gestures.dropLast().reduce(VelocityEstimator(.smoothed(weight: 1))) { tracker, gesture in tracker.recording(position(gesture), at: gesture.timestamp) }
+        let release = try #require(tracker.velocity(releasedAt: position(lifted), time: lifted.timestamp))
+        #expect(abs(release.dx + 2_000) < 1e-9)
+        #expect(release.dy == 0)
     }
 
     // --- [PUBLICATION]
@@ -75,11 +83,14 @@ extension [DesktopEvent] {
         let opening = await first?.first { _ in true }
         first = nil
         [states[1], states[0], states[1]].forEach { state in publication.publish(state) }
-        let second = publication.stream(of: states[1])
+        var second = publication.stream(of: states[1]).makeAsyncIterator()
+        let resumed = await second.next()
         publication.publish(states[0])
         publication.changes.finish()
-        let received = await Array(second)
-        expectNoDifference([opening, received.last], [DesktopSnapshot(states[0]), DesktopSnapshot(states[0])])
+        let changed = await second.next()
+        let end = await second.next()
+        expectNoDifference([opening, resumed, changed, end].map { $0?.focusedWindowID }, [1, 2, 1, nil])
+        expectNoDifference([opening, resumed, changed].map { $0?.windows.map(\.id) }, [[1], [2], [1]])
     }
 
     // --- [NAVIGATION]

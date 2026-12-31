@@ -33,7 +33,9 @@ internal import Synchronization
     public var clock: SimulationClock? = nil
     public var changes: EffectChanges<PlayedVideo>? = nil
 
-    public var drivers: EffectDriver { EffectDriver(drives.map(\.drivers) + [.clock, [later, tile, wall].compactMap(\.self).drivers]) }
+    private var pictures: [FieldPicture] { [later, tile, wall].compactMap(\.self) }
+    public var drivers: EffectDriver { drives.drivers.union([.clock, pictures.drivers]) }
+    public var authoredColors: [EffectColor] { drives.authoredColors + pictures.authoredColors }
 
     public var withoutFlashes: Self {
         let recipe = changes.map { changes in
@@ -84,7 +86,7 @@ internal import Synchronization
             answered.withLock { answered in answered = (settings, asked) }
             return Pass.Plan.Past(pictures: asked.pictures, carried: isChanging ? asked.carried : 0)
         }
-        let shown = try textures.streamed(Self.self, for: .init(light.pixelFormat), like: light, by: frames(), reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
+        let shown = try textures.streamed(Self.self, for: .init(light.pixelFormat), like: light, by: frames(in: frame), reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
             step, picture, stream, read, _ throws(RenderingError) in try stated(read, step, picture, stream)
         }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
@@ -92,9 +94,9 @@ internal import Synchronization
 
     private func moved(at time: Double, in context: EffectContext) -> Self { with { [changes] video in changes?(&video, at: context.looped(time)) } }
 
-    private func frames() throws(RenderingError) -> SimulationClock {
+    private func frames(in frame: EffectFrame) throws(RenderingError) -> SimulationClock {
         let raster = path.standard.raster
-        let period = raster.lines > 0 ? Double(raster.line) * Double(raster.lines) : 1001.0 / 60_000
+        let period = raster.lines > 0 ? Double(raster.line) * Double(raster.lines) : frame.context.frameTiming?.nominalInterval ?? (1 / SimulationClock().stepsPerSecond)
         try RenderingError.require(clock != nil || period.isFinite && period > 0, .unfit, at: "path.standard.raster", stating: "Lines of a raster take a finite time above 0")
         return clock ?? SimulationClock(stepsPerSecond: 1 / period)
     }

@@ -27,9 +27,12 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
 
     @discardableResult public func resolve(with outcome: Result<Success, Failure>) -> Bool {
         let waiters = state.withLock { held -> [UInt: @Sendable () -> Void]? in
-            let waiters = held.outcome == nil ? exchange(&held.waiters.entries, with: [:]) : nil
-            held.outcome = held.outcome ?? outcome
-            return waiters
+            switch held.outcome {
+            case .some: return nil
+            case nil:
+                held.outcome = outcome
+                return exchange(&held.waiters.entries, with: [:])
+            }
         }
         waiters?.values.forEach { wake in wake() }
         return waiters != nil
@@ -41,11 +44,15 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     // --- [WAITING]
 
     public func outcome() async -> Result<Success, Failure>? {
-        let id = reserve()
-        await withTaskCancellationHandler {
-            await suspend(id)
-        } onCancel: {
-            state.withLock { held in held.waiters.entries.removeValue(forKey: id) }?()
+        let id = state.withLock { held in held.outcome == nil && !Task.isCancelled ? held.waiters.add({}) : nil }
+        switch id {
+        case let id?:
+            await withTaskCancellationHandler {
+                await suspend(id)
+            } onCancel: {
+                state.withLock { held in held.waiters.entries.removeValue(forKey: id) }?()
+            }
+        case nil: break
         }
         return Task.isCancelled ? nil : result
     }
@@ -60,25 +67,41 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     }
 
     public func wait() async -> Result<Success, Failure> {
-        await suspend(reserve())
-        return settled
+        switch result {
+        case let answer?: return answer
+        case nil:
+            await suspend(nil)
+            return settled
+        }
     }
 
     @available(*, noasync, message: "Await wait() from asynchronous code") public func wait() -> Result<Success, Failure> {
-        result
-            ?? {
-                let resolved = DispatchSemaphore(value: 0)
-                install({ resolved.signal() }, for: reserve())
-                resolved.wait()
-                return settled
-            }()
+        let signal = state.withLock { held -> DispatchSemaphore? in
+            switch held.outcome {
+            case .some: return nil
+            case nil:
+                let signal = DispatchSemaphore(value: 0)
+                _ = held.waiters.add { signal.signal() }
+                return signal
+            }
+        }
+        signal?.wait()
+        return settled
     }
 
-    private func reserve() -> UInt { state.withLock { held in held.outcome == nil ? held.waiters.add({}) : 0 } }
-    private func suspend(_ id: UInt) async { await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in install({ continuation.resume() }, for: id) } }
-
-    private func install(_ wake: @escaping @Sendable () -> Void, for id: UInt) {
-        let displaced = state.withLock { held in held.waiters.entries.index(forKey: id).map { index in exchange(&held.waiters.entries.values[index], with: wake) } ?? wake }
-        displaced()
+    private func suspend(_ id: UInt?) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let wake: @Sendable () -> Void = { continuation.resume() }
+            let ready = state.withLock { held in
+                switch (id, held.outcome) {
+                case (_, .some): return true
+                case (let id?, nil): return held.waiters.entries.index(forKey: id).map { index in held.waiters.entries.values[index] = wake } == nil
+                case (nil, nil):
+                    _ = held.waiters.add(wake)
+                    return false
+                }
+            }
+            (ready ? wake : nil)?()
+        }
     }
 }

@@ -112,36 +112,58 @@ def ranged: . as $book | ([$book.kinds[] | keys[] | select($book.homes[.].path |
 
 # --- [SWIFT_MODULES]
 
-def modules($given): [$given.sources[0] | to_entries[] | select(.key | endswith("/module.modulemap")) | (.key | rtrimstr("/module.modulemap")) as $folder
-    | (.value | join("\n")) as $map | {$folder, name: ($map | capture("\\bmodule\\s+(?<name>\\w+)").name), hidden: [$map | scan("\\bexclude\\s+header\\s+\"([^\"]+)\"") | "\($folder)/\(.[0])"]}] | sort_by(-(.folder | length));
+def declared_module($folder):
+    def path_in: (if startswith("/") then . else "\($folder)/\(.)" end)
+        | reduce (split("/")[] | select(. != ".")) as $part ([]; if $part == ".." then .[:-1] else . + [$part] end) | join("/");
+    join("\n") | gsub("(?<quoted>\"(?:[^\"\\\\]|\\\\.)*\")|//[^\\n]*|/\\*(?m:.*?)\\*/"; .quoted // " ")
+    | {name: (gsub("\"(?:[^\"\\\\]|\\\\.)*\""; " ") | capture("\\bmodule\\s+(?<name>\\w+)").name
+            // ("\($folder)/module.modulemap:1: error: missing module declaration\n" | halt_error)), $folder,
+        headers: [scan("\\b(?:(exclude|private|umbrella)\\s+)?(?:textual\\s+)?(header|umbrella)\\s+(\"(?:[^\"\\\\]|\\\\.)*\")")
+            | {path: (.[2] | fromjson | path_in), directory: (.[1] == "umbrella"), hidden: (.[0] | IN("exclude", "private"))}]};
 
-def declaring($modules): . as $path | first($modules[] | select(.folder as $folder | $path | startswith("\($folder)/")) | select($path | IN($modules[].hidden[]) | not)) // null;
+def modules($given; $imports): . as $book | $given.sources[0] as $sources
+    | def physical: $book.links[.] // .;
+      def under($directory): ($book.files[], ($book.links | keys[])) | select(startswith("\($directory)/")) | physical;
+      [$sources | keys[] | select(endswith("/module.modulemap")) | . as $file | $sources[$file] | declared_module($file | rtrimstr("/module.modulemap"))] as $maps
+    | [$imports[] | select(.folder and (.folder | IN($maps[].folder) | not)) | . as {$name, $folder}
+        | (first(("\($folder)/\($name).h", "\($folder)/\($name)/\($name).h") | physical | select(in($sources))) // $folder) as $entry
+        | {$name, $folder, headers: [{path: $entry, directory: ($entry == $folder)}]}] as $generated
+    | [($maps + $generated | sort_by(.folder | length)[]) as $module
+        | ($module.headers | map(select(.hidden).path | physical)) as $hidden
+        | INDEX(under($module.folder) | select(IN($hidden[]) | not); .) as $local
+        | ([$module.headers[] | select(.hidden | not) | if .directory then under(.path) else .path | physical end] - $hidden
+            | reached($book.inclusions[.][]? | select(in($local))))[]
+        | {key: ., value: ($module | {name, folder})}] | from_entries;
 
-def source($given): select(.path and .line and .col) | (.col - 1) as $bytes
+def source($given): (., .spelling?) | objects | select(.path and .line and .col) | (.col - 1) as $bytes
     | $given.sources[0][.path][.line - 1:] | arrays | select(length > 0) | .[0] as $line
     | ($bytes | until(. == 0 or ($line[:.] | utf8bytelength) <= $bytes; . - 1)) as $start
     | .[0] = $line[$start:] | join("\n");
 
-def swift_name($given): first(.swift | objects | (., .spelling?) | objects | source($given)
-    | capture("^(?:(?:clang::)?(?:__)?swift_name(?:__)?\\s*\\(\\s*\"(?<name>[\\w.]+)\"|(?:MEMBER|PRESETS?)\\s*\\(\\s*(?<type>\\w+)\\s*,\\s*(?<member>\\w+))")
-    | .name // "\(.type).\(.member)");
+def swift_name($given): .swift | objects | .name // first(source($given)
+    | capture("^(?:(?:clang::)?(?:__)?swift_name(?:__)?\\s*\\(\\s*\"(?<name>[\\w.]+)\"|(?:NS|CF)_SWIFT_NAME\\s*\\(\\s*(?<sdk>[\\w.]+)|(?:MEMBER|PRESETS?)\\s*\\(\\s*(?<type>\\w+)\\s*,\\s*(?<member>\\w+))")
+    | .name // .sdk // "\(.type).\(.member)")
+    // (select($given.sources[0][.path // ""]) | "\(.path):\(.line): error: cannot resolve Swift name at column \(.col)\n" | halt_error);
 
-def imported($given): . as $book | modules($given) as $modules
+def imported($given): .own as $own | .own += [.links | to_entries[] | select(.key | owned($own)) | .value] | . as $book
+    | [$given.imports | paths[] | capture("^(?<access>\\w+) import (?<name>\\w+)(?:\\t(?<folder>.+))?$")] as $imports
+    | modules($given; $imports) as $modules
     | def declarations: with_entries(.key as $name | select($book.homes[$name] != null)
         | .value += {imported: (.value | swift_name($given) // $name)});
       def choice: .imported as $name | . as $choice
         | .cases |= map((swift_name($given) // null) as $spelling
             | .imported = (if $spelling != null and ($spelling | contains(".")) then $spelling
                 elif $choice.scoped or $choice.flags then "\($name).\($spelling // .name)" else $spelling // .symbol end));
-      def visible: with_entries(.key as $key | $book.homes[$key].path as $home
-          | select(($home | owned($book.own)) and ($modules == [] or ($home | declaring($modules)) != null)));
+      def visible: with_entries($book.homes[.key].path as $home
+          | select(($home | owned($book.own)) and $modules[$home] != null
+              and ($imports == [] or $modules[$home].folder == $imports[0].folder)));
       def data: .fields != [] and any(.fields[]; .callback != true);
-      .modules = $modules
+      .modules = $modules | .candidates = $imports
       | .records += (.records | declarations | map_values(
-            .equatable = any(.attributes[]?; source($given) | test("^EQUATABLE\\b|^swift_attr\\s*\\(\\s*\"conforms_to:Swift.Equatable"))
-            | .fields[] |= (.imported = (swift_name($given) // .name))))
+            .equatable = any(.attributes[]? | source($given); test("^EQUATABLE\\b|^(?:clang::)?(?:__)?swift_attr(?:__)?\\s*\\(\\s*\"conforms_to:Swift\\.Equatable\""))
+            | .fields[] |= (.imported = (swift_name($given) // .name | split(".")[-1]))))
       | .enumerations |= (declarations | map_values(choice))
-      | .symbols = ([.constants | to_entries[] | .key as $type | .value[] | {key: .symbol, value: {symbol, home, swift, $type, imported: (swift_name($given) // .symbol)}}] | from_entries)
+      | .symbols = INDEX(.constants | to_entries[] | .key as $type | .value[] | {symbol, home, $type, imported: (swift_name($given) // .symbol)}; .symbol)
       | . as $named | .selection = ({records: (.records | visible | map_values(select(data))), enumerations: (.enumerations | visible)} | selection($named));
 
 # --- [SWIFT_PRESETS]
@@ -157,7 +179,7 @@ def swift_literal($book): .member as $member | .held
             "\($enum.imported)(rawValue: \($cases | map(select(.value != 0) | "\(.imported).rawValue") | join(" | ") | select(. != "") // "0"))"
           else $cases[0].imported end
       elif $member.lanes == 1 then .[0] | tostring
-      else ([$book.records[$member.type].fields[]?.name]) as $names
+      else ([$book.records[$member.type].fields[]? | .imported // .name]) as $names
         | ".init(\([to_entries[] | (if $names == [] then "" else "\($names[.key]): " end) + (.value | tostring)] | join(", ")))" end;
 
 def swift_lines($book; $record; $at): ($record | marked($book)) as $mark
@@ -208,15 +230,16 @@ def roots($given; $protocols): . as $book | .selection as $selection
         | IN($selection.listed[]) as $listed | select($listed or $storage)
         | {$name, type: $record.imported, home: $record.home, $listed, $storage, $definitions, borrowed: ($pointers != []), equatable: $record.equatable}];
 
-def imports($roots; $choices; $looks; $protocols): . as $book | {"internal": 0, "package": 1, "public": 2} as $rank
-    | ($ARGS.named.imports | paths | map(capture("^(?<access>\\w+) import (?<name>\\w+)$"))) as $candidates
-    | def used($home; $access): {name: (($home.path | declaring($book.modules).name) // ""), $access};
+def imports($roots; $choices; $looks; $protocols): . as $book | .candidates as $candidates | {"internal": 0, "package": 1, "public": 2} as $rank
+    | def used($home; $access): $book.modules[$home.path] as {$name, $folder}
+        | if $name == null then "\($home.path):\($home.line): error: no Swift module declares this header\n" | halt_error
+          elif $candidates != [] and ($folder | IN($candidates[].folder) | not) then "\($home.path):\($home.line): error: missing direct dependency on \($name)\n" | halt_error
+          else {$name, $access} end;
       [($roots[] | used(.home; if .listed then "public" else "package" end)), ($choices[] | used($book.homes[.]; "public")),
           ($looks[] | used($book.homes[.record]; "public"), (.lines[].use | objects | used(.; "internal"))),
-          (select($protocols != []) | $candidates[1:][] | select(.access == "public")
+          (select($protocols != []) | $candidates[] | select(.folder == null and .access == "public")
               | {name, access: (if any($roots[]; .listed and .storage) or $choices != [] then "public" elif any($roots[]; .storage) then "package" else empty end)})]
-      | group_by(.name) | map({key: .[0].name, value: (map(.access) | max_by($rank[.]))}) | from_entries as $access
-      | [$candidates[].name | $access[.] as $level | select($level) | "\($level) import \(.)"];
+      | group_by(.name) | map(max_by($rank[.access]) | "\(.access) import \(.name)");
 
 # --- [TARGET_MEASUREMENTS]
 
@@ -230,7 +253,8 @@ def geometry($book): . as $name | $book.records[.] as $definition
             offset: (.offset | at($field)), size: ("sizeof(\($place))" | measured($field)), alignment: ("alignof(typeof(\($place)))" | measured($field)),
             dimensions, strides: (if .dimensions then [range(1; (.dimensions | length) + 1) | "sizeof(\($place)\("[0]" * .))" | measured($field)] else null end),
             pointer, counts: .notes.counts[0], role: ((slot(if .pointer == 0 then $child else null end) | select(IN("gpu", "rows", "picture"))) // null),
-            reserved: (if .name == "reserved" or .notes.reserved then true else null end), unused: (if .notes.unused then true else null end),
+            reserved: (if .name == "reserved" or .notes.reserved then true else null end),
+            unused: (if .notes.unused or (.pointer == 0 and $child.notes.unused) then true else null end),
             lane: (if .pointer == 0 and ($child == null or $vector != null) then $vector.lane // .type else null end), lanes: $vector.lanes,
             when: (try alternative($book; $definition.fields) catch {fault: ($field | {path, line}) + {what: "\($name).\($field.name) \(.)"}})} | present)
     | (.size, .alignment) |= at($definition.home) | .notes = $definition.notes;
@@ -241,8 +265,24 @@ def representation: .lane as $lane | "CHAR_BIT * sizeof(\($lane))" as $width | "
         least: ("\($signed) ? -((__int128)1 << (\($width) - 1)) : 0" | measured($field)),
         most: ("((__int128)1 << (\($width) - \($signed))) - 1" | measured($field))};
 
+def naming_faults($roots; $choices; $looks): . as $book
+    | [($roots[].name, $choices[], $looks[].record)] | unique | map($book.records[.] // $book.enumerations[.]) as $types
+    | ($types[] | select(.conflicts != []) | . as $type | (.home, .conflicts[]) + {what: "\($type.imported) has competing definitions"}),
+      ([($types[] | .imported as $type
+          | {name: $type, at: .home},
+            (.fields[]? | {name: "\($type).\(.imported)", at: {path, line}}),
+            (.cases[]? | {name: .imported, at: {path, line}})),
+        ($looks[] | {name: "\(.type).\(.property)", at}),
+        ($looks | unique_by(.type)[] | {name: "\(.type).presets", at}),
+        ($roots[] | (if .storage | not then "listing" elif .listed then "storage" else "measuredStorage", "measuredLayout" end) as $member
+            | {name: "\(.type).\($member)", at: .home}),
+        ($choices[] | $book.enumerations[.] | {name: "\(.imported).listing", at: .home}),
+        ($book.symbols[] | select(.imported | contains(".")) | select(.type | IN($looks[].record)) | {name: .imported, at: .home})]
+        | group_by(.name)[] | select(length > 1)[] | .at + {what: "more than one declaration imports as \(.name)"});
+
 def projection($given): imported($given) | . as $book | ($given.protocols | paths) as $protocols
     | roots($given; $protocols) as $roots | .selection.choices as $choices | swift_looks as $looks
+    | accepted($book.own; naming_faults($roots; $choices; $looks))
     | ([$roots[].definitions[]] | unique | map({key: ., value: geometry($book)}) | from_entries) as $records
     | accepted($book.own; ($records[].fields[].when.fault | values))
     | {projection: true, own: .own, codes: .codes, $protocols, $roots, $choices, $records, $looks,
@@ -251,10 +291,14 @@ def projection($given): imported($given) | . as $book | ($given.protocols | path
         enumerations: ([$choices[], ($records[].fields[].type | select(in($book.enumerations)))] | unique
             | map({key: ., value: ($book.enumerations[.] | {imported, flags, cases: [.cases[] | .value = (. as $case | .symbol | measured($case))]})}) | from_entries)};
 
-def resolved: [path(.. | objects | select(.measured | type == "string"))] as $places
-    | ([inputs | .. | objects | select(.kind == "EnumConstantDecl") | {key: (.name | capture("^listing_value_(?<index>\\d+)$").index),
-          value: first(.. | objects | select(.kind == "ConstantExpr") | .value | integer)}] | from_entries) as $answers
-    | reduce ($places | to_entries[]) as $at (.; setpath($at.value; $answers[$at.key | tostring]));
+def resolved: . as $book | [path(expressions)] as $places
+    | [inputs | .inner[]? | select(.kind == "EnumConstantDecl" and .name != "listing_first")
+        | {name, value: (first(.. | objects | select(.kind == "ConstantExpr") | .value | values | integer) // null)}] as $answers
+    | reduce range([($places | length), ($answers | length)] | max) as $index (.;
+        $places[$index] as $place | $answers[$index] as $answer
+        | if $place and $answer.name == "listing_value_\($index)" and $answer.value != null then setpath($place; $answer.value)
+          else ($book | getpath($place // $places[-1] // [])) as $field
+            | "\($field.path // .own[0]):\($field.line // 1): error: cannot resolve layout measurement \($index) for \($field.measured // $answer.name)\n" | halt_error end);
 
 # --- [SWIFT_CONTROLS]
 
@@ -268,7 +312,7 @@ def control($book; $name): . as $field | .notes as $notes | $book.records[$name]
         | if .refused then error(.refused)
           elif $notes.parameter and ($notes.parameter[0].value == null or $book.codes[$notes.parameter[0].value] == null) then error("names no parameter unit")
           elif $notes.lanes and (.lanes != null and ($notes.lanes | length) != .lanes) then error("names a different number of lanes than its representation")
-          elif $number.kind >= 2 and ($notes.parameter // $notes.color // $notes.share) == null and (.kind != "choice" or .flags) then . + ($number | {least, most})
+          elif $number.kind >= 2 and ($notes.parameter // $notes.color // $notes.share // $notes.counts) == null and (.kind != "choice" or .flags) then . + ($number | {least, most})
           else . end
         | .path = $field.name | .when = $field.when | .subject //= ($record.notes | subject)
         | (.cases | values) |= stated_cases | present)
@@ -299,7 +343,7 @@ def storage($book; $root; $parameters):
                 when: (if .when then .when as $when | first($record.fields[] | select(.name == $when.path) | $book.enumerations[.type].cases[]
                     | select(.name == $when.case) | {path: $when.path, value: (.value | tostring)}) else null end)} | present]};
     ([$root.definitions[] | $book.records[.] | (select(.notes.slot[0] == "rows"), (.fields[] | select(.role == "rows") | $book.records[.type])) | row_type] | unique) as $rows
-    | {root: $root.name,
+    | {root: $root.name, imported: $root.type,
         records: ([$root.definitions[] | . as $type | {key: ., value: (definition($type)
             + (if IN($rows[]) then {parameters: (if $type == $root.name then $parameters else parameters($book; $type) end)} else {} end))}] | from_entries), $parameters};
 

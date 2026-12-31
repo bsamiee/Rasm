@@ -26,7 +26,7 @@ private let record = #"""
     {"timezoneName":"","messageType":"Default","eventType":"logEvent","subsystem":"com.apple.coreanimation","category":"Brightness","processImagePath":"\/System\/Library\/PrivateFrameworks\/SkyLight.framework\/Versions\/A\/Resources\/WindowServer","senderImagePath":"\/System\/Library\/Frameworks\/QuartzCore.framework\/Versions\/A\/QuartzCore","timestamp":"2026-11-26 04:14:55.319344-0600","eventMessage":"Display 1 commitBrightness","processID":640}
     """#
 
-private func event(_ message: String, of pid: pid_t, in year: Int = 2126) -> String {
+private func event(_ message: String, of pid: pid_t, in year: Int) -> String {
     [("2026", String(year)), ("Display 1 commitBrightness", message), ("640}", "\(pid)}")].reduce(record) { event, change in event.replacingOccurrences(of: change.0, with: change.1) }
 }
 
@@ -64,10 +64,16 @@ struct LogEntryTests {
 
     @Test(.timeLimit(.minutes(1))) func messagesOfAnotherProcessOrPastTheEndOfItsOwnAreLeftOut() async throws {
         let input = try OwnedPipe()
-        defer { input.close() }
         let (process, exit) = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", "read -r hold"], input: input.reader)
+        defer {
+            input.close()
+            _ = await exit.wait()
+        }
+        let year = Calendar(identifier: .gregorian).component(.year, from: process.startDate)
         let (events, streamed) = AsyncStream<String>.makeStream()
-        [event("other", of: process.pid + 1), event("earlier", of: process.pid, in: 2016), event("own", of: process.pid), event("late", of: process.pid)].forEach { message in streamed.yield(message) }
+        [("other", process.pid + 1, year + 1), ("earlier", process.pid, year - 1), ("own", process.pid, year + 1), ("late", process.pid, year + 1)].forEach { message, pid, year in
+            streamed.yield(event(message, of: pid, in: year))
+        }
         streamed.finish()
         var messages: [String?] = []
         try await LogEntry.consume(events, from: .process(process)) { update async throws(ProcessError) in

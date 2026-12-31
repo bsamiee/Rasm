@@ -12,12 +12,11 @@ internal import Vision
     case vision(NSError)
 
     public init(classifying error: any Error) {
-        let cause = error as NSError
+        func classified(_ cause: NSError) -> Self { cause.domain == VNErrorDomain && cause.code == VNErrorCode.requestCancelled.rawValue ? .cancelled : .vision(cause) }
         self =
             switch error {
             case is CancellationError, VisionError.requestCancelled: .cancelled
-            case _ where cause.domain == VNErrorDomain && cause.code == VNErrorCode.requestCancelled.rawValue: .cancelled
-            default: .vision(cause)
+            default: classified(error as NSError)
             }
     }
 }

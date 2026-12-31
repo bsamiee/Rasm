@@ -51,6 +51,7 @@ const toLines = (lines: readonly (typeof RecognizedDocument.Line.Type)[]): reado
 
 const wordsIn = (lines: readonly Line[]): readonly Word[] => lines.flatMap(Struct.get('words'));
 const blockLines = Recognition.Block.matchOrElse({ List: ({ items }): readonly Line[] => items.flat(), Table: ({ cells }) => cells.flatMap(Struct.get('lines')) }, ({ lines }) => lines);
+
 const placed = (block: Block, bounds?: Box) => {
     const lines = blockLines(block);
     const words = wordsIn(lines);
@@ -59,6 +60,7 @@ const placed = (block: Block, bounds?: Box) => {
 
 const spelling = ({ text }: Word) => text.normalize();
 const ownersOf = (blocks: readonly ReturnType<typeof placed>[]): ReadonlyMap<string, readonly Word[]> => Map.groupBy(blocks.flatMap(Struct.get('words')), spelling);
+
 const withoutOwned = (lines: readonly Line[], owners: ReturnType<typeof ownersOf>): readonly Line[] =>
     lines.flatMap(({ words, confidence }) =>
         Array.groupWith(

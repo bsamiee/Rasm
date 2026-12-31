@@ -37,9 +37,12 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var drivers: EffectDriver { outline.drivers.union(stirs ? .clock : []) }
-    public var authoredColors: [EffectColor] { colors + [rim] }
+    public var authoredColors: [EffectColor] { colors + [rim] + outline.authoredColors }
 
-    private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (wavesPerSecond != .zero || (backWavesPerSecond ?? .zero) != .zero) }
+    private var stirs: Bool {
+        let moving = wavesPerSecond.map { $0 != .zero } ?? (gravity > 0)
+        return phase == nil && level > 0 && level < 1 && !colors.isEmpty && amplitude != .zero && (moving || (backWavesPerSecond ?? .zero) != .zero)
+    }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { level > 0 && !colors.isEmpty ? filled(in: frame) : .unchanged }
 
@@ -47,7 +50,7 @@ internal import simd
         let context = frame.context
         let (isStill, isIncreased) = (frame.budget.prefersTransitionCrossfade, context.contrast == .increased)
         let edge = outline.edge(in: frame)
-        let (pixel, lean) = (Double(frame.pixelSize.width), tilt.radians + (isStill ? 0 : sway.radians))
+        let (pixel, lean) = (Double(frame.pixelSpan), tilt.radians + (isStill ? 0 : sway.radians))
         let lengths = SIMD2(max(frame.points(wavelength), pixel), max(frame.points(ripple), pixel))
         let falling = (max(gravity, 0) / (2 * Double.pi * lengths)).squareRoot()
         let rates = wavesPerSecond ?? SIMD2(falling.x, -falling.y)

@@ -17,5 +17,8 @@ final class ProviderClients {
         }
     }
 
-    func close() async { await exchange(&connected, with: [:]).values.concurrentForEach { client in await client.shutdown() } }
+    func close() async {
+        let closing = exchange(&connected, with: [:])
+        await closing.values.concurrentForEach { [turns] client in await withTaskCancellationShield { _ = try? await turns.withLock(for: client.provider) { await client.shutdown() } } }
+    }
 }

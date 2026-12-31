@@ -55,28 +55,33 @@ struct Telemetry: Sendable {
         let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in
             ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity, maximumCauseDepth: logging.records.errorMaximumCauseDepth)
         }
-        settings.refusals.forEach { signal, key in diagnostics.warning("OpenTelemetry \(signal.rawValue) export disabled by configuration", metadata: ["environment_key": "\(key, privacy: .public)"]) }
-        var configuration = settings.configuration(
-            serviceName: identity.identifier,
-            resource: [
-                OTelAttribute.service.version: { identity.version }, OTelAttribute.service.instance.id: { UUID().uuidString }, OTelAttribute.process.pid: { String(process.processIdentifier) },
-                OTelAttribute.process.executable.name: { process.processName }, OTelAttribute.process.runtime.name: { "swift" }, OTelAttribute.host.name: { try? process.nodeName },
-                OTelAttribute.host.id: { try? process.hardwareUUID(waiting: .nanoseconds(1)).uuidString }, OTelAttribute.host.type: { try? process.modelIdentifier },
-                OTelAttribute.host.arch: { try? process.architecture }, OTelAttribute.os.type: { "darwin" }, OTelAttribute.os.description: { process.operatingSystemVersionString },
-                OTelAttribute.os.buildId: { try? process.operatingSystemBuild }, OTelAttribute.os.version: { try? process.operatingSystemProductVersion }
-            ])
-        configuration.diagnosticLogger = .custom(diagnostics)
-        configuration.diagnosticLogLevel =
-            switch logging.diagnosticLogLevel {
-            case .trace: .trace
-            case .debug: .debug
-            case .info: .info
-            case .notice, .warning: .warning
-            case .error, .critical: .error
+        let (backends, interval) = settings.lending(reporting: diagnostics) {
+            let effective = settings.exported.isEmpty ? settings : ExportSettings(environment: process.environment)
+            effective.refusals.forEach { signal, key in
+                diagnostics.warning("OpenTelemetry \(signal.rawValue) export disabled by configuration", metadata: ["environment_key": "\(key, privacy: .public)"])
             }
-        let backends = settings.lending(reporting: diagnostics) {
-            makeOTelBackends(
-                configuration: configuration, exporting: settings.exported, diagnostics: diagnostics, logs: OTel.makeLoggingBackend, metrics: OTel.makeMetricsBackend, traces: OTel.makeTracingBackend)
+            var configuration = effective.configuration(
+                serviceName: identity.identifier,
+                resource: [
+                    OTelAttribute.service.version: { identity.version }, OTelAttribute.service.instance.id: { UUID().uuidString }, OTelAttribute.process.pid: { String(process.processIdentifier) },
+                    OTelAttribute.process.executable.name: { process.processName }, OTelAttribute.process.runtime.name: { "swift" }, OTelAttribute.host.name: { try? process.nodeName },
+                    OTelAttribute.host.id: { try? process.hardwareUUID(waiting: .nanoseconds(1)).uuidString }, OTelAttribute.host.type: { try? process.modelIdentifier },
+                    OTelAttribute.host.arch: { try? process.architecture }, OTelAttribute.os.type: { "darwin" }, OTelAttribute.os.description: { process.operatingSystemVersionString },
+                    OTelAttribute.os.buildId: { try? process.operatingSystemBuild }, OTelAttribute.os.version: { try? process.operatingSystemProductVersion }
+                ])
+            configuration.diagnosticLogger = .custom(diagnostics)
+            configuration.diagnosticLogLevel =
+                switch logging.diagnosticLogLevel {
+                case .trace: .trace
+                case .debug: .debug
+                case .info: .info
+                case .notice, .warning: .warning
+                case .error, .critical: .error
+                }
+            let signals = effective.exported.filter(settings.exported.contains)
+            let started = makeOTelBackends(
+                configuration: configuration, exporting: signals, diagnostics: diagnostics, logs: OTel.makeLoggingBackend, metrics: OTel.makeMetricsBackend, traces: OTel.makeTracingBackend)
+            return (started, configuration.metrics.exportInterval)
         }
         LoggingSystem.bootstrap({ [export = backends.logs?.factory] label, metadata in records(label, export?(label), metadata) }, metadataProvider: provider)
         switch backends.metrics {
@@ -90,12 +95,12 @@ struct Telemetry: Sendable {
         identity.unrecognized.log(to: logger)
         let preferenceFile = URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist")
         let reloader = reloadSettings(
-            watching: preferenceFile, filter: filter, reporting: logger, didReload: { identity.unrecognized.log(to: logger) },
+            watching: preferenceFile, changes: identity.changes.stream(bufferingPolicy: .bufferingNewest(1)), filter: filter, reporting: logger, didReload: { identity.unrecognized.log(to: logger) },
             {
                 identity.syncPreferences()
                 return rules(from: identity.settings, reportUnrecognized: identity.unrecognized.parsed)
             })
-        let usage = backends.metrics.map { _ in processUsage(every: configuration.metrics.exportInterval, detail: logging.processMetrics, reporting: logger) }
+        let usage = backends.metrics.map { _ in processUsage(every: interval, detail: logging.processMetrics, reporting: logger) }
         let services: [(any Service)?] = [backends.logs?.service, backends.metrics?.service, backends.traces?.service, usage]
         return Self(services: services.compactMap(\.self), reloader: reloader)
     }
@@ -162,15 +167,14 @@ struct Telemetry: Sendable {
     static func rules(from settings: ConfigReader, reportUnrecognized: (ConfigKey, [String], [String]) -> Void) -> LogFilter.Rules {
         let snapshot = settings.snapshot()
         let (levelKey, filterKey): (ConfigKey, ConfigKey) = ("log.level", "log.filter")
-        let levels = Logging.Logger.Level.allCases
-        let names = levels.map(\.rawValue)
-        let accepted = names + levels.map { $0.severity.text.lowercased() }.filter { !names.contains($0) }
-        func level(_ text: String) -> Logging.Logger.Level? { levels.first { $0.rawValue == text || $0.severity.text.lowercased() == text } }
+        let levels = Dictionary(Logging.Logger.Level.allCases.flatMap { level in [(level.rawValue, level), (level.severity.text.lowercased(), level)] }) { first, _ in first }
+        let accepted = levels.keys.sorted()
+        func level(_ text: String) -> Logging.Logger.Level? { levels[text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] }
 
         let stated = snapshot.string(forKey: levelKey)
         let base = stated.flatMap(level)
         reportUnrecognized(levelKey, base == nil ? stated.map { [$0] } ?? [] : [], accepted)
-        let scopes = snapshot.stringArray(forKey: filterKey, default: []).map { entry -> (entry: String, rule: (String, Logging.Logger.Level)?) in
+        let scopes = snapshot.stringArray(forKey: filterKey, default: []).filter { !$0.isEmpty }.map { entry -> (entry: String, rule: (String, Logging.Logger.Level)?) in
             let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { part in part.trimmingCharacters(in: .whitespacesAndNewlines) }
             return switch (parts[0], parts.dropFirst().first.flatMap(level)) {
             case (let scope, let level?) where !scope.isEmpty: (entry, (scope, level))
@@ -184,14 +188,17 @@ struct Telemetry: Sendable {
     // --- [SERVICES]
 
     static func reloadSettings(
-        watching file: URL, filter: LogFilter, reporting logger: Logging.Logger, didReload: @escaping @Sendable () -> Void, _ refresh: @escaping @Sendable () -> LogFilter.Rules
+        watching file: URL, changes: AsyncStream<Void> = AsyncStream { $0.finish() }, filter: LogFilter, reporting logger: Logging.Logger, didReload: @escaping @Sendable () -> Void,
+        _ refresh: @escaping @Sendable () -> LogFilter.Rules
     ) -> ClosureService {
         ClosureService {
-            await FileEvent.events(of: [file]).results().cancelOnGracefulShutdown().forEach { change in
+            let files = FileEvent.events(of: [file]).results().map { change in
                 switch change {
                 case .failure(let failure): logger.warning("Settings watch failed", error: failure)
                 case .success: break
                 }
+            }
+            await merge(files, changes).cancelOnGracefulShutdown().forEach { _ in
                 filter.rules = refresh()
                 didReload()
             }
@@ -201,7 +208,7 @@ struct Telemetry: Sendable {
 
     static func processUsage<Ticks: AsyncSequence & Sendable>(
         every interval: Duration, detail: ProcessMetricsDetail = .basic, reporting logger: Logging.Logger,
-        ticks: @escaping @Sendable (Duration) -> Ticks = { AsyncTimerSequence(interval: $0, clock: .continuous) },
+        ticks: @escaping @Sendable (Duration) -> Ticks = { AsyncTimerSequence(interval: $0, clock: .suspending) },
         read: @escaping @Sendable (ResourceUsage?) throws(any Error) -> ResourceUsage.Interval = { previous in
             switch previous {
             case let previous?: try ResourceUsage.Interval(since: previous)

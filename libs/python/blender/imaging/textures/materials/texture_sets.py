@@ -1,7 +1,7 @@
 """Texture sets on disk: what the channels of each file hold, one physical window of all of them, and the surface they state."""
 
 from collections.abc import Callable, Container, Iterable, Mapping
-from functools import cache, cached_property, partial
+from functools import cache, cached_property, lru_cache, partial
 from itertools import chain, count, starmap
 from pathlib import Path
 import re
@@ -9,7 +9,6 @@ from types import MappingProxyType
 from typing import Annotated, Final, override, Self
 
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 import numpy
 import OpenImageIO
@@ -17,17 +16,19 @@ import PyOpenColorIO
 import pypdfium2
 
 from rasm.rasters.analysis.texture import relief
+from rasm.rasters.color.lattices import SingleFloat
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import applied, Depth, pixels, reduced
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.rasters.frames import unit_vectors
-from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, present, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, keyed, named, Outcome, present, Reason
+from rasm.records.fields import Positive
 from rasm.records.iterables import grouped
 from rasm.records.names import words
 from rasm.textures.materials.listing import Channel, listed, Listing, packaged_words, Plane, Shipped, Transform
-from rasm.textures.materials.maps import ADDRESSES, constants, decoded_field, MaterialMaps, PITCH, STORED, Window
+from rasm.textures.materials.maps import ADDRESSES, COMPONENTS, decoded_field, MaterialMaps, PITCH, STORED, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -78,6 +79,10 @@ class Lane(msgspec.Struct, frozen=True):
         """Orients the interval to the order this lane stores."""
         return Levels(bounds.white, bounds.black) if self.inverted else bounds
 
+    def fits(self, listing: Listing | None, /) -> bool:
+        """Whether this component belongs to its property, when a listing is available."""
+        return listing is None or (self.name in listing.channels and 0 <= self.index < listing.channels[self.name].lanes)
+
     def address(self, listing: Listing | None = None, /) -> "Lane":
         """Component it states whichever way it runs, by the widest property of a listing that holds it."""
         parent, held = (self.name, slice(0, 0)) if listing is None else listing.subchannels.get(self.name, (self.name, slice(0, 0)))
@@ -87,7 +92,7 @@ class Lane(msgspec.Struct, frozen=True):
         """Values a file holds at black and white where it states none, `None` for a property without bounds."""
         far = numpy.finfo(numpy.float32).max
         match listing.channels.get(self.name):
-            case Channel(color=True, most=most) if self.index < 3 or (most is not None and most < far):
+            case Channel(color=True) if self.index < 3 or self.name in {"color", "conductor"}:
                 return Levels()
             case Channel(least=float(least), most=float(most)) as held if -far < least and most < far:
                 return Levels() if held.transform is Transform.AXIS and self.index == 0 else Levels(least, most)
@@ -187,7 +192,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             The set, its `size` where none is given that of files which state theirs, or a fault where no file tells what it holds or one states an unknown depth.
         """
-        listed = tuple(dict.fromkeys(paths))
+        candidates = tuple(dict.fromkeys(paths))
 
         def headed(path: Path, file: TextureFile | None, /) -> Outcome[_Head]:
             """Reads the size of a picture and what it states of itself. One whose name tells nothing may be no picture at all."""
@@ -200,26 +205,28 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return head if file is not None or head.is_ok() else Ok(((0, 0), {}))
 
         def chosen(told: Mapping[Path, TextureFile | None], heads: Mapping[Path, _Head], /) -> Outcome[Self]:
-            own = _layouts({path: texts for path, (_, texts) in heads.items()})
-            if strange := tuple((path, file.depth) for path, file in own.items() if file.depth.upper() not in Depth.__members__):
-                return Error(Fault.of(Reason.INVALID, *strange[0], member="depth"))
+            layouts = {path: file for path, (_, texts) in heads.items() if LAYOUT in texts and (file := _layout(texts[LAYOUT])) is not None}
+            schema = listed(listing).default_value(None) if layouts else listing
+            own = {path: file for path, file in layouts.items() if schema is not None and all(lane.fits(schema) for lane in file.lanes)}
+            if strange := next(((path, file.depth) for path, file in own.items() if file.depth.upper() not in Depth.__members__), None):
+                return Error(Fault.of(Reason.INVALID, *strange, member="depth"))
             held = {path: file for path, file in {**told, **own}.items() if file is not None}
-            best = {path for path, _ in selected(held, own).values()}
+            best = {path for path, _ in selected(held, own, schema).values()}
             kept = {path: file for path, file in held.items() if path in best}
             if not kept:
-                return Error(Fault.of(Reason.ABSENT, listed, member="texture maps"))
+                return Error(Fault.of(Reason.ABSENT, candidates, member="texture maps"))
             extents, fields = {path: heads[path][0] for path in kept}, {path: heads[path][1] for path in kept if heads[path][1]}
-            return keyed((path, upright(path, file)) for path, file in kept.items()).map(
-                lambda files: cls(files=files, extents=extents, fields=fields, unmatched=tuple(path for path in listed if path not in kept))
+            return keyed((path, Ok(file) if path in own else upright(path, file)) for path, file in kept.items()).map(
+                lambda files: cls(files=files, extents=extents, fields=fields, unmatched=tuple(path for path in candidates if path not in kept))
             )
 
-        def sized(held: Self, /) -> Self:
-            pitch = next((float(texts[PITCH]) for texts in held.fields.values() if PITCH in texts), None)
+        def sized(held: Self, /) -> Outcome[Self]:
+            fields = next((texts for texts in held.fields.values() if PITCH in texts), {})
             columns, rows = held.native
-            return msgspec.structs.replace(held, size=size or (None if pitch is None else (columns * pitch, rows * pitch)))
+            return decoded_field(fields, PITCH, Positive, None).map(lambda pitch: msgspec.structs.replace(held, size=size if size is not None or pitch is None else (columns * pitch, rows * pitch)))
 
-        told = texture_files((path for path in listed if path.suffix.casefold() in _suffixes()), names=names, listing=listing)
-        return told.bind(lambda files: keyed((path, headed(path, file)) for path, file in files.items()).bind(partial(chosen, files))).map(sized)
+        told = texture_files((path for path in candidates if path.suffix.casefold() in _suffixes()), names=names, listing=listing)
+        return told.bind(lambda files: keyed((path, headed(path, file)) for path, file in files.items()).bind(partial(chosen, files))).bind(sized)
 
     # --- [WINDOWS]
 
@@ -341,7 +348,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Properties at the density of the least detailed file, on the UV layer the set states or on none. An area of it repeats along no edge it was cut at.
         """
         span, part = self.covered(area), self.window(area)
-        fields = dict(chain.from_iterable(texts.items() for texts in reversed(tuple(self.fields.values()))))
+        fields = {name: value for texts in reversed(tuple(self.fields.values())) for name, value in texts.items() if name != PITCH or self.size is None}
 
         def raised(lanes: dict[Lane, Plane], ranges: Mapping[Lane, Levels | None], held: Listing, /) -> dict[Lane, Plane]:
             """States heights in meters, or leaves them out where nothing tells how far they rise."""
@@ -353,15 +360,23 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             rise = {height: meters * ((stated or Levels()).coded(lanes[height]) - found.level)} if meters > 0.0 else {}
             return {lane: plane for lane, plane in lanes.items() if lane != height} | rise
 
-        def placed(maps: MaterialMaps, /) -> MaterialMaps:
-            return msgspec.structs.replace(maps, pitch=self.texel, repeats=part.repeats((self.native[1], self.native[0]), maps.repeats))
+        def formed(maps: MaterialMaps, apart: Mapping[str, float], white: float, /) -> Outcome[MaterialMaps]:
+            held = maps.listing
+            whole = {Lane(name, index).address(held): plane[..., index] for name, plane in maps.values.items() if not held.channels[name].derived for index in range(plane.shape[-1])}
+            lanes = ((Lane.of(address), value) for address, value in apart.items())
+            known = whole | {lane.address(held): numpy.full((1, 1), value, numpy.float32) for lane, value in lanes if lane.fits(held) and not held.channels[lane.name].derived}
 
-        def formed(held: Listing, known: Mapping[Lane, Plane], /) -> Outcome[MaterialMaps]:
-            white = float(fields.get(BRIGHTNESS, white_luminance))
-            read = self._lanes(area, None, held).map(lambda read: recovered(raised(*read, held), read[1], known, white, held))
-            return read.bind(lambda surface: MaterialMaps.of(held, surface.items()).described(fields)).map(placed)
+            def placed(read: tuple[dict[Lane, Plane], dict[Lane, Levels | None]], /) -> MaterialMaps:
+                surface = recovered(raised(*read, held), read[1], known, white, held)
+                values = MaterialMaps.of(held, surface.items()).values
+                return msgspec.structs.replace(maps, values=values, pitch=self.texel if self.size is not None else maps.pitch, repeats=part.repeats(self.native[::-1], maps.repeats))
 
-        return listed(listing).bind(lambda held: components(fields, held).bind(partial(formed, held)))
+            return self._lanes(area, None, held).map(placed)
+
+        description = listed(listing).bind(lambda held: MaterialMaps(held, {}, part.shape()).described(fields))
+        apart = decoded_field(fields, COMPONENTS, dict[Annotated[str, msgspec.Meta(pattern=r"^\w+\.\d$")], SingleFloat], {})
+        white = decoded_field(fields, BRIGHTNESS, Annotated[float, msgspec.Meta(ge=0.0, le=float(numpy.finfo(numpy.float32).max))], white_luminance)
+        return combined(description, apart, white).bind(formed)
 
     def _lanes(self, area: Area | Window | None, texels: int | None, listing: Listing, /) -> Outcome[tuple[dict[Lane, Plane], dict[Lane, Levels | None]]]:
         """Reads the best channel of each component. A color told by its name can be gray, and its spare channel says how clear it is.
@@ -369,8 +384,11 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             Planes by lane, and for each lane of a file that declares its layout the range stated there.
         """
-        shape, own = self.window(area).fitted(texels), _layouts(self.fields)
-        best = grouped((path, index) for path, index in selected(self.files, own, listing).values() if self.files[path].lanes[index].name in listing.channels)
+        shape = self.window(area).fitted(texels)
+        own = {path for path, texts in self.fields.items() if LAYOUT in texts and _layout(texts[LAYOUT]) == self.files[path]}
+        winners = selected(self.files, own, listing)
+        best = grouped(winners.values())
+        implicit = Lane("color", 3) not in winners and Lane("geometry_opacity").address(listing) not in winners
         declared = ((path, self.files[path].lanes[index]) for path, places in best.items() if path in own for index in places)
 
         def read(ranges: Mapping[Lane, Levels | None], path: Path, places: tuple[int, ...], /) -> Outcome[dict[Lane, Plane]]:
@@ -378,7 +396,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def split(pixels: Plane, /) -> dict[Lane, Plane]:
                 spread = pixels[..., (0, 0, 0, *range(1, pixels.shape[-1]))] if told and file.color and pixels.shape[-1] < 3 else pixels
-                clear = {Lane("color", 3): spread[..., 3]} if told and (len(file.lanes), spread.shape[-1]) == (3, 4) and file.holds("base_color") else {}
+                clear = {Lane("color", 3): spread[..., 3]} if implicit and told and (len(file.lanes), spread.shape[-1]) == (3, 4) and file.holds("base_color") else {}
                 lanes = ((index, file.lanes[index]) for index in places if index < spread.shape[-1])
                 return clear | {lane.address(): lane.levels(ranges.get(lane.address()) or lane.bounds(listing) or Levels()).valued(spread[..., index]) for index, lane in lanes}
 
@@ -388,7 +406,10 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def joined(ranges: dict[Lane, Levels | None], /) -> Outcome[tuple[dict[Lane, Plane], dict[Lane, Levels | None]]]:
             return completed(starmap(partial(read, ranges), best.items())).map(lambda rows: ({lane: plane for row in rows for lane, plane in row.items()}, ranges))
 
-        return keyed((lane.address(), decoded_field(self.fields[path], lane.field, Levels | None, None)) for path, lane in declared).bind(joined)
+        return keyed(
+            (lane.address(), decoded_field(self.fields[path], lane.field, tuple[SingleFloat, SingleFloat], None).map(lambda bounds: Levels(*bounds) if bounds is not None else None))
+            for path, lane in declared
+        ).bind(joined)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -517,14 +538,19 @@ def selected[K](files: Mapping[K, TextureFile], own: Container[K], listing: List
             return False, -Depth[file.depth.upper()].bits, file.color and index < 3, file.lanes[index].inverted, file.suffix, index
         return True, any(lane.inverted for lane in file.lanes), file.suffix == "bump"
 
-    ranked = sorted(((key, index) for key, file in files.items() for index in range(len(file.lanes))), key=rank)
+    places = ((key, index) for key, file in files.items() for index, lane in enumerate(file.lanes) if lane.fits(listing))
+    ranked = sorted(places, key=rank)
     return {files[key].lanes[index].address(listing): (key, index) for key, index in reversed(ranked)}
 
 
-def _layouts(fields: Mapping[Path, Mapping[str, str]], /) -> dict[Path, TextureFile]:
-    """Reads the layout each file declares, leaving out one nobody can read."""
-    decode = catch(msgspec.json.Decoder(TextureFile).decode, exception=msgspec.DecodeError)
-    return {path: file for path, texts in fields.items() if LAYOUT in texts for file in decode(texts[LAYOUT]).to_option().to_list()}
+@lru_cache
+def _layout(text: str, /) -> TextureFile | None:
+    """Reads a declared layout, leaving the filename to describe a file with malformed addresses."""
+    try:
+        file = msgspec.json.decode(text, type=TextureFile)
+        return file if file.lanes else None
+    except (msgspec.DecodeError, ValueError):
+        return None
 
 
 @cache
@@ -608,12 +634,6 @@ def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "", wi
 def color_config() -> PyOpenColorIO.Config:
     """Color spaces files are read and written in."""
     return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-
-
-def components(fields: Mapping[str, str], listing: Listing, /) -> Outcome[dict[Lane, Plane]]:
-    """Reads the stored components the text of a file states for all its texels, as one texel each."""
-    lanes = tuple(Lane(name, index) for name, channel in listing.channels.items() if not channel.derived for index in range(channel.lanes))
-    return constants(fields).map(lambda values: {lane.address(listing): numpy.full((1, 1), values[str(lane)], numpy.float32) for lane in lanes if str(lane) in values})
 
 
 def inverted(name: str, held: Mapping[int, Plane], component: Callable[[str, int], Plane], listing: Listing, /) -> dict[Lane, Plane]:

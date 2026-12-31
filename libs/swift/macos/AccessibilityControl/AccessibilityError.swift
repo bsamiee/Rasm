@@ -96,7 +96,7 @@ public enum AccessibilityCall: Sendable {
 
     package init(_ error: AXError, process: ProcessInstance, call: AccessibilityCall = .read) { self.init(error, call: call) { () throws(Self) in try process.requireLiving() } }
 
-    private init(_ error: AXError, call: AccessibilityCall, confirmingReceiver confirm: () throws(Self) -> ProcessInstance?) {
+    fileprivate init(_ error: AXError, call: AccessibilityCall, confirmingReceiver confirm: () throws(Self) -> ProcessInstance?) {
         self =
             switch (error, call) {
             case (.cannotComplete, .action): .unansweredMayHaveRun
@@ -149,15 +149,21 @@ extension AXError {
         }
     }
 
+    func responseError(call: AccessibilityCall = .read) -> AccessibilityError {
+        AccessibilityError(self, call: call) { () throws(AccessibilityError) in
+            try ProcessRequests.currentWorker.flatMap { worker throws(AccessibilityError) in try worker.identity?.requireLiving(through: worker.calls) }
+        }
+    }
+
     package func answered<Value>(_ value: Value?, call: AccessibilityCall = .read) throws(AccessibilityError) -> Value? {
         switch (self, call) {
         case (.success, _): try value.required(or: .missing)
         case (let absent, .read) where absent.isAbsent: nil
-        default: throw AccessibilityError(self, call: call)
+        default: throw responseError(call: call)
         }
     }
 
-    package func check(call: AccessibilityCall = .read) throws(AccessibilityError) { try AccessibilityError.require(self == .success, AccessibilityError(self, call: call)) }
+    package func check(call: AccessibilityCall = .read) throws(AccessibilityError) { try AccessibilityError.require(self == .success, responseError(call: call)) }
 }
 
 extension Result where Failure == AccessibilityError {

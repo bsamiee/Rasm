@@ -47,6 +47,27 @@ struct EffectContextTests {
 
     // --- [RESOLUTION]
 
+    @Test(arguments: [true, false]) func highlightingControlsDecorationWithoutDiscardingInput(reduced: Bool) {
+        let drag = SurfaceInteraction(phase: .dragging, normalizedLocation: CGPoint(x: 0.125, y: 0.75))
+        let context = EffectContext(interaction: drag, time: 2, reduceHighlightingEffects: reduced)
+        #expect(context.decorativeInteraction == (reduced ? .idle : drag))
+        #expect(context.read(by: .drag).interaction == drag)
+        #expect(context.read(by: .clock).interaction == .idle)
+        #expect(context.isContentEqual(to: EffectContext(reduceHighlightingEffects: reduced)))
+        #expect(!context.isContentEqual(to: EffectContext(reduceHighlightingEffects: !reduced)))
+    }
+
+    @Test func aStaticPassKeepsTheEyeThatOwnsItsPicture() {
+        var left = EffectContext(time: 7)
+        left.eye = .left
+        var right = left
+        right.eye = .right
+        #expect(left.read(by: []).eye == .left)
+        #expect(right.read(by: []).eye == .right)
+        #expect(!left.isContentEqual(to: right))
+        #expect(!left.isContentEqual(to: .idle))
+    }
+
     @Test(arguments: [(SolvedColorScheme.Role.accent, SolvedColorScheme.Role.raisedSurface), (.raisedSurface, .accent)]) func anOverrideClearsItsOwnRoleAlone(
         role: SolvedColorScheme.Role, other: SolvedColorScheme.Role
     ) throws {
@@ -62,6 +83,24 @@ struct EffectContextTests {
         let expected = SIMD4<Float>(1.882_398, -0.271_497, 0.315_753, 0.4)
         #expect(EffectColor.theme(.accent).displayP3(in: context) == light)
         #expect(EffectColor.theme(.accent).sRGB(in: context).snapped(to: expected, within: 1e-4) == expected)
+    }
+
+    @Test func shaderArgumentsFollowTheThemeOfEachFrame() throws {
+        let first = Self.context([.accent: SIMD4(1, 1, 1, 1), .raisedSurface: .zero])
+        var changed = first
+        let shader = ShaderEffect(ShaderFunction(library: .default, name: "tint"), arguments: [.theme(.accent), .theme(.raisedSurface), .theme(.accent)])
+        func arguments(_ context: EffectContext) throws -> [Shader.Argument] {
+            let pass = shader.inlinePass(in: EffectFrame(size: CGSize(width: 4, height: 4), context: context))
+            return try #require(pass.configuration).shader.arguments
+        }
+        let bright = first.themeColor(.accent)
+        let clear = first.themeColor(.raisedSurface)
+        #expect(EffectColor.stated(bright).sRGB(in: first).snapped(to: .one, within: 1e-4) == .one)
+        #expect(EffectColor.stated(clear).sRGB(in: first) == .zero)
+        #expect(try arguments(first) == [.color(bright), .color(clear), .color(bright)])
+        changed.theme = Self.context([.accent: .zero, .raisedSurface: SIMD4(1, 1, 1, 1)]).theme
+        #expect(try arguments(changed) == [.color(clear), .color(bright), .color(clear)])
+        #expect(try arguments(first) == [.color(bright), .color(clear), .color(bright)])
     }
 
     @Test(arguments: [ColorScheme.light, .dark]) @MainActor func aSurfaceGetsItsColorsInOrderAsItsViewShowsThem(_ scheme: ColorScheme) {

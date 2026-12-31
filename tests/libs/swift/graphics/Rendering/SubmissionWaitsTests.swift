@@ -19,6 +19,15 @@ private enum Link: Hashable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SubmissionWaitsTests {
+    @Test func equalNumbersOfDifferentTypesResolveIndependently() async throws {
+        let values = try await SubmissionWaits.retrying { waits throws(RenderingError) in
+            let signed = try waits.value(for: Int(1)) { () async throws(RenderingError) in 7 }
+            let unsigned = try waits.value(for: UInt(1)) { () async throws(RenderingError) in 11 }
+            return [signed, unsigned]
+        }
+        #expect(values == [7, 11])
+    }
+
     @Test func workThatMissesAValueRunsOnceMoreWithTheValueFound() async throws {
         let finds = Mutex(0)
         var attempts = 0

@@ -12,6 +12,7 @@ const Failure = Schema.Struct({
 });
 
 const Languages = Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(Locale), { decode: SchemaGetter.forbidden(() => 'Requests are written, never read'), encode: SchemaGetter.transform(Array.map(({ baseName }) => baseName)) }));
+
 const requestFields = {
     languages: Languages,
     words: Schema.Array(Schema.String),
@@ -21,6 +22,7 @@ const requestFields = {
     minimumTextHeightFraction: Schema.optionalKey(Schema.Finite),
     maximumCandidateCount: Schema.optionalKey(Schema.Int),
 };
+
 const TextRequest = Schema.Struct({ ...requestFields, level: Schema.Literals(['Accurate', 'Fast']) });
 const DocumentRequest = Schema.Struct({ ...requestFields, ...Struct.Record(['detectsBarcodes', 'detectsData'], Schema.optionalKey(Schema.Boolean)) });
 

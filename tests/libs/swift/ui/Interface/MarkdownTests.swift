@@ -82,7 +82,8 @@ struct MarkdownTests {
         let code = "\u{1F600} // note\nlet a = \"b\""
         let spans = await CodeHighlighter.standard.language("swift").spans(of: code) ?? []
         let roles = spans.map { span in "\(span.role) \((code as NSString).substring(with: span.range))" }
-        #expect(roles.contains("comment // note") && roles.contains("keyword let"), "\(roles)")
+        #expect(roles.contains("comment // note"), "\(roles)")
+        #expect(roles.contains("keyword let"), "\(roles)")
         let unknown = await CodeHighlighter.standard.spans(of: code, language: "no such language")
         expectNoDifference(unknown, [])
         let unlabeled = await CodeHighlighter.standard.spans(of: code)

@@ -41,15 +41,13 @@ struct CommandCostsTests {
         let (threads, group, pace) = (4_000_000, 256, 0.008)
         func part(of groups: Int) -> CommandCosts.Work { CommandCosts.Work(.pass("kernel"), Double(groups * group)) }
         let commands = Array(
-            sequence(state: (costs: CommandCosts(), groups: threads / group)) { state -> TimeInterval? in
-                switch state.groups {
-                case 0: return nil
-                case let left:
-                    let groups = max((1...left).prefix { groups in state.costs.permits(part(of: groups), within: pace) }.count, 1)
+            sequence(state: (costs: CommandCosts(), groups: 0..<(threads / group))) { state -> TimeInterval? in
+                state.groups.first.map { start in
+                    let groups = max(state.groups.prefix { end in state.costs.permits(part(of: end - start + 1), within: pace) }.count, 1)
                     let work = part(of: groups)
                     let seconds = work.amount * nanoseconds * 1e-9
                     _ = state.costs.record([work], in: seconds)
-                    state.groups -= groups
+                    state.groups = state.groups.dropFirst(groups)
                     return seconds
                 }
             })

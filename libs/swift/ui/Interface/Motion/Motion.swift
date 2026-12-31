@@ -57,20 +57,15 @@ public import SwiftUI
     public var slideFadeOffset: CGFloat = 16
 
     public func animation(_ timing: Timing, policy: Policy = .system, fallback: Fallback = .fade) -> Animation? {
-        let requested: Animation? =
-            switch timing {
-            case .instant: nil
-            case .micro: .spring(micro)
-            case .snappy: .spring(snappy)
-            case .smooth: .spring(smooth)
-            case .gentle: .spring(gentle)
-            case .bouncy: .spring(bouncy)
-            case .custom(let animation): animation
-            }
-        return switch policy.limited(by: fallback) {
-        case .system: requested
-        case .reduced: requested.map { _ in .timingCurve(decelerateCurve, duration: reducedDuration) }
-        case .disabled: nil
+        switch (policy.limited(by: fallback), timing) {
+        case (.disabled, _), (_, .instant), (_, .custom(nil)): nil
+        case (.reduced, _): .timingCurve(decelerateCurve, duration: reducedDuration)
+        case (.system, .micro): .spring(micro)
+        case (.system, .snappy): .spring(snappy)
+        case (.system, .smooth): .spring(smooth)
+        case (.system, .gentle): .spring(gentle)
+        case (.system, .bouncy): .spring(bouncy)
+        case (.system, .custom(let animation)): animation
         }
     }
 
@@ -78,6 +73,7 @@ public import SwiftUI
         let limited = policy.limited(by: fallback)
         let isLocked = transaction.disablesAnimations
         transaction.animation = isLocked ? transaction.animation : animation(timing ?? .custom(transaction.animation), policy: limited)
+        transaction.reducedFade = isLocked ? transaction.reducedFade : limited == .reduced ? transaction.animation : nil
         transaction.disablesAnimations = isLocked || limited == .disabled
     }
 
@@ -120,6 +116,8 @@ private struct MotionReader<Content: View>: View {
 
 extension Animation { public static func motion(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut) -> Self { Self(PolicyAnimation(timing: timing, fallback: fallback)) } }
 
+extension Transaction { @Entry fileprivate var reducedFade: Animation? }
+
 extension EnvironmentValues {
     @Entry package var requestedMotionPolicy = Motion.Policy.system
 
@@ -135,7 +133,8 @@ extension View {
     public func motionPolicy(_ policy: Motion.Policy) -> some View {
         MotionReader { _, policy in
             transaction { transaction in
-                transaction.animation = policy == .system || transaction.disablesAnimations ? transaction.animation : nil
+                let fallback = (transaction.animation?.base as? PolicyAnimation)?.fallback ?? (transaction.animation == transaction.reducedFade ? .fade : .cut)
+                transaction.animation = transaction.disablesAnimations || policy.limited(by: fallback).permitsCrossfade ? transaction.animation : nil
                 transaction.disablesAnimations = transaction.disablesAnimations || policy == .disabled
             }
         }.transformEnvironment(\.motionLimit) { inherited in inherited = policy }

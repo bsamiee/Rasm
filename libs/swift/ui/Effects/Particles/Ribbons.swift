@@ -55,7 +55,10 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var drivers: EffectDriver { EffectDriver([box().field?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
-    public var authoredColors: [EffectColor] { [root, tip] + (colors?.authoredColors ?? []) }
+    public var authoredColors: [EffectColor] {
+        let inputs = (box().field?.authoredColors ?? []) + (starts?.authoredColors ?? [])
+        return [root, tip] + (colors?.authoredColors ?? []) + inputs
+    }
 
     private func box(over extent: SIMD2<Float> = .one) -> Box {
         let flat = SIMD3(extent / max(extent.min(), .leastNormalMagnitude), 0)
@@ -67,19 +70,23 @@ internal import simd
     }
 
     private static func head(after steps: Int, keeping stations: Int) -> SIMD4<UInt32> {
-        SIMD4(UInt32(steps % stations), UInt32(steps == 0 ? 0 : min(stations, steps + 1)), UInt32(truncatingIfNeeded: steps), 0)
+        SIMD4(UInt32(steps % stations), UInt32(steps == 0 ? 0 : min(steps, stations - 1) + 1), UInt32(truncatingIfNeeded: steps), 0)
     }
 
     // --- [DRAWING]
 
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
-
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let box = box(over: frame.bounds.size.extent)
-        let limit = min(Int(UInt32.max), graph.commandQueue.device.maxBufferLength / max(MemoryLayout<effect_ribbon_station>.stride, MemoryLayout<vector_joint>.stride))
+        let bytes = graph.commandQueue.device.maxBufferLength
+        let stationLimit = min(Int(UInt32.max), bytes / max(MemoryLayout<effect_ribbon_station>.stride, MemoryLayout<vector_joint>.stride))
+        let rowLimit = bytes / max(MemoryLayout<vector_ribbon>.stride, MemoryLayout<vector_ribbon_path>.stride)
         let lasts: Bool = life.map { life in life.lowerBound > 0 } ?? true
         try RenderingError.require(stations > 1 && count > 0 && box.side > 0 && box.size.z >= 0 && lasts, .parameters)
-        try RenderingError.require(count <= limit / stations, .capacity(count, limit: limit / stations))
+        let limit = min(stationLimit / stations, rowLimit)
+        try RenderingError.require(count <= limit, .capacity(count, limit: limit))
+        let stops = colors?.stops.count ?? 0
+        let knotLimit = min(Int(UInt32.max), bytes / MemoryLayout<field_knot>.stride)
+        try RenderingError.require(stops <= knotLimit, .capacity(stops, limit: knotLimit))
         let space = frame.context.working(for: textures.destination)
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Ribbons", into: &graph) { light, picture, graph throws(RenderingError) in
             let flight = try flown(through: box, of: textures, in: frame, into: &graph)
@@ -96,7 +103,7 @@ internal import simd
         let extent = SIMD2(Float(picture.width), Float(picture.height))
         let (inBox, across): (Bool, Double) =
             switch width {
-            case .length(let length): (false, frame.points(length) / Double(frame.pixelSize.width))
+            case .length(let length): (false, frame.points(length) / Double(frame.pixelSpan))
             case .inBox(let length): (true, length)
             }
         let knots = (colors?.knots(in: frame.context) ?? []).map { knot in
@@ -146,7 +153,10 @@ internal import simd
                 case 0: return []
                 default:
                     let flow = try box.field.map { field throws(RenderingError) in
-                        let sides = pointwiseMax(SIMD3<Int>(box.size / box.side * Float(max(cells, 1)), rounding: .toNearestOrAwayFromZero), .one)
+                        let counts = (box.size / box.side * Float(max(cells, 1))).rounded(.toNearestOrAwayFromZero)
+                        let limit = imaging_pixel_block.maximumTextureWidth(on: history.device, type: .type3D)
+                        try RenderingError.require(all(counts .>= 0) && all(counts .<= Float(limit)), .capacity(Int(exactly: counts.max()) ?? Int.max, limit: limit))
+                        let sides = pointwiseMax(SIMD3<Int>(counts), .one)
                         let flow = try graph.texture(.volume(.rgba16Float, of: sides), label: "Effects.Ribbons.Flow")
                         let place = box.camera == nil ? FieldBox(SIMD3(frame.bounds.size.extent, 0)) : FieldBox(box.size, at: box.corner)
                         try graph.write([FieldTarget(field, into: flow)], over: place, at: step, showing: content, of: textures, in: frame)

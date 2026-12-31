@@ -391,7 +391,7 @@ private:
     class Lowering;
 
     auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;
-    auto recorded(std::span<const Operation> operations, bool marked, bool lent = false, std::optional<const Submission&> running = {}) const -> std::expected<std::vector<Step>, Failure>;
+    auto recorded(std::span<const Operation> operations, bool marked, bool lent = false) const -> std::expected<std::vector<Step>, Failure>;
     static auto followed(std::span<const Operation> operations, std::expected<void, Failure> outcome) -> std::expected<void, Failure>;
 
     std::shared_ptr<State> state_;

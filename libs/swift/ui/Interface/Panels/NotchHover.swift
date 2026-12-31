@@ -28,7 +28,12 @@ struct NotchHover: Equatable, Sendable {
     var pending: HoverIntentState.Pending? { intent.pending }
     var pendingTarget: Bool? { intent.pendingTarget }
 
-    func acceptsPress(at time: TimeInterval, after delay: Duration) -> Bool { pointerOpenedAt.map { opened in .seconds(time - opened) >= delay } ?? true }
+    func acceptsPress(at time: TimeInterval, after delay: Duration) -> Bool { pointerOpenedAt.map { opened in time >= opened + delay / .seconds(1) } ?? true }
+
+    mutating func resetPointer() {
+        (mustLeave, intent) = (false, HoverIntentState())
+        pointerOpenedAt = isOpen ? pointerOpenedAt : nil
+    }
 
     mutating func receive(_ event: Event, in regions: [CGRect], dwell: HoverDwell?, at time: TimeInterval) {
         let wasOpen = isOpen
@@ -62,16 +67,17 @@ struct NotchSwipe: Equatable, Sendable {
     private var travel: CGFloat?
 
     func next(on event: WheelEvent, isInside: Bool, distance: CGFloat, lineHeight: CGFloat = 1) -> (state: Self, opens: Bool?) {
-        let rise = event.delta.dy.isFinite ? event.delta.dy * (event.unit == .lines ? lineHeight : 1) : 0
-        let (moved, isOver): (CGFloat?, Bool) =
+        let delta = event.delta.dy * (event.unit == .lines ? lineHeight : 1)
+        let rise = delta.isFinite ? delta : 0
+        let (moved, isOver, isMoving): (CGFloat?, Bool, Bool) =
             switch event.timing.stage {
-            case .gesture(.began): (isInside ? rise : nil, false)
-            case .gesture(.changed): (travel.map { $0 + rise }, false)
-            case .gesture(.ended): (travel.map { $0 + rise }, true)
-            case .gesture(.cancelled): (nil, true)
-            case .ignored, .preview, .impulse, .momentum: (travel, false)
+            case .gesture(.began): (isInside ? rise : nil, false, rise != 0)
+            case .gesture(.changed): (travel.map { $0 + rise }, false, rise != 0)
+            case .gesture(.ended): (travel.map { $0 + rise }, true, rise != 0)
+            case .gesture(.cancelled): (nil, true, false)
+            case .ignored, .preview, .impulse, .momentum: (travel, false, false)
             }
-        let opens = moved.flatMap { travel in abs(travel) >= distance ? travel > 0 : nil }
+        let opens = moved.flatMap { travel in isMoving && travel.isFinite && travel != 0 && abs(travel) >= distance ? travel > 0 : nil }
         return (Self(travel: isOver || opens != nil ? nil : moved), opens)
     }
 }

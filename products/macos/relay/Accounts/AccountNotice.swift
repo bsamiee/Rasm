@@ -5,9 +5,9 @@ internal import UserNotifications
 // --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct AccountNotice: Equatable, Sendable {
-    struct Demand: Equatable, Sendable {
-        let notices: [AccountNotice]?
-        let openedAt: Date
+    enum Scope: String, CaseIterable, Sendable {
+        case reset
+        case signIn = "sign-in"
     }
 
     static let switchAction = "switch"
@@ -24,23 +24,26 @@ nonisolated struct AccountNotice: Equatable, Sendable {
 extension AccountNotice {
     init?(signIn attempt: SignInAttempt) {
         switch attempt.phase {
-        case .connected where attempt.isUnseen: (title, body) = ("Signed in to \(attempt.provider.name)", "Its usage shows in the menu bar.")
-        case .refused where attempt.isUnseen: (title, body) = ("Sign-in to \(attempt.provider.name) did not finish", "Open Relay to see why.")
-        case .connected, .refused, .pending, .cancelling: return nil
+        case .connected: (title, body) = ("Signed in to \(attempt.provider.name)", "Its usage shows in the menu bar.")
+        case .refused: (title, body) = ("Sign-in to \(attempt.provider.name) did not finish", "Open Relay to see why.")
+        case .pending, .cancelling: return nil
         }
         (name, account, provider) = (attempt.run.token.uuidString, attempt.id, attempt.provider)
     }
 
     static func resets(of accounts: some Sequence<AccountModel>, at now: Date) -> [Self] {
         accounts.flatMap { model -> [Self] in
-            let usage = model.currentUsage(at: now)
-            let blocked = usage?.windows.filter { window in usage?.isCurrent(window) == true && window.blocks(at: window.observedAt) } ?? []
-            let resets = blocked.compactMap { window in window.resetsAt.map { (window: window, time: $0.timeIntervalSinceReferenceDate) } }
-            return resets.filter { $0.time.rounded(.up) > now.timeIntervalSinceReferenceDate }.map { window, time in
-                Self(
-                    name: "\(model.id).\(window.kind.identifier).\(time.bitPattern)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.", account: model.id,
-                    provider: model.provider, deliversAt: Date(timeIntervalSinceReferenceDate: time.rounded(.up)), offersSwitch: !model.isActive)
-            }
+            let blocked = model.currentUsage(at: now).map { usage in usage.windows.lazy.filter { usage.isCurrent($0) && $0.blocks(at: usage.observedAt) } }
+            return blocked?.compactMap { window -> Self? in
+                window.resetsAt.flatMap { reset in
+                    let time = reset.timeIntervalSinceReferenceDate
+                    let trigger = Date(timeIntervalSinceReferenceDate: time.rounded(.up))
+                    return trigger > now
+                        ? Self(
+                            name: "\(model.id).\(window.kind.identifier).\(time.bitPattern)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.",
+                            account: model.id, provider: model.provider, deliversAt: trigger, offersSwitch: !model.isActive) : nil
+                }
+            } ?? []
         }
     }
 

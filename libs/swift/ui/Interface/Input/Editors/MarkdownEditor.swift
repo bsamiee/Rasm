@@ -17,14 +17,26 @@ extension MarkdownMarks {
         let end = location + line.trimmingSuffix(while: \.isNewline).utf16.count
         let start = min(end, location + (MarkdownLineOpening(line[...])?.length ?? 0))
         let covered = RangeSet(runs.map { run in run.range.lowerBound..<run.range.upperBound })
-        return runs.isEmpty || runs.contains(where: \.isCell) ? RangeSet() : RangeSet(start..<end).subtracting(covered)
+        let gaps = runs.isEmpty || runs.contains(where: \.isCell) ? RangeSet() : RangeSet(start..<end).subtracting(covered)
+        let source = line as NSString
+        return RangeSet(
+            gaps.ranges.filter { gap in
+                let text = source.substring(with: NSRange(gap).shifted(by: -location)).trimmingCharacters(in: .whitespaces)
+                let link = text.hasPrefix("]") && runs.contains { run in run.range.upperBound == gap.lowerBound && run.target != nil }
+                return !text.isEmpty && (link || text.allSatisfy { character in "*_~#[]!^\u{60}\\".contains(character) })
+            })
     }
 
     func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<MarkdownSourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
         let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs)
-        let vanishing = NSFont.systemFont(ofSize: 0.1)
-        let look: [NSAttributedString.Key: Any] = self == .hidden && !isRevealed ? [.font: vanishing, .kern: -vanishing.pointSize, .foregroundColor: NSColor.clear] : [.foregroundColor: dimmed]
-        marks.ranges.forEach { mark in line.addAttributes(look, range: NSRange(location: mark.lowerBound - range.location, length: mark.count)) }
+        marks.ranges.forEach { mark in
+            let local = NSRange(mark).shifted(by: -range.location)
+            switch self {
+            case .hidden where !isRevealed: line.replaceCharacters(in: local, with: String(repeating: "\u{200B}", count: mark.count))
+            case .dimmed, .hidden: line.addAttribute(.foregroundColor, value: dimmed, range: local)
+            case .shown: ()
+            }
+        }
     }
 }
 
@@ -46,20 +58,20 @@ public struct MarkdownEditingConfiguration: Sendable {
     let parse: @Sendable (String) -> AttributedString
     let directiveRole: @Sendable (AttributeContainer) -> SyntaxRole?
     let highlight: CodeHighlighter?
-    let assistance: TextAssistance
+    let editor: CodeEditorConfiguration
     let marks: MarkdownMarks
     let open: (@MainActor @Sendable (Link) -> Bool)?
 
     public init<Scope: AttributeScope>(
         directives: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool? = nil, baseURL: URL? = nil, highlight: CodeHighlighter? = .standard,
-        assistance: TextAssistance = .prose, marks: MarkdownMarks = .shown, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil },
-        open: (@MainActor @Sendable (Link) -> Bool)? = nil
+        editor: CodeEditorConfiguration = .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: .prose), marks: MarkdownMarks = .shown,
+        role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
         let extends = allowsExtendedAttributes ?? (Scope.self != AttributeScopes.FoundationAttributes.self)
         parse = { source in AttributedString.markdown(source, including: directives, allowsExtendedAttributes: extends, baseURL: baseURL) }
         directiveRole = role
         self.highlight = highlight
-        self.assistance = assistance
+        self.editor = editor
         self.marks = marks
         self.open = open
     }
@@ -86,7 +98,7 @@ public struct MarkdownEditor: View {
         self.configuration = configuration
         self.prompt = prompt
         self.formattingBar = formattingBar
-        self.commands = commands.filter(RichTextCommand.markdown.contains)
+        self.commands = Array(commands.filter(RichTextCommand.markdown.contains).uniqued())
     }
 
     public var body: some View {
@@ -95,11 +107,9 @@ public struct MarkdownEditor: View {
                 formatting.active(commands, in: session, configuration: configuration)
             } apply: { command in
                 formatting.apply(command, to: session, configuration: configuration)
-            }
-            EditorView(
-                title: title, session: session, mode: .markdown(configuration),
-                configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt
-            ).focused($isEditorFocused).environment(\.editorBehavior.onCommandKey, receive)
+            }.disabled(!configuration.editor.isEditable || session.document.hasActiveInput)
+            EditorView(title: title, session: session, mode: .markdown(configuration), configuration: configuration.editor, prompt: prompt).focused($isEditorFocused).environment(
+                \.editorBehavior.onCommandKey, formattingBar == .hidden && configuration.editor.isEditable ? receive : nil)
         }.windowFocusScope()
     }
 

@@ -63,7 +63,7 @@ static_assert(sizeof(imaging_foreground) == 68U + sizeof(shading_motion_field) &
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that part a picture into its subject and what lies behind, from a rough matte down to single hairs, and lay the subject before another scene") size_t
-imaging_foreground_plan(const imaging_foreground* _Nonnull foreground, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_foreground_plan(const imaging_foreground* _Nonnull foreground, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

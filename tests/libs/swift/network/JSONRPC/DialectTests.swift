@@ -75,8 +75,11 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
         (
             .contentLength,
             [
-                ("Content-Length: 2\r\n\r\n{}", ["{}"]), ("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\ncontent-length:4\r\n\r\n[1]\n", ["[1]\n"]),
-                ("Content-Length: 4\r\n\r\n\"λ\"", ["\"λ\""]), ("Content-Length: 2\r\n\r\n{}Content-Length: 3\r\n\r\n[1]", ["{}", "[1]"])
+                ("Content-Type: application/json; name=\"a;b\"; charset=\"UTF-8\"\r\nContent-Length: 2\r\n\r\n{}", ["{}"]),
+                ("Content-Type: text/json; name=\"x\\\";y\"; charset=\"ut\\f-8\"\r\nContent-Length: 2\r\n\r\n{}", ["{}"]),
+                ("Content-Type: application/json; CHARSET=utf8\r\nContent-Length: 2\r\n\r\n{}", ["{}"]), ("Content-Length: 2\r\n\r\n{}", ["{}"]),
+                ("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\ncontent-length:4\r\n\r\n[1]\n", ["[1]\n"]), ("Content-Length: 4\r\n\r\n\"λ\"", ["\"λ\""]),
+                ("Content-Length: 2\r\n\r\n{}Content-Length: 3\r\n\r\n[1]", ["{}", "[1]"])
             ]
         )
     ]) func readsTheSameMessagesHoweverTheirBytesArrive(framing: Dialect.Framing, messages: [(String, [String])]) throws {
@@ -97,6 +100,15 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
             let refusal = try #require(throws: JSONRPCError.self) { try decoded(bytes, framing, limit: limit) }
             expectNoDifference(refusal.reason, JSONRPCError.overflow(limit: limit).reason)
         }
+    }
+
+    @Test(arguments: [
+        "", "json", "application/json; name", "application/json; name=", "application/", "/json", "application/json/xml", "application/json; charset=\"utf-8",
+        "application/json; charset=utf-8; CHARSET=utf8", "application/json; charset=utf-8 trailing", "application/json; name=\"ok\" garbage", "application/json\r\nContent-Type: application/json"
+    ]) func rejectsMalformedMediaTypesBeforeReadingTheBody(type: String) throws {
+        let header = "Content-Type: \(type)\r\nContent-Length: 2\r\n\r\n"
+        let failure = try #require(throws: JSONRPCError.self) { try decoded(header, .contentLength, limit: header.utf8.count) }
+        #expect(failure.is(\.decoding))
     }
 
     @Test func aLineEndingArrivingLaterCountsForNoneOfTheLimit() throws {
@@ -162,13 +174,13 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     ]) func aServerAnswersInTheVersionOfItsDialectAlone(dialect: Dialect, call: String, reply: String) async throws {
         try await Session.run(dialect: dialect, dropping: nil) { session in
             session.transport.push(call)
-            let answered = try await session.reply()
+            let answered = try await session.transport.reply()
             expectNoDifference(try canonical(answered), reply)
         }
     }
 
     @Test func aVersionlessClientSendsNoVersionAndReadsAnswersWithoutOne() async throws {
-        try await Peer.connect(dialect: .versionless) { connection, peer in
+        try await LineTransport.connect(dialect: .versionless) { connection, peer in
             try await connection.notify(RemoteMethod<[Int], Never>("initialized"), [1])
             async let answered = connection.request(.sum, [2, 3])
             let (notified, call) = (try await peer.sent(), try await peer.sent())
@@ -187,7 +199,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
         (.standard, #""jsonrpc":"2.0","result":5,"error":{"code":-32603,"message":"x"}"#), (.standard, #""jsonrpc":"2.0","error":null"#), (.versionless, #""jsonrpc":"2.0","result":5"#)
     ]) func refusesAReplyThatIsNoResponseOfItsDialect(dialect: Dialect, fields: String) async throws {
         let failure = try await #require(throws: JSONRPCError.self) {
-            try await Peer.connect(dialect: dialect) { connection, peer in
+            try await LineTransport.connect(dialect: dialect) { connection, peer in
                 async let answer = connection.request(.sum, [1])
                 peer.push(#"{"id":\#(try await peer.nextID()),\#(fields)}"#)
                 return try await answer
@@ -200,7 +212,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
 
     @Test func onlyEffectSendsParametersThatAreNoStructure() async throws {
         func sent<Params: Encodable & Sendable>(_ dialect: Dialect, _ params: Params) async throws -> JSONValue? {
-            try await Peer.connect(dialect: dialect) { connection, peer in
+            try await LineTransport.connect(dialect: dialect) { connection, peer in
                 let failure = await Result { () async throws(JSONRPCError) in try await connection.notify(RemoteMethod<Params, Never>("accept"), params) }.failure
                 #expect(failure.map { $0.is(\.encoding) } != false)
                 return try await failure == nil ? peer.sent()["params"] : nil
@@ -240,7 +252,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     }
 
     @Test func aNullResultIsAValueAndNullErrorDataIsStated() async throws {
-        try await Peer.connect(dialect: .standard) { connection, peer in
+        try await LineTransport.connect(dialect: .standard) { connection, peer in
             func read(_ fields: String) async throws -> Result<JSONValue, JSONRPCError> {
                 async let outcome = Result { () async throws(JSONRPCError) in try await connection.request(RemoteMethod<Never, JSONValue>("read")) }
                 peer.push(#"{"jsonrpc":"2.0","id":\#(try await peer.nextID()),\#(fields)}"#)
@@ -262,7 +274,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     ]) func admitsEnvelopeIDsAccordingToDialectRules(dialect: Dialect, rawID: String, allowed: Bool) async throws {
         try await Session.run(dialect: dialect, dropping: allowed ? [] : nil) { session in
             session.transport.push(#"{"jsonrpc":"2.0","id":\#(rawID),"method":"subtract","params":{"left":9,"right":4}}"#)
-            let reply = try await session.reply()
+            let reply = try await session.transport.reply()
             let expected: (result: JSONValue?, id: JSONValue?, code: JSONValue?) =
                 allowed ? (.integer(5), try JSONDecoder().decode(JSONValue.self, from: Data(rawID.utf8)), nil) : (nil, dialect == .modelContext ? nil : .null, .integer(-32_600))
             expectNoDifference([reply["result"], reply["id"], reply["error"]?["code"]], [expected.result, expected.id, expected.code])
@@ -273,14 +285,14 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     @Test func acknowledgesAndInterruptsTheExactSpellingOfAnID() async throws {
         try await Session.run { session in
             [#""\u00e9""#, #""e\u0301""#].forEach { id in session.transport.push(#"{"jsonrpc":"2.0","id":\#(id),"method":"count","params":{"to":2}}"#) }
-            let opening = [try await session.reply(), try await session.reply()]
+            let opening = [try await session.transport.reply(), try await session.transport.reply()]
             expectNoDifference(Set(opening.map(spelling(of:))), [composed, decomposed])
             [#""method":"@effect/rpc/Interrupt","params":{"requestId":"e\u0301"}"#, #""method":"@effect/rpc/Ack","params":{"requestId":"\u00e9"}"#].forEach { fields in
                 session.transport.push(#"{"jsonrpc":"2.0",\#(fields)}"#)
             }
-            let next = try await session.reply()
+            let next = try await session.transport.reply()
             session.transport.push(#"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"\u00e9"}}"#)
-            let ended = try await session.ended(after: [next, session.reply()])
+            let ended = try await session.ended(after: [next, session.transport.reply()])
             #expect((spelling(of: next), ended.replies.map { reply in reply["result"] }) == (composed, [.array([.integer(2)]), .null]))
         }
     }
@@ -293,7 +305,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
                 handled.continuation.yield(Array(method.utf8))
                 return .null
             })
-        try await Peer.connect(options: options) { connection, peer in
+        try await LineTransport.connect(options: options) { connection, peer in
             var events = connection.subscribe(to: RemoteMethod<Int, Never>("e\u{0301}")).makeAsyncIterator()
             let delivered: Int?
             do {
@@ -329,7 +341,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
             let started = await session.event()
             [#""method":"e\u0301","params":{"\u00e9":1}"#, #""method":"\u00e9","params":{"e\u0301":1}"#].forEach { fields in session.transport.push(#"{"jsonrpc":"2.0",\#(fields)}"#) }
             try session.call(2, "subtract", ["left": .integer(5), "right": .integer(2)])
-            let reply = try await session.reply()
+            let reply = try await session.transport.reply()
             session.transport.push(#"{"jsonrpc":"2.0","method":"\u00e9","params":{"\u00e9":1}}"#)
             let cancelled = await session.event()
             #expect((reply, [started, cancelled]) == (answer(2, .integer(3)), [.started(1), .cancelled(1)]))
@@ -348,7 +360,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     ]) func answersAFailureWithTheCodeOfItsKind(call: String, id: JSONValue, code: Int) async throws {
         try await Session.run(dialect: .standard, dropping: id == .null ? nil : []) { session in
             session.transport.push(call)
-            let reply = try await session.reply()
+            let reply = try await session.transport.reply()
             expectNoDifference([reply["id"], reply["error"]?["code"]], [id, .integer(Int128(code))])
         }
     }
@@ -376,10 +388,10 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
         try await Session.run(dialect: dialect, dropping: nil) { session in
             try session.call(6, "wait", ["id": .integer(6)])
             let started = await session.event()
-            try session.send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object([key: .null])]))
-            try session.send(.object(["jsonrpc": .string("2.0"), "id": .integer(99), "method": .string(method), "params": .object([key: .integer(6)])]))
-            let methodNotFound = try await session.reply()
-            try session.send(.object(["jsonrpc": .string("2.0"), "id": .null, "method": .string(method), "params": .object([key: .integer(6)])]))
+            try session.transport.send(["method": .string(method), "params": .object([key: .null])])
+            try session.transport.send(["id": .integer(99), "method": .string(method), "params": .object([key: .integer(6)])])
+            let methodNotFound = try await session.transport.reply()
+            try session.transport.send(["id": .null, "method": .string(method), "params": .object([key: .integer(6)])])
             let cancelled = await session.event()
             let ended = try await session.ended(after: [methodNotFound])
             #expect((methodNotFound["id"], ended.replies.map { reply in reply["error"]?["code"] }, [started, cancelled]) == (.integer(99), [.integer(-32_601)] + codes, [.started(6), .cancelled(6)]))
@@ -387,7 +399,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     }
 
     @Test func readsEachReasonOfACauseInOrder() async throws {
-        try await Peer.connect { connection, peer in
+        try await LineTransport.connect { connection, peer in
             async let mixed = connection.outcome(of: [1])
             peer.push(
                 #"{"jsonrpc":"2.0","id":\#(try await peer.nextID()),"error":{"_tag":"Cause","code":0,"message":"multi","data":[{"_tag":"Fail","error":"a"},{"_tag":"Die","defect":"b"},{"_tag":"Interrupt","fiberId":null}]}}"#
@@ -398,7 +410,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     }
 
     @Test func anErrorTaggedAsACauseIsARefusalWhereNoCausesAreSent() async throws {
-        try await Peer.connect(dialect: .standard) { connection, peer in
+        try await LineTransport.connect(dialect: .standard) { connection, peer in
             async let refused = connection.outcome(of: [1])
             peer.push(#"{"jsonrpc":"2.0","id":\#(try await peer.nextID()),"error":{"_tag":"Cause","code":0,"message":"own","data":[{"_tag":"Interrupt"}]}}"#)
             let refusal = await refused.failure?[case: \.refused]
@@ -425,7 +437,7 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
     @Test func aStreamTooLargeForOneAnswerFailsItsCall() async throws {
         try await Session.run(dialect: .standard, configuration: .init(maxMessageBytes: 1 << 10)) { session in
             try session.call(1, "count", ["to": .integer(.init(Int.max))])
-            let reply = try await session.reply()
+            let reply = try await session.transport.reply()
             expectNoDifference(reply["error"]?["data"]?["reason"], .string("overflow"))
         }
     }

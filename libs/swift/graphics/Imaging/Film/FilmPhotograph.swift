@@ -90,13 +90,14 @@ public import ShadingLayout
         stream: Pass.Plan.Stream? = nil, after before: Double = .infinity
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: refusals(in: ()))
-        let (film, read) = (held, try pictures.resolved(beside: reading, writing: writing))
+        let length = try RenderingError.require(UInt32(exactly: length), or: .unmet(.parameters))
+        let read = try pictures.resolved(beside: reading, writing: writing)
         return unsafe Pass.Plan(imaging_film_plan, size: size, reading: read, writing: writing, making: making, stream: stream, library: .imaging) { arena in
             unsafe imaging_film_photograph(
-                process: film.process, gauge: film.gauge, print_gauge: film.printGauge, exposure: film.exposure, seconds: film.seconds, first: film.first, starting: film.starting,
-                settling: film.settling, length: UInt32(clamping: film.length), ending: film.ending, slowing: film.slowing, stop: arena.list(film.stop), burn: arena.list(film.burn), before: before,
-                origin: film.origin, straight: film.straight ? 1 : 0, whole: shading_kernel_origin(x: film.frame.x, y: film.frame.y), finish: film.finish, camera: film.camera.record(in: arena),
-                print: film.print.record(in: arena), taking: film.taking.record(in: arena), showing: film.showing.record(in: arena), leaks: arena.list(film.leaks), leak_count: film.leaks.count)
+                process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, settling: settling, length: length,
+                ending: ending, slowing: slowing, stop: arena.list(stop), burn: arena.list(burn), before: before, origin: origin, straight: straight ? 1 : 0,
+                whole: shading_kernel_origin(x: frame.x, y: frame.y), finish: finish, camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena),
+                showing: showing.record(in: arena), leaks: arena.list(leaks), leak_count: leaks.count)
         }
     }
 }
@@ -126,11 +127,9 @@ public import ShadingLayout
         making: Set<imaging_film_wear_role> = []
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: refusals)
-        let (film, read) = (held, try pictures.resolved(beside: reading, writing: writing))
+        let read = try pictures.resolved(beside: reading, writing: writing)
         return unsafe Pass.Plan(imaging_film_wear_plan, size: size, reading: read, writing: writing, making: making, stream: nil, library: .imaging) { arena in
-            unsafe imaging_film_wearing(
-                frame: frame, stock: arena.list(film.stock), leaks: arena.list(film.leaks), leak_count: film.leaks.count, damage: arena.list(film.damage), gate: arena.list(film.gate),
-                wear: film.wear.record(in: arena))
+            unsafe imaging_film_wearing(frame: frame, stock: arena.list(stock), leaks: arena.list(leaks), leak_count: leaks.count, damage: arena.list(damage), gate: arena.list(gate), wear: wear.record(in: arena))
         }
     }
 }

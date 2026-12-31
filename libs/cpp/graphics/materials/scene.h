@@ -254,11 +254,13 @@ material_lighting_create(material_library* library, const material_light_sources
                          "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was") scheduling_status
 material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Sources in host form, with texture object handles. The lighting owns the lists and selected textures until its next successful edit or destruction") material_light_sources
+[[gnu::nothrow]] MEANING("Sources in host form, with texture object handles. The lighting owns the lists and selected textures until its next successful edit or destruction. Exclude edits while "
+                         "reading both sources and environment, copying the lists and retaining the textures") material_light_sources
 material_lighting_sources_read(const material_lighting* lighting __attribute__((lifetimebound)));
 
 [[gnu::nothrow]]
-MEANING("GPU resource IDs of the surroundings without the sun of a panorama. The two texture outputs borrow the maps until the next successful edit or destruction") shading_light_environment
+MEANING("GPU resource IDs of the surroundings without the sun of a panorama. The two texture outputs borrow the maps until the next successful edit or destruction. Retain both maps under the same "
+        "exclusion as the sources to keep these IDs valid") shading_light_environment
 material_lighting_environment_read(const material_lighting* lighting,
     METAL_OBJECT(MTLTexture) _Nullable* _Nullable radiance,
     METAL_OBJECT(MTLTexture) _Nullable* _Nullable filtered,

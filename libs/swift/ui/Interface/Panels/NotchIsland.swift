@@ -55,17 +55,15 @@ public import SwiftUI
 extension NotchIslandShape { public var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed } }
 
 public struct NotchFadeMask: View {
+    @Environment(\.theme.surface.notch.fade) private var fade
+
     public init() {}
 
-    public var body: some View {
-        LinearGradient(
-            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .black.opacity(0.65), location: 0.90), .init(color: .clear, location: 1)], startPoint: .top,
-            endPoint: .bottom)
-    }
+    public var body: some View { LinearGradient(gradient: fade, startPoint: .top, endPoint: .bottom) }
 }
 
 struct NotchIsland<Content: View>: View {
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.motion) private var motion
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var direction
 
@@ -75,7 +73,7 @@ struct NotchIsland<Content: View>: View {
     let content: Content
 
     private var animation: Animation? {
-        let resolved = SurfaceTransitionConfiguration.resolved(for: motionPolicy, scale: theme.motion, configuration: transition)
+        let resolved = SurfaceTransitionConfiguration.resolved(for: motionPolicy, scale: motion, configuration: transition)
         let duration = behavior.stage == .closed ? resolved.closeDuration : resolved.openDuration
         return motionPolicy == .system && duration > 0 ? .timingCurve(resolved.curve, duration: duration) : nil
     }
@@ -101,12 +99,12 @@ struct NotchIsland<Content: View>: View {
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)
                 ForEach(NotchSlot.companions, id: \.self) { slot in companion(slot, parts, scene.frame(of: slot, in: stage, around: frame)?.flippedTopLeft(in: datum)) }
-                island(parts, scene, stage, message, frame).frame(width: region.width, height: region.height, alignment: .topLeading).clipShape(shape).contentShape(shape).gesture(
-                    TapGesture().onEnded { behavior.click() }, isEnabled: stage != .open
-                ).surface(.notch(isExpanded: stage == .open), in: shape).offset(x: region.minX, y: region.minY)
+                island(parts, scene, stage, message, frame).frame(width: region.width, height: region.height, alignment: .topLeading).clipShape(shape).contentShape(shape).background {
+                    Color.clear.contentShape(shape).gesture(TapGesture().onEnded { behavior.click() }, isEnabled: stage != .open)
+                }.surface(.notch(isExpanded: stage == .open), in: shape).offset(x: region.minX, y: region.minY)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        let animated = drawn.opacity(isDrawn ? 1 : 0).allowsHitTesting(isUsable).accessibilityHidden(!isDrawn).animation(animation, value: stage).animation(animation, value: region)
+        let animated = drawn.reachable(isDrawn).animation(animation, value: stage).animation(animation, value: region)
         let settling = animated.transaction(value: scene) { transaction in transaction.addAnimationCompletion(criteria: .removed) { behavior.settle(scene) } }
         settling.offset(x: datum.minX - behavior.envelope.minX, y: behavior.envelope.maxY - datum.maxY).environment(\.layoutDirection, .leftToRight).onChange(of: message?.id) {
             switch message {
@@ -157,7 +155,7 @@ struct NotchIsland<Content: View>: View {
         let height = behavior.scene.sizes[slot]?.height ?? 0
         return HStack(spacing: 0) { views(slot, parts) }.fixedSize().onGeometryChange(for: CGSize.self, of: \.size) { behavior.measure($0, of: slot) }.scaleEffect(
             height > 0 ? (frame?.height ?? height) / height : 1, anchor: .topLeading
-        ).offset(x: frame?.minX ?? 0, y: frame?.minY ?? 0)
+        ).offset(x: frame?.minX ?? 0, y: frame?.minY ?? 0).reachable(frame?.isFiniteNonEmpty == true)
     }
 }
 

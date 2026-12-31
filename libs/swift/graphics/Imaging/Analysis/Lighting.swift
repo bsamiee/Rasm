@@ -62,7 +62,7 @@ extension imaging_light {
         by rig: shading_light_rig, under daylight: shading_light_daylight = .measured, accents: [imaging_light_accent] = [], most: Int = 3, _ body: (shading_light_rig) -> Result
     ) -> Result {
         RecordArena.with { arena in
-            let count = unsafe min(max(most, 0), Int(rig.lamps.count) + 1 + accents.count)
+            let count = unsafe min(max(most, 0), Int(UInt32.max), Int(rig.lamps.count) + 1 + accents.count)
             let lamps = unsafe count == 0 ? nil : arena.rows(count, of: shading_light_rig_lamp.self)
             let cards = unsafe rig.cards.count == 0 ? nil : arena.rows(Int(rig.cards.count), of: shading_light_rig_card.self)
             var (daylight, light) = (daylight, self)

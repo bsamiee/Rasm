@@ -41,6 +41,7 @@ public import SwiftUI
 
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { (motion?.picture.drivers ?? []).union(dragged != 0 ? .drag : []) }
+    public var authoredColors: [EffectColor] { motion?.picture.authoredColors ?? [] }
 
     private func record(in frame: EffectFrame) -> imaging_path_blur {
         let share = frame.share.value
@@ -96,7 +97,9 @@ public import SwiftUI
     public var behind: FieldPicture? = nil
     public var draw: UInt32 = 0
 
-    public var drivers: EffectDriver { [depth, behind, moved?.identifiers].compactMap(\.self).drivers }
+    private var inputs: [FieldPicture] { [depth, behind, moved?.identifiers].compactMap(\.self) }
+    public var drivers: EffectDriver { inputs.drivers }
+    public var authoredColors: [EffectColor] { inputs.authoredColors }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
 

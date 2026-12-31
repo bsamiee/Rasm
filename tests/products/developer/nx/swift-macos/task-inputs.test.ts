@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { realpathSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { packExecutor } from '@rasm/nx-swift/executors/pack/executor';
@@ -189,6 +189,139 @@ describe('hashes before and after an edit', () => {
 });
 
 describe('inputs of packages', () => {
+    it('selects presets by module and interfaces by target, following use declarations only for the attached producer', async ({ workspace, layouts }) => {
+        workspace.write(layouts);
+        const projects = ['Colors', 'Shapes', 'Manual'];
+        const graph = await workspace.graph(swiftPlugin);
+        const colors = ['libs/cpp/palette/palette.h', 'libs/cpp/palette/colors.json', 'libs/cpp/parameters/listing/outputs.jq'];
+        const scripts = ['.config/cmake/digest.cmake', '.config/cmake/package.cmake'];
+        const tracked = [...colors, 'libs/cpp/geometry/geometry.h', ...scripts];
+        const inputs = async (revision: typeof graph) =>
+            Promise.all(
+                projects.map(async (project) => {
+                    const { files } = await workspace.planned({ graph: revision, project, target: 'install' });
+                    return tracked.filter((path) => files.includes(path));
+                }),
+            );
+
+        await expect(inputs(graph)).resolves.toStrictEqual([colors, ['libs/cpp/geometry/geometry.h', ...scripts], []]);
+
+        const revised = await workspace.write({ 'libs/cpp/shape/module.modulemap': 'module Shape { header "shape.h" use Palette export * }\n' }).graph(swiftPlugin, {}, graph);
+
+        await expect(inputs(revised)).resolves.toStrictEqual([colors, ['libs/cpp/palette/palette.h', ...scripts], []]);
+    });
+
+    it('separates listing tools from CMake and its scanner and ignores shadowed programs', async ({ workspace, layouts, scratch, plist }) => {
+        const decoy = scratch('directory-');
+        const first = scratch('first-');
+        const second = scratch('second-');
+        mkdirSync(join(decoy, 'cmake'));
+        workspace.write(layouts).commands({ cmake: 'exit 1' }, { folder: second }).commands({ driver: 'exit 3' }, { folder: first }).commands({}, { folder: decoy });
+        const farm = join(workspace.root, '.cache/listing-tools/bin');
+        mkdirSync(farm, { recursive: true });
+        ['bash', 'jq', 'clang'].forEach((name) => writeFileSync(join(farm, name), 'exit 1', { mode: 0o755 }));
+        const programs = scratch('programs-');
+        writeFileSync(join(programs, 'clang'), 'exit 2', { mode: 0o755 });
+        symlinkSync('driver', join(first, 'cmake'));
+        vi.stubEnv('CMAKE_PREFIX_PATH', first);
+        vi.stubEnv('CMAKE_PROGRAM_PATH', programs);
+        const apps = scratch('applications-');
+        vi.stubEnv('CMAKE_APPBUNDLE_PATH', apps);
+        const projects = ['Shapes', 'Colors', 'Manual'];
+        const products = async () => {
+            const graph = await workspace.graph(swiftPlugin);
+            return Promise.all(projects.map((project) => workspace.hashed({ graph, project, target: 'install' })));
+        };
+        const changed = async (previous: readonly string[]) => {
+            const after = await products();
+            return { after, projects: projects.filter((_, index) => previous[index] !== after[index]) };
+        };
+        const before = await products();
+        writeFileSync(join(second, 'cmake'), 'exit 4');
+
+        await expect(products()).resolves.toStrictEqual(before);
+
+        writeFileSync(join(first, 'driver'), 'exit 5');
+        const replaced = await changed(before);
+
+        expect(replaced.projects).toStrictEqual(['Shapes']);
+
+        mkdirSync(join(first, 'bin'));
+        writeFileSync(join(first, 'bin/clang'), 'exit 6', { mode: 0o755 });
+        const shadowed = await changed(replaced.after);
+
+        expect(shadowed.projects).toStrictEqual(['Shapes']);
+
+        writeFileSync(join(programs, 'clang'), 'exit 7');
+
+        await expect(products()).resolves.toStrictEqual(shadowed.after);
+
+        writeFileSync(join(farm, 'clang.cfg'), '-std=c2y\n');
+        const configured = await changed(shadowed.after);
+
+        expect(configured.projects).toStrictEqual(['Colors']);
+
+        const bundle = join(apps, 'clang.app/Contents');
+        mkdirSync(join(bundle, 'MacOS'), { recursive: true });
+        writeFileSync(join(bundle, 'Info.plist'), plist({ CFBundleExecutable: 'scanner', CFBundleIdentifier: 'org.example.scanner', CFBundlePackageType: 'APPL' }));
+        const executable = join(bundle, 'MacOS/scanner');
+        writeFileSync(executable, 'exit 8', { mode: 0o755 });
+        const bundled = await changed(configured.after);
+
+        expect(bundled.projects).toStrictEqual(['Shapes']);
+
+        writeFileSync(join(first, 'bin/clang'), 'exit 9');
+
+        await expect(products()).resolves.toStrictEqual(bundled.after);
+
+        writeFileSync(executable, 'exit 10');
+
+        await expect(changed(bundled.after)).resolves.toMatchObject({ projects: ['Shapes'] });
+    });
+
+    it('rehashes a transitive header link when both destinations already supply identical input bytes', async ({ workspace, swiftpm }) => {
+        workspace.write({
+            ...swiftpm({
+                'Package.swift': `let package = Package(name: "Bridge", targets: [
+    .target(name: "A", dependencies: ["B"]),
+    .target(name: "B", dependencies: ["C"]),
+    .systemLibrary(name: "C")
+])
+`,
+                'Other/Package.swift': 'let package = Package(name: "Independent", targets: [.target(name: "Lib")])\n',
+            }),
+            'Sources/A/A.swift': 'import B\n',
+            'Sources/B/include/b.h': '#include "../../C/current.h"\n',
+            'Sources/B/b.c': '#include "b.h"\n',
+            'Sources/C/module.modulemap': 'module C { header "one.h" header "two.h" export * }\n',
+            'Sources/C/one.h': 'int value(void);\n',
+            'Sources/C/two.h': 'int value(void);\n',
+            'Other/Sources/Lib/Lib.swift': 'public let other = 2\n',
+        });
+        const link = join(workspace.root, 'Sources/C/current.h');
+        const hashes = async (destination: string) => {
+            symlinkSync(destination, link);
+            const graph = await workspace.graph(swiftPlugin);
+            const bridge = { graph, project: 'Bridge', target: 'build' };
+            const { files } = await workspace.planned(bridge);
+
+            expect(files).toStrictEqual(expect.arrayContaining(['Sources/C/one.h', 'Sources/C/two.h']));
+
+            const inputs = graph.nodes['Bridge']?.data.targets?.['build']?.inputs ?? [];
+
+            expect(inputs).toContain('{workspaceRoot}/Sources/C/current.h');
+            expect(inputs).toContain(`{workspaceRoot}/Sources/C/${destination}`);
+
+            return { bridge: await workspace.hashed(bridge), other: await workspace.hashed({ graph, project: 'Independent', target: 'build' }) };
+        };
+        const first = await hashes('one.h');
+        unlinkSync(link);
+        const second = await hashes('two.h');
+
+        expect(second.bridge).not.toBe(first.bridge);
+        expect(second.other).toBe(first.other);
+    });
+
     it('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', async ({ workspace, swiftpm }) => {
         const graph = await workspace
             .write({
@@ -210,7 +343,57 @@ describe('inputs of packages', () => {
         expect({ compiled: compiled.length, unhashed: compiled.filter((file) => !hashed(file)), foreign: hashed('packages/other/Sources/Other/main.swift') }).toStrictEqual({ compiled: 2, unhashed: [], foreign: false });
     });
 
-    it('hashes literal plugin paths, package shader settings and a copied resource link', async ({ workspace, swiftpm }) => {
+    it('uses the applying package’s shader policy and Xcode settings and the plugin’s textures', async ({ workspace, swiftpm }) => {
+        const client = (name: string) => `let package = Package(name: "${name}", dependencies: [.package(path: "../tools")], targets: [
+    .target(name: "${name}", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin", package: "tools")])
+])
+`;
+        const override = 'Halo/.config/metal.cfg';
+        const fallback = 'tools/.config/metal.cfg';
+        const settings = 'Halo/.config/xcode/xcode.xcconfig';
+        const textures = 'tools/.config/metal-textures/textures.h';
+        const shader = 'Halo/Sources/Halo/Metal/draw.metal';
+        workspace.write({
+            ...swiftpm({
+                'tools/Package.swift': 'let package = Package(name: "Tools", products: [.plugin(name: "MetalShaderPlugin", targets: ["MetalShaderPlugin"])], targets: [.plugin(name: "MetalShaderPlugin", capability: .buildTool())])\n',
+                'Halo/Package.swift': client('Halo'),
+                'Glow/Package.swift': client('Glow'),
+            }),
+            'tools/Plugins/MetalShaderPlugin/Plugin.swift': 'import PackagePlugin\n',
+            'Halo/Sources/Halo/Halo.swift': 'public let halo = 1\n',
+            'Glow/Sources/Glow/Glow.swift': 'public let glow = 2\n',
+            [shader]: '#include <metal_stdlib>\n',
+            'Glow/Sources/Glow/Metal/draw.metal': '#include <metal_stdlib>\n',
+            [override]: '-Os\n',
+            [fallback]: '-O2\n',
+            [settings]: 'MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE\n',
+            'tools/.config/xcode/xcode.xcconfig': 'MTL_ENABLE_DEBUG_INFO = NO\n',
+            [textures]: '#pragma once\n',
+        });
+        const inputs = async () => {
+            const graph = await workspace.graph(swiftPlugin);
+            return Promise.all(
+                ['Halo', 'Glow'].map(async (project) => {
+                    const { files } = await workspace.planned({ graph, project, target: 'build' });
+                    return [override, fallback, settings, 'tools/.config/xcode/xcode.xcconfig', textures, shader].filter((file) => files.includes(file));
+                }),
+            );
+        };
+
+        await expect(inputs()).resolves.toStrictEqual([
+            [override, settings, textures, shader],
+            [fallback, textures],
+        ]);
+
+        workspace.write({ [override]: null });
+
+        await expect(inputs()).resolves.toStrictEqual([
+            [fallback, settings, textures, shader],
+            [fallback, textures],
+        ]);
+    });
+
+    it('keeps unrelated shader settings out of literal plugin paths and follows a copied resource link', async ({ workspace, swiftpm }) => {
         workspace.write({
             ...swiftpm({
                 'Package.swift': `let package = Package(name: "Kit", targets: [
@@ -248,14 +431,7 @@ describe('inputs of packages', () => {
         symlinkSync('../../../images/one.svg', icon);
         const first = await read();
 
-        expect(first.files.filter((file) => ['images/one.svg', 'tools/options.json', 'tools/catalog/subfolder/entry.json', '.config/metal.cfg', '.config/xcode/xcode.xcconfig'].includes(file)).toSorted()).toStrictEqual([
-            '.config/metal.cfg',
-            '.config/xcode/xcode.xcconfig',
-            'images/one.svg',
-            'tools/catalog/subfolder/entry.json',
-            'tools/options.json',
-        ]);
-        expect(first.files).not.toContain('tools/catalog-notes/entry.json');
+        expect(first.files.filter((file) => file.startsWith('tools/') || file.startsWith('images/') || file.startsWith('.config/')).toSorted()).toStrictEqual(['images/one.svg', 'tools/catalog/subfolder/entry.json', 'tools/options.json']);
 
         unlinkSync(icon);
         symlinkSync('../../../images/two.svg', icon);
@@ -266,13 +442,11 @@ describe('inputs of packages', () => {
         expect(second.files).not.toContain('images/one.svg');
 
         workspace.write({ 'images/one.svg': '<svg width="10"/>\n' });
-        const untouched = await read();
 
-        expect(untouched.hash).toBe(second.hash);
+        await expect(read()).resolves.toMatchObject({ hash: second.hash });
 
         workspace.write({ 'images/two.svg': '<svg width="20"/>\n' });
-        const revised = await read();
 
-        expect(revised.hash).not.toBe(second.hash);
+        await expect(read()).resolves.not.toMatchObject({ hash: second.hash });
     });
 });

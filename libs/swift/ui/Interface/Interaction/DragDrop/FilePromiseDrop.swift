@@ -2,6 +2,7 @@ internal import Algorithms
 public import AppKit
 private import AsyncAlgorithms
 internal import CasePaths
+internal import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
@@ -16,6 +17,7 @@ public import UniformTypeIdentifiers
     public var allowsDirectories: Bool = false
     public var allowsMultiple: Bool = true
     public var promiseDestination: URL? = nil
+    public var edgeScrollRate: CGFloat = 2
 
     public var selectableTypes: [UTType] {
         let files = allowedContentTypes.isEmpty ? [.data, .package] : allowedContentTypes
@@ -96,7 +98,7 @@ private final class FilePromiseDropReceiver: NSView {
 
     private var admitted: (sequence: Int, indices: IndexSet)?
     private var hiddenPreviews: [Int: () -> [NSDraggingImageComponent]] = [:]
-    private var receives: Set<UUID> = []
+    private var receives: [UUID: (work: Task<Void, Never>, failure: (@MainActor (any Error) -> Void)?)] = [:]
     private var isTargeted = false
     private var lastUpdate: TimeInterval?
 
@@ -127,7 +129,7 @@ private final class FilePromiseDropReceiver: NSView {
         let target = indices.isEmpty ? nil : sender
         let now = ProcessInfo.processInfo.systemUptime
         target?.numberOfValidItemsForDrop = indices.count
-        target.map { enclosingScrollView?.scroll(atDragEdge: $0.draggingLocation, elapsed: now - (lastUpdate ?? now)) }
+        target.map { enclosingScrollView?.scroll(atDragEdge: $0.draggingLocation, elapsed: now - (lastUpdate ?? now), rate: policy.edgeScrollRate) }
         lastUpdate = target.map { _ in now }
         publishTarget(target != nil)
         return target == nil ? [] : .copy
@@ -136,7 +138,7 @@ private final class FilePromiseDropReceiver: NSView {
     override func draggingExited(_: (any NSDraggingInfo)?) { clearTarget() }
     override func draggingEnded(_: any NSDraggingInfo) { clearTarget() }
 
-    override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && enclosingScrollView != nil }
+    override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && policy.edgeScrollRate.positiveFinite != nil && enclosingScrollView != nil }
 
     override func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
         let indices = sender.map(admittedIndices) ?? []
@@ -160,37 +162,35 @@ private final class FilePromiseDropReceiver: NSView {
 
     private func receive(_ receivers: [NSFilePromiseReceiver], reporting fail: (@MainActor (any Error) -> Void)?) -> Bool {
         let (policy, id, queue) = (policy, UUID(), OperationQueue())
-        let temporary = policy.promiseDestination == nil ? FileManager.default.temporaryDirectory.appending(path: id.uuidString, directoryHint: .isDirectory) : nil
-        let destination = policy.promiseDestination ?? temporary
+        let destination = policy.promiseDestination ?? FileManager.default.temporaryDirectory.appending(path: id.uuidString, directoryHint: .isDirectory)
+        let temporary = policy.promiseDestination == nil ? destination : nil
         let (stream, feed) = AsyncStream<(source: Int, file: Result<URL, any Error>)>.makeStream()
-        queue.isSuspended = true
-        do { try destination.map { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) } } catch {
+        do { try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true) } catch {
             fail?(error)
             return false
         }
-        let names: [[String]] =
-            destination.map { destination in
-                receivers.enumerated().map { source, receiver -> [String] in
-                    receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: queue) { @Sendable url, error in
-                        feed.yield((source, error.map(Result.failure) ?? .success(url)))
-                    }
-                    return receiver.fileNames
-                }
-            } ?? []
+        queue.isSuspended = true
+        let names = receivers.enumerated().map { source, receiver in
+            receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: queue) { @Sendable url, error in feed.yield((source, error.map(Result.failure) ?? .success(url))) }
+            return receiver.fileNames
+        }
         let expected = names.joined().count
-        receives.insert(id)
-        _ = Task.immediate { @MainActor [weak self] in
+        let work = Task.immediate { @MainActor [weak self] in
             await policy.scopedDestination.withSecurityScope { () async -> Void in
                 let replies = await Array(stream.prefix(expected))
+                feed.finish()
                 let received = replies.enumerated().compactMap { arrival, reply in
-                    reply.file[case: \.success].map { url in (order: (reply.source, names[reply.source].firstIndex(of: url.lastPathComponent) ?? .max, arrival), url: url) }
+                    reply.file.success.map { url in (order: (reply.source, names[reply.source].firstIndex(of: url.lastPathComponent) ?? .max, arrival), url: url) }
                 }
                 let claimed = await policy.claimable(received.sorted { first, second in first.order < second.order }.map(\.url))
-                let isImported = self?.receives.remove(id) != nil && !claimed.isEmpty && self?.importFiles?(claimed) == true
+                let isImported = self?.receives[id] != nil && !claimed.isEmpty && self?.importFiles?(claimed) == true
                 let failures = await temporary?.discardChildren(keeping: isImported ? claimed : []) ?? []
-                (replies.compactMap { $0.file[case: \.failure] } + failures).forEach { fail?($0) }
+                let errors = replies.compactMap(\.file.failure) + failures
+                errors.forEach { self?.receives[id]?.failure?($0) }
+                self?.receives[id] = nil
             }
         }
+        receives[id] = expected > 0 ? (work, fail) : nil
         queue.isSuspended = false
         return expected > 0
     }
@@ -282,30 +282,39 @@ extension URL {
     func currentContentType() -> UTType? {
         var url = self
         url.removeCachedResourceValue(forKey: .contentTypeKey)
-        return isFileURL ? Result(catching: { try url.resourceValues(forKeys: [.contentTypeKey]) })[case: \.success]?.contentType : nil
+        return isFileURL ? Result(catching: { try url.resourceValues(forKeys: [.contentTypeKey]) }).success?.contentType : nil
     }
 
     @concurrent fileprivate func discardChildren(keeping kept: [URL]) async -> [any Error] {
         let names = Set(kept.map(\.lastPathComponent))
-        let children = Result { try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil) }
+        let children = Result { kept.isEmpty ? [] : try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil) }
         let unclaimed = kept.isEmpty ? [self] : (children.success ?? []).filter { !names.contains($0.lastPathComponent) }
         return [children.failure].compactMap(\.self) + unclaimed.compactMap { url in Result { try FileManager.default.removeItem(at: url) }.failure }
     }
 }
 
 extension NSScrollView {
-    fileprivate func scroll(atDragEdge windowLocation: CGPoint, elapsed: TimeInterval) {
+    fileprivate func scroll(atDragEdge windowLocation: CGPoint, elapsed: TimeInterval, rate: CGFloat) {
         let clip = contentView
-        let (visible, point, seconds) = (clip.bounds, clip.convert(windowLocation, from: nil), min(max(elapsed, 0), 0.1))
-        func origin(_ point: CGFloat, from start: CGFloat, over length: CGFloat) -> CGFloat {
-            let band = max(min(44, length / 4), 1)
+        let (visible, point) = (clip.bounds, clip.convert(windowLocation, from: nil))
+        func origin(_ point: CGFloat, from start: CGFloat, over length: CGFloat, line: CGFloat) -> CGFloat {
+            let band = min(line.positiveFinite ?? 1, length / 2)
             let (before, after) = (min(max(1 - (point - start) / band, 0), 1), min(max(1 - (start + length - point) / band, 0), 1))
-            return start + (after * after - before * before) * 2 * length * seconds
+            return start + (after * after - before * before) * min(band, rate * length * elapsed)
         }
-        let isNear = visible.insetBy(dx: -visible.width / 4, dy: -visible.height / 4).contains(point)
-        let moved = CGPoint(x: origin(point.x, from: visible.minX, over: visible.width), y: origin(point.y, from: visible.minY, over: visible.height))
-        clip.scroll(to: isNear ? clip.constrainBoundsRect(CGRect(origin: moved, size: visible.size)).origin : visible.origin)
-        reflectScrolledClipView(clip)
+        let isNear = visible.insetBy(dx: -horizontalLineScroll, dy: -verticalLineScroll).contains(point)
+        let canScroll = isNear && visible.size.isPositiveFinite && rate.positiveFinite != nil && elapsed > 0
+        let moved =
+            canScroll
+            ? CGPoint(x: origin(point.x, from: visible.minX, over: visible.width, line: horizontalLineScroll), y: origin(point.y, from: visible.minY, over: visible.height, line: verticalLineScroll))
+            : visible.origin
+        let next = clip.constrainBoundsRect(CGRect(origin: moved, size: visible.size)).origin
+        switch next {
+        case _ where canScroll && next != visible.origin:
+            clip.scroll(to: next)
+            reflectScrolledClipView(clip)
+        default: ()
+        }
     }
 }
 

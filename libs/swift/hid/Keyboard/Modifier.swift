@@ -73,16 +73,21 @@ extension CGEventFlags {
     public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }
 
     public func match(required: Self, allowing extras: Self?) -> (matched: Self, remaining: Self, requiredCount: Int)? {
-        let parts = Self.families.map { family, sides in
-            let held = isDisjoint(with: sides) ? intersection(family) : intersection(sides)
-            let asked = required.isDisjoint(with: sides) ? required.intersection(family) : required.intersection(sides)
-            let taken = asked == family ? held : asked
-            let left = held.subtracting(taken)
-            let isAllowed = extras.map { extras in extras.isDisjoint(with: sides) ? left.isEmpty || extras.contains(family) : left.isSubset(of: extras.intersection(sides)) } ?? true
-            return (asked: asked, taken: taken, left: left, fits: isAllowed && taken.isSubset(of: held) && taken.isEmpty == asked.isEmpty)
+        let empty: (matched: Self, remaining: Self, requiredCount: Int)? = ([], [], 0)
+        return Self.families.reduce(empty) { match, group in
+            match.flatMap { current in
+                let (family, sides) = group
+                let held = intersection(isDisjoint(with: sides) ? family : sides)
+                let asked = required.intersection(required.isDisjoint(with: sides) ? family : sides)
+                let taken = asked == family ? held : asked
+                let left = held.subtracting(taken)
+                let allowed = extras.map { extras in extras.isDisjoint(with: sides) ? left.isEmpty || extras.contains(family) : left.isSubset(of: extras) } ?? true
+                let fits = allowed && taken.isSubset(of: held) && taken.isEmpty == asked.isEmpty
+                let matched = taken.isEmpty ? current.matched : current.matched.union(taken).union(family)
+                let remaining = left.isEmpty ? current.remaining : current.remaining.union(left).union(family)
+                return fits ? (matched, remaining, current.requiredCount + asked.rawValue.nonzeroBitCount) : nil
+            }
         }
-        let count = parts.reduce(0) { count, part in count + part.asked.rawValue.nonzeroBitCount }
-        return parts.allSatisfy(\.fits) ? (Self(parts.map(\.taken)).normalizedModifiers, Self(parts.map(\.left)).normalizedModifiers, count) : nil
     }
 }
 

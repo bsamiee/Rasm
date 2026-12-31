@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import Dispatch
 @unsafe @preconcurrency internal import Metal
+internal import Synchronization
 internal import Testing
 
 @testable internal import Rendering
@@ -9,16 +10,21 @@ internal import Testing
 
 extension MTL4CommandQueue {
     func held<Value>(by gate: any MTLSharedEvent, sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws -> Value) async throws -> Value {
-        let (opened, opening) = (gate.signaledValue + 1, Deferred<Void, Never>())
+        let opened = gate.signaledValue + 1
+        let pending = Mutex<(any MTLSharedEvent)?>(gate)
         @Sendable func open() -> Bool {
-            let closed = opening.resolve() ? gate : nil
+            let closed = pending.withLock { $0.take() }
             closed?.signaledValue = opened
             return closed != nil
         }
+        let rescue = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+        rescue.setEventHandler { _ = open() }
+        rescue.schedule(deadline: .now() + FrameRing.Configuration.standard.commandLimit / .seconds(1))
+        rescue.activate()
         waitForEvent(gate, value: opened)
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .seconds(1)) { _ = open() }
         defer {
             let timely = open()
+            rescue.cancel()
             #expect(timely, "The emergency release opened the event before the observation finished", sourceLocation: sourceLocation)
         }
         return try await body()

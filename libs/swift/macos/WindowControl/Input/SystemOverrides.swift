@@ -233,6 +233,8 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         let sources: [Assessment]
         let changes: [HIDUsage: UserKeyMappings.Change]
         let allowingUnset: Bool
+        let hasReadings: Bool
+        let standing: [UInt64: Standing]
 
         var isDisplaced: Bool { sources.contains(where: \.isDisplaced) }
         var intent: [SystemOverrides.KeyMapping] { sources.compactMap(\.intent) }
@@ -286,6 +288,8 @@ struct SystemOverrides: Codable, Hashable, Sendable {
             case (nil, _), (.mappingUnavailable?, _?): nil
             case (let refusal?, _): .keyLayout(refusal)
             }
+        let accepted = refusal == nil && ending == nil || edit.wasSubmitted(despite: refusal)
+        (hasReadings, standing) = accepted ? (edit.hasReadings, edit.standing) : (hasReadings, standing)
         switch WindowControlError([cause, ending, unrecorded]) {
         case nil:
             policy = desired
@@ -321,8 +325,9 @@ struct SystemOverrides: Codable, Hashable, Sendable {
             Assessment(of: source, claimed: claimed[source], reading: live[source, default: []], installing: source == active?.source ? active?.destination : nil, after: known[source])
         }
         let changes = try assessed.map { assessment throws(KeyboardError) -> (HIDUsage, UserKeyMappings.Change)? in try assessment.change() }
-        hasReadings = hasReadings || property != nil && !sources.isEmpty
-        standing = known.merging(zip(sources, assessed).compactMap { source, assessment in assessment.standing.map { standing in (source, standing) } }) { _, latest in latest }
-        return Edit(sources: assessed, changes: Dictionary(uniqueKeysWithValues: changes.compactMap(\.self)), allowingUnset: allowingUnset)
+        let next = known.merging(zip(sources, assessed).compactMap { source, assessment in assessment.standing.map { standing in (source, standing) } }) { _, latest in latest }
+        return Edit(
+            sources: assessed, changes: Dictionary(uniqueKeysWithValues: changes.compactMap(\.self)), allowingUnset: allowingUnset, hasReadings: hasReadings || property != nil && !sources.isEmpty,
+            standing: next)
     }
 }

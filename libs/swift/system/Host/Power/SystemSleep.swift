@@ -44,7 +44,7 @@ public struct SystemSleep: Equatable, Sendable {
 
         private enum Reply: Sendable {
             case pending(@Sendable (Answer) -> IOReturn)
-            case sent(Answer, Result<Void, HostError>)
+            case sent(Answer, Deferred<Void, HostError>?)
         }
 
         public let message: Message
@@ -52,7 +52,7 @@ public struct SystemSleep: Equatable, Sendable {
 
         init(message: Message, send: @escaping @Sendable (Answer) -> IOReturn) {
             self.message = message
-            reply = Mutex([.canSleep, .willSleep].contains(message) ? .pending(send) : .sent(.allow, .success(())))
+            reply = Mutex([.canSleep, .willSleep].contains(message) ? .pending(send) : .sent(.allow, nil))
         }
 
         deinit { _ = HostError.failure(of: allow) }
@@ -61,19 +61,18 @@ public struct SystemSleep: Equatable, Sendable {
         public func vetoIdleSleep() throws(HostError) { try answer(.veto) }
 
         private func answer(_ answer: Answer) throws(HostError) {
-            let (result, displaced) = reply.withLock { reply -> (Result<Void, HostError>, Reply) in
-                let held = reply
-                switch held {
+            let (result, send) = try reply.withLock { reply throws(HostError) -> (Deferred<Void, HostError>?, (@Sendable (Answer) -> IOReturn)?) in
+                switch reply {
                 case .pending(let send) where answer == .allow || message == .canSleep:
-                    let result = Result { () throws(HostError) in try HostQuery.powerManagement.check(send(answer)) }
+                    let result = Deferred<Void, HostError>()
                     reply = .sent(answer, result)
-                    return (result, held)
-                case .sent(answer, let result): return (result, held)
-                case .pending, .sent: return (.failure(.unsupported(.powerManagement)), held)
+                    return (result, send)
+                case .sent(answer, let result): return (result, nil)
+                case .pending, .sent: throw .unsupported(.powerManagement)
                 }
             }
-            extendLifetime(displaced)
-            try result.get()
+            send.map { send in _ = result?.resolve(with: Result { () throws(HostError) in try HostQuery.powerManagement.check(send(answer)) }) }
+            try result?.wait().get()
         }
     }
 
@@ -102,22 +101,6 @@ public struct SystemSleep: Equatable, Sendable {
 
         var destroy: @Sendable (UInt) -> Void = { port in unsafe IONotificationPortDestroy(OpaquePointer(bitPattern: port)) }
         var close: @Sendable (io_connect_t) -> Void = { connection in _ = IOServiceClose(connection) }
-    }
-
-    private final class RootDomain: Sendable {
-        private let connection = Mutex<io_connect_t>(IO_OBJECT_NULL)
-        private let calls: Calls
-
-        init(_ calls: Calls) { self.calls = calls }
-
-        deinit {
-            let held = connection.withLock(\.self)
-            (held == IO_OBJECT_NULL ? nil : calls.close)?(held)
-        }
-
-        func adopt(_ opened: io_connect_t) { connection.withLock { connection in connection = opened } }
-
-        func answer(_ answer: PowerChange.Answer, _ id: Int) -> IOReturn { calls.answer(connection.withLock(\.self), answer, id) }
     }
 
     private static let handlers = CallbackRegistry<@Sendable (PowerChange.Message, Int) -> Void>()
@@ -168,32 +151,36 @@ extension SystemSleep {
         try AsyncStream(
             bufferingPolicy: bufferingPolicy,
             observing: { continuation throws(HostError) -> [Registration] in
-                let root = RootDomain(calls)
+                let connection = Deferred<io_connect_t, Never>()
+                let root = Registration { connection.result.map { calls.close($0.get()) } }
                 let handler = handlers.register { message, id in
-                    let change = PowerChange(message: message) { answer in root.answer(answer, id) }
+                    let change = PowerChange(message: message) { answer in
+                        defer { extendLifetime(root) }
+                        return calls.answer(connection.result?.get() ?? IO_OBJECT_NULL, answer, id)
+                    }
                     _ = HostError.failure { () throws(HostError) in try (acknowledgment == .automatic ? change : nil)?.allow() }
                     continuation.yield(change)
                 }
                 let opened = unsafe calls.open(handler.context)
                 try HostError.require(opened.connection != IO_OBJECT_NULL, .absent(.powerManagement))
-                root.adopt(opened.connection)
+                connection.resolve(opened.connection)
                 let queue = DispatchQueue(label: String(reflecting: PowerChange.self))
-                calls.schedule(opened.port, queue)
                 let registration = Registration {
                     queue.async {
                         handler.cancel()
-                        calls.deregister(opened.notifier)
-                        calls.destroy(opened.port)
+                        (opened.notifier == IO_OBJECT_NULL ? nil : calls.deregister)?(opened.notifier)
+                        (opened.port == 0 ? nil : calls.destroy)?(opened.port)
                         extendLifetime(root)
                     }
                 }
+                try HostError.require(opened.port != 0 && opened.notifier != IO_OBJECT_NULL, .absent(.powerManagement))
+                calls.schedule(opened.port, queue)
                 return [registration]
             })
     }
 
     static func receive(_ message: UInt32, _ id: Int, in context: UnsafeMutableRawPointer?) {
         let handler = unsafe handlers[context]
-        let deliver = io_system_power_message(rawValue: message).map { native in { handler?(PowerChange.Message(native), id) } }
-        deliver?()
+        io_system_power_message(rawValue: message).map { _ = handler?(PowerChange.Message($0), id) }
     }
 }

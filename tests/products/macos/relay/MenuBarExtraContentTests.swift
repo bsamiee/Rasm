@@ -9,7 +9,7 @@ internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
-@testable import Relay
+@testable internal import Relay
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ internal import Testing
 
     @Test func metersOfEveryCardShareTheirEdges() throws {
         let epoch = Date.testEpoch
-        let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url))
+        let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url, now: { epoch }))
         let claude = try model(
             provider: .claude, email: "active@example.com", isActive: true, signIn: nil,
             windows: [
@@ -72,8 +72,11 @@ internal import Testing
     }
 
     @Test func menuWithoutAccountsStaysCompact() throws {
-        let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url))
-        let size = Offscreen().host(MenuBarExtraContent(menuBar: menuBar)).bounds.size
+        let menuBar = MenuBar(store: AccountStore(state: try TemporaryFolder.current.url, now: { .testEpoch }))
+        let name = UUID().uuidString
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer { settings.removePersistentDomain(forName: name) }
+        let size = Offscreen().host(MenuBarExtraContent(menuBar: menuBar).defaultAppStorage(settings)).bounds.size
         expectNoDifference(size.width, 384)
         #expect((1..<400).contains(size.height))
     }

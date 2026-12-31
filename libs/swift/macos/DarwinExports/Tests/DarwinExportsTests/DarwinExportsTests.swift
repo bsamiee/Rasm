@@ -6,16 +6,17 @@ internal import DarwinExports
 internal import DarwinExportsABI
 internal import Foundation
 internal import Testing
+internal import notify
 internal import os
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let integers: [(number: NSNumber, representation: IntegerRepresentation, bits: UInt64)] = [
     (0, .signed, 0), (42, .signed, 42), (-1, .signed, .max), (NSNumber(value: Int64.max), .signed, UInt64(Int64.max)), (NSNumber(value: UInt64(Int64.max) + 1), .unsigned, UInt64(Int64.max) + 1),
-    (NSNumber(value: UInt64.max), .unsigned, .max), (NSNumber(value: 1.0), .invalid, 7)
+    (NSNumber(value: UInt64.max), .unsigned, .max), (NSNumber(value: 1.0), .invalid, 42)
 ]
 
-private let malformed: [[UInt8]] = [[], Array("{".utf8), [0x7B, 0xFF], Array(#"{"languages":[],"words":[]}"#.utf8) + [0]]
+private let malformed: [[UInt8]] = [[], Array("{".utf8), [0x7B, 0xFF]] + [UInt8.zero, .max].map { byte in Array(#"{"languages":[],"words":[]}"#.utf8) + [byte] }
 
 private let refusedOptions: [(key: String, value: String)] = [
     ("level", #""Unknown""#), ("orientation", "0"), ("orientation", "9"), ("minimumTextHeightFraction", "1.5"), ("maximumCandidateCount", "0"), ("maximumCandidateCount", "11"),
@@ -62,6 +63,27 @@ private func refusal(of options: [UInt8], by recognize: (CGImage, Span<UInt8>, U
     return try JSONDecoder().decode(Refusal.self, from: Data(#require(text).utf8))
 }
 
+private func waitForCompletion(_ descriptor: CInt, until deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(10))) throws {
+    let remaining = ContinuousClock.now.duration(to: deadline)
+    try #require(remaining > .zero)
+    var event = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+    let count = unsafe poll(&event, 1, CInt((remaining / .milliseconds(1)).rounded(.up)))
+    switch count {
+    case -1 where errno == EINTR: try waitForCompletion(descriptor, until: deadline)
+    default:
+        try #require(count == 1)
+        try #require(event.revents & Int16(POLLIN | POLLHUP) != 0)
+    }
+}
+
+private func expectEnd(_ descriptor: CInt) throws {
+    let flags = fcntl(descriptor, F_GETFL)
+    try #require(flags >= 0)
+    try #require(fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0)
+    var byte: UInt8 = 0
+    expectNoDifference(unsafe read(descriptor, &byte, 1), 0)
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DarwinExportsTests {
@@ -75,26 +97,53 @@ struct DarwinExportsTests {
     }
 
     @Test(arguments: integers) func anIntegerKeepsItsBitsAndItsSign(number: NSNumber, representation: IntegerRepresentation, bits: UInt64) {
-        var read: UInt64 = 7
+        var read: UInt64 = 42
         expectNoDifference(unsafe DarwinExportsABI.readInteger(number as CFNumber, bits: &read), representation)
         expectNoDifference(read, bits)
     }
 
     // --- [LOGS_AND_NOTIFICATIONS]
 
+    @Test func relayedAndPowerNotificationsReachAnOwnedDescriptor() async {
+        await #expect(processExitsWith: .success) {
+            let name = "com.example.power.\(UUID().uuidString)"
+            var token: CInt = 0
+            var descriptor: CInt = -1
+            let status = unsafe notify_register_file_descriptor(name, &descriptor, 0, &token)
+            try #require(status == 0)
+            defer { _ = notify_cancel(token) }
+            func receive() throws {
+                try waitForCompletion(descriptor)
+                var delivered: CInt = 0
+                let count = unsafe read(descriptor, &delivered, MemoryLayout<CInt>.size)
+                try #require(count == MemoryLayout<CInt>.size)
+            }
+            var bytes = name.utf8CString
+            unsafe bytes.withUnsafeMutableBufferPointer { buffer in unsafe DarwinExportsABI.relayNotification(buffer.baseAddress) }
+            try receive()
+            let observation = unsafe DarwinExportsABI.observeLowPowerMode(notification: name)
+            let retained = try unsafe #require(observation)
+            defer { unsafe DarwinExportsABI.stopLowPowerModeObservation(retained) }
+            NotificationCenter.default.post(ProcessInfo.PowerStateDidChangeMessage(), subject: ProcessInfo.processInfo)
+            try receive()
+        }
+    }
+
     @Test func invalidTextOpensAndWritesNothing() throws {
         let invalid: [CChar] = [-1, -2, 0]
         let opened = unsafe DarwinExportsABI.openUnifiedLog(subsystem: "DarwinExportsTests", category: "suite")
         let log = try unsafe #require(opened, "Expected an open unified log")
         defer { unsafe DarwinExportsABI.closeUnifiedLog(log) }
-        let refused = unsafe [
-            DarwinExportsABI.openUnifiedLog(subsystem: invalid, category: "suite") == nil, DarwinExportsABI.openUnifiedLog(subsystem: "DarwinExportsTests", category: invalid) == nil,
-            !DarwinExportsABI.isUnifiedLogEnabled(log, severity: OSLogType(rawValue: 255)), !DarwinExportsABI.writeUnifiedLog(log, severity: .info, message: invalid, privacy: .private),
-            !DarwinExportsABI.writeUnifiedLog(log, severity: OSLogType(rawValue: 255), message: "text", privacy: .private),
-            !DarwinExportsABI.writeUnifiedLog(log, severity: .info, message: "text", privacy: UnifiedLogPrivacy(rawValue: 255) ?? .private),
-            DarwinExportsABI.observeLowPowerMode(notification: invalid) == nil, DarwinExportsABI.observeLowPowerMode(notification: "") == nil
-        ]
-        expectNoDifference(refused, Array(repeating: true, count: refused.count))
+        let privacy = try #require(UnifiedLogPrivacy(rawValue: 255))
+        let severity = OSLogType(rawValue: 255)
+        expectNoDifference(unsafe DarwinExportsABI.openUnifiedLog(subsystem: invalid, category: "suite") == nil, true)
+        expectNoDifference(unsafe DarwinExportsABI.openUnifiedLog(subsystem: "DarwinExportsTests", category: invalid) == nil, true)
+        expectNoDifference(unsafe DarwinExportsABI.isUnifiedLogEnabled(log, severity: severity), false)
+        expectNoDifference(unsafe DarwinExportsABI.writeUnifiedLog(log, severity: .info, message: invalid, privacy: .private), false)
+        expectNoDifference(unsafe DarwinExportsABI.writeUnifiedLog(log, severity: severity, message: "text", privacy: .private), false)
+        expectNoDifference(unsafe DarwinExportsABI.writeUnifiedLog(log, severity: .info, message: "text", privacy: privacy), false)
+        expectNoDifference(unsafe DarwinExportsABI.observeLowPowerMode(notification: invalid) == nil, true)
+        expectNoDifference(unsafe DarwinExportsABI.observeLowPowerMode(notification: "") == nil, true)
         DarwinExportsABI.closeUnifiedLog(nil)
         unsafe DarwinExportsABI.relayNotification(nil)
     }
@@ -107,12 +156,16 @@ struct DarwinExportsTests {
         expectNoDifference(refusals.map(\.reason), ["malformed", "malformed"])
     }
 
-    @Test func noAddressForNoBytesIsAnEmptyRequest() throws {
+    @Test(arguments: [false, true]) func zeroCountIgnoresTheAddress(hasAddress: Bool) throws {
         let image = try pixel()
-        let replies = unsafe [
-            reply { result in unsafe DarwinExportsABI.recognizeText(in: image, options: nil, count: 0, result: result) },
-            reply { result in unsafe DarwinExportsABI.recognizeDocument(in: image, options: nil, count: 0, result: result) }
-        ]
+        let bytes = Array(#"{"languages":[],"words":[]}"#.utf8)
+        let replies = unsafe bytes.withUnsafeBufferPointer { buffer in
+            let pointer = unsafe hasAddress ? buffer.baseAddress : nil
+            return unsafe [
+                reply { result in unsafe DarwinExportsABI.recognizeText(in: image, options: pointer, count: 0, result: result) },
+                reply { result in unsafe DarwinExportsABI.recognizeDocument(in: image, options: pointer, count: 0, result: result) }
+            ]
+        }
         expectNoDifference(replies.map(\.status), [.ready, .ready])
         expectNoDifference(try replies.map { reply in try JSONDecoder().decode(Refusal.self, from: Data(#require(reply.text).utf8)).reason }, ["malformed", "malformed"])
     }
@@ -126,30 +179,49 @@ struct DarwinExportsTests {
     }
 
     @Test(arguments: refusedOptions) func namesTheOptionItRefuses(key: String, value: String) throws {
-        let refusal = try unsafe refusal(of: Array(#"{"languages":[],"words":[],"\#(key)":\#(value)}"#.utf8), by: DarwinExportsABI.recognizeDocument)
-        expectNoDifference(refusal.reason, "malformed")
-        #expect(refusal.values.contains { value in value.contains(key) }, "\(refusal.values)")
+        let options = Array(#"{"languages":[],"words":[],"\#(key)":\#(value)}"#.utf8)
+        let replies = try unsafe [refusal(of: options, by: DarwinExportsABI.recognizeText), refusal(of: options, by: DarwinExportsABI.recognizeDocument)]
+        replies.forEach { refusal in
+            expectNoDifference(refusal.reason, "malformed")
+            #expect(refusal.values.contains { value in value.contains(key) }, "\(refusal.values)")
+        }
     }
 
     // --- [REQUESTS]
 
-    @Test func aRequestAnswersBeforeItsDescriptorEndsAndAgainAfterwards() throws {
-        let (image, options) = (try pixel(), Array("{".utf8))
+    @Test(arguments: [false, true], [false, true]) func aRequestAnswersBeforeItsDescriptorEndsAndAgainAfterwards(document: Bool, closesReader: Bool) throws {
         var completion: CInt = -1
-        let started = unsafe DarwinExportsABI.startTextRecognition(in: image, options: options.span, completion: &completion)
+        let started = try autoreleasepool {
+            let (image, options) = (try pixel(), document ? Array("{".utf8) : [])
+            return unsafe document
+                ? DarwinExportsABI.startDocumentRecognition(in: image, options: options.span, completion: &completion)
+                : DarwinExportsABI.startTextRecognition(in: image, options: options.span, completion: &completion)
+        }
         let request = try unsafe #require(started)
-        defer { _ = close(completion) }
-        var ready = pollfd(fd: completion, events: Int16(POLLIN), revents: 0)
-        let signalled = unsafe poll(&ready, 1, 10_000)
-        try #require(signalled == 1, "The request never ended")
-        let first = unsafe reply { result in unsafe DarwinExportsABI.copyRecognitionResult(of: request, to: result) }
-        var byte: UInt8 = 0
-        expectNoDifference(unsafe read(completion, &byte, 1), 0)
-        let second = unsafe reply { result in unsafe DarwinExportsABI.copyRecognitionResult(of: request, to: result) }
-        unsafe DarwinExportsABI.closeRecognition(request)
-        expectNoDifference([first.status, second.status], [.ready, .ready])
-        expectNoDifference(second.text, first.text)
-        expectNoDifference(try JSONDecoder().decode(Refusal.self, from: Data(#require(second.text).utf8)).reason, "malformed")
+        let text: String = try autoreleasepool {
+            defer { unsafe DarwinExportsABI.closeRecognition(request) }
+            let flags = fcntl(completion, F_GETFD)
+            let reader = closesReader ? dup(completion) : completion
+            defer { _ = close(reader) }
+            let closed = closesReader ? close(completion) : 0
+            try #require(reader >= 0)
+            try #require(closed == 0)
+            #expect(flags >= 0)
+            #expect(flags & FD_CLOEXEC != 0)
+            func copy() -> (status: RecognitionStatus, text: String?) { unsafe reply { result in unsafe DarwinExportsABI.copyRecognitionResult(of: request, to: result) } }
+            let early = copy()
+            try waitForCompletion(reader)
+            let first = copy()
+            try #require(first.status == .ready)
+            expectNoDifference(early.status, early.text == nil ? .pending : .ready)
+            expectNoDifference(early.text, early.status == .pending ? nil : first.text)
+            try expectEnd(reader)
+            let second = copy()
+            expectNoDifference(second.status, .ready)
+            expectNoDifference(second.text, first.text)
+            return try #require(second.text)
+        }
+        expectNoDifference(try JSONDecoder().decode(Refusal.self, from: Data(text.utf8)).reason, "malformed")
     }
 
     @Test func closingARequestStillEndsItsDescriptor() throws {
@@ -159,10 +231,8 @@ struct DarwinExportsTests {
         let request = try unsafe #require(started)
         defer { _ = close(completion) }
         unsafe DarwinExportsABI.closeRecognition(request)
-        var ended = pollfd(fd: completion, events: Int16(POLLIN), revents: 0)
-        expectNoDifference(unsafe poll(&ended, 1, 10_000), 1)
-        var byte: UInt8 = 0
-        expectNoDifference(unsafe read(completion, &byte, 1), 0)
+        try waitForCompletion(completion)
+        try expectEnd(completion)
     }
 
     @Test func aRequestWithoutRoomForItsDescriptorSaysSo() async {
@@ -171,11 +241,21 @@ struct DarwinExportsTests {
             var limit = rlimit()
             try #require(unsafe getrlimit(RLIMIT_NOFILE, &limit) == 0)
             var none = rlimit(rlim_cur: 0, rlim_max: limit.rlim_max)
-            try #require(unsafe setrlimit(RLIMIT_NOFILE, &none) == 0)
+            let lowered = unsafe setrlimit(RLIMIT_NOFILE, &none)
             var completion: CInt = 7
             let request = unsafe DarwinExportsABI.startDocumentRecognition(in: image, options: options.span, completion: &completion)
             let code = errno
-            try #require(unsafe setrlimit(RLIMIT_NOFILE, &limit) == 0)
+            let restored = unsafe setrlimit(RLIMIT_NOFILE, &limit)
+            defer {
+                switch unsafe request {
+                case let request?:
+                    unsafe DarwinExportsABI.closeRecognition(request)
+                    _ = close(completion)
+                case nil: ()
+                }
+            }
+            try #require(restored == 0)
+            try #require(lowered == 0)
             expectNoDifference(unsafe request == nil, true)
             expectNoDifference([completion, code], [-1, EMFILE])
         }

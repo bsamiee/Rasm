@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Foundation
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -161,28 +162,31 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(browser.library.plan.path, ["album", "artist"])
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRouteWaitsForTheStackThatTheOneBeforeItShows() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func openingWaitsForTheNextStackEvenIfTheFirstOneLeaves(detaches: Bool) async throws {
         let browser = Browser()
-        browser.window.receive(Section.self, by: UUID()) { _ in Task { browser.billing.attach(to: browser.window, by: browser.owner) } }
-        try await browser.window.open(Section.billing, 7)
-        expectNoDifference(browser.billing.plan.path, [7])
-    }
-
-    @Test(.timeLimit(.minutes(1))) func aPageGoesOnOpeningAfterItsOwnSectionLeftTheWindow() async throws {
-        let browser = Browser()
-        browser.window.receive(Section.self, by: UUID()) { _ in
-            browser.library.detach(from: browser.owner)
-            Task { browser.billing.attach(to: browser.window, by: browser.owner) }
+        let (requested, request) = AsyncStream<Section>.makeStream()
+        browser.window.receive(Section.self, by: UUID()) { section in
+            (detaches ? browser.library : nil)?.detach(from: browser.owner)
+            request.yield(section)
         }
-        try await browser.library.entries[0].page.open(Section.billing, 7, waiting: .milliseconds(500))
+        let origin = detaches ? browser.library.entries[0].page : browser.window
+        let route = Task.immediate { try await origin.open(Section.billing, 7, on: HeldClock.stopped) }
+        defer { route.cancel() }
+        let section = await requested.first { @Sendable _ in true }
+        expectNoDifference(section, .billing)
+        expectNoDifference(browser.billing.plan.path, [])
+        browser.billing.attach(to: browser.window, by: browser.owner)
+        try await route.value
         expectNoDifference(browser.billing.plan.path, [7])
         expectNoDifference(browser.library.plan.path, ["album"])
     }
 
-    @Test func aRouteNobodyTakesEndsAtItsLimit() async {
+    @Test(.timeLimit(.minutes(1)), arguments: [Duration.zero, .seconds(3)]) func aRouteNobodyTakesEndsAtItsLimit(limit: Duration) async {
         let browser = Browser()
-        await #expect(throws: NavigationError.unanswered) { try await browser.window.open(7, waiting: .zero) }
-        await #expect(throws: NavigationError.unanswered) { try await browser.window.open(7, waiting: .milliseconds(1)) }
+        let clock = HeldClock()
+        let deadline = clock.now.advanced(by: limit)
+        await #expect(throws: NavigationError.unanswered) { try await browser.window.open(7, until: deadline, on: clock) }
+        expectNoDifference(clock.now, deadline)
     }
 
     @Test func aLockedSheetRefusesARouteBelowItAndAnyOtherLeaves() async throws {

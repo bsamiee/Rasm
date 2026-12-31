@@ -12,7 +12,7 @@ public struct SimulationStep: Hashable, Sendable {
     public let time: Double
     public let seconds: Double
 
-    public func states<State>(in pair: [State]) -> (before: State, after: State) { (pair[index == 0 ? 0 : (index + 1) % 2], pair[index % 2]) }
+    public func states<State>(in pair: [State]) -> (before: State, after: State) { (pair[index == 0 ? 0 : (index - 1) % 2], pair[index % 2]) }
 
     func follows(_ earlier: Self) -> Bool { index > 0 && abs(time - seconds - earlier.time) <= 0.5 * seconds }
 }
@@ -60,7 +60,7 @@ public struct SimulationStep: Hashable, Sendable {
             unsafe scheduling_first_frame(
                 UInt64(target), UInt64(held),
                 { asked, tick, carried in
-                    let answer = unsafe asked.unsafelyUnwrapped.assumingMemoryBound(to: Asked.self).pointee.answer(at: tick)
+                    let answer = unsafe asked.assumingMemoryBound(to: Asked.self).pointee.answer(at: tick)
                     unsafe carried.pointee = answer.carried
                     return answer.pictures
                 }, asked)
@@ -78,12 +78,11 @@ private struct Asked {
 
     mutating func answer(at tick: UInt64) -> (pictures: UInt32, carried: UInt64) {
         let last: (pictures: UInt32, carried: UInt64) = (1, 0)
-        switch (failure, Result { () throws(RenderingError) in try past(tick) }) {
-        case (nil, .success(let answer)): return answer
-        case (nil, .failure(let error)):
+        do throws(RenderingError) {
+            return failure == nil ? try past(tick) : last
+        } catch {
             failure = error
             return last
-        case (.some, _): return last
         }
     }
 }

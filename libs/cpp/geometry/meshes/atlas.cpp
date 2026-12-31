@@ -734,7 +734,7 @@ auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, 
 
 }
 
-extern "C" mesh_status mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners, size_t capacity, size_t* count) noexcept {
+extern "C" mesh_status mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners [[clang::noescape]], size_t capacity, size_t* count) noexcept {
     return boundary({}, [&](const Progress&) {
         return require(!shape->held->coordinates.empty(), mesh_status_missing).transform([&] { list<std::array<float, 2>>(tiles_of(*shape->held, slot), lanes<2>(corners, capacity), *count); });
     });

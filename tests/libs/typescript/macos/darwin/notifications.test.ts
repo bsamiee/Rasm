@@ -4,14 +4,15 @@ import { assert, layer, vi } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { DarwinNotifications } from '@rasm/darwin/notifications';
+import { sdk } from '@rasm/darwin/sdk';
 import { Effect, Layer, Stream } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FIRST = { name: 'org.example.first', token: 0x01_02_03_04 };
 const SECOND = { name: 'org.example.second', token: 0x05_06_07_08 };
-const TOKEN = 91;
 const SOURCE = 37n;
+const TOKEN = 91;
 
 const mockNotifications = Effect.gen(function* () {
     const [{ ffi, functions }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
@@ -24,7 +25,7 @@ const mockNotifications = Effect.gen(function* () {
 });
 
 const connectNotifications = Effect.gen(function* () {
-    const { ffi, functions, notifications } = yield* mockNotifications;
+    const { ffi, functions, notifications, canceled } = yield* mockNotifications;
     const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { socketpair: { arguments: ['i32', 'i32', 'i32', 'pointer'], return: 'i32' }, shutdown: { arguments: ['i32', 'i32'], return: 'i32' } })));
     const [read, write] = yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -35,15 +36,18 @@ const connectNotifications = Effect.gen(function* () {
         }),
         (sockets) => Effect.sync(() => sockets.forEach((descriptor) => closeSync(descriptor))),
     );
-    vi.spyOn(functions, 'notify_register_file_descriptor').mockImplementation((name, descriptor, _flags, token) => {
+    const registered = vi.spyOn(functions, 'notify_register_file_descriptor').mockImplementation((name, descriptor, flags, token) => {
         assertInstanceOf(descriptor, Int32Array);
         assertInstanceOf(token, Int32Array);
+        assert.deepStrictEqual([descriptor[0], flags], name === FIRST.name ? [-1, 0] : [read, sdk.constants.NOTIFY_REUSE]);
         descriptor.set([read]);
         token.set([name === FIRST.name ? FIRST.token : SECOND.token]);
         return 0;
     });
     return {
         notifications,
+        canceled,
+        registered,
         emit: (hex: string) =>
             Effect.sync(() => {
                 const bytes = Uint8Array.fromHex(hex);
@@ -57,12 +61,12 @@ const connectNotifications = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(DarwinNotifications.layer, { excludeTestServices: true })('DarwinNotifications of notifyd', (suite) => {
+layer(DarwinNotifications.layer, { excludeTestServices: true })('DarwinNotifications in the process-local namespace', (suite) => {
     suite.effect(
         'tells a registration once of each post, after telling it to look a first time',
         Effect.fnUntraced(function* () {
             const notifications = yield* DarwinNotifications;
-            const name = `org.example.${process.pid}.check`;
+            const name = `self.org.example.${process.pid}.check`;
             const { check } = yield* notifications.register(name);
             const quiet = yield* Effect.all([check, check]);
             yield* notifications.post(name);
@@ -74,7 +78,7 @@ layer(DarwinNotifications.layer, { excludeTestServices: true })('DarwinNotificat
         'gives every registration of a name all 64 bits of its state',
         Effect.fnUntraced(function* () {
             const notifications = yield* DarwinNotifications;
-            const name = `org.example.${process.pid}.state`;
+            const name = `self.org.example.${process.pid}.state`;
             const [writer, reader, other] = yield* Effect.all([notifications.register(name), notifications.register(name), notifications.register(`${name}.other`)]);
             yield* writer.setState(0xfe_dc_ba_98_76_54_32_10n);
             assert.deepStrictEqual(yield* Effect.all([reader.state, other.state]), [0xfe_dc_ba_98_76_54_32_10n, 0n]);
@@ -89,7 +93,7 @@ layer(DarwinNotifications.layer, { excludeTestServices: true })('DarwinNotificat
     ] as const)(
         'refuses to relay $subject',
         Effect.fnUntraced(function* ({ name, relayed }) {
-            const failure = yield* DarwinNotifications.use(({ relay }) => relay(`org.example.${process.pid}.${name}`, relayed)).pipe(Effect.flip);
+            const failure = yield* DarwinNotifications.use(({ relay }) => relay(`self.org.example.${process.pid}.${name}`, relayed)).pipe(Effect.flip);
             assert.include(failure.reason, { _tag: 'BadArgument', method: 'relay' });
         }),
     );
@@ -98,8 +102,8 @@ layer(DarwinNotifications.layer, { excludeTestServices: true })('DarwinNotificat
         'streams the posts of the names it watches in their order, each once',
         Effect.fnUntraced(function* () {
             const notifications = yield* DarwinNotifications;
-            const first = `org.example.${process.pid}.first`;
-            const second = `org.example.${process.pid}.second`;
+            const first = `self.org.example.${process.pid}.first`;
+            const second = `self.org.example.${process.pid}.second`;
             const posted = yield* notifications.watch([first, second, first]);
             yield* Effect.forEach([second, first, second], notifications.post);
             assert.deepStrictEqual(yield* posted.pipe(Stream.take(3), Stream.runCollect), [second, first, second]);
@@ -156,11 +160,20 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     suite.effect(
         'names each big-endian token across partial and joined reads',
         Effect.fnUntraced(function* () {
-            const { notifications, emit, finish } = yield* connectNotifications;
-            const posted = yield* notifications.watch([FIRST.name, SECOND.name]);
-            yield* emit('010203040506');
-            const received = yield* Stream.runCollect(posted.pipe(Stream.tap((name) => (name === FIRST.name ? Effect.andThen(emit('070805060708'), finish) : Effect.void))));
+            const { notifications, emit, finish, canceled, registered } = yield* connectNotifications;
+            const received = yield* Effect.scoped(
+                Effect.gen(function* () {
+                    const posted = yield* notifications.watch([FIRST.name, SECOND.name, FIRST.name]);
+                    yield* emit('010203040506');
+                    return yield* Stream.runCollect(posted.pipe(Stream.tap((name) => (name === FIRST.name ? Effect.andThen(emit('070805060708'), finish) : Effect.void))));
+                }),
+            );
             assert.deepStrictEqual(received, [FIRST.name, SECOND.name, SECOND.name]);
+            assert.deepStrictEqual(
+                registered.mock.calls.map(([name]) => name),
+                [FIRST.name, SECOND.name],
+            );
+            assert.deepStrictEqual(canceled.mock.calls, [[SECOND.token], [FIRST.token]]);
         }),
     );
 
@@ -180,21 +193,57 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
     );
 
     suite.effect(
-        'posts at the memory pressure levels it is given until its scope closes',
+        'frees the copied name when no dispatch source takes it',
         Effect.fnUntraced(function* () {
-            const [{ functions, symbols }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
+            const [{ functions }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
+            const copied = vi.spyOn(functions, 'strdup');
+            const freed = vi.spyOn(functions, 'free');
+            vi.spyOn(functions, 'dispatch_source_create').mockReturnValue(0n);
+            const failure = yield* Effect.flip(notifications.relay(FIRST.name, { _tag: 'MemoryPressure', levels: ['DISPATCH_MEMORYPRESSURE_WARN'] }));
+            assert.include(failure.reason, { _tag: 'BadArgument', method: 'relay' });
+            assert.deepStrictEqual(copied.mock.calls, [[FIRST.name]]);
+            assert.deepStrictEqual(freed.mock.calls, [[copied.mock.results[0]?.value]]);
+        }),
+    );
+
+    suite.effect(
+        'transfers the name to dispatch before activation and cancels the source before release',
+        Effect.fnUntraced(function* (test) {
+            const [{ ffi, functions, symbols }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
             const { _dispatch_source_type_memorypressure } = symbols;
+            const stack = yield* Ffi.scopedStack;
+            const finalize = vi.fn<(name: bigint) => void>(functions.free);
+            const context = stack.adopt(functions.strdup(FIRST.name), finalize);
+            const copied = vi.spyOn(functions, 'strdup').mockReturnValue(context);
             const created = vi.spyOn(functions, 'dispatch_source_create').mockReturnValue(SOURCE);
-            const dispatchSpies = (['dispatch_set_context', 'dispatch_set_finalizer_f', 'dispatch_source_set_event_handler_f', 'dispatch_activate', 'dispatch_source_cancel', 'dispatch_release'] as const).map((name) => vi.spyOn(functions, name).mockReturnValue(undefined));
+            const installed = vi.spyOn(functions, 'dispatch_set_context').mockReturnValue(undefined);
+            const finalizer = vi.spyOn(functions, 'dispatch_set_finalizer_f').mockReturnValue(undefined);
+            const handler = vi.spyOn(functions, 'dispatch_source_set_event_handler_f').mockReturnValue(undefined);
+            const activated = vi.spyOn(functions, 'dispatch_activate').mockReturnValue(undefined);
+            const canceled = vi.spyOn(functions, 'dispatch_source_cancel').mockReturnValue(undefined);
+            const released = vi.spyOn(functions, 'dispatch_release').mockReturnValue(undefined);
             yield* Effect.scoped(notifications.relay(FIRST.name, { _tag: 'MemoryPressure', levels: ['DISPATCH_MEMORYPRESSURE_WARN', 'DISPATCH_MEMORYPRESSURE_CRITICAL'] }));
             assert.deepStrictEqual(
                 created.mock.calls.map((callArguments) => callArguments.slice(0, 3)),
                 [[_dispatch_source_type_memorypressure(), 0n, 0x06n]],
             );
-            assert.deepStrictEqual(
-                dispatchSpies.map(({ mock }) => mock.calls.map(([source]) => source)),
-                dispatchSpies.map(() => [SOURCE]),
-            );
+            assert.deepStrictEqual(copied.mock.calls, [[FIRST.name]]);
+            assert.deepStrictEqual(installed.mock.calls, [[SOURCE, context]]);
+            assert.deepStrictEqual(finalizer.mock.calls, [[SOURCE, functions.free.pointer]]);
+            assert.deepStrictEqual(handler.mock.calls, [[SOURCE, functions.darwin_notify_relay.pointer]]);
+            assert.deepStrictEqual([activated.mock.calls, canceled.mock.calls, released.mock.calls], [[[SOURCE]], [[SOURCE]], [[SOURCE]]]);
+
+            test.expect(installed).toHaveBeenCalledBefore(activated);
+            test.expect(finalizer).toHaveBeenCalledBefore(activated);
+            test.expect(handler).toHaveBeenCalledBefore(activated);
+            test.expect(activated).toHaveBeenCalledBefore(canceled);
+            test.expect(canceled).toHaveBeenCalledBefore(released);
+
+            assert.strictEqual(ffi.toString(context), FIRST.name);
+            stack.dispose();
+            assert.deepStrictEqual(finalize.mock.calls, [[context]]);
+
+            test.expect(released).toHaveBeenCalledBefore(finalize);
         }),
     );
 });

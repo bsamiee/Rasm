@@ -14,6 +14,9 @@
 #include <utility>
 #include <variant>
 
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSString.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/fat.h>
@@ -43,6 +46,11 @@ constexpr auto archive_limit = 8UZ;
 struct Archive_file {
     std::filesystem::path path;
     std::filesystem::file_time_type modified;
+
+    auto owned() const -> bool {
+        uuid_t identifier{};
+        return uuid_parse(path.stem().c_str(), std::data(identifier)) == 0;
+    }
 };
 
 struct Factors {
@@ -53,12 +61,12 @@ struct Factors {
 }
 
 struct Pipelines::Compilation {
+    const MTL4PipelineDataSetSerializerConfiguration capture;
     std::mutex lock{};
     std::condition_variable finished{};
-    std::set<Kernel> pending{};
     std::map<Kernel, Pipeline> ready{};
-    std::map<Kernel, Failure> refused{};
-    bool unsaved{};
+    std::map<Kernel, std::optional<Failure>> unfinished{};
+    MTL4PipelineDataSetSerializerConfiguration dirty{};
 
     auto settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built = {}) -> void;
     auto usable(const Kernel& kernel) const -> std::optional<const Pipeline&>;
@@ -72,6 +80,11 @@ auto file_url(const std::filesystem::path& path) -> NSURL* { return [NSURL fileU
 
 auto string_of(const std::string& words) -> NSString* { return filled(@(words.c_str())).value_or(@""); }
 
+auto validation() -> MTLShaderValidation {
+    static const auto mode = [NSProcessInfo.processInfo.environment[@"MTL_SHADER_VALIDATION"] isEqualToString:@"1"] ? MTLShaderValidationEnabled : MTLShaderValidationDefault;
+    return mode;
+}
+
 auto embedded_archive() -> std::filesystem::path {
     Dl_info image{};
     const auto beside = [&] {
@@ -83,12 +96,13 @@ auto embedded_archive() -> std::filesystem::path {
     return dladdr(&archive_limit, &image) != 0 ? beside() : std::filesystem::path{};
 }
 
-auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_file> {
+auto archive_files(const std::filesystem::path& folder, const std::set<std::filesystem::path>& shipped) -> std::vector<Archive_file> {
     std::error_code error{};
-    const auto archive = [](const std::filesystem::directory_entry& entry) static -> std::optional<Archive_file> {
+    const auto archive = [&](const std::filesystem::directory_entry& entry) -> std::optional<Archive_file> {
         std::error_code refused{};
+        const auto supplied = [&](const std::filesystem::path& path) { return path == entry.path() || std::filesystem::equivalent(path, entry.path(), refused); };
         const auto modified = entry.last_write_time(refused);
-        return !refused && entry.path().extension() == archive_suffix && std::filesystem::is_regular_file(entry.symlink_status(refused))
+        return !refused && entry.path().extension() == archive_suffix && std::filesystem::is_regular_file(entry.symlink_status(refused)) && std::ranges::none_of(shipped, supplied)
                    ? std::optional{Archive_file{.path = entry.path(), .modified = modified}}
                    : std::nullopt;
     };
@@ -124,14 +138,18 @@ auto factors_of(scheduling_blend blend) -> Factors {
     __builtin_verbose_trap("graphics::scheduling", "a draw blends in a way outside its enumeration");
 }
 
-auto state_targets(MTL4RenderPipelineColorAttachmentDescriptorArray* into, std::span<const Color_target> targets) -> void {
-    std::ranges::for_each(std::views::enumerate(targets), [into](const auto& row) {
+auto state_targets(auto* into, std::span<const Color_target> targets) -> void {
+    constexpr data::outcomes::Overloaded blend{
+        [](MTLRenderPipelineColorAttachmentDescriptor* color, bool enabled) static { color.blendingEnabled = enabled; },
+        [](MTL4RenderPipelineColorAttachmentDescriptor* color, bool enabled) static { color.blendingState = enabled ? MTL4BlendStateEnabled : MTL4BlendStateDisabled; }
+    };
+    std::ranges::for_each(std::views::enumerate(targets), [&](const auto& row) {
         const auto& [index, target] = row;
         const auto [source, destination] = factors_of(target.blend);
-        MTL4RenderPipelineColorAttachmentDescriptor* const color = into[static_cast<NSUInteger>(index)];
+        auto* const color = into[static_cast<NSUInteger>(index)];
         color.pixelFormat = target.format;
         color.writeMask = target.written ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
-        color.blendingState = target.blend == scheduling_blend_replaced ? MTL4BlendStateDisabled : MTL4BlendStateEnabled;
+        blend(color, target.blend != scheduling_blend_replaced);
         color.sourceRGBBlendFactor = source;
         color.sourceAlphaBlendFactor = source;
         color.destinationRGBBlendFactor = destination;
@@ -164,7 +182,7 @@ auto completed(id<MTLRenderPipelineState> compiled, MTLRenderPipelineReflection*
     tested.depthCompareFunction = static_cast<MTLCompareFunction>(kernel.raster->comparison);
     tested.depthWriteEnabled = kernel.raster->deepens;
     return required<id<MTLDepthStencilState>>([compiled.device newDepthStencilStateWithDescriptor:tested], nil, "no depth test", Cause::out_of_memory).transform([&](id<MTLDepthStencilState> depth) {
-        return Pipeline_state{Raster_state{.pipeline = compiled, .depth = depth, .reflection = reflection}};
+        return Pipeline_state{Raster_state{.pipeline = compiled, .depth = depth, .reflection = kernel.raster->earlier ? reflection : compiled.reflection}};
     });
 }
 
@@ -209,15 +227,23 @@ auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> 
 // --- [COMPILATION]
 
 auto Pipelines::Compilation::settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built) -> void {
-    auto checked = std::move(made).and_then([&](Pipeline_state state) -> std::expected<Pipeline_state, Failure> {
-        return reflected(state) ? std::expected<Pipeline_state, Failure>{std::move(state)} : failure(Cause::unsupported, std::format("no binding reflection for '{}'", kernel.name));
+    auto result = contain([&] {
+        return std::move(made).and_then([&](Pipeline_state state) -> std::expected<void, Failure> {
+            const auto publish = [&] -> std::expected<void, Failure> {
+                const std::unique_lock held{lock};
+                ready.try_emplace(kernel, std::move(state), built);
+                dirty |= built && !(kernel.raster && kernel.raster->earlier) ? capture : 0U;
+                unfinished.erase(kernel);
+                return {};
+            };
+            return reflected(state) ? publish() : failure(Cause::unsupported, std::format("no binding reflection for '{}'", kernel.name));
+        });
     });
-    {
+    const auto refuse = [&] {
         const std::unique_lock held{lock};
-        pending.erase(kernel);
-        unsaved = unsaved || (checked && built);
-        checked ? void(ready.try_emplace(kernel, std::move(*checked), built)) : void(refused.insert_or_assign(kernel, checked.error()));
-    }
+        unfinished.at(kernel) = std::move(result).error();
+    };
+    result ? void() : refuse();
     finished.notify_all();
 }
 
@@ -275,45 +301,38 @@ Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<
 
 // --- [LIFECYCLE]
 
-Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vector<Archive> archives)
-    : compiler_{compiler},
-      folder_{opening.archives},
-      shipped_{opening.shipped},
-      script_{opening.script},
-      archives_{std::move(archives)},
-      layout_{opening.layout},
-      compilation_{std::make_shared<Compilation>()} {}
-
-auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
-    const auto load = [device](const std::filesystem::path& path, bool owned) {
-        return filled(scheduling_archive_readable(path.c_str()) ? [device newArchiveWithURL:file_url(path) error:nil] : nil).transform([&](id<MTL4Archive> stored) {
+Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, MTL4PipelineDataSetSerializerConfiguration capture)
+    : compiler_{compiler}, folder_{opening.archives}, script_{opening.script}, layout_{opening.layout}, compilation_{std::make_shared<Compilation>(capture)} {
+    const auto load = [&](const std::filesystem::path& path, bool owned) {
+        return filled(scheduling_archive_readable(path.c_str()) ? [compiler.device newArchiveWithURL:file_url(path) error:nil] : nil).transform([&](id<MTL4Archive> stored) {
             return Archive{.stored = stored, .owned = owned ? std::optional{path} : std::nullopt};
         });
     };
-    const auto stored = [&] {
-        const auto file = [](const scheduling_shaders& shaders) static { return std::filesystem::path{shaders.path != nullptr ? shaders.path : ""}; };
-        const auto beside = [](std::filesystem::path path) static { return path.empty() ? embedded_archive() : path.replace_extension(archive_suffix); };
-        const auto paths = std::views::concat(opening.shaders | std::views::transform(file), opening.library_paths) | std::views::transform(beside);
-        const auto embedded = opening.libraries.size() > opening.library_paths.size() ? std::optional{embedded_archive()} : std::nullopt;
-        std::vector<Archive> archives{};
-        std::set<std::filesystem::path> seen{};
-        std::ranges::for_each(std::views::concat(std::views::single(opening.shipped), paths, embedded),
-            [&](const std::filesystem::path& path) { archives.append_range(!path.empty() && seen.insert(path).second ? load(path, false) : std::nullopt); });
-        archives.append_range(archive_files(opening.archives) | std::views::transform([&](const Archive_file& entry) {
-            return seen.contains(entry.path) ? std::nullopt : load(entry.path, true);
-        }) | std::views::join | std::views::take(archive_limit));
-        return archives;
-    };
+    const auto file = [](const scheduling_shaders& shaders) static { return std::filesystem::path{shaders.path != nullptr ? shaders.path : ""}; };
+    const auto beside = [](std::filesystem::path path) static { return path.empty() ? embedded_archive() : path.replace_extension(archive_suffix); };
+    const auto paths = std::views::concat(opening.shaders | std::views::transform(file), opening.library_paths) | std::views::transform(beside);
+    const auto embedded = opening.libraries.size() > opening.library_paths.size() ? std::optional{embedded_archive()} : std::nullopt;
+    const bool automatic = script_.empty() && validation() == MTLShaderValidationDefault;
+    std::ranges::for_each(std::views::concat(std::views::single(opening.shipped), paths, embedded), [&](const std::filesystem::path& path) {
+        const bool selected = automatic || (script_.empty() && path == opening.shipped);
+        archives_.append_range(!path.empty() && shipped_.insert(path).second && selected ? load(path, false) : std::nullopt);
+    });
+    const auto cached = automatic && !folder_.empty() ? archive_files(folder_, shipped_) : std::vector<Archive_file>{};
+    archives_.append_range(cached | std::views::transform([&](const Archive_file& entry) { return load(entry.path, entry.owned()); }) | std::views::join | std::views::take(archive_limit));
+}
+
+auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto opened = [&] {
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
-        captured.configuration = (opening.archives.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureBinaries)
+        const bool binaries = !opening.archives.empty() && (validation() == MTLShaderValidationDefault || !opening.script.empty());
+        captured.configuration = (binaries ? MTL4PipelineDataSetSerializerConfigurationCaptureBinaries : NSUInteger{0U})
                                  | (opening.script.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors);
         MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
         descriptor.pipelineDataSetSerializer = captured.configuration == 0U ? nil : [device newPipelineDataSetSerializerWithDescriptor:captured];
         NSError* error = nil;
         const auto made = [device newCompilerWithDescriptor:descriptor error:&error];
         return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) {
-            return std::unique_ptr<Pipelines>{new Pipelines{compiler, opening, opening.script.empty() ? stored() : std::vector<Archive>{}}};
+            return std::unique_ptr<Pipelines>{new Pipelines{compiler, opening, captured.configuration}};
         });
     };
     return [device supportsFamily:MTLGPUFamilyMetal4] ? opened() : failure(Cause::unsupported, std::format("{} runs no Metal 4 commands", text(device.name)));
@@ -321,60 +340,93 @@ auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expec
 
 // --- [STORAGE]
 
+namespace {
+
+auto staging(std::filesystem::path archive) -> std::filesystem::path {
+    archive.replace_extension(".new");
+    return archive;
+}
+
+auto discard(const std::filesystem::path& file) noexcept -> void {
+    std::error_code ignored{};
+    std::filesystem::remove(file, ignored);
+}
+
+}
+
+Pipelines::~Pipelines() noexcept {
+    std::ignore = contain([&] { return publish_script(); });
+    std::ignore = contain([&] { return publish_archive(); });
+    std::ignore = contain([&] -> std::expected<void, Failure> {
+        pending_archive_.empty() ? void() : discard(staging(pending_archive_));
+        return {};
+    });
+}
+
 auto Pipelines::save() -> void {
     const std::unique_lock saving{saving_};
     const auto read = [&] {
         const std::unique_lock held{lock_};
         return std::exchange(read_archives_, {});
     }();
-    const bool wanted = [&] {
-        const std::unique_lock compiling{compilation_->lock};
-        return std::exchange(compilation_->unsaved, false);
-    }();
     std::ranges::for_each(read, [now = std::filesystem::file_time_type::clock::now()](const std::filesystem::path& path) {
         std::error_code ignored{};
         std::filesystem::last_write_time(path, now, ignored);
     });
-    const auto archive = wanted && !folder_.empty() ? store_archive() : std::expected<void, Failure>{};
-    const auto script = wanted && !script_.empty() ? store_script() : std::expected<void, Failure>{};
-    const auto refused = [&](const std::expected<void, Failure>& outcome) {
-        os_log_error(OS_LOG_DEFAULT, "%{public}s", outcome.error().message.c_str());
-        const std::unique_lock compiling{compilation_->lock};
-        compilation_->unsaved = true;
+    const auto store = [&](MTL4PipelineDataSetSerializerConfiguration capture, auto serialize, auto publish) {
+        const auto claim = [&] {
+            const std::unique_lock compiling{compilation_->lock};
+            auto& dirty = compilation_->dirty;
+            return (std::exchange(dirty, dirty & ~capture) & capture) != 0U;
+        };
+        const auto restore = [&](Failure failure) {
+            const std::unique_lock compiling{compilation_->lock};
+            compilation_->dirty |= capture;
+            return failure;
+        };
+        const auto refresh = [&] { return claim() ? contain(serialize).transform_error(restore).and_then(publish) : std::expected<void, Failure>{}; };
+        const auto result = contain([&] { return publish().and_then(refresh); });
+        result ? void() : os_log_error(OS_LOG_DEFAULT, "%{public}@", string_of(result.error().message));
     };
-    std::ranges::for_each(std::array{archive, script} | std::views::filter([](const std::expected<void, Failure>& outcome) static { return !outcome; }), refused);
+    const auto script = [&] {
+        NSError* error = nil;
+        NSData* const data = [compiler_.pipelineDataSetSerializer serializeAsPipelinesScriptWithError:&error];
+        return required(data, error, "the pipeline script could not be serialized").transform([&](NSData* bytes) { pending_script_ = bytes; });
+    };
+    const auto archive = [&] {
+        std::filesystem::create_directories(folder_);
+        auto kept = folder_ / (std::string{text([NSUUID UUID].UUIDString)} + std::string{archive_suffix});
+        const auto staged = staging(kept);
+        const auto flush = [&] -> std::expected<void, Failure> {
+            NSError* error = nil;
+            const bool written = [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error];
+            return written ? std::expected<void, Failure>{} : failure(error, std::format("compiled pipelines were not stored in {}", folder_.string()));
+        };
+        return contain(flush).transform([&] { pending_archive_ = std::move(kept); }).transform_error([&](Failure failed) {
+            discard(staged);
+            return failed;
+        });
+    };
+    store(MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors, script, [this] { return publish_script(); });
+    store(MTL4PipelineDataSetSerializerConfigurationCaptureBinaries, archive, [this] { return publish_archive(); });
 }
 
-auto Pipelines::store_archive() const -> std::expected<void, Failure> {
-    const auto name = std::string{text([NSUUID UUID].UUIDString)};
-    const auto kept = folder_ / (name + std::string{archive_suffix});
-    const auto staged = folder_ / (name + ".new");
-    std::error_code refused{};
-    std::filesystem::create_directories(folder_, refused);
-    NSError* error = nil;
-    const auto published = [&] {
-        std::filesystem::rename(staged, kept, refused);
-        return !refused;
+auto Pipelines::publish_archive() -> std::expected<void, Failure> {
+    const auto publish = [&] {
+        std::filesystem::rename(staging(pending_archive_), pending_archive_);
+        const auto kept = std::exchange(pending_archive_, {});
+        const auto previous = [&](const Archive_file& file) { return file.path != kept && file.owned(); };
+        const auto cached = archive_files(folder_, shipped_);
+        std::ranges::for_each(cached | std::views::filter(previous) | std::views::drop(archive_limit - 1U), discard, &Archive_file::path);
     };
-    const bool written = !refused && [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error] && published();
-    const auto previous = [&](const Archive_file& file) {
-        uuid_t identifier{};
-        return file.path != kept && file.path != shipped_ && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
-    };
-    const auto surplus =
-        written ? archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U) | std::views::transform(&Archive_file::path) | std::ranges::to<std::vector>()
-                : std::vector{staged};
-    std::ranges::for_each(surplus, [](const std::filesystem::path& path) static {
-        std::error_code ignored{};
-        std::filesystem::remove(path, ignored);
-    });
-    return written ? std::expected<void, Failure>{} : failure(error, std::format("compiled pipelines were not stored in {}. {}", folder_.string(), refused.message()));
+    pending_archive_.empty() ? void() : publish();
+    return {};
 }
 
-auto Pipelines::store_script() const -> std::expected<void, Failure> {
+auto Pipelines::publish_script() -> std::expected<void, Failure> {
     NSError* error = nil;
-    NSData* const script = [compiler_.pipelineDataSetSerializer serializeAsPipelinesScriptWithError:&error];
-    const bool written = [script writeToURL:file_url(script_) options:NSDataWritingAtomic error:&error];
+    const bool written = pending_script_ == nil || [pending_script_ writeToURL:file_url(script_) options:NSDataWritingAtomic error:&error];
+    pending_script_ = written ? nil : pending_script_;
     return written ? std::expected<void, Failure>{} : failure(error, std::format("the script of the pipelines was not written to {}", script_.string()));
 }
 
@@ -410,8 +462,9 @@ auto Pipelines::holder(const Kernel& kernel, const std::string& name) const -> s
 auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
     const auto& [name, constants] = wanted;
     return holder(kernel, name).transform([&](id<MTLLibrary> held) -> MTL4FunctionDescriptor* {
+        NSString* const symbol = string_of(name);
         MTL4LibraryFunctionDescriptor* const found = [MTL4LibraryFunctionDescriptor new];
-        found.name = string_of(name);
+        found.name = symbol;
         found.library = held;
         const auto specialize = [&] {
             MTL4SpecializedFunctionDescriptor* const made = [MTL4SpecializedFunctionDescriptor new];
@@ -420,16 +473,14 @@ auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString*
             made.constantValues = values_of(constants);
             return made;
         };
-        const auto varies = [&] { return [held newFunctionWithName:string_of(name)].functionConstantsDictionary.count > 0U; };
-        return constants.empty() && !varies() ? found : specialize();
+        return constants.empty() && [held newFunctionWithName:symbol].functionConstantsDictionary.count == 0U ? found : specialize();
     });
 }
 
 auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
     NSMutableArray<MTL4FunctionDescriptor*>* const functions = [NSMutableArray new];
     auto called = chain.steps | std::ranges::to<std::set<Function>>();
-    called.insert(chain.steps.size() > 1U ? Function{.name = chain.advance} : chain.steps.front());
-    called.erase(Function{});
+    chain.steps.size() > 1U && !chain.advance.empty() ? void(called.insert(Function{.name = chain.advance})) : void();
     const auto specialized = [&](const Function& step) {
         const auto named = [&] {
             auto symbol = std::format("f{}_{}", step.constants.size(), step.name);
@@ -474,25 +525,24 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
     const auto compilation = compilation_;
     const auto claimed = [&](const Kernel& kernel) {
         const std::unique_lock held{compilation->lock};
-        const bool settled = compilation->ready.contains(kernel) || (compilation->refused.contains(kernel) && compilation->usable(kernel));
         const auto claim = [&] {
-            compilation->refused.erase(kernel);
-            return compilation->pending.insert(kernel).second;
+            const auto [entry, inserted] = compilation->unfinished.try_emplace(kernel);
+            return inserted || (!compilation->usable(kernel) && std::exchange(entry->second, std::nullopt).has_value());
         };
-        return !settled && claim();
+        return !compilation->ready.contains(kernel) && claim();
     };
     const auto start = [&](const Kernel& kernel) {
         const auto settle = [compilation, kernel, now = now_, began = now_()](std::expected<Pipeline_state, Failure> made) { compilation->settle(kernel, std::move(made), now() - began); };
         const auto subject = std::format("pipeline '{}'", kernel.name);
         const auto settled = [settle, kernel, subject](id<MTLRenderPipelineState> _Nullable made, MTLRenderPipelineReflection* _Nullable reflection, NSError* _Nullable error) {
-            settle(required<id<MTLRenderPipelineState>>(made, error, subject).and_then([&](id<MTLRenderPipelineState> state) { return completed(state, reflection, kernel); }));
+            settle(contain([&] { return required<id<MTLRenderPipelineState>>(made, error, subject).and_then([&](id<MTLRenderPipelineState> state) { return completed(state, reflection, kernel); }); }));
         };
         const auto build = [&](MTL4PipelineDescriptor* descriptor) {
             const auto stored = archived(kernel, descriptor);
             const auto dispatched = [settle, subject](id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
-                settle(required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }));
+                settle(contain([&] { return required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }); }));
             };
-            const auto drawn = [settled](id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) { settled(made, made.reflection, error); };
+            const auto drawn = [settled](id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) { settled(made, nil, error); };
             const auto restore = [&](std::uint32_t index) {
                 Kernel complete = kernel;
                 const auto clear = [index](std::vector<Constant>& constants) { std::ranges::for_each(constants, [index](Constant& value) { value.value = value.index == index ? 0U : value.value; }); };
@@ -519,11 +569,15 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             [compiler_.device newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo completionHandler:settled];
         };
         const bool earlier = kernel.raster && kernel.raster->earlier;
-        const auto described = earlier ? describe_earlier(kernel, *kernel.raster).transform(build_earlier) : describe_pipeline(kernel).transform(build);
-        const auto refusal = described ? std::nullopt : std::optional{described.error()};
-        std::ranges::for_each(refusal, [&](const Failure& cause) { compilation->settle(kernel, std::unexpected{cause}); });
+        return earlier ? describe_earlier(kernel, *kernel.raster).transform(build_earlier) : describe_pipeline(kernel).transform(build);
     };
-    std::ranges::for_each(kernels | std::views::filter(claimed), start);
+    std::ranges::for_each(kernels, [&](const Kernel& kernel) {
+        const auto launch = [&] {
+            auto described = contain([&] { return start(kernel); });
+            described ? void() : compilation->settle(kernel, std::unexpected{std::move(described).error()});
+        };
+        claimed(kernel) ? launch() : void();
+    });
 }
 
 auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, bool preparing) -> std::expected<void, Failure> {
@@ -531,15 +585,20 @@ auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::
     const auto compilation = compilation_;
     const auto enough = [&](const Kernel& kernel) { return (!preparing || kernel.omitted) && compilation->usable(kernel); };
     std::unique_lock held{compilation->lock};
-    const auto finished = [&] { return std::ranges::all_of(kernels, [&](const Kernel& kernel) { return !compilation->pending.contains(kernel) || enough(kernel); }); };
+    const auto finished = [&] {
+        return std::ranges::all_of(kernels, [&](const Kernel& kernel) {
+            const auto entry = compilation->unfinished.find(kernel);
+            return entry == compilation->unfinished.end() || entry->second || enough(kernel);
+        });
+    };
     const auto wait = [&](std::monostate asked) -> std::expected<std::optional<std::monostate>, Failure> {
         const bool done = compilation->finished.wait_for(held, std::chrono::duration<double>{scheduling_pace_shared.command}, finished);
         return !done && stopped(cancelled) ? failure(Cause::cancelled, "the caller stopped waiting for the shader compiler")
                                            : std::expected<std::optional<std::monostate>, Failure>{done ? std::nullopt : std::optional{asked}};
     };
     const auto outcome = [&](const Kernel& kernel) -> std::expected<void, Failure> {
-        const auto refusal = compilation->refused.find(kernel);
-        return refusal != compilation->refused.end() && !enough(kernel) ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
+        const auto refusal = compilation->unfinished.find(kernel);
+        return refusal != compilation->unfinished.end() && !enough(kernel) ? std::unexpected{*refusal->second} : std::expected<void, Failure>{};
     };
     return data::outcomes::iterate(std::monostate{}, wait).and_then([&](std::monostate) { return data::outcomes::each(kernels, outcome); });
 }
@@ -560,18 +619,14 @@ auto Pipelines::describe_earlier(const Kernel& kernel, const Raster& raster) con
             const auto [depth, stencil] = *raster.earlier;
             MTLRenderPipelineDescriptor* const descriptor = [MTLRenderPipelineDescriptor new];
             descriptor.label = string_of(kernel.name);
+            descriptor.shaderValidation = validation();
             descriptor.vertexFunction = functions.front();
             descriptor.fragmentFunction = functions.back();
             descriptor.inputPrimitiveTopology = topology_of(raster.primitive);
             descriptor.rasterSampleCount = raster.samples;
             descriptor.depthAttachmentPixelFormat = depth;
             descriptor.stencilAttachmentPixelFormat = stencil;
-            std::ranges::for_each(std::views::enumerate(raster.targets), [&](const auto& row) {
-                const auto& [index, target] = row;
-                MTLRenderPipelineColorAttachmentDescriptor* const color = descriptor.colorAttachments[static_cast<NSUInteger>(index)];
-                color.pixelFormat = target.format;
-                color.writeMask = target.written ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
-            });
+            state_targets(descriptor.colorAttachments, raster.targets);
             return descriptor;
         });
 }
@@ -629,6 +684,7 @@ auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<M
         .transform([&](MTL4PipelineDescriptor* descriptor) {
             MTL4PipelineOptions* const asked = [MTL4PipelineOptions new];
             asked.shaderReflection = MTL4ShaderReflectionBindingInfo;
+            asked.shaderValidation = validation();
             descriptor.label = string_of(kernel.name);
             descriptor.options = asked;
             return descriptor;
@@ -648,7 +704,7 @@ auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descripto
     };
     const auto drawn = [&](id<MTL4Archive> stored) {
         return filled([stored newRenderPipelineStateWithDescriptor:descriptor error:nil]).and_then([&](id<MTLRenderPipelineState> state) {
-            return completed(state, state.reflection, kernel).transform([](Pipeline_state held) static { return std::optional{std::move(held)}; }).value_or(std::nullopt);
+            return completed(state, nil, kernel).transform([](Pipeline_state held) static { return std::optional{std::move(held)}; }).value_or(std::nullopt);
         });
     };
     const auto lookup = [&](const Archive& archive) {
@@ -668,32 +724,37 @@ auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descripto
 // --- [INTERFACE]
 
 extern "C" auto scheduling_archive_readable(const char* path) noexcept -> bool {
-    NSData* const file = [NSData dataWithContentsOfURL:file_url(path) options:NSDataReadingMappedAlways error:nil];
-    fat_header header{};
-    [file getBytes:&header length:std::min<NSUInteger>(file.length, sizeof header)];
-    constexpr auto metal_magic = 0xCBFE'BABEU;
-    return std::byteswap(header.magic) == metal_magic && file.length >= sizeof header + sizeof(fat_arch) * std::byteswap(header.nfat_arch);
+    return contain([&] -> std::expected<bool, Failure> {
+        NSData* const file = [NSData dataWithContentsOfURL:file_url(path) options:NSDataReadingMappedAlways error:nil];
+        fat_header header{};
+        [file getBytes:&header length:std::min<NSUInteger>(file.length, sizeof header)];
+        constexpr auto metal_magic = 0xCBFE'BABEU;
+        return std::byteswap(header.magic) == metal_magic && file.length >= sizeof header + sizeof(fat_arch) * std::byteswap(header.nfat_arch);
+    }).value_or(false);
 }
 
-extern "C" auto scheduling_stitching_graph(NSString* name, NSArray<NSString*>* steps, NSString* _Nullable advance, NSUInteger inputs) noexcept -> MTLFunctionStitchingGraph* {
-    const auto node = [](NSString* function, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
-        return [[MTLFunctionStitchingFunctionNode alloc] initWithName:function arguments:[arguments copy] controlDependencies:@[]];
+extern "C" auto scheduling_stitching_graph(NSString* name, NSArray<NSString*>* steps, NSString* _Nullable advance, NSUInteger inputs) noexcept -> MTLFunctionStitchingGraph* _Nullable {
+    const auto compose = [&] -> std::expected<MTLFunctionStitchingGraph*, Failure> {
+        const auto node = [](NSString* function, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
+            return [[MTLFunctionStitchingFunctionNode alloc] initWithName:function arguments:[arguments copy] controlDependencies:@[]];
+        };
+        NSMutableArray<id<MTLFunctionStitchingNode>>* const given = [NSMutableArray arrayWithCapacity:inputs];
+        std::ranges::for_each(std::views::indices(inputs), [&](NSUInteger index) { [given addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:index]]; });
+        NSMutableArray<MTLFunctionStitchingFunctionNode*>* const nodes = [NSMutableArray new];
+        const auto placed = [&](MTLFunctionStitchingFunctionNode* made, NSUInteger input) {
+            [nodes addObject:made];
+            given[input] = made;
+        };
+        placed(node(steps[0], given), 0U);
+        std::ranges::for_each(std::views::indices(steps.count) | std::views::drop(1), [&](NSUInteger step) {
+            std::ranges::for_each(filled(advance), [&](NSString* function) { placed(node(function, @[ given[inputs - 1U] ]), inputs - 1U); });
+            placed(node(steps[step], given), 0U);
+        });
+        MTLFunctionStitchingFunctionNode* const output = nodes.lastObject;
+        [nodes removeLastObject];
+        return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:name nodes:nodes outputNode:output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
     };
-    NSMutableArray<id<MTLFunctionStitchingNode>>* const given = [NSMutableArray arrayWithCapacity:inputs];
-    std::ranges::for_each(std::views::indices(inputs), [&](NSUInteger index) { [given addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:index]]; });
-    NSMutableArray<MTLFunctionStitchingFunctionNode*>* const nodes = [NSMutableArray new];
-    const auto placed = [&](MTLFunctionStitchingFunctionNode* made, NSUInteger input) {
-        [nodes addObject:made];
-        given[input] = made;
-    };
-    placed(node(steps[0], given), 0U);
-    std::ranges::for_each(std::views::indices(steps.count) | std::views::drop(1), [&](NSUInteger step) {
-        std::ranges::for_each(filled(advance), [&](NSString* function) { placed(node(function, @[ given[inputs - 1U] ]), inputs - 1U); });
-        placed(node(steps[step], given), 0U);
-    });
-    MTLFunctionStitchingFunctionNode* const output = nodes.lastObject;
-    [nodes removeLastObject];
-    return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:name nodes:nodes outputNode:output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
+    return inputs != 0U && steps.count != 0U ? contain(compose).value_or(nil) : nil;
 }
 
 }

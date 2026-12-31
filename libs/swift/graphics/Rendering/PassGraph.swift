@@ -151,7 +151,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
         try recording { graph throws(RenderingError) in
             var barriers = graph.tracker.barriers(for: try graph.admit(usages, stages: .dispatch))
             barriers.include(after: producers, before: .dispatch, visibility: .device)
-            barriers.waitForFramework(before: graph.tracker.followsFramework ? .dispatch : [])
             try graph.order(barriers) { [fence = graph.fence] encoder in encoder.updateFence(fence, afterEncoderStages: .dispatch) }
             let value = try encode(graph.commandBuffer, graph.fence)
             graph.tracker.recordFramework(usages)
@@ -173,7 +172,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         usages.forEach { usage in retain(usage.resource) }
         let accesses = BarrierTracker.Accesses(usages)
         var bridge = BarrierTracker.Barriers()
-        bridge.waitForFramework(before: tracker.barriers(for: accesses).isBridged ? .dispatch : [])
+        bridge.waitForFramework(before: tracker.followsFramework ? .dispatch : [])
         try (bridge.isEmpty ? nil : bridge).map { bridge throws(RenderingError) in
             try order(bridge)
             tracker.settleFramework()
@@ -315,7 +314,7 @@ struct FrameSlot: ~Copyable, Sendable {
 
     mutating func discardFrame() {
         scratch.discardFrame()
-        argumentTables.reset()
+        argumentTables.discardFrame()
         transients.discardFrame()
     }
 

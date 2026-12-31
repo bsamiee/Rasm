@@ -1,10 +1,8 @@
-internal import Algorithms
 internal import Encoding
-internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.private) public struct WheelHistory: Equatable, Sendable {
+public struct WheelHistory: Equatable, Sendable {
     public struct Output: Equatable, Sendable {
         public let lines: Double
         public let input: Double?
@@ -17,10 +15,10 @@ internal import MemberwiseInit
             let magnitude = (abs(lines) * Double.fixedPointScale).rounded(.down) / Double.fixedPointScale
             let least: (lines: Double, units: Double) = input == nil ? (0, 0) : (minimumLines, 1)
             let fractional = Double(signOf: lines, magnitudeOf: max(least.lines, magnitude))
-            let units = try [magnitude.rounded(.down), (pointsPerLine * magnitude).rounded(.up)].map { value throws(PointerError) in
+            func units(_ value: Double) throws(PointerError) -> Int {
                 try PointerError.require(Int(exactly: Double(signOf: lines, magnitudeOf: max(least.units, value))), or: .unrepresentable(value))
             }
-            return (fractional, units[0], units[1], try (pointsPerLine * fractional).finite)
+            return try (fractional, units(magnitude.rounded(.down)), units((pointsPerLine * magnitude).rounded(.up)), (pointsPerLine * fractional).finite)
         }
     }
 
@@ -29,15 +27,15 @@ internal import MemberwiseInit
         let magnitude: Double
     }
 
-    private static let capacity = 8
-    private static let rest = Duration.seconds(1)
     private static let span = Duration.milliseconds(500)
 
-    private let entries: [Entry]
-    private let sign: FloatingPointSign
+    private var entries = InlineArray<8, Entry?>(repeating: nil)
+    private var sign = FloatingPointSign.plus
 
-    public init() { self.init(entries: [], sign: .plus) }
-    init(steadyGap gap: Duration) { self.init(entries: Array(repeating: Entry(gap: gap, magnitude: 1), count: Self.capacity), sign: .plus) }
+    public init() {}
+    init(steadyGap gap: Duration) { entries = .init(repeating: Entry(gap: gap, magnitude: 1)) }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.sign == rhs.sign && lhs.entries.indices.allSatisfy { lhs.entries[$0] == rhs.entries[$0] } }
 
     public func receiving(
         _ count: Double, elapsed: Duration?, curve: WheelTransfer, momentumRates: (dispatch: Double, systemDefault: Double)? = nil
@@ -47,21 +45,28 @@ internal import MemberwiseInit
         let value = try (count * adjustment).finite
         switch (value, try elapsed?.forward) {
         case (0, _): return (self, Output(lines: 0, input: nil, entryCount: 0, isAccelerated: false))
-        case (_, nil) where !entries.isEmpty: throw .missingInterval
+        case (_, nil) where entries[0] != nil: throw .missingInterval
         case (_, let elapsed):
-            let entry = Entry(gap: elapsed ?? Self.rest, magnitude: abs(value))
-            let kept = value.sign == sign && entry.gap <= Self.span ? entries.prefix(Self.capacity - 1) : []
-            let history = Self(entries: [entry] + kept, sign: value.sign)
+            let entry = Entry(gap: elapsed ?? Self.span, magnitude: abs(value))
+            let continues = value.sign == sign && entry.gap <= Self.span
+            var history = Self()
+            history.sign = value.sign
+            history.entries = .init { index in index == 0 ? entry : continues ? entries[index - 1] : nil }
             return (history, try history.output(of: value, adjustment: adjustment, curve: curve))
         }
     }
 
     private func output(of value: Double, adjustment: Double, curve: WheelTransfer) throws(PointerError) -> Output {
-        let spans = entries.reductions(Duration.zero) { span, entry in span + min(entry.gap, WheelTransfer.gapLimit) }
-        let continuing = zip(entries, spans.dropFirst()).prefix { entry, span in entry.gap <= WheelTransfer.gapLimit && span < Self.span }.count
-        let visited = min(continuing + 1, entries.count)
-        let magnitude = entries.prefix(visited).reduce(0) { sum, entry in sum + entry.magnitude } / Double(visited)
-        let input = curve.input(milliseconds: spans[visited] / .milliseconds(1) / Double(visited), magnitude: magnitude)
+        func window(_ index: Int, _ span: Duration, _ total: Double) -> (Int, Duration, Double) {
+            let next = index < entries.count && span < Self.span ? entries[index] : nil
+            return next.map { entry in
+                let elapsed = span + min(entry.gap, WheelTransfer.gapLimit)
+                let amount = total + entry.magnitude
+                return entry.gap > WheelTransfer.gapLimit ? (index + 1, elapsed, amount) : window(index + 1, elapsed, amount)
+            } ?? (index, span, total)
+        }
+        let (visited, span, total) = window(0, .zero, 0)
+        let input = curve.input(milliseconds: span / .milliseconds(1) / Double(visited), magnitude: total / Double(visited))
         let multiplier = curve.multiplier(input: input, magnitude: abs(value), entryCount: visited)
         let lines = try (value * multiplier * WheelTransfer.linesPerUnit / adjustment).finite
         return Output(lines: lines, input: input, entryCount: visited, isAccelerated: multiplier != 1)

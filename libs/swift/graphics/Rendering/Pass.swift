@@ -260,7 +260,7 @@ public struct Pass: Sendable {
 
     init(_ prepared: PreparedPass) { self.init(.prepared(prepared)) }
 
-    private init(_ operation: Operation, cut: scheduling_axis_flags = [], weight: Double = 1) {
+    init(_ operation: Operation, cut: scheduling_axis_flags = [], weight: Double = 1) {
         self.operation = operation
         (self.cut, self.weight) = (cut, weight)
     }
@@ -355,17 +355,25 @@ public struct Pass: Sendable {
             })
     }
 
-    static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory, library: Library) throws(RenderingError) -> [Self] {
+    static func expanding(_ passes: [Self], in pool: inout TransientPool, resolving lower: (Plan, inout TransientPool) throws(RenderingError) -> [Self]) throws(RenderingError) -> [Self] {
         try passes.map { pass throws(RenderingError) -> [Self] in
             switch pass.operation {
-            case .plan(let plan): return try pool.passes(of: plan, changing: &plans, history: history, library: library).passes
+            case .plan(let plan): return try lower(plan, &pool)
             case .transient(let lend):
-                let (memory, passes) = try lend(&pool)
-                defer { pool.giveBack(memory) }
-                return try placing(passes.get(), in: &pool, changing: &plans, history: history, library: library)
-            case .compute, .render, .transfer, .recorded, .model, .awaited, .prepared: return [pass]
+                let (memory, children) = try lend(&pool)
+                let expanded = children.flatMap { children in Result { () throws(RenderingError) in try expanding(children, in: &pool, resolving: lower) } }
+                switch expanded {
+                case .success(let children) where children.contains(where: \.isAsynchronous): ()
+                default: pool.giveBack(memory)
+                }
+                return try expanded.get()
+            default: return [pass]
             }
         }.flatMap(\.self)
+    }
+
+    static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory, library: Library) throws(RenderingError) -> [Self] {
+        try expanding(passes, in: &pool) { plan, pool throws(RenderingError) in try pool.passes(of: plan, changing: &plans, history: history, library: library).passes }
     }
 
     // --- [ARGUMENTS]

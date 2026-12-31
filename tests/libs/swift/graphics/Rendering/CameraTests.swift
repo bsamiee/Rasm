@@ -36,7 +36,9 @@ struct CameraTests {
 
     @Test(arguments: [.fisheye(height: 2), .panorama(height: 2), .cylindrical(height: 1.4), .panini(height: 1.2)] as [CameraLens]) func aLensThatBendsLinesGivesNoMatrix(_ lens: CameraLens) throws {
         let camera = try Camera.watching(from: Self.pose(through: lens))
-        #expect(throws: RenderingError.self) { try camera.matrix }
+        let refused = try #require(throws: RenderingError.self) { try camera.matrix }.refusal
+        #expect(refused?.reason == .unsupported)
+        #expect(refused?.place == "lens")
     }
 
     private static func pose(through lens: CameraLens) throws -> CameraPose { try #require(CameraPose(eye: SIMD3(10_006, -7_009, 135), target: SIMD3(10_001, -6_998, 131), lens: lens)) }

@@ -4,6 +4,9 @@ import { Timestamp } from '#/timestamp';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const roman = new TextDecoder('macintosh').decode(Uint8Array.from({ length: 128 }, (_, index) => index + 128));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const code = (width: number) =>
     Schema.String.check(
         Schema.makeFilter(
@@ -14,10 +17,14 @@ const code = (width: number) =>
             { expected: `${width} MacRoman characters or a ${2 * width}-digit hexadecimal code` },
         ),
     );
+
 const descriptorType = code(4);
 const named = { name: Schema.String };
 const descriptors = Schema.TaggedUnion({ type: named, enumerator: named, date: { date: Timestamp }, file: { url: Schema.String.check(Schema.isPattern(/^file:/iv)) }, opaque: { type: descriptorType, data: Schema.String.check(Schema.isBase64()), value: Schema.optionalKey(Schema.String) } });
 const Form = Schema.Literals(['property', 'index', 'name', 'id', 'relative', 'range', 'test', 'whose']);
+const member = Schema.suspend((): Schema.Codec<AppleEventValue> => AppleEventValue);
+const Arguments = Schema.Record(Schema.String, member);
+const record = Schema.StructWithRest(Schema.Struct({ _tag: Schema.optionalKey(Schema.Null) }), [Arguments]);
 
 type AppleEventValue =
     | null
@@ -30,9 +37,6 @@ type AppleEventValue =
     | { readonly _tag: 'record'; readonly type: string; readonly fields: Readonly<Record<string, AppleEventValue>> }
     | { readonly _tag: 'specifier'; readonly class: string; readonly form: typeof Form.Type; readonly key: AppleEventValue; readonly container?: AppleEventValue };
 
-const member = Schema.suspend((): Schema.Codec<AppleEventValue> => AppleEventValue);
-const Arguments = Schema.Record(Schema.String, member);
-const record = Schema.StructWithRest(Schema.Struct({ _tag: Schema.optionalKey(Schema.Null) }), [Arguments]);
 const AppleEventValue = Object.assign(
     Schema.Union([
         Schema.Null,

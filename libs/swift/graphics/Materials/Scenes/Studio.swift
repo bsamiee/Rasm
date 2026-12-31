@@ -25,13 +25,17 @@ internal import Synchronization
         public var turn: packed_quaternion = .zero
         public var gain: SIMD3<Float> = .one
 
-        fileprivate var record: material_surroundings {
+        fileprivate func record(on device: any MTLDevice, at place: String) throws(RenderingError) -> material_surroundings {
+            func sampled(_ texture: any MTLTexture) throws(RenderingError) -> Unmanaged<any MTLTexture> {
+                try texture.requireSampling(on: device, at: place)
+                return unsafe .passUnretained(texture)
+            }
             var record = unsafe material_surroundings()
             unsafe (record.turn, record.gain, record.enabled) = (turn, packed_float3(gain), 1)
             switch source {
             case .backdrop(let backdrop): unsafe record.backdrop = backdrop
-            case .panorama(let map): unsafe record.panorama = .passUnretained(map)
-            case .radiance(let map): unsafe record.radiance = .passUnretained(map)
+            case .panorama(let map): unsafe record.panorama = try sampled(map)
+            case .radiance(let map): unsafe record.radiance = try sampled(map)
             }
             return unsafe record
         }
@@ -147,13 +151,14 @@ internal import Synchronization
             let emitters = lamps.compactMap(\.emitter)
             return try RecordArena.with { arena throws(RenderingError) in
                 defer { extendLifetime(self) }
-                let illumination = unsafe surroundings.illumination.record
+                let illumination = try unsafe surroundings.illumination.record(on: device, at: "illumination")
                 var rig = unsafe material_light_sources()
-                unsafe (rig.lights.first, rig.lights.count) = (arena.buffer(lights), UInt32(lights.count))
-                unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
-                unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
+                unsafe (rig.lights.first, rig.lights.count) = try (arena.buffer(lights), UInt32(whole: lights.count, at: "lights"))
+                unsafe (rig.masks.first, rig.masks.count) = try (arena.buffer(masks), UInt32(whole: masks.count, at: "masks"))
+                unsafe (rig.emitters.first, rig.emitters.count) = try (arena.buffer(emitters), UInt32(whole: emitters.count, at: "emitters"))
                 unsafe (rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain) = (illumination.panorama, illumination.radiance, illumination.backdrop, illumination.turn, illumination.gain)
-                unsafe (rig.reflection, rig.background) = (surroundings.reflection?.record ?? .init(), surroundings.background?.record ?? .init())
+                unsafe rig.reflection = try surroundings.reflection?.record(on: device, at: "reflection") ?? .init()
+                unsafe rig.background = try surroundings.background?.record(on: device, at: "background") ?? .init()
                 unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
                 return try unsafe body(arena.value(rig))
             }

@@ -1,5 +1,5 @@
 internal import AppKit
-internal import Color
+public import Color
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
@@ -13,6 +13,11 @@ public import SwiftUI
     public var spacing: CGFloat? = nil
     public var emptySymbol: String = "star"
     public var filledSymbol: String = "star.fill"
+    public var showsClearButton: Bool = true
+    public var labelFont: Typography.Role = .caption
+    public var labelColor: SolvedColorScheme.Role = .secondary
+    public var emptyColor: SolvedColorScheme.Role = .muted
+    public var emptyOpacity: Double = 1
     public var tint: AdaptiveColor? = nil
 }
 
@@ -53,15 +58,14 @@ public struct StarRating: View {
         let rating = part.scale.clamp(values.x)
         let clear: (() -> Void)? = isEditable && part.scale.range.lowerBound == 0 && rating > 0 ? { rate(0) } : nil
         HStack(spacing: theme.spacing.xs) {
+            let row = stars(isEditable ? hovered ?? rating : rating)
             if isReadOnly {
-                stars(rating).accessibilityElement(children: .ignore).accessibilityLabel(part.title).accessibilityValue(part.describe(rating, locale))
+                row.accessibilityElement(children: .ignore).accessibilityLabel(part.title).accessibilityValue(part.describe(rating, locale))
             } else {
-                adjustable(stars(isEditable ? hovered ?? rating : rating)).onDeleteCommand(perform: clear).accessibilityActions {
-                    clear.map { Button(LocalizedStringResource.clearRating, action: $0) }
-                }
+                adjustable(row).onDeleteCommand(perform: clear).accessibilityActions { clear.map { Button(LocalizedStringResource.clearRating, action: $0) } }
             }
-            showsLabel ? part.describe(rating, locale).font(theme.typography.caption).foregroundStyle(.theme(.secondary)).accessibilityHidden(true) : nil
-            isReadOnly ? nil : FieldClearButton(LocalizedStringResource.clearRating, isVisible: clear != nil) { rate(0) }.accessibilityHidden(true)
+            showsLabel ? part.describe(rating, locale).textRole(theme.rating.labelFont).foregroundStyle(.theme(theme.rating.labelColor)).accessibilityHidden(true) : nil
+            isReadOnly || !theme.rating.showsClearButton ? nil : FieldClearButton(LocalizedStringResource.clearRating, isVisible: clear != nil) { rate(0) }.accessibilityHidden(true)
         }.onChange(of: isEditable ? values.x.bitPattern : nil) { hovered = nil }.onChange(of: part.scale) { hovered = nil }.onDisappear { hovered = nil }
     }
 
@@ -74,11 +78,12 @@ public struct StarRating: View {
         HStack(spacing: gap) {
             ForEach(0..<maximum, id: \.self) { index in
                 let fill = min(max(rating - Double(index), 0), 1)
-                Image(systemName: theme.rating.emptySymbol).resizable().scaledToFit().foregroundStyle(.theme(isEnabled ? .muted : .disabled)).overlay {
-                    Image(systemName: theme.rating.filledSymbol).resizable().scaledToFit().foregroundStyle(isEnabled ? theme.rating.tint ?? theme.colors.warning : theme.colors.disabled).mask(
-                        alignment: .leading
-                    ) { Rectangle().frame(width: size * fill) }
-                }.frame(width: size, height: size).motionAnimation(.micro, value: fill).accessibilityHidden(true)
+                Image(systemName: theme.rating.emptySymbol).resizable().scaledToFit().foregroundStyle(.theme(isEnabled ? theme.rating.emptyColor : .disabled)).opacity(theme.rating.emptyOpacity)
+                    .overlay {
+                        Image(systemName: theme.rating.filledSymbol).resizable().scaledToFit().foregroundStyle(isEnabled ? theme.rating.tint ?? theme.colors.warning : theme.colors.disabled).mask(
+                            alignment: .leading
+                        ) { Rectangle().frame(width: size * fill) }
+                    }.frame(width: size, height: size).motionAnimation(.micro, value: fill).accessibilityHidden(true)
             }
         }
     }
@@ -97,7 +102,7 @@ public struct StarRating: View {
                 onHold: { _ in hovered = nil })
         ).pointerStyle(isEnabled ? .link : nil).modifier(AdjustingElement(session: $values, parts: [part], pointer: .position(in: area))).onKeyPress(characters: .decimalDigits, phases: .down) {
             press in
-            let isTyped = isEditable && press.modifiers.isDisjoint(with: [.command, .control]) && !NSTextInputContext.isComposing
+            let isTyped = isEditable && press.heldModifiers.isEmpty && !NSTextInputContext.isComposing
             let digit = press.characters.first?.wholeNumberValue.map { Double($0) }.flatMap { isTyped && scale.range ~= $0 ? $0 : nil }
             digit.map(rate)
             return digit == nil ? .ignored : .handled

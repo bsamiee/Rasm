@@ -148,8 +148,7 @@ static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __buil
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_mosaic_plan(
-    const imaging_mosaic* _Nonnull mosaic, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_mosaic_plan(const imaging_mosaic* _Nonnull mosaic, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

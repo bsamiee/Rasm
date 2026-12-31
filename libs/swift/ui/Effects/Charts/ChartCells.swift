@@ -22,7 +22,12 @@ internal import ShadingLayout
     public var colors: ColorScale? = nil
 }
 
-extension ChartCells: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { unsafe edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) + colors.refusals } }
+extension ChartCells: Ranged {
+    public func refusals(in _: Void) -> [RenderingError.Refusal] {
+        let invalid: [RenderingError.Refusal] = Float(size).isNormal && size > 0 ? [] : [.init(.invalid, value: size, stating: "A cell needs a positive finite size")]
+        return unsafe invalid + edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) + colors.refusals
+    }
+}
 
 extension ChartCells {
     var authoredColors: [EffectColor] {
@@ -41,32 +46,43 @@ extension ChartCells {
     ) throws(RenderingError) -> (lattice: chart_lattice, bins: any MTLBuffer, beneath: [Pass])? {
         let binning = try binning(rows, giving: crowding, on: page.frame, over: page.geometry, in: page.context)
         return try binning.map { binning throws(RenderingError) -> (lattice: chart_lattice, bins: any MTLBuffer, beneath: [Pass]) in
-            func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture { try graph.effectTexture(like: page.target, size: binning.size, format: format, label: "Chart.Cells") }
             let bins = try graph.buffer(of: UInt8.self, count: binning.record.size, label: "Chart.Bins")
-            let picture = try colors.map { colors throws(RenderingError) -> (values: any MTLTexture, tints: (any MTLTexture)?, colors: ColorScale) in
-                (values: try plane(.rgba32Float), tints: try binning.record.category.knots == 0 ? nil : plane(.rgba16Float), colors: colors)
-            }
-            let writing: [chart_bins_role: Pass.Plan.Resource?] = [.bins: .buffer(bins), .picture: picture.map { .texture($0.values) }, .tints: picture?.tints.map { .texture($0) }]
-            try graph.encode(binning.plan(writing: writing.compactMapValues(\.self)))
-            let beneath = try picture.map { picture throws(RenderingError) -> [Pass] in
-                try page.scaled(picture.values, over: binning.record.lattice, colors: picture.colors, tinted: picture.tints, edge: edge, sizing: sizing, graph: &graph)
-            }
-            return (binning.record.lattice, bins, beneath ?? [])
+            return (binning.record.lattice, bins, try draw(binning, into: bins, on: page, graph: &graph))
+        }
+    }
+
+    private func draw(_ binning: Binning, into bins: any MTLBuffer, on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture { try graph.effectTexture(like: page.target, size: binning.size, format: format, label: "Chart.Cells") }
+        switch colors {
+        case nil:
+            try graph.encode(binning.plan(writing: [.bins: .buffer(bins)]))
+            return []
+        case let colors?:
+            let values = try plane(.rgba32Float)
+            let tints = try binning.record.category.knots == 0 ? nil : plane(.rgba16Float)
+            let outputs: [chart_bins_role: Pass.Plan.Resource?] = [.bins: .buffer(bins), .picture: .texture(values), .tints: tints.map { .texture($0) }]
+            try graph.encode(binning.plan(writing: outputs.compactMapValues(\.self)))
+            return try page.scaled(values, over: binning.record.lattice, colors: colors, tinted: tints, edge: edge, sizing: sizing, graph: &graph)
         }
     }
 
     func counted(_ rows: ChartRows, giving crowding: chart_crowding, by pointer: ChartPointer) async throws(RenderingError) -> CountedCells? {
         switch try binning(rows, giving: crowding, on: pointer.frame, over: pointer.geometry, in: pointer.context) {
         case let binning?:
-            let bins = try await pointer.filled(binning.record.size, of: UInt8.self) { bins, graph throws(RenderingError) in try graph.encode(binning.plan(writing: [.bins: .buffer(bins)])) }
             let seen = binning.record.lattice.seen
-            let isInked = try await colors == nil ? false : pointer.isInked { page, graph throws(RenderingError) in try binned(rows, giving: crowding, on: page, graph: &graph)?.beneath ?? [] }
-            var counted = CountedCells(record: binning.record, bins: bins)
-            counted.hit = (isInked ? seen.cell(at: pointer.values, in: pointer.frame) : nil).map { cell in
-                let total = counted.total(in: cell, of: seen)
-                return seen.hit(in: cell, rows: total.rows, value: total.value, on: pointer.frame)
+            let cell = seen.cell(at: pointer.values, in: pointer.frame)
+            switch (colors, cell) {
+            case (.some, let cell?):
+                let bins = try pointer.renderer.device.buffer(of: UInt8.self, count: binning.record.size, options: .storageModeShared, label: "Chart.Bins")
+                let ink = try await pointer.pick { page, graph throws(RenderingError) in try draw(binning, into: bins, on: page, graph: &graph) }
+                var counted = try CountedCells(record: binning.record, bins: bins)
+                let total = counted.total(in: cell)
+                counted.hit = ink != nil && total.rows > 0 ? seen.hit(in: cell, rows: total.rows, value: total.value, on: pointer.frame) : nil
+                return counted
+            default:
+                let bins = try await pointer.filled(binning.record.size, of: UInt8.self) { bins, graph throws(RenderingError) in try graph.encode(binning.plan(writing: [.bins: .buffer(bins)])) }
+                return try CountedCells(record: binning.record, bins: bins)
             }
-            return counted
         case nil: return nil
         }
     }
@@ -78,11 +94,12 @@ extension ChartCells {
             case .value(let column, let statistic): (column, statistic, .number(0))
             case .categories(let column, let colors): (column, .count, .colors(column, of: colors))
             }
+        try RenderingError.require(size > 0 && Float(size).isNormal, .parameters)
         let (joined, lattice) = (rows.joined(by: value, category.column), lattice(on: geometry))
         let (told, longest) = (value.sliced(to: joined.range), Int(max(lattice.columns, lattice.rows)))
         let table = try frame.table(of: [joined], beside: [category.sliced(to: joined.range)], in: context)
         let isRead = colors != nil || crowding.handover.y > 0 || crowding.thinning > 0
-        try RenderingError.require(size > 0 && min(lattice.columns, lattice.rows) > 0, .parameters)
+        try RenderingError.require(min(lattice.columns, lattice.rows) > 0, .parameters)
         try RenderingError.require(count: longest, within: 1...Int(UInt16.max), at: "cells.size", of: "cells along one side")
         let record = chart_binning(rows: table.rows[0], value: told.measured(), category: table.channels[0], lattice: lattice, crowding: crowding, statistic: statistic).held
         return isRead && !table.isEmpty ? Binning(record: record, table: table, measured: told.buffers) : nil
@@ -103,25 +120,36 @@ private struct Binning {
 
 struct CountedCells: Sendable {
     fileprivate let record: chart_binning
-    fileprivate let bins: any MTLBuffer
+    private let bins: [chart_bin]
     fileprivate(set) var hit: ChartHit?
 
-    func givesWay(to place: SIMD2<Float>) -> Bool {
-        record.crowding.share(ofRows: unsafe record.lattice.rows(in: bins.contents().assumingMemoryBound(to: chart_bin.self), across: place.x, up: place.y)) >= 1
+    fileprivate init(record: chart_binning, bins: any MTLBuffer) throws(RenderingError) {
+        self.record = record
+        self.bins = try unsafe bins.rows(of: chart_bin.self, count: Int(record.lattice.columns) * Int(record.lattice.rows))
     }
 
-    fileprivate func total(in cell: SIMD2<UInt32>, of seen: chart_lattice) -> (rows: Int, value: Double) {
-        let (columns, wide, tall) = (record.lattice.columns, record.lattice.columns / seen.columns, record.lattice.rows / seen.rows)
-        let rows = unsafe UnsafeBufferPointer(start: bins.contents().assumingMemoryBound(to: chart_bin.self), count: Int(columns * record.lattice.rows))
-        let held = product(0..<tall, 0..<wide).map { up, across in unsafe rows[Int((cell.y * tall + up) * columns + cell.x * wide + across)] }.filter { bin in bin.count > 0 }
+    func givesWay(to place: SIMD2<Float>) -> Bool {
+        let rows = bins.withUnsafeBufferPointer { buffer in unsafe buffer.baseAddress.map { start in unsafe record.lattice.rows(in: start, count: buffer.count, across: place.x, up: place.y) } ?? 0 }
+        return record.crowding.share(ofRows: rows) >= 1
+    }
+
+    fileprivate func total(in cell: SIMD2<UInt32>) -> (rows: Int, value: Double) {
+        let lattice = record.lattice
+        func physical(_ cell: UInt32, _ merged: Float, _ count: UInt32) -> Range<UInt32> {
+            let width: UInt32 = merged >= 0.5 ? 2 : 1
+            return cell * width..<min((cell + 1) * width, count)
+        }
+        let across = physical(cell.x, lattice.merged.x, lattice.columns)
+        let up = physical(cell.y, lattice.merged.y, lattice.rows)
+        let held = product(up, across).map { row, column in bins[Int(row * lattice.columns + column)] }.filter { $0.count > 0 }
         let (count, sum) = (held.reduce(0) { count, bin in count + Int(bin.count) }, held.reduce(0) { sum, bin in sum + Double(bin.sum) })
         let value =
             switch record.statistic {
             case .count: Double(count)
             case .sum: sum
-            case .mean: sum / Double(count)
-            case .least: held.map { bin in Double(Float(rank: ~bin.least)) }.min() ?? .nan
-            case .most: held.map { bin in Double(Float(rank: bin.most)) }.max() ?? .nan
+            case .mean: sum / Double(max(1, count))
+            case .least: held.map { bin in Double(float_of(~bin.least)) }.min() ?? .nan
+            case .most: held.map { bin in Double(float_of(bin.most)) }.max() ?? .nan
             }
         return (count, value)
     }
@@ -147,5 +175,3 @@ extension chart_lattice {
             up: interval(up, of: Double(cell.y), in: rows, from: frame.up.origin), value: value)
     }
 }
-
-extension Float { fileprivate init(rank: UInt32) { self.init(bitPattern: rank >> 31 == 1 ? rank ^ 0x8000_0000 : 0 &- rank) } }

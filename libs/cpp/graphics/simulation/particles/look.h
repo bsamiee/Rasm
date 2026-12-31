@@ -65,9 +65,9 @@ static_assert(sizeof(simulation_particle_sight) == 448U && alignof(simulation_pa
 #pragma clang assume_nonnull begin
 
 typedef struct SUBJECT(light) simulation_particle_drawing {
-    const field_node* _Nullable fields MEANING("Fields the looks follow, as in the design");
+    const field_node* _Nullable COUNTED_BY(field_count) fields MEANING("Fields the looks follow, as in the design");
     size_t field_count;
-    const field_node* looks RECORD(simulation_particle_look) MEANING("One for each source, the last for all that follow");
+    const field_node* COUNTED_BY(look_count) looks RECORD(simulation_particle_look) MEANING("One for each source, the last for all that follow");
     size_t look_count;
     uint32_t capacity MEANING("Most particles alive at once, as the system was made with");
     simulation_particle_sight sight;
@@ -107,11 +107,11 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]] MEANING("Turns the particles of a state into sprites for effect_sprites_plan, lit and placed by a camera") size_t simulation_particle_sprites_plan(
-    const simulation_particle_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const simulation_particle_drawing* drawing, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Counts the pictures and volumes the looks read, 0 for looks the plan refuses, and names the first of them. Each takes the role as far past "
                          "simulation_particle_sprites_role_pictures as its place") size_t
-simulation_particle_sprites_pictures_read(const simulation_particle_drawing* drawing, field_picture_slot* _Nullable slots, size_t count);
+simulation_particle_sprites_pictures_read(const simulation_particle_drawing* drawing, field_picture_slot* _Nullable COUNTED_BY(count) slots, size_t count);
 
 #ifdef __cplusplus
 }

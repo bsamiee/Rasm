@@ -16,9 +16,9 @@ extension AudioProcess {
         try self.init(id: process.pid, bundleIdentifier: process.bundleID.flatMap { name in name.isEmpty ? nil : name }, isRecording: process.isRunningInput, isPlaying: process.isRunningOutput)
     }
 
-    public static var all: [Self] { get throws(HostError) { try AudioSystem.shared.processes().value } }
+    public static var all: [Self] { get throws(HostError) { try AudioSystem.shared.processes() } }
 
     public static func changes() -> some AsyncSequence<Result<[Self], HostError>, Never> & Sendable {
-        AudioSystem.shared.observations(of: .processes) { system throws(HostError) in try system.processes() }
+        AudioSystem.shared.observations(of: .processes, reading: .process) { system throws(HostError) in try system.processes() }
     }
 }

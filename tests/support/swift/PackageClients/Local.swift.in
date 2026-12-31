@@ -2,7 +2,7 @@
 
 let localCoatings = @LOCAL@
 let coatingRendering = @RENDERING@
-let coatingSettings: [SwiftSetting] = [.unsafeFlags(["-Xcc", cDialect])] + (coatingRendering ? [.define("HAS_RENDERING")] : []) + [.define("PRESETS_CoatLayout")]
+let coatingSettings: [SwiftSetting] = [.unsafeFlags(["-Xcc", cDialect]), .define("PRESETS_CoatLayout"), .define("PACKAGE_RECORDS")] + (coatingRendering ? [.define("HAS_RENDERING")] : [])
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 internal import Foundation
-internal import Interface
+public import Interface
 public import Rendering
 public import SwiftUI
 
@@ -11,13 +11,21 @@ public struct ParameterControl: View {
 
     @Edited private var value: Double
 
-    public init(_ parameter: RecordParameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+    public init(_ parameter: RecordParameter, titled title: String? = nil, value: some EditSource<Double>) {
+        (self.parameter, self.title, _value) = (parameter, title ?? parameter.title, Edited(value))
+    }
+
+    public init(_ parameter: RecordParameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void) {
         (self.parameter, self.title, _value) = (parameter, title ?? parameter.title, Edited(value, onEditingChanged: onEditingChanged))
     }
 
     public var body: some View {
         let title = LocalizedStringResource(String.LocalizationValue(title))
-        let shown = $value.map(parameter.shown) { number, _ in parameter.stored(number) }
+        let step = parameter.shownStep
+        let shown = $value.map(parameter.shown) { number, _ in
+            let stored = parameter.stored(number)
+            return parameter.isWhole ? stored.rounded() : stored
+        }
         let (track, limits) = (NumericScale(in: parameter.shown(parameter.usual), step: step), parameter.shown(parameter.limits))
         let unit = Text(verbatim: parameter.symbol)
         Group {
@@ -33,17 +41,28 @@ public struct ParameterControl: View {
         }.help(Text(verbatim: parameter.meaning)).accessibilityHint(Text(verbatim: parameter.meaning))
     }
 
-    private var step: Double? { parameter.isWhole ? abs(parameter.shown(parameter.usual.lowerBound + 1) - parameter.shown(parameter.usual.lowerBound)) : nil }
 }
 
 extension ParameterControl {
-    public init?<Record: ListedRecord & BitwiseCopyable>(
-        _ member: WritableKeyPath<Record, Float>, of record: Binding<Record>, titled title: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }
+    public init?<Record: ListedRecord, Scalar: BinaryFloatingPoint>(
+        _ member: WritableKeyPath<Record, Scalar>, of record: Binding<Record>, titled title: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }
+    ) { self.init(Record.parameter(member), titled: title, binding: record[dynamicMember: member].real, onEditingChanged: onEditingChanged) }
+
+    public init?<Record: ListedRecord, Scalar: FixedWidthInteger>(
+        _ member: WritableKeyPath<Record, Scalar>, of record: Binding<Record>, titled title: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
-        switch Record.parameter(member) {
-        case let parameter?:
-            let value = Binding(get: { Double(record.wrappedValue[keyPath: member]) }, set: { number, transaction in record.transaction(transaction).wrappedValue[keyPath: member] = Float(number) })
-            self.init(parameter, titled: title, value: value, onEditingChanged: onEditingChanged)
+        let precision = Double.significandBitCount + 1
+        let exact = Int128(1) << precision
+        let field = Record.parameter(member).flatMap { parameter in
+            let representable = parameter.integerLimits.map { limits in limits.lowerBound >= -exact && limits.upperBound <= exact }
+            return Scalar.bitWidth <= precision || representable == true ? parameter : nil
+        }
+        self.init(field, titled: title, binding: record[dynamicMember: member].real, onEditingChanged: onEditingChanged)
+    }
+
+    private init?(_ parameter: RecordParameter?, titled title: String?, binding: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void) {
+        switch parameter {
+        case let parameter?: self.init(parameter, titled: title, value: binding, onEditingChanged: onEditingChanged)
         case nil: return nil
         }
     }

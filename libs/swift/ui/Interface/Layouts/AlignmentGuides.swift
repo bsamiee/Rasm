@@ -22,7 +22,7 @@ private struct FirstTextMidlineGuide: ViewModifier {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGFloat { func rounded(toPixel pixelLength: Self) -> Self { pixelLength > 0 ? (self / pixelLength).rounded() * pixelLength : self } }
+extension CGFloat { func rounded(toPixel pixelLength: Self) -> Self { pixelLength.positiveFinite.map { (self / $0).rounded() * $0 } ?? self } }
 
 extension VerticalAlignment { public static let firstTextMidline = VerticalAlignment(FirstTextMidlineAlignment.self) }
 

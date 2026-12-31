@@ -28,18 +28,20 @@ final class SystemColors: Hashable, Sendable {
         let key = ThemeDocument.Appearance(scheme: scheme, contrast: contrast)
         let appearance = NSAppearance.resolved(for: scheme, contrast: contrast)
         let isCanonical = appearance?.isCanonical(for: scheme, contrast: contrast) == true
-        return supplied[key].map { Sample(colors: $0, isReusable: false) } ?? (isCanonical ? samples.withLock { $0[key] } : nil).map { Sample(colors: $0, isReusable: true) }
-            ?? read(key, from: appearance, isCanonical: isCanonical, in: environment)
+        return supplied[key].map { colors in Sample(colors: colors, isReusable: isCanonical && SolvedColorScheme.Role.system.allSatisfy { _, roles in roles.allSatisfy { colors[$0] != nil } }) }
+            ?? (isCanonical ? samples.withLock { $0[key] } : nil).map { Sample(colors: $0, isReusable: true) } ?? read(key, from: appearance, isCanonical: isCanonical, in: environment)
     }
 
     func refreshed() -> SystemColors {
         let held = samples.withLock(\.self)
         let next = SystemColors(supplied)
-        let fresh: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = held.keys.reduce(into: [:]) { fresh, key in
-            let sample = key.traits.map { scheme, contrast in next.sample(in: ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues) }
-            fresh[key] = sample.flatMap { $0.isReusable ? $0.colors : nil }
+        let unchanged = held.allSatisfy { key, colors in
+            key.traits.map { scheme, contrast in
+                let sample = next.sample(in: ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues)
+                return sample.isReusable && sample.colors == colors
+            } == true
         }
-        return fresh == held && next.choosesAccent == choosesAccent ? self : next
+        return unchanged && next.choosesAccent == choosesAccent ? self : next
     }
 
     static func == (lhs: SystemColors, rhs: SystemColors) -> Bool { lhs === rhs }

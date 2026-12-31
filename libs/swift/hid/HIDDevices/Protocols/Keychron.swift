@@ -5,7 +5,7 @@ private import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Keychron: Sendable {
+public struct Keychron: HIDConnection.Peripheral {
     public enum Layout: Sendable {
         case classic
         case m3HighRate
@@ -44,12 +44,12 @@ public struct Keychron: Sendable {
     public struct Rate: HIDConnection.Observation {
         public let target: HIDConnection.Target
         public let report: HIDReport
-        let device: Keychron
+        let selector: Int
 
         public var selections: [UInt8] { Array(report.bytes(3..<6)) }
-        public var value: PollingRate? { PollingRate(rawValue: report[device.selector] >> 4 & 7) }
+        public var value: PollingRate? { PollingRate(rawValue: report[selector] >> 4 & 7) }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await device.rate(turn) }
+        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.connection.keychron(layout: .classic).rate(turn) }
     }
 
     public struct Battery: Sendable {
@@ -90,12 +90,12 @@ public struct Keychron: Sendable {
     public struct Presets: HIDConnection.Observation {
         public let target: HIDConnection.Target
         public let report: HIDReport
-        let device: Keychron
+        let selector: Int?
 
-        private var isClassic: Bool { device.layout == .classic }
+        private var isClassic: Bool { selector != nil }
 
         public var profile: UInt8? { isClassic ? report[2] : nil }
-        public var stage: UInt8 { isClassic ? report[device.selector] & 0x0F : report[4] }
+        public var stage: UInt8 { selector.map { report[$0] & 0x0F } ?? report[4] }
         public var selections: [UInt8] { isClassic ? Array(report.bytes(3..<6)) : [report[4]] }
         public var count: UInt8 { isClassic ? report[16] : 5 }
         public var values: [UInt16] { stride(from: 6, to: 16, by: 2).map { offset in report.word(at: offset, .littleEndian) } }
@@ -110,7 +110,7 @@ public struct Keychron: Sendable {
             }
         }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await device.presets(turn) }
+        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.connection.keychron(layout: isClassic ? .classic : .m3HighRate).presets(turn) }
     }
 
     public struct Button: HIDConnection.Observation {
@@ -164,49 +164,23 @@ public struct Keychron: Sendable {
         public let profile: UInt8
         public let types: HIDReport
         public let detail: HIDReport?
-        let device: Keychron
 
         public var action: Action { Action(type: types[2 + Int(index)], data: detail?.bytes(5..<11) ?? Data()) }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await device.button(index, turn) }
+        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.connection.keychron(layout: .classic).button(index, turn) }
     }
 
     struct Session: HIDConnection.Session {
-        private struct Link: Sendable {
-            let target: HIDConnection.Target
-            let identity: [UInt8]
-        }
-
-        private enum Exchange {
-            case immediate
-            case relayed
-            case setter
-            case values
-            case selection
-
-            init?(_ request: HIDReport) {
-                switch (request.type, request.id?.rawValue ?? 0, request.payload.first ?? 0, request.wireBytes.count) {
-                case (.feature, 0x51, 0x03...0x04, 21), (.feature, 0x51, 0x06...0x07, 21): self = .immediate
-                case (.feature, 0x52, 0x61...0x62, 65), (.feature, 0x52, 0x67, 65), (.feature, 0x51, 0x12, 21): self = .relayed
-                case (.feature, 0x51, 0x22...0x23, 21), (.feature, 0x51, 0x27...0x28, 21), (.feature, 0x51, 0x40...0x43, 21): self = .setter
-                case (.feature, 0x52, 0x52, 65), (.feature, 0x51, 0x0B, 64): self = .setter
-                case (.output, 0xB3, 0x06, 64): self = .values
-                case (.output, 0xB5, 0x40, 21): self = .selection
-                default: return nil
-                }
-            }
-        }
-
-        let layouts: [Layout]
+        private let layouts: [Layout]
         let isReceiver: Bool
         private let notice: Int?
         private let values: Int?
         private let selection: Int?
-        private var link: Link?
+        private var link: (target: HIDConnection.Target, productID: UInt16)?
 
-        init(_ descriptor: HIDConnection.Descriptor) {
+        static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
             func length(_ id: UInt8, atLeast minimum: Int = 1) -> Int? { descriptor.wireLength(.input, id: HIDReportID(rawValue: id)).flatMap { $0 >= minimum ? $0 : nil } }
-            (layouts, isReceiver) =
+            let (layouts, isReceiver): ([Layout], Bool) =
                 switch descriptor.productID ?? 0 {
                 case let product where mice.contains(product): ([.classic], false)
                 case 0xD030, 0xD031: ([.classic], true)
@@ -217,10 +191,9 @@ public struct Keychron: Sendable {
                 case 0xD038, 0xD043: ([.unidentified], true)
                 default: ([], false)
                 }
-            (notice, values, selection) = (isReceiver ? length(0x54, atLeast: 3) : nil, length(0xB4, atLeast: 2), length(0xB6))
+            return descriptor.vendorID == 0x3434 && !layouts.isEmpty
+                ? Self(layouts: layouts, isReceiver: isReceiver, notice: isReceiver ? length(0x54, atLeast: 3) : nil, values: length(0xB4, atLeast: 2), selection: length(0xB6)) : nil
         }
-
-        static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool { descriptor.vendorID == 0x3434 && !Self(descriptor).layouts.isEmpty }
 
         func layout(_ requested: Layout?, in descriptor: HIDConnection.Descriptor) -> Layout? {
             func holds(_ type: HIDReportType, _ id: UInt8, _ length: Int) -> Bool { descriptor.wireLength(type, id: HIDReportID(rawValue: id)) == length }
@@ -243,36 +216,40 @@ public struct Keychron: Sendable {
             func input(_ use: HIDConnection.Expectation.Use, _ id: UInt8, _ length: Int?, _ fields: [UInt8?] = []) -> [HIDConnection.Expectation] {
                 length.map { [.init(use: use, alternatives: [.fields(fields, id: id, length: $0, offset: 1)])] } ?? []
             }
-            let (code, isClassic) = (request.payload.first, layouts == [.classic] && isReceiver == (notice != nil))
+            let (code, id) = (request.payload.first ?? 0, request.id?.rawValue ?? 0)
+            let isClassic = layouts == [.classic] && isReceiver == (notice != nil)
             let isHighRate = !layouts.contains(.classic) && !layouts.contains(.unidentified)
-            let answer = HIDReport.Reply.fields([code], id: request.id?.rawValue, length: request.wireBytes.count, offset: 1)
-            let control = [HIDConnection.Expectation(use: .get(after: .zero), alternatives: [answer])]
-            return switch Exchange(request) {
-            case .immediate? where isClassic: control + input(.observe(.interrupt), 0x54, notice, [0xE4, 0])
-            case .relayed? where isClassic: control + input(.observe(.interrupt), 0x54, notice, [0xE4, 0]) + input(.wait, 0x54, notice, [0xE4, 1])
-            case .setter? where isClassic: input(.wait, 0x54, notice, [0xE4, 0])
-            case .values? where isHighRate && values != nil: input(.wait, 0xB4, values, [code])
-            case .selection? where isHighRate: input(.observe(.interrupt), 0xB6, selection)
+            func read(relayed: Bool) -> [HIDConnection.Expectation]? {
+                let control = HIDConnection.Expectation(use: .get(after: .zero), alternatives: [.fields([code], id: id, length: request.wireBytes.count, offset: 1)])
+                let response = relayed ? input(.wait, 0x54, notice, [0xE4, 1]) : []
+                return isClassic ? [control] + input(.observe(.interrupt), 0x54, notice, [0xE4, 0]) + response : nil
+            }
+            return switch (request.type, id, code, request.wireBytes.count) {
+            case (.feature, 0x51, 0x03...0x04, 21), (.feature, 0x51, 0x06...0x07, 21): read(relayed: false)
+            case (.feature, 0x52, 0x61...0x62, 65), (.feature, 0x52, 0x67, 65), (.feature, 0x51, 0x12, 21): read(relayed: true)
+            case (.feature, 0x51, 0x22...0x23, 21), (.feature, 0x51, 0x27...0x28, 21), (.feature, 0x51, 0x40...0x43, 21), (.feature, 0x52, 0x52, 65), (.feature, 0x51, 0x0B, 64):
+                isClassic ? input(.wait, 0x54, notice, [0xE4, 0]) : nil
+            case (.output, 0xB3, 0x06, 64) where isHighRate && values != nil: input(.wait, 0xB4, values, [code])
+            case (.output, 0xB5, 0x40, 21) where isHighRate: input(.observe(.interrupt), 0xB6, selection)
             default: nil
             }
         }
 
-        mutating func follow(_ identity: [UInt8], isLinked: Bool, on endpoint: HIDConnection.Target) -> HIDConnection.Target? {
-            let current = link.flatMap { $0.identity == identity ? $0 : nil } ?? Link(target: HIDConnection.Target(endpoint: endpoint.connectionID), identity: identity)
-            link = isLinked ? current : link
-            return isLinked ? current.target : nil
+        mutating func follow(_ productID: UInt16, isLinked: Bool, on endpoint: HIDConnection.Target) -> HIDConnection.Target? {
+            link = isLinked ? link.flatMap { $0.productID == productID ? $0 : nil } ?? (HIDConnection.Target(endpoint: endpoint.connectionID), productID) : nil
+            return link?.target
         }
 
         mutating func receive(_ report: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification {
-            let ended = link.flatMap { link in
-                switch Exchange(report).flatMap({ _ in report.payload.first }) {
-                case 0x03: report.wireBytes.dropFirst(3).starts(with: link.identity) ? nil : link
-                case 0x06: report.wireBytes.dropFirst(10).first.map { $0 & 8 } == 0 ? link : nil
+            let ended = link.flatMap { link -> HIDConnection.Target? in
+                switch (report.type, report.id?.rawValue, report.wireBytes.count, report.payload.first) {
+                case (.feature, 0x51, 21, 0x03): report.word(at: 3, .littleEndian) == 0x3434 && report.word(at: 5, .littleEndian) == link.productID ? nil : link.target
+                case (.feature, 0x51, 21, 0x06): report[10] & 8 == 0 ? link.target : nil
                 default: nil
                 }
             }
             link = ended == nil ? link : nil
-            return .init(target: endpoint, expired: Set([ended?.target].compactMap(\.self)))
+            return .init(target: endpoint, expired: ended.map { [$0] } ?? [])
         }
     }
 
@@ -282,28 +259,28 @@ public struct Keychron: Sendable {
     public let layout: Layout
     public let productID: UInt32
     public let receiver: Bool
-    fileprivate let connection: HIDConnection
+    let connection: HIDConnection
 
-    private static var classic: HIDUsage { HIDUsage(page: 0x008C, usage: 1) }
-    private static var highRate: HIDUsage { HIDUsage(page: 0xFF0A, usage: nil) }
-    public static var collections: [HIDDiscovery.ReportCollection] { [classic, highRate].map { .init(vendorID: 0x3434, usage: $0) } }
+    private static let classic = HIDUsage(page: 0x008C, usage: 1)
+    private static let highRate = HIDUsage(page: 0xFF0A, usage: nil)
+    public static let collections: [HIDDiscovery.ReportCollection] = [classic, highRate].map { .init(vendorID: 0x3434, usage: $0) }
 
     fileprivate var selector: Int { receiver ? 4 : 3 }
 
     fileprivate func rate(_ turn: HIDConnection.Turn) async throws(DeviceError) -> Rate {
         try DeviceError.require(layout == .classic, .unsupportedRoute)
-        return Rate(target: target, report: try await turn.query(Self.request(0x51, [0x07])), device: self)
+        return Rate(target: target, report: try await turn.query(Self.request(0x51, [0x07])), selector: selector)
     }
 
     fileprivate func presets(_ turn: HIDConnection.Turn) async throws(DeviceError) -> Presets {
         switch layout {
         case .classic:
             let subject = try await linkedMouse(turn).target
-            return Presets(target: subject, report: try await turn.query(Self.request(0x52, [0x67])), device: self)
+            return Presets(target: subject, report: try await turn.query(Self.request(0x52, [0x67])), selector: selector)
         case .m3HighRate:
             let report = try await turn.query(Self.request(0xB3, [0x06]))
             try DeviceError.require(report[2] == 0, .refused(report))
-            return Presets(target: target, report: report, device: self)
+            return Presets(target: target, report: report, selector: nil)
         case .m5Battery, .m6Battery, .unidentified: throw .unsupportedRoute
         }
     }
@@ -317,7 +294,7 @@ public struct Keychron: Sendable {
         let detail = [0, 4].contains(type) ? nil : try await turn.query(Self.request(0x52, [0x62, index]))
         let isMatched = detail.map { $0[4] == type } ?? true
         try DeviceError.require(isMatched, .unexpectedReply(detail ?? types))
-        return Button(target: mouse.target, index: index, profile: profile, types: types, detail: detail, device: self)
+        return Button(target: mouse.target, index: index, profile: profile, types: types, detail: detail)
     }
 
     private func status(_ turn: HIDConnection.Turn) async throws(DeviceError) -> (mouse: Mouse, report: HIDReport) {
@@ -327,7 +304,7 @@ public struct Keychron: Sendable {
         let report = try await turn.query(Self.request(0x51, [0x06]))
         let linked = receiver ? report[10] & 8 != 0 : true
         let isKnown = linked && vendor == 0x3434 && Self.mice.contains(UInt32(product))
-        let subject: HIDConnection.Target? = receiver ? try turn.session(Session.self) { $0.follow(vendor.bytesLE + product.bytesLE, isLinked: isKnown, on: target) } : target
+        let subject: HIDConnection.Target? = receiver ? try turn.session(Session.self) { $0.follow(product, isLinked: isKnown, on: target) } : target
         return (Mouse(vendorID: vendor, productID: product, target: subject, linked: linked, report: cached ?? report), report)
     }
 
@@ -360,11 +337,11 @@ extension Keychron {
     // --- [STATUS]
 
     public func connectedMouse(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Mouse {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await status(turn).mouse }
+        try await turn(until: deadline) { turn async throws(DeviceError) in try await status(turn).mouse }
     }
 
     public func battery(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in
+        try await turn(until: deadline) { turn async throws(DeviceError) in
             switch layout {
             case .m5Battery, .m6Battery:
                 let report = try await turn.query(Self.request(0xB3, [0x06]))
@@ -382,7 +359,7 @@ extension Keychron {
 
     public func firmware(of component: Component, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> String {
         try DeviceError.require(layout == .classic && (component == .mouse || receiver), .unsupportedRoute)
-        return try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in
+        return try await turn(until: deadline) { turn async throws(DeviceError) in
             _ = component == .mouse ? try await linkedMouse(turn) : nil
             let report = try await turn.query(Self.request(0x51, [0x04, component == .mouse ? 0 : 0xAA]))
             let (count, text) = (Int(report[2]), report.wireBytes.dropFirst(3))
@@ -393,7 +370,7 @@ extension Keychron {
     // --- [SETTINGS]
 
     public func pollingRate(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Rate {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await rate(turn) }
+        try await turn(until: deadline) { turn async throws(DeviceError) in try await rate(turn) }
     }
 
     public func setPollingRate(_ rate: PollingRate, expecting expected: Rate, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Rate, PollingRate> {
@@ -405,7 +382,7 @@ extension Keychron {
     }
 
     public func presets(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Presets {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await presets(turn) }
+        try await turn(until: deadline) { turn async throws(DeviceError) in try await presets(turn) }
     }
 
     public func selectPreset(_ stage: UInt8, expecting expected: Presets, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Presets, UInt8> {
@@ -446,7 +423,7 @@ extension Keychron {
     // --- [BUTTONS]
 
     public func button(at index: UInt8, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Button {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await button(index, turn) }
+        try await turn(until: deadline) { turn async throws(DeviceError) in try await button(index, turn) }
     }
 
     public func setButton(_ action: Button.Action, expecting expected: Button, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Button, Button.Action> {
@@ -462,7 +439,7 @@ extension Keychron {
 
 extension HIDConnection {
     public func keychron(layout requested: Keychron.Layout? = nil) throws(DeviceError) -> Keychron {
-        let (descriptor, session) = (self.descriptor, try recognized(Keychron.Session.self))
+        let (target, session, descriptor) = try recognized(Keychron.Session.self)
         let (layout, product) = (try DeviceError.require(session.layout(requested, in: descriptor), or: .unsupportedRoute), try DeviceError.require(descriptor.productID, or: .unsupportedRoute))
         return Keychron(target: target, layout: layout, productID: product, receiver: session.isReceiver, connection: self)
     }

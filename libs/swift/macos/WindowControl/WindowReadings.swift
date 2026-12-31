@@ -4,7 +4,6 @@ internal import AppKit
 internal import ApplicationServices.HIServices
 internal import Applications
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import Containers
 internal import CoreGraphics
@@ -30,23 +29,28 @@ extension WindowSnapshot {
 }
 
 private struct HitPath {
-    private let start = ContinuousClock.now
-    private let budget: Duration
+    private static let controls: Set<NSAccessibility.Role> = [.button, .radioButton, .checkBox, .popUpButton, .menuButton, .comboBox, .textArea, .textField, .slider, .link]
+    private let client: AccessibilityClient
+    private let deadline: ContinuousClock.Instant?
+    private var ancestors: Set<Element> = []
 
-    init(within budget: Duration) { self.budget = budget }
+    init(_ client: AccessibilityClient) {
+        self.client = client
+        let budget = client.policy.messagingTimeout
+        deadline = budget > .zero ? client.currentInstant().advanced(by: budget) : nil
+    }
 
     func remaining() throws(WindowServerError) -> Duration? {
         try WindowServerError.checkCancellation()
-        let remaining = budget - start.duration(to: .now)
-        try WindowServerError.require(budget <= .zero || remaining > .zero, .unanswered)
-        return budget > .zero ? remaining : nil
+        return try deadline.map { limit throws(WindowServerError) in
+            let remaining = client.currentInstant().duration(to: limit)
+            try WindowServerError.require(remaining > .zero, .unanswered)
+            return remaining
+        }
     }
 
-    func resolve(
-        _ element: Element, owner: ProcessInstance, window: WindowSnapshot?, visited: Set<Element> = [], isControl: Bool = false
-    ) async throws(WindowServerError) -> (hit: WindowController.Hit?, dockURL: URL?) {
-        let ancestors = visited.union([element])
-        let role = visited.contains(element) || element.applicationProcess != owner ? .application : try await value(element.role)
+    mutating func resolve(_ element: Element, owner: ProcessInstance, window: WindowSnapshot?, isControl: Bool = false) async throws(WindowServerError) -> (hit: WindowController.Hit?, dockURL: URL?) {
+        let role = ancestors.insert(element).inserted && element.applicationProcess == owner ? try await value(element.role) : .application
         switch (role, window) {
         case (.menuBar?, _), (.menuBarItem?, _): return (.menuBar, nil)
         case (.some(NSAccessibility.Role(rawValue: kAXDockItemRole)), _) where owner == Dock.process:
@@ -59,9 +63,8 @@ private struct HitPath {
             return (isTitle ? .titleBar(window, application: try? RunningApplication(owner)) : isContent ? .content(window) : .window(window), nil)
         case (.window?, nil), (.application?, _): return (window.map(WindowController.Hit.window), nil)
         default:
-            let controls: Set<NSAccessibility.Role> = [.button, .radioButton, .checkBox, .popUpButton, .menuButton, .toolbar, .comboBox, .textArea, .textField, .slider, .link]
             switch try await value(element.parent) {
-            case let parent?: return try await resolve(parent, owner: owner, window: window, visited: ancestors, isControl: isControl || role.map(controls.contains) == true)
+            case let parent?: return try await resolve(parent, owner: owner, window: window, isControl: isControl || role.map(Self.controls.contains) == true)
             case nil: return (window.map(WindowController.Hit.window), nil)
             }
         }
@@ -99,13 +102,17 @@ extension WindowServerSession {
         return merge(listings, fronts)
     }
 
-    func readFocus(of application: RunningApplication) async -> Result<CGWindowID?, WindowControlError> {
-        await Result { () async throws(WindowControlError) in
-            try await WindowControlError.catching {
-                try application.requireLive()
-                let focused = try await connection.focusedWindow(of: application.process.pid)
-                try application.requireLive()
-                return focused
+    func readFocus(of application: RunningApplication?) async -> Result<CGWindowID?, WindowControlError> {
+        switch application {
+        case nil: .success(nil)
+        case let application?:
+            await Result { () async throws(WindowControlError) in
+                try await WindowControlError.catching {
+                    try application.requireLive()
+                    let focused = try await connection.focusedWindow(of: application.process.pid)
+                    try application.requireLive()
+                    return focused
+                }
             }
         }
     }
@@ -115,26 +122,18 @@ extension WindowServerSession {
 
 extension WindowServerSession {
     func hit(at point: CGPoint, in state: DesktopState) async throws(WindowServerError) -> WindowController.Hit? {
-        let path = HitPath(within: connection.accessibility.policy.messagingTimeout)
+        var path = HitPath(connection.accessibility)
         let initial = try connection.window(at: point, reading: [])
-        let selected = initial.flatMap { record in
-            record.acceptsPointerInput
-                ? state.windows[.init(rawValue: record.id)].flatMap { row in row.hasIdentity && row.matches(record) && state.isProjectedVisible(row) && !state.isSetAside(row.id) ? row : nil } : nil
-        }
+        let selected = initial.flatMap(state.pointedWindow)
         let limit = try path.remaining()
-        let element = try await Result { () async throws(AccessibilityError) -> Element? in
-            let source =
-                switch selected?.process {
-                case let process?: try connection.accessibility.application(process)
-                case nil: connection.accessibility.systemWide
-                }
+        let element = try await WindowServerError.catching {
+            let source = try selected?.process.map { process in try connection.accessibility.application(process) } ?? connection.accessibility.systemWide
             return try await source.withMessagingTimeout(limit).element(at: point, fallingBackToSystem: true, priority: .high)
-        }.mapError { error in WindowServerError(error) }.get()
+        }
         let owner = element?.applicationProcess
-        let isOwned = owner != nil && (initial == nil || initial?.ownerPID == owner?.pid) && (selected == nil || selected?.process == owner)
         let result: (hit: WindowController.Hit?, dockURL: URL?)
         switch (element, owner) {
-        case (let element?, let owner?) where isOwned:
+        case (let element?, let owner?) where selected == nil || selected?.process == owner:
             let parent = selected == nil ? nil : try await connection.window(for: element.withMessagingTimeout(path.remaining()), reading: [])
             let isContained = selected.map { row in parent.map(row.matches) == true } ?? true
             result = isContained ? try await path.resolve(element, owner: owner, window: selected) : (nil, nil)
@@ -146,14 +145,15 @@ extension WindowServerSession {
         let isUnmoved =
             initial.map { origin in confirmed.map { current in origin.ownerConnection != 0 && origin.sameOwner(as: current) && current.acceptsPointerInput && origin.bounds == current.bounds } == true
             } ?? (confirmed == nil)
-        switch (isUnmoved ? result.hit : nil, result.dockURL) {
-        case (nil, _): return nil
-        case (let hit?, nil):
+        switch isUnmoved ? result.hit : nil {
+        case nil: return nil
+        case .dockItem? where initial != nil && initial?.ownerPID != owner?.pid: return nil
+        case let hit?:
             try Self.confirm(selected, ownedBy: owner, in: confirmed)
-            return hit
-        case (_?, let url?):
-            try Self.confirm(selected, ownedBy: owner, in: confirmed)
-            return try await dockItem(at: url, in: state)
+            return switch result.dockURL {
+            case let url?: try await dockItem(at: url, in: state)
+            case nil: hit
+            }
         }
     }
 
@@ -189,66 +189,65 @@ extension WindowServerSession {
 extension WindowServerSession {
     func observationRecords(in state: DesktopState, pending: WorkspacePlacementPlan?) throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> {
         let process = ProcessInfo.processInfo.processIdentifier
+        let expected = pending?.expected
         return try connection.windows(matching: state.settings.input.windows).filter { record in
-            record.ownerPID != process && pending?.expectsWindow(bundleID: NSRunningApplication(processIdentifier: record.ownerPID)?.bundleIdentifier, pid: record.ownerPID) != false
+            record.ownerPID != process
+                && (expected.map { expected in
+                    expected.pids.contains(record.ownerPID) || NSRunningApplication(processIdentifier: record.ownerPID)?.bundleIdentifier.map(expected.bundleIDs.contains) == true
+                } ?? true)
         }
     }
 
     func watched(
         _ ids: [CGWindowID]?, in state: DesktopState, reading fields: WindowRecord.Fields, pending: WorkspacePlacementPlan?, events: ServerConnection.Notifications?
-    ) throws(WindowServerError) -> (records: IdentifiedArrayOf<WindowRecord>, gone: [CGWindowID], missing: [CGWindowID]) {
+    ) throws(WindowServerError) -> (records: IdentifiedArrayOf<WindowRecord>, gone: [CGWindowID], isIncomplete: Bool) {
         let subscribed = events?.watchedWindows
         let candidates =
             switch ids {
             case let ids?: try connection.windows(.ids(ids), reading: fields)
             case nil: try observationRecords(in: state, pending: pending)
             }
-        let managed = Set(state.windows.keys.lazy.map(\.rawValue))
-        let unlisted = ids == nil && pending == nil ? managed.subtracting(candidates.ids).sorted() : []
+        let full = ids == nil && pending == nil
+        let covered = subscribed?.isSuperset(of: candidates.ids) == true && events?.watchedWindows?.isSuperset(of: candidates.ids) == true
+        let expanding = !covered && events != nil && !candidates.isEmpty
+        let managed = full || expanding ? Set(state.windows.keys.lazy.map(\.rawValue)) : []
+        let unlisted = full ? managed.subtracting(candidates.ids).sorted() : []
         let listed: IdentifiedArrayOf<WindowRecord> = unlisted.isEmpty ? [] : try connection.windows(.ids(unlisted), reading: [])
         let gone = unlisted.filter { id in listed[id: id].flatMap { record in state.previousWindow(for: record) } == nil }
-        let isCovered = [subscribed, events?.watchedWindows].allSatisfy { windows in windows?.isSuperset(of: candidates.ids) == true }
         switch events {
-        case let events? where !isCovered && !candidates.isEmpty:
+        case let events? where expanding:
             try events.watch(managed.union(candidates.ids))
-            let current = try connection.windows(.ids(Array(candidates.ids)), reading: fields)
+            let requested = Array(candidates.ids)
+            let current = try connection.windows(.ids(requested), reading: fields)
             let confirmed = IdentifiedArray(
                 uniqueElements: candidates.compactMap { candidate in current[id: candidate.id].flatMap { row in candidate.ownerConnection != 0 && candidate.sameOwner(as: row) ? row : nil } })
-            return (confirmed, gone, (ids ?? Array(candidates.ids)).filter { id in confirmed[id: id] == nil })
-        default: return (candidates, gone, (ids ?? []).filter { id in candidates[id: id] == nil })
+            return (confirmed, gone, (ids ?? requested).contains { id in confirmed[id: id] == nil })
+        default: return (candidates, gone, ids?.contains { id in candidates[id: id] == nil } == true)
         }
     }
 
-    func observations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, pending: WorkspacePlacementPlan?) async -> [DesktopEvent] {
-        async let observed = windowObservations(records, in: state, ranked: pending == nil)
-        let application = pending == nil && state.focusFailure == nil ? state.frontmost : nil
+    func observations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState) async -> [DesktopEvent] {
+        async let observed = snapshots(records, in: state, ranked: true)
+        let application = state.focusFailure == nil ? state.frontmost : nil
         async let reading = readFocus(of: application)
-        let (windows, focus) = await (observed, reading)
-        let rows = windows.lazy.compactMap { event in event[case: \.windowsObserved] }.joined()
+        let (rows, focus) = await (observed, reading)
         let result = focus.flatMap { number -> Result<WindowSnapshot.ID?, WindowControlError> in
             let row = number.flatMap { number in rows.first { row in row.id.rawValue == number } }
             let isKnown = row.map { row in row.process == application?.process && records[id: row.id.rawValue].map(row.matches) == true } ?? (number == nil)
             return isKnown ? .success(row?.id) : .failure(.windowServer(.unanswered))
         }
-        return windows + (pending == nil ? [.focusObserved(state.focusFailure.map(Result.failure) ?? result)] : [])
+        return rows.events + [.focusObserved(state.focusFailure.map(Result.failure) ?? result)]
     }
 
-    private func readFocus(of application: RunningApplication?) async -> Result<CGWindowID?, WindowControlError> {
-        switch application {
-        case let application?: await readFocus(of: application)
-        case nil: .success(nil)
-        }
-    }
-
-    func windowObservations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
-        let owners = Set(records.map(\.ownerPID))
-        let previous = state.windows.values.filter { window in
+    func snapshots(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, ranked: Bool = false) async -> [WindowSnapshot] {
+        let owners = Set(records.lazy.map(\.ownerPID))
+        let previous = state.windows.values.lazy.filter { window in
             records[id: window.id.rawValue].map { record in record.ownerConnectionID == nil || window.matches(record) } ?? owners.contains(window.pid)
         }
         let (identities, failures) = await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: previous.map { window in (window.id.rawValue, window.identity) }))
         failures.forEach { pid, failure in logger.debug("Window identity read failed for pid \(pid): \(String(describing: failure), privacy: .public)") }
         let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
-        let peers = identities.filter { id, _ in records[id: id] == nil }.sorted { lhs, rhs in lhs.key < rhs.key }.compactMap { id, identity -> WindowSnapshot? in
+        let peers = identities.lazy.filter { id, _ in records[id: id] == nil }.sorted { lhs, rhs in lhs.key < rhs.key }.compactMap { id, identity -> WindowSnapshot? in
             let prior = state.windows[.init(rawValue: id)].flatMap { prior in prior.process != nil && identity.process == prior.process ? prior : nil }
             let refreshed = prior?.with { window in
                 (window.tabGroupID, window.documentURL, window.title) = (identity.tabGroupID, identity.documentURL, identity.title ?? window.title)
@@ -256,7 +255,7 @@ extension WindowServerSession {
             }
             return refreshed == prior && refreshed?.ruleTarget == prior?.ruleTarget ? nil : refreshed
         }
-        return observed.isEmpty && peers.isEmpty ? [] : [.windowsObserved(observed + peers)]
+        return observed + peers
     }
 
     func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
@@ -272,24 +271,33 @@ extension WindowServerSession {
             record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: name)
             && (prior != nil || !record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: identity?.tabGroupID))
         return (isManaged ? state.display(for: record, preferring: prior?.displayID) : nil).map { display in
-            WindowSnapshot(record, owned: application, known: identity, on: display, at: rank, in: state)
+            WindowSnapshot(record, owned: application, known: identity, on: display, at: rank, in: state, prior: prior)
         }
     }
 }
 
 // --- [WINDOW_SNAPSHOTS]
 
+extension [WindowSnapshot] { var events: [DesktopEvent] { isEmpty ? [] : [.windowsObserved(self)] } }
+
 extension DesktopState {
+    func pointedWindow(_ record: WindowRecord) -> WindowSnapshot? {
+        let selected = record.acceptsPointerInput ? windows[.init(rawValue: record.id)] : nil
+        return selected.flatMap { window in window.matches(record) ? projectedTarget(window) : nil }
+    }
+
+    func projectedTarget(_ window: WindowSnapshot) -> WindowSnapshot? { window.hasIdentity && !isSetAside(window.id) && isProjectedVisible(window) ? window : nil }
+
     func display(for record: WindowRecord, preferring prior: Display.ID? = nil) -> Display? {
-        let usable = displays.filter(\.isUsable)
+        let usable = displays.lazy.filter(\.isUsable)
         let known = usable.filter { display in record.spaceIDs?.contains { space in isManaged(space, on: display) } == true }
         let candidates = known.isEmpty ? usable : known
-        return candidates.display(holding: record.bounds, preferring: prior) ?? [prior, activeDisplayID].compactMap(\.self).firstNonNil { id in candidates[id: id] } ?? candidates.first
+        return candidates.display(holding: record.bounds, preferring: prior) ?? prior.flatMap { id in candidates[id: id] } ?? activeDisplayID.flatMap { id in candidates[id: id] } ?? candidates.first
     }
 
     func space(of record: WindowRecord, on display: Display, preferring prior: SpaceRecord.ID?) -> SpaceRecord.ID? {
-        let known = (record.spaceIDs ?? []).filter { space in space != 0 && (record.isFullscreen == true || isManaged(space, on: display)) }
-        return [activeSpaceByDisplay[display.uuid], prior].compactMap(\.self).first(where: known.contains) ?? known.first
+        let known = (record.spaceIDs ?? []).lazy.filter { space in space != 0 && (record.isFullscreen == true || isManaged(space, on: display)) }
+        return [activeSpaceByDisplay[display.uuid], prior].lazy.compactMap(\.self).first(where: known.contains) ?? known.first
     }
 
     func previousWindow(for record: WindowRecord, known identity: WindowIdentity? = nil) -> WindowSnapshot? {
@@ -306,8 +314,7 @@ extension DesktopState {
 }
 
 extension WindowSnapshot {
-    init(_ record: WindowRecord, owned application: Owner, known identity: WindowIdentity?, on display: Display, at rank: Int? = nil, in state: DesktopState) {
-        let prior = state.previousWindow(for: record, known: identity)
+    init(_ record: WindowRecord, owned application: Owner, known identity: WindowIdentity?, on display: Display, at rank: Int? = nil, in state: DesktopState, prior: WindowSnapshot?) {
         let tabGroupID = identity.map(\.tabGroupID) ?? prior?.tabGroupID
         let membership = state.space(of: record, on: display, preferring: prior?.spaceID)
         self.init(
@@ -338,11 +345,9 @@ extension ServerConnection {
     func isHovering(_ window: WindowSnapshot, from front: pid_t?) async throws(WindowServerError) -> Bool {
         switch try pointed(at: window) {
         case (let point, let target)?:
-            let located = await accessibilityWindow(at: point, of: target.ownerPID)
+            let located = try await accessibilityWindow(at: point, of: window)
             let focused = try await focusedRecord(of: front)
-            let known: [WindowRecord] = [focused, target].compactMap(\.self)
-            let roots = Set(known.compactMap(root(of:)))
-            let isDistinct = focused == nil || focused?.ownerPID == front && roots.count == 2
+            let isDistinct = focused.map { focused in focused.ownerPID == front && root(of: focused).flatMap { origin in root(of: target).map { target in origin != target } } == true } ?? true
             let isTargeted = isDistinct && located.map(target.sameOwner(as:)) == true
             return try isTargeted ? pointed(at: window) != nil : false
         case nil: return false
@@ -353,14 +358,18 @@ extension ServerConnection {
         let isFree =
             CGEventSource.flagsState(.hidSystemState).modifiers.isEmpty && ![CGMouseButton.left, .right, .center].contains { button in CGEventSource.buttonState(.hidSystemState, button: button) }
         return try (isFree ? CGEvent(source: nil)?.location : nil).flatMap { point throws(WindowServerError) in
-            try self.window(at: point, reading: []).flatMap { record in record.acceptsPointerInput && window.matches(record) ? (point, record) : nil }
+            try self.window(at: point, reading: []).flatMap { record throws(WindowServerError) in
+                try record.acceptsPointerInput && window.matches(record) ? (point, WindowServerSession.confirm(window, in: record)) : nil
+            }
         }
     }
 
-    private func accessibilityWindow(at point: CGPoint, of pid: pid_t) async -> WindowRecord? {
-        switch try? await accessibility.application(pid: pid).element(at: point) {
-        case let element?: try? await window(for: element, reading: [])
-        case nil: nil
+    private func accessibilityWindow(at point: CGPoint, of target: WindowSnapshot) async throws(WindowServerError) -> WindowRecord? {
+        let owner = try WindowServerError.require(target.process, or: .unanswered)
+        let element = try await WindowServerError.catching { try await accessibility.application(owner).element(at: point, priority: .high) }
+        switch element {
+        case let element? where element.applicationProcess == owner: return try await window(for: element, reading: [])
+        case .some, nil: return nil
         }
     }
 
@@ -371,8 +380,8 @@ extension ServerConnection {
         }
     }
 
-    private func root(of window: WindowRecord) -> CGWindowID? {
-        sequence(state: (next: Optional(window), visited: Set<CGWindowID>())) { ancestry -> WindowRecord? in
+    private func root(of record: WindowRecord) -> CGWindowID? {
+        sequence(state: (next: Optional(record), visited: Set<CGWindowID>())) { ancestry -> WindowRecord? in
             let current = ancestry.next.flatMap { window in window.hasParentInformation && ancestry.visited.insert(window.id).inserted ? window : nil }
             ancestry.next = current?.parentID.flatMap { id in try? self.window(id: id, reading: []) }
             return current

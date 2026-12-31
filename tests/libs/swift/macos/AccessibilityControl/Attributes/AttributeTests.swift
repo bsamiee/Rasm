@@ -27,12 +27,14 @@ struct AttributeTests {
 
     @Test(arguments: [(kCFNotFound, 0), (NSNotFound, 0), (0, -1), (NSNotFound - 1, 1), (Int.max - 1, 2)]) func anInvalidRangeCannotSilentlyShortenACollectionParameter(
         location: Int, length: Int
-    ) throws {
+    ) async throws {
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic())
+        defer { await client.finish() }
         let boxed = try #require(AXValue.encode(CFRange(location: location, length: length)))
         expectNoDifference(AttributeValue.observe(boxed), .malformed)
         let parameter = AttributeValue<AXElementHandle>.list(values: [.range(location: 0, length: 0), .range(location: location, length: length)])
         #expect(parameter.accessibility == nil)
-        #expect(throws: AccessibilityError.malformed) { try Element.Names().selectedTextRanges.value(parameter, in: AccessibilityClient()) }
+        #expect(throws: AccessibilityError.malformed) { try Element.Names().selectedTextRanges.value(parameter, in: client) }
     }
 
     @Test func aBatchKeepsTheOutcomeOfEverySlot() throws {
@@ -65,8 +67,9 @@ struct AttributeTests {
         expectNoDifference(bound.failures, [3: .notOpen])
     }
 
-    @Test func aTypedSelectionKeepsInsertionPointsAndRejectsOtherBoxedTypes() throws {
-        let client = AccessibilityClient()
+    @Test func aTypedSelectionKeepsInsertionPointsAndRejectsOtherBoxedTypes() async throws {
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic())
+        defer { await client.finish() }
         let selected = Element.Names().selectedTextRanges
         let caret = try #require(AXValue.encode(CFRange(location: 4, length: 0)))
         let span = try #require(AXValue.encode(CFRange(location: 8, length: 3)))

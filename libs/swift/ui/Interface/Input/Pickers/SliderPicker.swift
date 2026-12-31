@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Color
 public import Foundation
 public import SwiftUI
 
@@ -22,30 +23,30 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
     public var body: some View {
         Group(subviews: options) { options in
             let tagged = options.compactMap { option in option.containerValues.tag(for: ID.self).map { Choice(id: $0, label: option, explain: option.containerValues.unavailableOption) } }
-            let choices = Array(tagged.uniqued(on: \.id))
+            let choices = tagged.uniqued(on: \.id)
             let current = choices.firstIndex { $0.id == selection }
             LabeledContent {
-                if choices.count > 1 {
-                    slider(over: choices, at: current)
-                    ZStack(alignment: .leading) {
-                        ForEach(choices) { choice in
-                            let isSelected = choice.id == selection
-                            choice.label.opacity(isSelected ? 1 : 0).allowsHitTesting(false).focusable(false).disabled(!isSelected || choice.explain != nil).accessibilityHidden(true)
+                switch choices.count {
+                case 0: Text(.noOptions).foregroundStyle(.theme(.secondary))
+                case 1:
+                    let only = choices[0]
+                    switch (current, only.explain) {
+                    case (nil, nil):
+                        unavailable
+                        Button {
+                            $selection.commit(only.id)
+                        } label: {
+                            only.label
                         }
+                    default:
                         current == nil ? unavailable : nil
+                        only.label.disabled(only.explain != nil)
                     }
-                } else {
-                    choices.isEmpty ? Text(.noOptions).foregroundStyle(.secondary) : current == nil ? unavailable : nil
-                    ForEach(choices) { only in
-                        if current == nil, only.explain == nil {
-                            Button {
-                                $selection.commit(only.id)
-                            } label: {
-                                only.label
-                            }
-                        } else {
-                            only.label.disabled(only.explain != nil)
-                        }
+                default:
+                    slider(over: choices, at: current)
+                    switch current {
+                    case let index?: choices[index].label.allowsHitTesting(false).focusable(false).disabled(choices[index].explain != nil).accessibilityHidden(true)
+                    case nil: unavailable
                     }
                 }
                 (current.map { choices[$0] } ?? choices.first).flatMap { choice in choice.explain.map { explain in Button(.unavailable, action: explain) } }
@@ -55,7 +56,7 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
         }
     }
 
-    private var unavailable: Text { Text(.unavailable).foregroundStyle(.secondary) }
+    private var unavailable: some View { Text(.unavailable).foregroundStyle(.theme(.secondary)) }
 
     private func slider(over choices: [Choice], at current: Int?) -> some View {
         let enabled = choices.indices.filter { choices[$0].explain == nil }
@@ -75,6 +76,9 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
             isOffered ? nil : Text(.unavailable)
         } tick: { value in
             SliderTick(value)
-        }.labelsHidden().disabled(enabled.isEmpty)
+        }.labelsHidden().disabled(enabled.isEmpty).accessibilityAdjustableAction { direction in
+            let next = direction == .increment ? enabled.first { $0 > (current ?? -1) } : enabled.last { $0 < (current ?? choices.count) }
+            next.map { index in $selection.commit(choices[index].id) }
+        }
     }
 }

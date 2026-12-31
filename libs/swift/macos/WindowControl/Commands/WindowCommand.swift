@@ -88,13 +88,7 @@ internal import WindowServer
         }
     }
 
-    public var title: LocalizedStringResource {
-        switch self {
-        case .place(.frame(let action, nil)): Self.presets[action].map { entry in LocalizedStringResource(stringLiteral: entry.title) } ?? traits.title
-        case .paired(let primary, _): primary.title
-        default: traits.title
-        }
-    }
+    public var title: LocalizedStringResource { traits.title }
 
     var symbol: String { traits.symbol }
 
@@ -125,7 +119,8 @@ internal import WindowServer
     public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
         switch self {
         case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
-        case .tile(let tile): tile.requiresTargetWindow
+        case .tile(.focus), .tile(.swap), .tile(.move), .tile(.promote), .tile(.toggleFloating): true
+        case .tile(.balance), .tile(.flatten), .tile(.container): false
         case .focus, .place, .display, .moveToSpace, .system, .stash, .cycle, .workspace(.moveWindow): true
         case .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
         }
@@ -142,19 +137,24 @@ extension WindowCommand.Placement {
     }
 
     fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
-        switch self {
-        case .frame(_, let name?): (LocalizedStringResource(stringLiteral: name), "macwindow")
-        case .frame(.maximizeAxis(.horizontal), nil): (LocalizedStringResource("Maximize Width", bundle: .module), "arrow.left.and.right")
-        case .frame(.maximizeAxis(.vertical), nil): (LocalizedStringResource("Maximize Height", bundle: .module), "arrow.up.and.down")
-        case .frame(.reasonableSize, nil): (LocalizedStringResource("Use Reasonable Size", bundle: .module), "macwindow")
-        case .frame(.move, nil): (LocalizedStringResource("Move Window", bundle: .module), "arrow.up.and.down.and.arrow.left.and.right")
-        case .frame(.resize, nil), .frame(.adjustSize, nil), .frame(.scale, nil): (LocalizedStringResource("Resize Window", bundle: .module), "macwindow")
-        case .frame(.fill, nil): (LocalizedStringResource("Fill Empty Space", bundle: .module), "macwindow")
-        case .frame(.region, nil), .frame(.aligned, nil), .frame(.custom, nil), .frame(.proportional, nil), .grid: (LocalizedStringResource("Place Window", bundle: .module), "macwindow")
-        case .zone(let index): (LocalizedStringResource("Place in Zone \(index == .max ? index : index + 1)", bundle: .module), "square.grid.2x2")
-        case .zoneSpan: (LocalizedStringResource("Span Zones", bundle: .module), "square.grid.2x2")
-        case .undo: (LocalizedStringResource("Undo Window Move", bundle: .module), "arrow.uturn.backward")
-        case .initial: (LocalizedStringResource("Restore Initial Frame", bundle: .module), "arrow.uturn.backward")
+        let fallback: (title: LocalizedStringResource, symbol: String) =
+            switch self {
+            case .frame(_, let name?): (LocalizedStringResource(stringLiteral: name), "macwindow")
+            case .frame(.maximizeAxis(.horizontal), nil): (LocalizedStringResource("Maximize Width", bundle: .module), "arrow.left.and.right")
+            case .frame(.maximizeAxis(.vertical), nil): (LocalizedStringResource("Maximize Height", bundle: .module), "arrow.up.and.down")
+            case .frame(.reasonableSize, nil): (LocalizedStringResource("Use Reasonable Size", bundle: .module), "macwindow")
+            case .frame(.move, nil): (LocalizedStringResource("Move Window", bundle: .module), "arrow.up.and.down.and.arrow.left.and.right")
+            case .frame(.resize, nil), .frame(.adjustSize, nil), .frame(.scale, nil): (LocalizedStringResource("Resize Window", bundle: .module), "macwindow")
+            case .frame(.fill, nil): (LocalizedStringResource("Fill Empty Space", bundle: .module), "macwindow")
+            case .frame(.region, nil), .frame(.aligned, nil), .frame(.custom, nil), .frame(.proportional, nil), .grid: (LocalizedStringResource("Place Window", bundle: .module), "macwindow")
+            case .zone(let index): (LocalizedStringResource("Place in Zone \(index == .max ? index : index + 1)", bundle: .module), "square.grid.2x2")
+            case .zoneSpan: (LocalizedStringResource("Span Zones", bundle: .module), "square.grid.2x2")
+            case .undo: (LocalizedStringResource("Undo Window Move", bundle: .module), "arrow.uturn.backward")
+            case .initial: (LocalizedStringResource("Restore Initial Frame", bundle: .module), "arrow.uturn.backward")
+            }
+        return switch self {
+        case .frame(let action, nil): (WindowCommand.presets[action].map { entry in LocalizedStringResource(stringLiteral: entry.title) } ?? fallback.title, fallback.symbol)
+        default: fallback
         }
     }
 }
@@ -167,13 +167,6 @@ extension WindowCommand.Tile {
         case .move(let direction): .move(direction: direction.opposite)
         case .toggleFloating: self
         case .promote, .balance, .flatten, .container: nil
-        }
-    }
-
-    fileprivate var requiresTargetWindow: Bool {
-        switch self {
-        case .focus, .swap, .move, .promote, .toggleFloating: true
-        case .balance, .flatten, .container: false
         }
     }
 

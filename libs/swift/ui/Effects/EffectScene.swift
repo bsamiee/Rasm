@@ -38,6 +38,7 @@ internal import ShadingLayout
 
 extension EffectScene {
     var drivers: EffectDriver { sources.drivers }
+    var authoredColors: [EffectColor] { sources.authoredColors }
     var readsContent: Bool { sources.readsContent }
 
     var environment: shading_light_environment {

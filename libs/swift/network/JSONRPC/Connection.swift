@@ -8,9 +8,9 @@ public import Subprocess
 
 public final class Connection<Failure: Error>: Service {
     @MemberwiseInit(.public) public struct Options: Sendable {
-        public var timeout: Duration = .seconds(60)
-        public var maxMessageBytes: Int = 64 << 20
-        public var maxConcurrentCalls: Int = 256
+        public var timeout: Duration = Server.Configuration().timeout
+        public var maxMessageBytes: Int = Server.Configuration().maxMessageBytes
+        public var maxConcurrentCalls: Int = Server.Configuration().maxConcurrentCalls
         public var clock: any Clock<Duration> = SuspendingClock()
         public var handler: @Sendable (_ method: String, _ params: JSONValue?) async throws(any Error) -> JSONValue = { method, _ throws(any Error) in throw JSONRPCError.methodNotFound(method) }
     }
@@ -24,10 +24,7 @@ public final class Connection<Failure: Error>: Service {
         let wire = Wire(dialect: dialect, maxMessageBytes: options.maxMessageBytes, maxConcurrentCalls: options.maxConcurrentCalls, timeout: options.timeout, clock: options.clock)
         peer = Peer(over: wire, grace: options.timeout) { [handler = options.handler] method, envelope throws(any Error) in
             let params = try envelope.fields.stated(JSONValue.self, at: .params)
-            return Incoming { peer, id throws(any Error) in
-                let output = try await handler(method, params)
-                return try id.map { id throws(any Error) in try peer.wire.result(id, output) }
-            }
+            return Incoming { try await .value(handler(method, params)) }
         }
     }
 
@@ -73,7 +70,7 @@ public final class Connection<Failure: Error>: Service {
             }, finish: { ending in reply.resolve(with: .failure(ending)) })
         defer { peer.update { $0.abandon(request.id) } }
         return try await expiring(after: limit) { [peer] () async throws(JSONRPCError) in
-            try peer.send(request, method.name, params)
+            try await peer.send(request, method.name, params)
             return try await reply.value()
         }
     }
@@ -85,21 +82,18 @@ public final class Connection<Failure: Error>: Service {
     public func stream<Params: Encodable & Sendable, Item: Decodable & Sendable, Value>(
         _ method: RemoteMethod<Params, Item>, _ params: Params? = nil, idleLimit: Duration?, _ consume: (ThrowingStream<[Item], Failure>) async throws(Failure) -> Value
     ) async throws(Failure) -> Value {
-        let responses = Responses<Item>()
+        let responses = Responses<Item>(on: peer)
         let request = Request(
             receive: { [weak responses] envelope, phase throws(JSONRPCError) in try responses?.receive(envelope, in: phase) }, finish: { [weak responses] ending in responses?.finish(ending) })
         defer {
             responses.finish()
             peer.update { $0.abandon(request.id) }
         }
-        try await expiring { [peer] () async throws(JSONRPCError) in
-            try peer.send(request, method.name, params)
-            try await request.sent.value()
-        }
+        try await expiring { [peer] () async throws(JSONRPCError) in try await peer.send(request, method.name, params) }
         try converting(JSONRPCError.checkCancellation)
         let value = try await consume(
-            ThrowingStream(unfolding: { [weak responses, peer, failure, id = request.id] () async throws(Failure) in
-                do throws(JSONRPCError) { return try await responses?.next(within: idleLimit, for: id, on: peer) } catch { throw failure(error) }
+            ThrowingStream(pulling: { [weak responses, failure, id = request.id] in
+                await Result { () async throws(JSONRPCError) in try await responses?.next(within: idleLimit, for: id) }.mapError(failure)
             }))
         try converting(JSONRPCError.checkCancellation)
         return value
@@ -108,7 +102,7 @@ public final class Connection<Failure: Error>: Service {
     // --- [NOTIFICATIONS]
 
     public func notify<Params: Encodable & Sendable>(_ method: RemoteMethod<Params, Never>, _ params: Params? = nil) async throws(Failure) {
-        try await expiring { [peer] () async throws(JSONRPCError) in try await peer.notify(method.name, params) }
+        try await expiring { [peer] () async throws(JSONRPCError) in try await peer.send(nil, method.name, params) }
     }
 
     public func subscribe<Params: Decodable & Sendable>(
@@ -123,7 +117,7 @@ public final class Connection<Failure: Error>: Service {
                 }
             }, finish: { [failure] ending in continuation.finish(throwing: failure(ending)) })
         do throws(JSONRPCError) { try peer.update { held throws(JSONRPCError) in try held.listen(to: method.name, listener) } } catch { listener.end(error) }
-        continuation.onTermination = { [weak peer, id = listener.id] _ in peer?.update { $0.abandon(id) } }
+        continuation.onTermination = { [weak peer, id = listener.id] _ in peer?.update { $0.removeListener(id, from: method.name) } }
         return stream
     }
 }

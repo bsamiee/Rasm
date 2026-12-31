@@ -51,7 +51,7 @@ internal import Observation
 
     public var diagnostics: [CodeDiagnostic] {
         get { problems.ordered }
-        set { problems = CodeDiagnosticIndex(newValue, in: lineIndex.utf16Length) }
+        set { problems = CodeDiagnosticIndex(newValue, in: lineIndex) }
     }
 
     var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
@@ -80,7 +80,7 @@ internal import Observation
 
     func commit(_ change: EditorChange, at expected: EditorDocumentVersion, selecting position: EditorSession.Position, in session: EditorSession, actionName: String? = nil, isTyping: Bool = false) {
         switch version {
-        case expected where change.edit.isEmpty: session.position = position
+        case expected where change.edit.isEmpty: session.move(to: position)
         case expected: apply(change, selecting: position, in: session, actionName: actionName, isTyping: isTyping)
         default: ()
         }
@@ -91,7 +91,7 @@ internal import Observation
         lastDelta = (version, change.edit)
         (text, lineIndex) = (change.text, change.lines)
         revision += 1
-        problems = problems.translated(by: change.edit, in: lineIndex.utf16Length)
+        problems = problems.translated(by: change.edit, in: lineIndex)
         sessions.allObjects.forEach { pane in
             let stated = pane === session ? position : nil
             pane.scrollPosition = pane.scrollPosition?.translated(by: change.edit)
@@ -103,7 +103,7 @@ internal import Observation
         let isKey = actionName == nil && undoManager.groupingLevel == 0 && !undoManager.isUndoing && !undoManager.isRedoing && (isTyping || edit.isOneCharacter(over: inverse))
         let run = isKey ? typing?.extended(by: inverse, in: session) : nil
         let step = run ?? register(UndoStep(session: session, actionName: isKey ? String(localized: LocalizedStringResource.typing) : actionName, edit: inverse))
-        typing = isKey && !edit.breaksLine ? step : nil
+        typing = isKey && !edit.breaksLine && !inverse.breaksLine ? step : nil
     }
 
     private func register(_ step: UndoStep) -> UndoStep {
@@ -135,13 +135,13 @@ internal import Observation
 
     struct Selection: Hashable {
         var ranges = [NSRange(location: 0, length: 0)]
-        var affinity = NSSelectionAffinity.downstream
-        var granularity = NSSelectionGranularity.selectByCharacter
+        var affinity = NSTextSelection.Affinity.downstream
+        var granularity = NSTextSelection.Granularity.character
         var isLogical = false
+        var anchorPositionOffset: CGFloat = 0
         var secondary: Int?
 
         var start: Int { ranges.first?.location ?? 0 }
-        var end: Int { ranges.last?.upperBound ?? 0 }
 
         func composed(in text: NSString) -> Self? {
             let placed = ranges.filter { range in range.location != NSNotFound }.map { range in
@@ -149,10 +149,17 @@ internal import Observation
                 let characters = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: min(max(0, range.length), text.length - start)))
                 return range.length > 0 && start < text.length ? characters : NSRange(location: characters.location, length: 0)
             }
-            return placed.isEmpty ? nil : covering(placed)
+            var next = covering(placed)
+            next.secondary = secondary.map { offset in
+                let caret = NSRange(location: min(max(0, offset), text.length), length: 0)
+                return text.rangeOfComposedCharacterSequences(for: caret).location
+            }
+            return placed.isEmpty ? nil : next
         }
 
-        func merging(_ next: Self) -> Self? { next.start < end || next.start == start ? covering(ranges + next.ranges) : nil }
+        fileprivate func overlaps(_ next: Self) -> Bool {
+            ranges.contains { range in next.ranges.contains { other in range.location == other.location || range.location < other.upperBound && other.location < range.upperBound } }
+        }
 
         func shifted(by offset: Int) -> Self {
             var next = self
@@ -168,10 +175,10 @@ internal import Observation
             return next
         }
 
-        private func covering(_ placed: [NSRange]) -> Self {
-            let covered = RangeSet(placed.map { range in range.lowerBound..<range.upperBound })
+        fileprivate func covering(_ placed: [NSRange]) -> Self {
+            let covered = placed.count > 1 ? RangeSet(placed.map { range in range.lowerBound..<range.upperBound }).ranges.map(NSRange.init) : placed
             var next = self
-            next.ranges = covered.isEmpty ? Array(placed.prefix(1)) : covered.ranges.map(NSRange.init)
+            next.ranges = covered.isEmpty ? Array(placed.prefix(1)) : covered
             return next
         }
     }
@@ -181,15 +188,26 @@ internal import Observation
         var folds = Set<Range<Int>>()
 
         var ranges: [NSRange] { selections.flatMap(\.ranges).sorted { left, right in left.location < right.location } }
-        var revealed: Self { Self(selections: selections, folds: folds.filter { fold in !selections.contains { selection in fold.contains(selection.start) } }) }
+        var revealed: Self {
+            let selected = ranges
+            let hidden = folds.filter { fold in !selected.contains { range in fold.contains(range.location) || range.lowerBound < fold.lowerBound && range.upperBound > fold.lowerBound } }
+            return Self(selections: selections, folds: hidden)
+        }
 
         func selecting(_ given: [Selection], in text: String) -> Self {
             let source = text as NSString
             let ordered = given.compactMap { selection in selection.composed(in: source) }.sorted { left, right in left.start < right.start }
-            let distinct = ordered.reduce(into: [Selection]()) { kept, next in
-                let merged = kept.last?.merging(next)
-                kept.replaceSubrange((kept.endIndex - (merged == nil ? 0 : 1))..., with: [merged ?? next])
-            }
+            let interleaved = ordered.contains { selection in selection.ranges.count > 1 }
+            let distinct =
+                ordered.count < 2
+                ? ordered
+                : ordered.reduce(into: [Selection]()) { kept, next in
+                    let shared = kept.suffix(interleaved ? kept.count : 1).indices(where: next.overlaps)
+                    let index = shared.ranges.first?.lowerBound ?? kept.endIndex
+                    let merged = kept[shared].first.map { first in first.covering(kept[shared].flatMap(\.ranges) + next.ranges) }
+                    kept.removeSubranges(shared)
+                    kept.insert(merged ?? next, at: index)
+                }
             return Self(selections: distinct.isEmpty ? Self().selections : distinct, folds: folds)
         }
 
@@ -240,7 +258,8 @@ internal import Observation
 
     public func select(_ ranges: [NSRange]) {
         let held = Dictionary(position.selections.map { selection in (selection.ranges, selection) }) { first, _ in first }
-        position = position.selecting(ranges.map { range in held[[range]] ?? Selection(ranges: [range]) }, in: document.text)
+        let selections = ranges == selectedRanges ? position.selections : ranges.map { range in held[[range]] ?? Selection(ranges: [range]) }
+        move(to: position.selecting(selections, in: document.text))
     }
 
     public func scroll(to target: ScrollTarget, motion: Motion.Timing = .instant) {
@@ -325,7 +344,7 @@ internal import Observation
         let shown = position.selections.map { selection in
             next.lazy.filter { fold in fold.contains(selection.start) }.map(\.lowerBound).min().map { start in Selection(ranges: [NSRange(location: max(0, start - 1), length: 0)]) } ?? selection
         }
-        position = Position(folds: next).selecting(shown, in: document.text)
+        move(to: Position(folds: next).selecting(shown, in: document.text))
     }
 
     private func selectProblem(_ choose: ([NSRange], Int) -> NSRange?) {

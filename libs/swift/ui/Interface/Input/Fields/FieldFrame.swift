@@ -11,6 +11,8 @@ public enum FieldChrome: Hashable, CaseIterable, Sendable { case glass, outlined
 
 @MemberwiseInit(.public) public struct FieldMetrics: Equatable, Sendable {
     public var spacing: CGFloat? = nil
+    public var compactChrome: FieldChrome = .inset
+    public var panelSurface: SurfaceStyle.Tier? = .panel
     public var insetShadow: Elevation.Shadow = .init(radius: 2, yOffset: 1, opacity: 0.2)
     public var codeCellSpacing: CGFloat? = nil
     public var codeCellInset: CGFloat = 4
@@ -46,18 +48,17 @@ public struct SearchField<Suggestions: View>: View {
             }
             let history = RecentSearches.distinct(recents?.wrappedValue.searches ?? [], limit: limit, locale: locale)
             HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
-                if history.isEmpty {
-                    Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
-                } else {
-                    RecentSearchMenu(searches: history, clear: { recents?.wrappedValue.clear() }) { search in
-                        (text, isFocused) = (search, true)
-                        record()
-                    }
+                RecentSearchMenu(searches: history, clear: { recents?.wrappedValue.clear() }) { search in
+                    (text, isFocused) = (search, true)
+                    record()
                 }
                 let field = TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onSubmit(record).onChange(
                     of: isFocused, record
                 ).onExitCommand(perform: clearsOnEscape && !text.isEmpty ? clear : nil)
-                if let suggestions { field.textInputSuggestions { suggestions } } else { field }
+                switch suggestions {
+                case let suggestions?: field.textInputSuggestions { suggestions }
+                case nil: field
+                }
                 FieldClearButton(LocalizedStringResource.clearSearch, isVisible: !text.isEmpty) {
                     clear()
                     isFocused = true
@@ -165,7 +166,7 @@ private struct FieldFill: ViewModifier {
 extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
 
 extension KeyEquivalent {
-    static let backspace = Self("\u{7F}")
+    package static let backspace = Self("\u{7F}")
 
     func listOffset(with modifiers: EventModifiers) -> Int? {
         switch (self, modifiers.isDisjoint(with: [.shift, .control, .option, .command])) {
@@ -186,6 +187,4 @@ extension View {
     package func onFieldKey(_ keys: Set<KeyEquivalent>, phases: KeyPress.Phases = [.down, .repeat], perform: @escaping (KeyPress) -> Bool) -> some View {
         onKeyPress(keys: keys, phases: phases) { press in !NSTextInputContext.isComposing && perform(press) ? .handled : .ignored }
     }
-
-    func onListStep(_ step: @escaping (Int) -> Bool) -> some View { onFieldKey([.upArrow, .downArrow]) { press in press.key.listOffset(with: press.modifiers).map(step) == true } }
 }

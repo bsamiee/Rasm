@@ -83,7 +83,8 @@ struct TextRecognitionTests {
         let image = try renderTextImage("RASM 2026", height: 1600)
         let options = #"{"languages":["en-US"],"words":["RASM"],"minimumTextHeightFraction":0,"level":null\#(option)}"#
         let found: DocumentResult = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeDocument)
-        #expect(found.documents.contains { document in document.text.transcript.contains("RASM") && document.text.holdsDetectedData == holdsDetectedData })
+        let document = try #require(found.documents.first { $0.text.transcript.contains("RASM") })
+        #expect(document.text.holdsDetectedData == holdsDetectedData)
     }
 
     @Test func aLanguageVisionReadsNoneOfIsNamedEvenBesideAnEscapedNul() throws {
@@ -94,7 +95,8 @@ struct TextRecognitionTests {
 
     @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws {
         let image = try renderTextImage("RASM 2026")
-        let transcripts: [Transcript] = try unsafe recognitionResponse(to: #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)"}"#, for: image, from: DarwinExportsABI.recognizeText)
+        let options = #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)","detectsData":null}"#
+        let transcripts: [Transcript] = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeText)
         #expect(transcripts.contains { $0.text.contains("RASM") })
     }
 }

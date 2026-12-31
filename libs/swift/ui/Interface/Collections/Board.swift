@@ -27,7 +27,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     private var locations: TreeDictionary<Card.ID, Location>
 
     public init?(_ columns: [BoardColumn<ID, Card>]) {
-        let entries = Self.locations(in: columns)
+        let entries = columns.enumerated().flatMap { column, entry in Self.locations(of: entry.cards, in: column) }
         self.columns = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
         locations = TreeDictionary(entries, uniquingKeysWith: { first, _ in first })
         switch (self.columns.count, locations.count) {
@@ -36,9 +36,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
         }
     }
 
-    private static func locations(in columns: some Collection<BoardColumn<ID, Card>>) -> [(Card.ID, Location)] {
-        columns.enumerated().flatMap { column, entry in entry.cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
-    }
+    private static func locations(of cards: [Card], in column: Int) -> some Sequence<(Card.ID, Location)> { cards.lazy.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
 
     // --- [LOCATIONS]
 
@@ -46,7 +44,9 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     public func location(of card: Card.ID) -> Location? { locations[card] }
     public func column(of card: Card.ID) -> BoardColumn<ID, Card>? { locations[card].map { columns[$0.column] } }
-    public func cards(_ ids: Set<Card.ID>) -> [Card] { ordered(ids).cards }
+    public func cards(_ ids: Set<Card.ID>) -> [Card] {
+        ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }.map { columns[$0.column].cards[$0.row] }
+    }
 
     public func card(nearest place: Location) -> Card.ID? {
         let target = max(columns.startIndex, place.column)
@@ -77,11 +77,6 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
         }
     }
 
-    private func ordered(_ ids: Set<Card.ID>) -> (places: [Location], cards: [Card]) {
-        let places = ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }
-        return (places, places.map { columns[$0.column].cards[$0.row] })
-    }
-
     // --- [CONTENT]
 
     public func inserting(_ cards: [Card], at destination: ReorderDifference<Card.ID, ID>.Destination) -> Self? {
@@ -103,7 +98,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     private func replacing(_ rows: [Int: [Card]]) -> Self {
         var updated = self
         rows.forEach { column, cards in updated.columns[column].cards = cards }
-        updated.locations.merge(rows.lazy.flatMap { column, cards in cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }) { _, current in current }
+        updated.locations.merge(rows.lazy.flatMap { column, cards in Self.locations(of: cards, in: column) }) { _, current in current }
         return updated
     }
 
@@ -135,26 +130,31 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     public func moving(_ ids: some Sequence<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Self? {
         let requested = Set(ids)
-        return admission(of: requested, to: destination, allows: allows).flatMap { target, places, moved in
-            columns[target].cards.receiving(moved, at: destination.position).map { received in
-                let sources = Dictionary(uniqueKeysWithValues: Set(places.lazy.map(\.column)).map { column in (column, columns[column].cards.filter { !requested.contains($0.id) }) })
-                return replacing(sources.merging([target: received]) { _, received in received })
+        return admission(of: requested, to: destination, allows: allows).flatMap { target in
+            columns[target].cards.receiving(cards(requested), at: destination.position).map { received in
+                let sources = Set(requested.compactMap { locations[$0]?.column }).subtracting([target])
+                let updated = sources.map { column in (column, columns[column].cards.filter { !requested.contains($0.id) }) }
+                return replacing(Dictionary(uniqueKeysWithValues: updated + [(target, received)]))
             }
         }
     }
 
-    private func admission(of requested: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> (target: Int, places: [Location], cards: [Card])?
-    {
-        let (places, moved) = ordered(requested)
-        let isKnown = !requested.isEmpty && places.count == requested.count
-        return (isKnown ? columns.index(id: destination.collectionID) : nil).flatMap { target in
+    private func admission(of requested: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> Int? {
+        (requested.isEmpty ? nil : columns.index(id: destination.collectionID)).flatMap { target in
             let isAnchored =
                 switch destination.position {
                 case .before(let anchor): !requested.contains(anchor) && locations[anchor]?.column == target
                 case .end: true
                 }
-            let isAllowed = zip(places, moved).allSatisfy { place, card in allows(card, columns[place.column].id, columns[target].id) }
-            return isAnchored && isAllowed && admits(places.count { $0.column != target }, to: target) ? (target, places, moved) : nil
+            let admitted =
+                isAnchored && admits(requested.count { locations[$0]?.column != target }, to: target)
+                && requested.allSatisfy { id in
+                    locations[id].map { place in
+                        let column = columns[place.column]
+                        return allows(column.cards[place.row], column.id, destination.collectionID)
+                    } == true
+                }
+            return admitted ? target : nil
         }
     }
 }

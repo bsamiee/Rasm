@@ -2,12 +2,11 @@ internal import Algorithms
 public import CoreGraphics
 internal import Darwin
 public import Encoding
-internal import MemberwiseInit
 public import Pointer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct TouchRecognizer: Sendable {
+public struct TouchRecognizer: Sendable {
     public enum Gesture: String, CaseIterable, Codable, Sendable {
         case pinch
         case rotation
@@ -28,6 +27,33 @@ public import Pointer
         @Seconds public var minimumElapsed: Duration = .microseconds(100)
 
         public init() {}
+
+        package var normalized: Self {
+            func magnitude(_ value: Double) -> Double { value.isFinite && value > 0 ? value : 0 }
+            var result = self
+            let limits = [maxContactMajorAxis, edgeExclusionMargin, axisLockThreshold, minimumSpanEpsilon]
+            let enabled = minimumElapsed > .zero && limits.allSatisfy { $0.isFinite && $0 >= 0 }
+            result.supportedFingerCounts = enabled ? supportedFingerCounts.filter { $0 > 0 } : []
+            result.requiredStabilityFrames = max(1, requiredStabilityFrames)
+            result.minimumElapsed = max(.zero, minimumElapsed)
+            result.maxContactMajorAxis = magnitude(maxContactMajorAxis)
+            result.edgeExclusionMargin = magnitude(edgeExclusionMargin)
+            result.axisLockThreshold = magnitude(axisLockThreshold)
+            result.minimumSpanEpsilon = magnitude(minimumSpanEpsilon)
+            result.swipeThreshold = magnitude(swipeThreshold)
+            result.pinchThreshold = magnitude(pinchThreshold)
+            result.rotationThresholdRadians = magnitude(rotationThresholdRadians)
+            result.recognitionOrder = recognitionOrder.uniqued().filter { result.threshold(for: $0) > 0 }
+            return result
+        }
+
+        fileprivate func threshold(for gesture: Gesture) -> Double {
+            switch gesture {
+            case .swipe: swipeThreshold
+            case .pinch: pinchThreshold
+            case .rotation: rotationThresholdRadians
+            }
+        }
     }
 
     public enum Axis: Hashable, Sendable {
@@ -113,7 +139,7 @@ public import Pointer
             first = prior?.first ?? contact
             observedAt = prior?.observedAt ?? time
             let drift: Double = hypot(x - first.position.x, y - first.position.y)
-            maximumDrift = max(prior?.maximumDrift ?? 0, drift)
+            maximumDrift = max(prior?.maximumDrift ?? 0, drift.isFinite ? drift : 0)
             isExcluded = prior?.isExcluded ?? (contact.state == .makeTouch && margin > 0 && min(x, y, 1 - x, 1 - y) <= margin)
             isSelected = !isExcluded && x.isFinite && y.isFinite && contact.majorAxis.isFinite && contact.majorAxis <= configuration.maxContactMajorAxis
             wasSelected = prior?.isSelected
@@ -143,6 +169,7 @@ public import Pointer
         var last: (centroid: CGPoint, timestamp: Duration)
         var frames = 1
         var axis: Axis?
+        var accepted: Event?
 
         init(_ contacts: [MultitouchContact], at time: Duration) {
             anchor = Shape(contacts)
@@ -150,7 +177,7 @@ public import Pointer
             last = (anchor.centroid, time)
         }
 
-        func advance(_ contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, accepted: Event?, configuration: Configuration, admitting: (Event) -> Bool) -> (Phase, Event?) {
+        func advance(_ contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, configuration: Configuration, admitting: (Event) -> Bool) -> (Phase, Event?) {
             let shape = Shape(contacts)
             let translation = CGVector(dx: shape.centroid.x - anchor.centroid.x, dy: shape.centroid.y - anchor.centroid.y)
             let distance: Double = hypot(translation.dx, translation.dy)
@@ -159,51 +186,57 @@ public import Pointer
             let dominant: Axis = abs(translation.dx) >= abs(translation.dy) ? .horizontal : .vertical
             var next = self
             next.last = (shape.centroid, frame.timestamp)
-            next.frames = min(frames, configuration.requiredStabilityFrames) + 1
+            next.frames = frames < configuration.requiredStabilityFrames ? frames + 1 : frames
             let isStable = next.frames >= configuration.requiredStabilityFrames
             next.axis = axis ?? (isStable && distance >= configuration.axisLockThreshold ? dominant : nil)
-            let elapsed = CGFloat(max(configuration.minimumElapsed, frame.timestamp - last.timestamp) / .seconds(1))
+            let elapsed = max(configuration.minimumElapsed, frame.timestamp - last.timestamp) / .seconds(1)
             let vector = CGVector(dx: (shape.centroid.x - last.centroid.x) / elapsed, dy: (shape.centroid.y - last.centroid.y) / elapsed)
-            let velocity = frame.timestamp > last.timestamp ? Velocity(vector: vector, measuredAt: frame.timestamp) : nil
+            let velocity = frame.timestamp > last.timestamp && vector.dx.isFinite && vector.dy.isFinite ? Velocity(vector: vector, measuredAt: frame.timestamp) : nil
             func event(_ gesture: Gesture, _ transition: Transition) -> Event {
                 Event(
                     deviceID: frame.deviceID, number: frame.number, startedAt: startedAt, timestamp: frame.timestamp, fingerCount: contacts.count, gesture: gesture, transition: transition,
                     centroid: shape.centroid, translation: translation, axis: next.axis ?? dominant, scale: scale, rotation: rotation, velocity: velocity)
             }
-            let candidates = accepted == nil && isStable ? Array(configuration.recognitionOrder.uniqued()) : []
-            let recognized =
-                accepted.map { event($0.gesture, .changed) }
-                ?? candidates.firstNonNil { gesture in
-                    let (extent, threshold): (Double, Double) =
-                        switch gesture {
-                        case .pinch: (abs(scale - 1), configuration.pinchThreshold)
-                        case .rotation: (abs(rotation ?? 0), configuration.rotationThresholdRadians)
-                        case .swipe: (distance, configuration.swipeThreshold)
-                        }
-                    let proposal = event(gesture, .began)
-                    return threshold > 0 && extent >= threshold && admitting(proposal) ? proposal : nil
+            func proposal(for gesture: Gesture) -> Event? {
+                let extent: Double =
+                    switch gesture {
+                    case .pinch: abs(scale - 1)
+                    case .rotation: abs(rotation ?? 0)
+                    case .swipe: distance
                 }
-            return accepted?.gesture == .rotation && rotation == nil ? (.lockedOut, accepted?.ending(.cancelled(.selectionChanged), at: frame)) : (.tracking(next, recognized), recognized)
+                let proposal = extent >= configuration.threshold(for: gesture) ? event(gesture, .began) : nil
+                return proposal.flatMap { admitting($0) ? $0 : nil }
+            }
+            let valid = distance.isFinite && scale.isFinite && (accepted?.gesture != .rotation || rotation != nil)
+            next.accepted = valid && isStable ? accepted.map { event($0.gesture, .changed) } ?? configuration.recognitionOrder.firstNonNil(proposal(for:)) : nil
+            return valid ? (.tracking(next), next.accepted) : (.lockedOut, accepted?.ending(.cancelled(.selectionChanged), at: frame))
         }
     }
 
     private enum Phase: Sendable {
         case idle
-        case tracking(Track, Event?)
+        case tracking(Track)
         case rejected
         case lockedOut
     }
 
     public let deviceID: MultitouchDevice.ID
-    @Init(.public) public private(set) var configuration: Configuration
-    @Init(.ignore) public private(set) var contacts: [MultitouchContact] = []
-    @Init(.ignore) private var fingers: [MultitouchContact.Identity: Finger] = [:]
-    @Init(.ignore) private var lastFrame: (timestamp: Duration, number: UInt64)?
-    @Init(.ignore) private var phase = Phase.idle
+    public private(set) var configuration: Configuration
+    public private(set) var contacts: [MultitouchContact] = []
+    private var fingers: [MultitouchContact.Identity: Finger] = [:]
+    private var lastFrame: (timestamp: Duration, number: UInt64)?
+    private var phase = Phase.idle
 
-    private var accepted: Event? {
+    public init(deviceID: MultitouchDevice.ID, configuration: Configuration) {
+        self.deviceID = deviceID
+        self.configuration = configuration.normalized
+    }
+
+    package var isTracking: Bool { track != nil }
+
+    private var track: Track? {
         switch phase {
-        case .tracking(_, let event): event
+        case .tracking(let track): track
         case .idle, .rejected, .lockedOut: nil
         }
     }
@@ -215,46 +248,49 @@ public import Pointer
     }
 
     public mutating func process(_ frame: MultitouchDevice.Frame, allowsStart: ([MultitouchContact]) -> Bool = { _ in true }, admitting: (Event) -> Bool = { _ in true }) -> Event? {
+        let order = (frame.timestamp, frame.number)
         switch lastFrame {
-        case _ where frame.deviceID != deviceID: return nil
-        case let previous? where (frame.timestamp, frame.number) <= previous: return nil
-        default: lastFrame = (frame.timestamp, frame.number)
+        case _ where frame.deviceID != deviceID || frame.timestamp < .zero: return nil
+        case let previous? where order <= previous: return nil
+        default: lastFrame = order
         }
-        let touching = frame.contacts.filter(\.state.isTouching)
-        let readings = touching.keyed(by: \.identity).mapValues { contact in Finger(contact, at: frame.timestamp, after: fingers[contact.identity], configuration: configuration) }
-        let selected = touching.filter { readings[$0.identity]?.isSelected == true }.sorted { first, second in first.identity < second.identity }
+        let raw = frame.contacts.keyed(by: \.identity)
+        let isAmbiguous = raw.count != frame.contacts.count || !frame.contacts.allSatisfy(\.state.isKnown)
+        let readings: [MultitouchContact.Identity: Finger] =
+            isAmbiguous
+            ? [:] : raw.compactMapKeyedValues { identity, contact in contact.state.isTouching ? Finger(contact, at: frame.timestamp, after: fingers[identity], configuration: configuration) : nil }
+        let selected = readings.compactMap { identity, finger in finger.isSelected ? raw[identity] : nil }.sorted { first, second in first.identity < second.identity }
         let hasLost = contacts.contains { readings[$0.identity]?.wasSelected == nil }
-        let hasLanded = readings.values.contains { $0.wasSelected == nil }
         let isReselected = readings.values.contains { finger in finger.wasSelected.map { $0 != finger.isSelected } ?? false }
-        let isAmbiguous = readings.count != touching.count || !frame.contacts.allSatisfy(\.state.isKnown)
         let isSteady = !hasLost && !isReselected && selected.count == contacts.count
         let rest: Phase = readings.isEmpty ? .idle : .lockedOut
+        let accepted = track?.accepted
         let (next, event): (Phase, Event?) =
-            switch phase {
+            switch (phase, accepted) {
             case _ where isAmbiguous: (.lockedOut, accepted?.ending(.cancelled(.selectionChanged), at: frame))
-            case .lockedOut: (rest, nil)
-            case .tracking(let track, let accepted) where isSteady: track.advance(selected, at: frame, accepted: accepted, configuration: configuration, admitting: admitting)
-            case .tracking(_, let accepted?) where hasLost && hasLanded: (rest, accepted.ending(.cancelled(.contactReplaced), at: frame))
-            case .tracking(_, let accepted?) where isReselected: (rest, accepted.ending(.cancelled(.selectionChanged), at: frame))
-            case .tracking(_, let accepted?): (rest, accepted.ending(.ended(readings.isEmpty ? .lifted : .contactCountChanged(to: selected.count)), at: frame))
-            case .rejected where isSteady: (.rejected, nil)
+            case (.lockedOut, _): (rest, nil)
+            case (.tracking(let track), _) where isSteady: track.advance(selected, at: frame, configuration: configuration, admitting: admitting)
+            case (_, let event?) where hasLost && readings.values.contains(where: { $0.isSelected && $0.wasSelected == nil }): (rest, event.ending(.cancelled(.contactReplaced), at: frame))
+            case (_, let event?) where isReselected: (rest, event.ending(.cancelled(.selectionChanged), at: frame))
+            case (_, let event?): (rest, event.ending(.ended(readings.isEmpty ? .lifted : .contactCountChanged(to: selected.count)), at: frame))
+            case (.rejected, _) where isSteady: (.rejected, nil)
             case _ where selected.isEmpty || !configuration.supportedFingerCounts.contains(selected.count): (.idle, nil)
-            case .idle, .tracking, .rejected: (allowsStart(selected) ? .tracking(Track(selected, at: frame.timestamp), nil) : .rejected, nil)
+            case (_, nil): (allowsStart(selected) ? .tracking(Track(selected, at: frame.timestamp)) : .rejected, nil)
             }
-        (fingers, contacts, phase) = isAmbiguous ? ([:], [], next) : (readings, selected, next)
+        (fingers, contacts, phase) = (readings, selected, next)
         return event
     }
 
     // --- [CONTROL]
 
     public mutating func configure(_ configuration: Configuration) -> Event? {
-        let terminal = configuration == self.configuration ? nil : cancel(.policyChanged)
-        self.configuration = configuration
-        return terminal
+        let next = configuration.normalized
+        defer { self.configuration = next }
+        return next == self.configuration ? nil : cancel(.policyChanged)
     }
 
     public mutating func cancel(_ reason: Cancellation = .interrupted) -> Event? {
-        let terminal = accepted?.ending(.cancelled(reason))
+        let terminal = track?.accepted?.ending(.cancelled(reason))
         switch (reason, phase) {
         case (.gap, _): (fingers, contacts, phase) = ([:], [], .lockedOut)
         case (_, .lockedOut): break

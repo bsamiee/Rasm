@@ -100,8 +100,7 @@ static_assert(__builtin_offsetof(imaging_region, half_extent) == 36U && __builti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]]
-MEANING("Passes that find the connected regions of a picture and measure each. Numbers and regions the caller holds take another stock without a new search") RECORD(imaging_region_role) size_t
-    imaging_regions_plan(const imaging_region_search* _Nonnull search, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Passes that find the connected regions of a picture and measure each. Numbers and regions the caller holds take another stock without a new search") RECORD(imaging_region_role) size_t imaging_regions_plan(const imaging_region_search* _Nonnull search, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

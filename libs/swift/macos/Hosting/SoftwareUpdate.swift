@@ -18,6 +18,7 @@ public struct SoftwareUpdate: Service {
         public var reopenReplacedBundleInBackground = true
         public var promotesAccessoryPolicyForUpdates = true
         public var channels: Set<String> = []
+        public var badgeLabel: String? = 1.formatted()
     }
 
     @MainActor struct Application {
@@ -30,7 +31,7 @@ public struct SoftwareUpdate: Service {
         var runsInstalledCode: @MainActor (ProcessInstance) async throws(any Error) -> Bool = { try await $0.runsInstalledCode() }
 
         var open: @MainActor (URL) async throws(any Error) -> ProcessInstance = { installed in
-            let installation = try Installation(at: installed)
+            let installation = try await Installation.read(at: installed)
             let opened = try await installation.open(stateRestoration: .system) { $0.activates = false }
             try opened.requireLive()
             return opened.process
@@ -107,7 +108,9 @@ public struct SoftwareUpdate: Service {
             }
         }
 
-        func standardUserDriverWillFinishUpdateSession() {
+        func standardUserDriverWillFinishUpdateSession() { finishSession() }
+
+        func finishSession() {
             dismissBadge()
             switch restore.take() {
             case let policy? where application.policy() == .regular && !application.setPolicy(policy):
@@ -117,9 +120,8 @@ public struct SoftwareUpdate: Service {
         }
 
         private func mark(_ update: AnyObject?) {
-            switch (update, badge?.label ?? application.badge()) {
-            case (let update?, nil):
-                let label = 1.formatted()
+            switch (update, badge?.label ?? application.badge(), configuration.badgeLabel) {
+            case (let update?, nil, let label?):
                 badge = (update, label)
                 application.setBadge(label)
             default: ()
@@ -155,8 +157,8 @@ public struct SoftwareUpdate: Service {
         let updater = SPUUpdater(hostBundle: bundle, applicationBundle: .main, userDriver: driver, delegate: delegate)
         defer {
             driver.dismissUpdateInstallation()
-            delegate.standardUserDriverWillFinishUpdateSession()
-            withExtendedLifetime(updater) {}
+            delegate.finishSession()
+            extendLifetime(updater)
         }
         configure(updater)
         let eligible = configuration.startsWithoutFeed || updater.feedURL != nil ? updater : nil

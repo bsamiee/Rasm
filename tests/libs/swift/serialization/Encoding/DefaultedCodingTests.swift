@@ -84,7 +84,7 @@ private struct CustomSpan: SecondsCodable, Equatable {
 
 @DefaultedCodable private struct TimedRecord: Equatable {
     @Seconds var interval: Duration?
-    @Seconds var limit: Duration? = .seconds(1)
+    @Seconds(wrappedValue: .seconds(1)) var limit: Duration?
 }
 
 @DefaultedCodable private struct GenericSeconds<T: Equatable>: Equatable { @Seconds var span: T }
@@ -105,8 +105,7 @@ struct DefaultedCodingTests {
             expectNoDifference(decodedPolicy.columns, 1)
             expectNoDifference(decodedPolicy.command, nil)
             expectNoDifference(try JSONDecoder().decode(Policy.self, from: JSONEncoder().encode(decodedPolicy)), decodedPolicy)
-            let written = try json(decodedPolicy)
-            #expect(written.contains(#""columns":1"#) && written.contains(#""command":null"#))
+            expectNoDifference(try json(decodedPolicy), #"{"columns":1,"command":null,"id":7,"nested":{"gap":8,"width":24},"title":null}"#)
         }
     }
 

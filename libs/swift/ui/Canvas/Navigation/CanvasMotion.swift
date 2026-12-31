@@ -54,7 +54,7 @@ struct CanvasDrag {
         switch input {
         case .pan(let source, let translation, let velocity, let timestamp):
             let speed = velocity.finiteOrZero
-            next.touch = source == .touch && hypot(speed.dx, speed.dy) > 1 ? (speed, timestamp) : touch
+            next.touch = source == .touch && speed != .zero ? (speed, timestamp) : touch
             moved = base.translated(by: translation)
         case .transform(let factor, let turn, let start):
             next.factor = factor.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? self.factor
@@ -66,11 +66,11 @@ struct CanvasDrag {
         return next
     }
 
-    func launch(on input: CanvasGesture) -> (velocity: CGVector, time: TimeInterval)? {
+    func launch(on input: CanvasGesture, within window: Duration) -> (velocity: CGVector, time: TimeInterval)? {
         switch input {
         case .pan(_, _, let velocity, let time):
-            let span = VelocityEstimator.Method.window().span / .seconds(1)
-            let recent = touch.flatMap { time - $0.timestamp <= span ? $0.velocity : nil }
+            let span = max(.zero, window) / .seconds(1)
+            let recent = touch.flatMap { (0...span).contains(time - $0.timestamp) ? $0.velocity : nil }
             return (recent ?? velocity.finiteOrZero, time)
         case .transform: return nil
         }
@@ -201,9 +201,9 @@ struct CanvasInertia {
     private let vertical: Edge?
     let duration: TimeInterval
 
-    init?(from viewport: CanvasViewport, velocity: CGVector, within extent: CanvasExtent) {
+    init?(from viewport: CanvasViewport, velocity: CGVector, within extent: CanvasExtent, style: CanvasStyle) {
         let speed = velocity.finiteOrZero
-        let coast = CanvasCoast(initialVelocity: speed)
+        let coast = CanvasCoast(initialVelocity: speed, curve: style.deceleration, stopThreshold: style.coastStopThreshold)
         let horizontal = Edge(along: .horizontal, from: viewport, velocity: speed, coast: coast, within: extent)
         let vertical = Edge(along: .vertical, from: viewport, velocity: speed, coast: coast, within: extent)
         let duration = max(horizontal?.end ?? (speed.dx == 0 ? 0 : coast.duration), vertical?.end ?? (speed.dy == 0 ? 0 : coast.duration))
@@ -231,9 +231,8 @@ struct CanvasCoast: Equatable, Sendable {
     private let curve: DecelerationCurve
     let duration: TimeInterval
 
-    init(initialVelocity: CGVector, rate: Double = DecelerationCurve.defaultRate, stopThreshold: Double = 0.5) {
+    init(initialVelocity: CGVector, curve: DecelerationCurve = .init(), stopThreshold: Double = CanvasStyle.standard.coastStopThreshold) {
         let vector = initialVelocity.finiteOrZero
-        let curve = DecelerationCurve(rate: rate)
         self.initialVelocity = vector
         self.curve = curve
         duration = curve.duration(initialVelocity: hypot(vector.dx, vector.dy), stopThreshold: stopThreshold)

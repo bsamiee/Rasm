@@ -70,8 +70,7 @@ static_assert(sizeof(imaging_threshold_matte) == 52U && alignof(imaging_threshol
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Finds highlights by how far they stand above their surroundings, taken at four sizes") size_t imaging_peak_key_plan(
-    const imaging_peak_key* _Nonnull key, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Finds highlights by how far they stand above their surroundings, taken at four sizes") size_t imaging_peak_key_plan(const imaging_peak_key* _Nonnull key, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

@@ -87,11 +87,19 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         let folder = try TemporaryFolder.current.url.canonical()
         let file = folder.appending(component: "record")
         try file.writeAtomically(Data("old".utf8))
+        var stage: FilePath?
         let failure = #expect(throws: FileError.self) {
-            try file.writeAtomically(Data("new".utf8), durability: .persistedWithDirectory, synchronize: { _, flush throws(Errno) in try Errno.require(flush != failing, .ioError) })
+            try file.writeAtomically(
+                Data("new".utf8), durability: .persistedWithDirectory,
+                synchronize: { descriptor, flush throws(Errno) in
+                    stage = try flush == .barrier ? descriptor.path() : stage
+                    try Errno.require(flush != failing, .ioError)
+                })
         }
-        let path = FilePath(file)
-        expectNoDifference([failure?[case: \.system]?.at, failure?[case: \.replacementCommitted]?.0], contents == "old" ? [path, nil] : [nil, path])
+        let (temporary, path) = try (#require(stage), file.localPath)
+        #expect(temporary != path)
+        expectNoDifference(temporary.removingLastComponent(), path.removingLastComponent())
+        expectNoDifference([failure?[case: \.system]?.at, failure?[case: \.replacementCommitted]?.0], contents == "old" ? [temporary, nil] : [nil, path])
         expectNoDifference(failure?[case: \.system]?.0 ?? failure?[case: \.replacementCommitted]?.1, .ioError)
         expectNoDifference(try String(contentsOf: file, encoding: .utf8), contents)
         expectNoDifference(try names(in: folder), ["record"])
@@ -108,6 +116,7 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
             try target.url.writeAtomically(Data("new".utf8), synchronize: { stage, _ throws(Errno) in try foreign.rename(to: isStage ? stage.path() : target, options: .swap) })
         }
         expectNoDifference(failure?[case: \.system]?.0, .resourceBusy)
+        expectNoDifference(failure?[case: \.system]?.at, try target.url.canonical().localPath)
         expectNoDifference(try String(contentsOf: target.url, encoding: .utf8), record)
         let left = try FileManager.default.contentsOfDirectory(at: folder.url(isDirectory: true), includingPropertiesForKeys: nil).map { url in try String(contentsOf: url, encoding: .utf8) }
         expectNoDifference(left.sorted(), contents)

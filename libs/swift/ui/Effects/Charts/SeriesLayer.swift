@@ -4,6 +4,7 @@ public import Color
 internal import Concurrency
 internal import Containers
 internal import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -112,8 +113,8 @@ extension SeriesLayer {
     }
 
     private func groups(of paths: [Path]) -> [(key: Batch.Key, paths: [Path])] {
-        let roots = bands.reduce(Array(paths.indices)) { roots, band -> [Int] in
-            let (one, other) = (roots[band.upper], roots[band.lower ?? band.upper])
+        let roots = bands.lazy.compactMap { band in band.lower.map { lower in (band.upper, lower) } }.reduce(Array(paths.indices)) { roots, pair -> [Int] in
+            let (one, other) = (roots[pair.0], roots[pair.1])
             return roots.map { root in root == max(one, other) ? min(one, other) : root }
         }
         let sets = paths.grouped { path in roots[path.index] }.values.map { set -> (key: Batch.Key, paths: [Path]) in
@@ -131,14 +132,16 @@ extension SeriesLayer {
 
     private func reduced(_ key: Batch.Key, _ paths: [Path], on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> Batch {
         let buckets = chart_buckets(over: page.geometry, page: Float(page.pixelSize.width), most: key.budget, from: page.frame.across.origin)
-        let rooms: [Int] = paths.map { path in 2 * max(1, ((path.rows.count ?? 0) + 1) / 2) }
+        let rooms: [Int] = key.isSegmented ? paths.map { path in 2 * max(1, ((path.rows.count ?? 0) + 1) / 2) } : []
         let offsets: [Int] = key.isSegmented ? rooms.reductions(0, +) : []
         let total = offsets.last ?? 0
         try RenderingError.require(buckets.count > 0, .parameters)
         try RenderingError.require(count: total, within: 0...Int(UInt32.max) - 1, at: "lines", of: "rows in lines drawn together")
         let plan = buckets.with { plan in plan.samples = UInt32(total) }
         func room(_ role: chart_series_role) throws(RenderingError) -> any MTLBuffer {
-            try graph.buffer(of: UInt8.self, count: plan.size(count: UInt32(paths.count), role: role), label: "Chart.Series")
+            let bytes = plan.size(count: UInt32(paths.count), role: role)
+            try RenderingError.require(bytes > 0 && bytes <= page.target.device.maxBufferLength, .parameters)
+            return try graph.buffer(of: UInt8.self, count: bytes, label: "Chart.Series")
         }
         let made = (joints: try room(.joints), distances: try room(.distances), counts: try room(.counts), runs: try room(.runs), paths: try room(.paths))
         let size = Int(plan.pathCapacity(of: 0).joint_count)
@@ -186,20 +189,24 @@ extension SeriesLayer {
         try RenderingError.require(bands.allSatisfy { band in lines.indices.contains(band.upper) && band.lower.map(lines.indices.contains) ?? true }, .parameters)
         let paths = lines.enumerated().map { index, line in Path(line, at: index, on: page) }
         let batches = try groups(of: paths).map { key, paths throws(RenderingError) -> Batch in try reduced(key, paths, on: page, graph: &graph) }
-        let filled = bands.compactMap { band -> (band: Band, batch: Batch)? in batches.first { batch in batch.paths.contains { path in path.index == band.upper } }.map { batch in (band, batch) } }
+        let locations = Dictionary(
+            uniqueKeysWithValues: (bands.isEmpty ? [] : batches).enumerated().flatMap { batch, group in group.paths.enumerated().map { slot, path in (path.index, (batch: batch, slot: slot)) } })
         let parts: [(batch: Batch, slice: Range<Int>, first: Int)] = batches.flatMap { batch in batch.slices.map { slice in (batch, slice, batch.paths[slice.lowerBound].index) } }
-        let fills = try filled.map { band, batch throws(RenderingError) -> Pass in try fill(band, in: batch, on: page) }
+        let fills = try bands.map { band throws(RenderingError) -> Pass in
+            let upper = try RenderingError.require(locations[band.upper], or: .unmet(.parameters))
+            let lower = band.lower.flatMap { line in locations[line]?.slot }
+            return try fill(band, upper: upper.slot, lower: lower, in: batches[upper.batch], on: page)
+        }
         let strokes = try parts.sorted { one, other in one.first < other.first }.map { batch, slice, _ throws(RenderingError) -> Pass in try stroked(slice, of: batch, on: page, graph: &graph) }
         return fills + strokes
     }
 
-    private func fill(_ band: Band, in batch: Batch, on page: ChartPage) throws(RenderingError) -> Pass {
-        let sides = [band.upper, band.lower].compactMap(\.self).compactMap { line in batch.paths.firstIndex { path in path.index == line } }
+    private func fill(_ band: Band, upper: Int, lower: Int?, in batch: Batch, on page: ChartPage) throws(RenderingError) -> Pass {
         let table = try page.frame.table(beside: [ChartChannel(.number(0), on: band.colors)], in: page.context)
-        let isMonotone = batch.key.isSegmented && sides.allSatisfy { side in batch.paths[side].isMonotone }
+        let isMonotone = batch.key.isSegmented && batch.paths[upper].isMonotone && (lower.map { side in batch.paths[side].isMonotone } ?? true)
         let record = chart_band(
-            frame: page.geometry, page: page.placement, buckets: batch.plan, monotone: isMonotone ? 1 : 0, color: table.channels[0], upper: UInt32(sides[0]),
-            lower: band.lower == nil ? chart_series_none : UInt32(sides[1]), level: Float(band.level - page.frame.up.origin), opacity: 1
+            frame: page.geometry, page: page.placement, buckets: batch.plan, monotone: isMonotone ? 1 : 0, color: table.channels[0], upper: UInt32(upper),
+            lower: lower.map(UInt32.init) ?? chart_series_none, level: Float(band.level - page.frame.up.origin), opacity: 1
         ).held
         return page.drawn(unsafe chart_band_plan, record, by: table, reading: [.paths: .buffer(batch.made.paths), .joints: .buffer(batch.made.joints)])
     }
@@ -230,24 +237,29 @@ extension SeriesLayer {
     }
 
     public func samples(at across: Double, on renderer: Renderer? = nil) async throws(RenderingError) -> [ChartHit?] {
-        let ring = try renderer.orShared().offscreenRing()
-        return try await Array(lines.enumerated()).concurrentMap { index, line async throws(RenderingError) in try await line.sample(at: across, named: index, using: ring) }
+        switch (across.isFinite, lines.isEmpty) {
+        case (_, true): return []
+        case (false, false): return Array(repeating: nil, count: lines.count)
+        case (true, false):
+            let ring = try renderer.orShared().offscreenRing()
+            return try await Array(lines.enumerated()).concurrentMap { index, line async throws(RenderingError) in try await line.sample(at: across, named: index, using: ring) }
+        }
     }
 }
 
 extension SeriesLayer.Line {
     fileprivate func hit(by pointer: ChartPointer, named index: Int) async throws(RenderingError) -> ChartHit? {
         let (rows, geometry, origin, point) = (rows, pointer.geometry, pointer.frame.origin, SIMD2(Float(pointer.place.x), Float(pointer.place.y)))
-        let across = try await rows.across.reader(using: pointer.ring, from: origin.x)
-        let up = try await rows.up.reader(using: pointer.ring, from: origin.y)
+        let across = try await rows.across.reader(using: pointer.ring)
+        let up = try await rows.up.reader(using: pointer.ring)
         let pens: [(color: EffectColor, width: Float)] = [(color: color, width: width)] + (halo.map { halo in [(color: halo.color, width: width + 2 * halo.width)] } ?? [])
         let half: Double? = pens.filter { pen in pen.color.sRGB(in: pointer.context).w > 0 }.map { pen in Double(pen.width) / 2 }.max()
         let reach: Double = pointer.reach + (half ?? 0)
         @Sendable func place(_ row: Int) -> SIMD2<Float>? {
-            let point = across(row).flatMap { x in up(row).map { y in geometry.place(across: Float(x), up: Float(y)) } }
+            let point = across(row, origin.x).flatMap { x in up(row, origin.y).map { y in geometry.place(across: Float(x), up: Float(y)) } }
             return point.flatMap { point in point.x.isFinite && point.y.isFinite ? point : nil }
         }
-        @Sendable func nearest(_ row: Int) -> (row: Int, away: Double)? {
+        @Sendable func nearest(_ row: Int) -> (sample: Int, away: Double)? {
             place(row).map { start in
                 let next = row + 1 < rows.range.count ? place(row + 1) : nil
                 let way: SIMD2<Float> = next.map { next in next - start } ?? .zero
@@ -256,18 +268,22 @@ extension SeriesLayer.Line {
             }
         }
         let isStraight = geometry.layout == .rectangular && geometry.across.period == 0
-        let window: [Double] = [-reach, reach].map { away in pointer.frame.values(at: pointer.place.applying(CGAffineTransform(translationX: away, y: 0)), in: pointer.area).x - origin.x }
-        let held = half == nil ? 0..<0 : rows.near(isStraight ? window : [], of: across, from: origin.x)
-        let row = try await pointer.nearest(in: held) { row in nearest(row)?.away }.flatMap { row in nearest(row)?.row }
-        return row.flatMap { row in across(row).flatMap { x in up(row).map { y in hit(named: index, row: row, of: rows, at: SIMD2(x, y) + origin) } } }
+        let window = [-reach, reach].map { away in Double(geometry.values(right: point.x + Float(away), down: point.y).x) }
+        let held = half == nil ? 0..<0 : rows.near(isStraight ? window : [], of: { row in across(row, origin.x) }, from: origin.x)
+        let row = try await pointer.nearest(in: held, nearest)?.sample
+        return row.flatMap { row in across(row, 0).flatMap { x in up(row, 0).map { y in hit(named: index, row: row, of: rows, at: SIMD2(x, y)) } } }
     }
 
     fileprivate func sample(at value: Double, named index: Int, using ring: FrameRing) async throws(RenderingError) -> ChartHit? {
         let rows = rows
-        let (across, up) = (try await rows.across.reader(using: ring, from: value), try await rows.up.reader(using: ring))
-        func away(_ row: Int) -> Double { across(row).map(abs) ?? .infinity }
-        let nearest = rows.near([0], of: across, from: value).reversed().min { one, other in away(one) < away(other) }
-        return nearest.flatMap { row in across(row).flatMap { x in up(row).map { y in hit(named: index, row: row, of: rows, at: SIMD2(x + value, y)) } } }
+        let across = try await rows.across.reader(using: ring)
+        func offset(_ row: Int) -> Double? { across(row, value) }
+        let nearest = rows.near([0], of: offset, from: value).reversed().min { one, other in
+            let (a, b) = (offset(one) ?? .infinity, offset(other) ?? .infinity)
+            return a == b && a != 0 ? (across(one, 0) ?? .infinity) * (a < 0 ? -1 : 1) < (across(other, 0) ?? .infinity) * (b < 0 ? -1 : 1) : abs(a) < abs(b)
+        }
+        let up = try await rows.up.reader(using: ring)
+        return nearest.flatMap { row in across(row, 0).flatMap { x in up(row, 0).map { y in hit(named: index, row: row, of: rows, at: SIMD2(x, y)) } } }
     }
 
     private func hit(named index: Int, row: Int, of rows: ChartRows, at place: SIMD2<Double>) -> ChartHit {
@@ -281,7 +297,7 @@ extension ChartRows {
     fileprivate func near(_ places: [Double], of column: (Int) -> Double?, from origin: Double) -> Range<Int> {
         let held = 0..<range.count
         switch (places.min(), places.max(), across.projection(over: held.count, from: origin)) {
-        case (let low?, let high?, let proof?) where proof.isContinuous && proof.isSorted:
+        case (let low?, let high?, let proof?) where proof.isContinuous && proof.isSorted && places.allSatisfy(\.isFinite):
             let first = held.partitioningIndex { row in proof.rises ? (column(row) ?? .nan) >= low : (column(row) ?? .nan) <= high }
             let end = held.partitioningIndex { row in proof.rises ? (column(row) ?? .nan) > high : (column(row) ?? .nan) < low }
             return max(first - 1, 0)..<min(max(first, end) + 1, held.upperBound)

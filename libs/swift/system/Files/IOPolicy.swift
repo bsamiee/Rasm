@@ -88,7 +88,8 @@ extension IOPolicy.Scope {
         case .thread: return try operation(IOPOL_SCOPE_THREAD)
         case .process:
             var thread: UInt64 = 0
-            _ = unsafe pthread_threadid_np(nil, &thread)
+            let status = try fileCall { unsafe pthread_threadid_np(nil, &thread) }
+            try Errno.require(status == 0, Errno(rawValue: status))
             let previous = try processPolicyOwner.withLock { owner throws(Errno) in
                 switch owner {
                 case nil, thread: exchange(&owner, with: thread)

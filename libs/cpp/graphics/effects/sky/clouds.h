@@ -261,9 +261,9 @@ typedef struct SUBJECT(form) effect_cloud_following {
 } effect_cloud_following;
 
 typedef struct SUBJECT(form) effect_cloud_drawing {
-    const effect_cloud_deck* _Nullable decks MEANING("Decks of the sky, in any order");
+    const effect_cloud_deck* _Nullable COUNTED_BY(count) decks MEANING("Decks of the sky, in any order");
     const effect_cloud_following* _Nullable following MEANING("What each deck follows, one for each, null where none follows a field");
-    const shading_light* _Nullable lamps
+    const shading_light* _Nullable COUNTED_BY(lamp_count) lamps
         MEANING("Lamps within the clouds or beside them, in the axes and values of the picture, as effect_lightning_lamps_read gives those of a strike. They have no pictures and no masks");
     uint32_t count SUPPLIED("Decks given, up to effect_cloud_most_decks");
     uint32_t lamp_count SUPPLIED("Lamps given, up to effect_cloud_most_lamps. Each costs as much as another sun");

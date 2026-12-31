@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
@@ -33,7 +34,7 @@ internal import System
     }
 
     public var isAlive: Bool { (try? requireLive()) != nil }
-    public var displayName: String { application.localizedName ?? application.bundleIdentifier ?? "process \(process.pid)" }
+    public var displayName: String { application.localizedName ?? application.bundleIdentifier ?? process.pid.formatted(.number.grouping(.never)) }
 
     public var bundleURL: URL? {
         application.bundleURL.flatMap { bundle in
@@ -89,8 +90,8 @@ internal import System
         let changes: AsyncStream<Result<Self?, ApplicationError>> = observations(buffering: .unbounded) { output in
             let observation = NSWorkspace.shared.observe(key, options: [.initial, .new]) { _, change in
                 switch change.newValue {
-                case let application?: output.yield(Result { () throws(ApplicationError) in try application.flatMap(live) })
-                case nil: ()
+                case let application? where !change.isPrior && change.kind == .setting: output.yield(Result { () throws(ApplicationError) in try application.flatMap(live) })
+                default: ()
                 }
             }
             return { observation.invalidate() }
@@ -169,8 +170,11 @@ internal import System
         await Task.race(
             { [self] in await wait(for: \.isTerminated, equals: true) },
             against: { [process] in
-                _ = try? await process.waitForExit()
-                return process.hasExited ? .success(true) : nil
+                switch try? await process.waitForExit() {
+                case .exited, .statusWithheld, .unobserved(.some): .success(true)
+                case .unobserved(nil): process.hasExited ? .success(true) : nil
+                case nil: nil
+                }
             })
     }
 
@@ -179,10 +183,30 @@ internal import System
     public static func relaunching<Value>(
         bundleIdentifier: String, within limit: Duration, _ work: () async -> Value
     ) async throws(ApplicationError) -> (value: Value, reopened: [Self], restorationFailure: ApplicationError?) {
-        let deadline = ContinuousClock.now.advanced(by: limit)
-        let running = try NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(live).compactMap(\.self)
-        let slots = try await running.concurrentMap { instance async throws(ApplicationError) in
-            (instance: instance, installation: try await blocking { () throws(ApplicationError) in try instance.installation }, activates: instance.isActive, hides: instance.isHidden)
+        let start = ContinuousClock.now
+        try ApplicationError.checkCancellation()
+        let applications = await MainActor.run { NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier) }
+        let running = try applications.map(live).compactMap(\.self)
+        return try await relaunching(running, within: limit, starting: start, work)
+    }
+
+    static func relaunching<Value>(
+        _ running: [Self], within limit: Duration, starting start: ContinuousClock.Instant = .now, _ work: () async -> Value
+    ) async throws(ApplicationError) -> (value: Value, reopened: [Self], restorationFailure: ApplicationError?) {
+        try ApplicationError.checkCancellation()
+        let deadline = start.advanced(by: limit)
+        let captured = await MainActor.run { running.uniqued(on: \.process).map { instance in (instance: instance, activates: instance.isActive, hides: instance.isHidden) } }
+        let slots = try await blocking { () throws(ApplicationError) in
+            var copies: [URL: Installation] = [:]
+            return try captured.map { entry throws(ApplicationError) in
+                try ApplicationError.checkDeadline(deadline)
+                let url = try ApplicationError.require(entry.instance.bundleURL, or: .absent)
+                let copy = if let existing = copies[url] { existing } else { try Installation(resolvedDirectory: url) }
+                copies[url] = copy
+                try entry.instance.requireLive()
+                try ApplicationError.require(copy.runs(entry.instance.application), .absent)
+                return (instance: entry.instance, installation: copy, activates: entry.activates, hides: entry.hides)
+            }
         }
         var owner: Result<Self?, ApplicationError>?
         let outcome = await Result { () async throws(ApplicationError) in
@@ -190,13 +214,13 @@ internal import System
                 let exit = try await slot.instance.requestTermination(by: deadline)
                 try await withTaskCancellationShield { () async throws(ApplicationError) in try await exit() }
             }
-            let front = await foreground()
+            let front = await slots.isEmpty ? nil : foreground()
             try ApplicationError.checkCancellation()
             owner = front
             return await work()
         }
         let restoreBy = ContinuousClock.now.advanced(by: limit)
-        let (reopened, failures) = await withTaskCancellationShield { await restore(slots, ownedBy: owner, by: restoreBy) }
+        let (reopened, failures): ([Self], [ApplicationError?]) = await slots.isEmpty ? ([], []) : withTaskCancellationShield { await restore(slots, ownedBy: owner, by: restoreBy) }
         return (try outcome.mapError { $0.adding(failures) }.get(), reopened, ApplicationError(failures))
     }
 
@@ -212,20 +236,27 @@ internal import System
     ) async -> (reopened: [Self], failures: [ApplicationError?]) {
         let after = foreground()
         func keepsOwner(_ reading: Result<Self?, ApplicationError>) -> Bool { sameProcess(after.map { $0?.process }, reading.map { $0?.process }) }
-        var failures = slots.isEmpty ? [] : [before, after].map { $0?[case: \.failure] }
+        var failures = [before, after].map { $0?[case: \.failure] }
         var isUndisturbed = before.map(keepsOwner) == true
         var reopened: [(instance: Self, activated: Bool)] = []
-        await slots.async.filter { $0.instance.process.hasExited }.forEach { slot in
+        let copiesByURL = Dictionary(grouping: slots, by: \.installation.url)
+        let originals = slots.map(\.instance)
+        let installations = slots.map(\.installation)
+        var inventory: [URL: Result<[Self], ApplicationError>] = [:]
+        await slots.async.forEach { slot in
             do throws(ApplicationError) {
                 try ApplicationError.checkDeadline(deadline)
-                let known = slots.map { $0.instance } + reopened.map { $0.instance }
-                let existing = try await Set(slot.installation.instances(countingStarting: true) + known).filter { $0.isAlive && slot.installation.runs($0.application) }
-                let copies = slots.count { $0.installation.url == slot.installation.url }
-                switch existing.count {
+                let presence = try ApplicationError.catching(slot.instance.process.presence(), as: ApplicationError.system)
+                let missing = presence != .living
+                let url = slot.installation.url
+                let copies = copiesByURL[url]?.count ?? 0
+                inventory = try await missing && inventory.isEmpty ? Installation.replacements(for: installations, including: originals + reopened.map(\.instance)) : inventory
+                let existing = try missing ? ApplicationError.require(inventory[url], or: .absent).get() : [slot.instance]
+                switch missing ? existing.count : copies {
                 case copies...: ()
                 default:
                     var activated = false
-                    let copy = try await slot.installation.open(documents: [], existing: Array(existing), by: deadline, stateRestoration: .restore) { configuration in
+                    let copy = try await slot.installation.open(documents: [], existing: existing, by: deadline, stateRestoration: .restore) { configuration in
                         let current = foreground()
                         isUndisturbed = isUndisturbed && keepsOwner(current)
                         activated = slot.activates && isUndisturbed
@@ -233,23 +264,30 @@ internal import System
                         (configuration.activates, configuration.hides, configuration.createsNewApplicationInstance) = (activated, slot.hides, copies > 1)
                     }
                     reopened.append((copy, activated))
+                    inventory = [:]
                 }
-            } catch { failures += error == .deadlineExpired && failures.contains(error) ? [] : [error] }
+            } catch { failures += failures.contains(error) ? [] : [error] }
         }
-        let copies = reopened.map { $0.instance }
+        let copies = reopened.map(\.instance)
         let activated = reopened.first { $0.activated }?.instance
         let isContested = !copies.isEmpty && (activated == nil || copies.count > 1)
-        let owner = isContested ? activated ?? after[case: \.success].flatMap(\.self) : nil
-        do throws(ApplicationError) { try await owner?.reclaimForeground(from: copies, by: deadline) } catch { failures.append(error) }
-        return (copies, failures)
-    }
-
-    @MainActor private func reclaimForeground(from reopened: [Self], by deadline: ContinuousClock.Instant) async throws(ApplicationError) {
-        let ready = await Task.withDeadline(at: deadline, clock: ContinuousClock()) { await reopened.concurrentMap { instance in await instance.wait(for: \.isFinishedLaunching, equals: true) } }
-        try ApplicationError.require(ready != nil && ContinuousClock.now < deadline, .deadlineExpired)
-        switch try Self.frontmost {
-        case let front? where front != self && reopened.contains(front): try activate(unhide: false)
-        default: ()
+        @MainActor func reclaim() async throws(ApplicationError) {
+            let readiness = await Task.withDeadline(at: deadline, clock: ContinuousClock()) {
+                await copies.concurrentMap { instance in await instance.wait(for: \.isFinishedLaunching, equals: true) ? nil : instance.refusal }
+            }
+            try ApplicationError.checkDeadline(deadline)
+            let results = try ApplicationError.require(readiness, or: .deadlineExpired)
+            try ApplicationError(results)?.raise()
+            switch activated ?? after[case: \.success].flatMap(\.self) {
+            case let owner?:
+                let front = try Self.frontmost
+                let wanted = front.flatMap { front in front != owner && copies.contains(front) ? owner : nil }
+                try ApplicationError.checkDeadline(deadline)
+                try wanted?.activate(unhide: false)
+            case nil: break
+            }
         }
+        let failure = await isContested ? ApplicationError.failure(of: reclaim) : nil
+        return (copies, failures + [failure])
     }
 }

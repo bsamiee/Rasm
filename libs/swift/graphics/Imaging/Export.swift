@@ -78,11 +78,13 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
     public var auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]
 
     fileprivate func rendered(into type: UTType, headroom: Float) throws(RenderingError) -> (range: Range, isPaired: Bool) {
+        try RenderingError.require(quality.isFinite, .parameters)
         let hasGainMap = !AuxiliaryImageKind.gainMaps.isDisjoint(with: auxiliaryImages.keys)
         let isPaired = type.holdsAuxiliaryImages && headroom > 1
         return switch (range, hasGainMap) {
         case (.sdr, true), (.isoHDR, true), (.isoGainMap, true): throw .unmet(.gainRange)
         case (.preserve, false) where isPaired: (.isoGainMap(base: CGColorSpace(name: CGColorSpace.displayP3)), true)
+        case (.isoGainMap, false) where !type.holdsAuxiliaryImages: throw .refused(.init(.unfit, stating: "The format holds no \(AuxiliaryImageKind.isoGainMap.identifier)"))
         case (.isoGainMap, false): (range, isPaired)
         case (.preserve, _), (.sdr, false), (.isoHDR, false): (range, false)
         }
@@ -101,7 +103,7 @@ private struct Rendition: Sendable {
         return try RenderingError.require(drawn, or: .renderFailed(nil))
     }
 
-    func bitmap(by context: CIContext, stagedIn folder: URL, atMost stripBytes: Int, holding held: Reservation?) async throws(RenderingError) -> CGImage {
+    func bitmap(by context: CIContext, stagedIn folder: URL, atMost stripBytes: Int, holding held: Reservation) async throws(RenderingError) -> CGImage {
         let (extent, width, height) = try image.extent.finitePixelExtent()
         let most = min(height, max(1, stripBytes / (width * layout.bytesPerPixel)))
         let rows = try context.rows(upTo: most, of: image, format: layout.ciFormat, configure: configure)
@@ -111,6 +113,7 @@ private struct Rendition: Sendable {
             try Data().write(to: staged, options: .withoutOverwriting)
             return try FileHandle(forWritingTo: staged)
         }
+        defer { try? file.close() }
         try await stride(from: 0, to: height, by: rows).async.forEach { top async throws(RenderingError) in
             try RenderingError.checkCancellation()
             let count = min(rows, height - top)
@@ -118,10 +121,7 @@ private struct Rendition: Sendable {
             let samples = try await context.samples(UInt8.self, perPixel: layout.bytesPerPixel, of: image, in: strip, format: layout.ciFormat, holding: held, configure: configure)
             try RenderingError.bridging(as: RenderingError.unwritten) { try file.write(contentsOf: samples) }
         }
-        let pixels = try RenderingError.bridging(as: RenderingError.unwritten) {
-            try file.close()
-            return try Data(contentsOf: staged, options: .alwaysMapped)
-        }
+        let pixels = try RenderingError.bridging(as: RenderingError.unwritten) { try Data(contentsOf: staged, options: .alwaysMapped) }
         let bitmap = try RenderingError.require(layout.image(of: pixels, width: width, height: height, in: space), or: .unwritten(nil))
         return layout.isFloating ? bitmap.copyWithCalculatedHDRStats() ?? bitmap : bitmap
     }
@@ -156,6 +156,7 @@ extension RasterRevision {
         within disk: PixelBudget? = nil, holding held: Reservation?
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
+        try RenderingError.require(stripBytes > 0, .parameters)
         let type = encoding.type ?? UTType(filenameExtension: url.pathExtension) ?? .png
         try requireDestination(url, as: type, count: 1)
         let extent = try bounds.selecting(region).finitePixelExtent().integral
@@ -179,16 +180,20 @@ extension RasterRevision {
         let standard = try isPaired ? self.standard(of: scene, headroom: scene.contentHeadroom, isOpaque: layout.isOpaque, in: range.traits.base) : nil
         let more = try standard.map { base throws(RenderingError) in try budget.admit(width: width, height: height, bytesPerPixel: base.layout.bytesPerPixel) } ?? 0
         let own = encoding.keepsAuxiliaryImages && type.holdsAuxiliaryImages && extent == bounds ? auxiliaryImages : [:]
-        try await budget.holding(bytes + more) { () async throws(RenderingError) in
-            let base: CGImage? =
-                switch standard {
-                case let standard?: try await standard.bitmap(by: renderer, stagedIn: folder, atMost: stripBytes, holding: held)
-                case nil: nil
-                }
-            let image = try await Rendition(image: scene, layout: layout, space: space).bitmap(by: renderer, stagedIn: folder, atMost: stripBytes, holding: held)
-            try await withImageDestination(to: url, as: type, count: 1) { destination, file throws(RenderingError) in
-                try destination.write(image, over: base, as: encoding, range: range, tags: tags, auxiliaryImages: own, orientation: .up) { CGImageSourceCreateWithURL(file as CFURL, nil) }
+        let row = try PixelBudget.memory.admit(width: width, height: 1, bytesPerPixel: max(layout.bytesPerPixel, standard?.layout.bytesPerPixel ?? 0))
+        let strip = min(max(stripBytes, row), max(bytes, more), PixelBudget.memory.bytes)
+        let shared = budget === PixelBudget.memory && held == nil
+        let staging = try await budget.reserve(Int128(bytes) + Int128(more) + Int128(shared ? strip : 0))
+        defer { extendLifetime(staging) }
+        let grant = try await PixelBudget.memory.reserve(strip, unless: held ?? (shared ? staging : nil))
+        let base: CGImage? =
+            switch standard {
+            case let standard?: try await standard.bitmap(by: renderer, stagedIn: folder, atMost: strip, holding: grant)
+            case nil: nil
             }
+        let image = try await Rendition(image: scene, layout: layout, space: space).bitmap(by: renderer, stagedIn: folder, atMost: strip, holding: grant)
+        try await withImageDestination(to: url, as: type, count: 1) { destination, file throws(RenderingError) in
+            try destination.write(image, over: base, as: encoding, range: range, tags: tags, auxiliaryImages: own, orientation: .up) { CGImageSourceCreateWithURL(file as CFURL, nil) }
         }
     }
 
@@ -231,12 +236,12 @@ package func deliver(to folder: URL, _ write: (URL) async throws(RenderingError)
     let names = try await write(staging.url)
     var delivered: [URL] = []
     do throws(RenderingError) {
-        return try names.map { name throws(RenderingError) in
+        try names.forEach { name throws(RenderingError) in
             let url = folder.appending(component: name)
             try publish(staging.url.appending(component: name), at: url)
             delivered.append(url)
-            return url
         }
+        return delivered
     } catch { throw delivered.isEmpty ? error : .partialDelivery(delivered, cause: error) }
 }
 
@@ -310,7 +315,7 @@ extension CGImageDestination {
         properties[kCGImageDestinationEncodeRequest] = range.traits.request
         properties[kCGImageDestinationEmbedThumbnail] = encoding.embedsThumbnail ? true : nil
         properties[kCGImageDestinationBackgroundColor] = encoding.background
-        properties[kCGImagePropertyOrientation] = metadata == nil ? nil : orientation?.rawValue
+        properties[kCGImagePropertyOrientation] = orientation?.rawValue
         properties[kCGImageDestinationImageMaxPixelSize] = longestSide
         var options = try range.options
         options[kCGImageDestinationEncodeGenerateGainMapWithBaseImage] = base == nil ? nil : true

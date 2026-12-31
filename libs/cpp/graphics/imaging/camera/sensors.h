@@ -115,8 +115,7 @@ static_assert(__builtin_offsetof(imaging_sensor_capture, flicker) == 140U && __b
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] size_t imaging_sensor_plan(
-    const imaging_sensor_capture* _Nonnull capture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_sensor_plan(const imaging_sensor_capture* _Nonnull capture, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

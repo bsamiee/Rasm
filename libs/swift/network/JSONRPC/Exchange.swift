@@ -32,15 +32,20 @@ struct Exchange: Sendable {
         var charge = 0
         var releases: [Envelope.ID] = []
 
-        var record: Record? { bytes.count == 1 ? nil : Record(message: { [bytes] in bytes.dropLast() + Data("]".utf8) }, purpose: .reply, charge: charge, releases: releases) }
+        consuming func reply() -> Record? {
+            bytes[bytes.endIndex - 1] = UInt8(ascii: "]")
+            return bytes.count == 1 ? nil : Record(message: { [bytes] in bytes }, purpose: .reply, charge: charge, releases: releases)
+        }
     }
 
     private let wire: Wire
     private(set) var input = Input.open
+    private(set) var failure: JSONRPCError?
     private var hasStarted = false
     private var ending: JSONRPCError?
     private var requests: [Envelope.ID: Request] = [:]
-    private var listeners: [Envelope.ID: (method: UTF8Key, request: Request)] = [:]
+    private var interrupts = Set<Envelope.ID>()
+    private var listeners: [UTF8Key: [Envelope.ID: Request]] = [:]
     private var calls: [Envelope.ID: Call] = [:]
     private var refused = Set<Envelope.ID>()
     private var batches: [UUID?: Batch] = [:]
@@ -66,21 +71,23 @@ struct Exchange: Sendable {
 
     mutating func endInput() -> [@Sendable () -> Void] {
         input = max(input, .ended)
+        interrupts.removeAll()
         let streams = Array(calls.keys).compactMap { id in interrupt(id, onlyStream: true) }
-        let unsent: [Record] = queue.filter { $0.purpose != .reply }
+        let unsent = queue.compactMap { record in record.sent.map { sent in (sent, record.charge) } }
         queue.removeAll { $0.purpose != .reply }
-        charged -= unsent.reduce(0) { total, record in total + record.charge }
-        return streams + unsent.compactMap(\.sent).map { sent in { @Sendable () -> Void in sent.resolve(with: .failure(.closed)) } }
+        charged -= unsent.reduce(0) { total, notification in total + notification.1 }
+        return streams + unsent.map { sent, _ in { @Sendable () -> Void in sent.resolve(with: .failure(.closed)) } }
     }
 
-    mutating func close(_ proposed: JSONRPCError?) -> (unsent: [Deferred<Void, JSONRPCError>], ended: [Request]) {
+    mutating func close(_ proposed: JSONRPCError?, throwing error: JSONRPCError?) -> (unsent: [Deferred<Void, JSONRPCError>], ended: [Request]) {
         var closed = Self(over: wire)
         (closed.input, closed.hasStarted, closed.ending) = (.closed, hasStarted, ending ?? proposed)
+        closed.failure = failure ?? error
         let ends = closed.ending != nil
         closed.requests = ends ? [:] : requests
         closed.listeners = ends ? [:] : listeners
         let previous = exchange(&self, with: closed)
-        return (previous.queue.compactMap(\.sent), ends ? Array(previous.requests.values) + previous.listeners.values.map(\.request) : [])
+        return (previous.queue.compactMap(\.sent), ends ? Array(previous.requests.values) + previous.listeners.values.flatMap(\.values) : [])
     }
 
     // --- [OUTPUT]
@@ -96,16 +103,18 @@ struct Exchange: Sendable {
                 calls[id]?.phase = .streaming(unacknowledged: record.acknowledgement)
                 return (record.message, nil)
             case .request(let id):
-                let sent = requests[id]?.sent
-                requests[id] = requests[id].flatMap(\.taken)
+                let sent = requests[id]?.pending
+                requests[id]?.phase = sent == nil ? .granted : .unanswered
+                interrupts.remove(id)
                 return (record.message, sent)
             }
         }
     }
 
-    mutating func withdraw(_ purpose: Record.Purpose) {
+    @discardableResult mutating func withdraw(_ purpose: Record.Purpose) -> Deferred<Void, JSONRPCError>? {
         let removed = queue.firstIndex { $0.purpose == purpose }.map { queue.remove(at: $0) }
         charged -= removed?.charge ?? 0
+        return removed?.sent
     }
 
     private mutating func push(_ record: Record?) {
@@ -126,59 +135,95 @@ struct Exchange: Sendable {
 
     // --- [REQUESTS]
 
-    mutating func reserve(_ request: Request) throws(JSONRPCError) {
-        try requireOpen()
-        try JSONRPCError.require(requests.count < wire.maxConcurrentCalls, .atCapacity)
-        requests[request.id] = request
+    mutating func reserve(_ request: Request?, sending sent: Deferred<Void, JSONRPCError>) throws(JSONRPCError) {
+        try JSONRPCError.checkCancellation()
+        try JSONRPCError.require(input < .ended, ending ?? .closed)
+        switch request {
+        case var request?:
+            try JSONRPCError.require(requests.count + interrupts.count < wire.maxConcurrentCalls, .atCapacity)
+            request.phase = .pending(sent)
+            requests[request.id] = request
+        case nil: return
+        }
     }
 
-    mutating func submit(_ message: Data, for id: Envelope.ID) { push(Record(message: { message }, purpose: .request(id))) }
-
-    mutating func notify(_ message: Data, _ sent: Deferred<Void, JSONRPCError>) throws(JSONRPCError) {
-        try requireOpen()
-        try charge(message.count)
-        push(Record(message: { message }, purpose: .notification(ObjectIdentifier(sent)), charge: message.count, sent: sent))
+    mutating func submit(_ encoded: consuming Result<Data, JSONRPCError>, for id: Envelope.ID?, sent: Deferred<Void, JSONRPCError>) throws(JSONRPCError) {
+        try JSONRPCError.checkCancellation()
+        switch id {
+        case let id? where input >= .ended || requests[id]?.pending !== sent: return
+        case let id?:
+            let message = try encoded.get()
+            push(Record(message: { message }, purpose: .request(id)))
+        case nil:
+            try JSONRPCError.require(input < .ended, ending ?? .closed)
+            let message = try encoded.get()
+            try charge(message.count)
+            push(Record(message: { message }, purpose: .notification(ObjectIdentifier(sent)), charge: message.count, sent: sent))
+        }
     }
 
     mutating func receive(_ frame: JSONRPCError.Frame, for id: Envelope.ID?) -> [Request] {
-        switch (id.flatMap { requests[$0] }, frame) {
-        case (let request?, .chunk) where request.isLive:
-            requests[request.id]?.phase = .buffered
-            return [request]
-        case (let request?, _) where request.isLive:
-            withdraw(.request(request.id))
-            requests[request.id] = nil
+        switch id.flatMap({ requests[$0] }) {
+        case let request? where request.pending == nil:
+            withdraw(request)
+            switch frame {
+            case .chunk: requests[request.id]?.phase = .buffered
+            default: requests[request.id] = nil
+            }
             return [request]
         default: return []
         }
     }
 
-    mutating func deliver(_ id: Envelope.ID) { requests[id]?.deliver() }
-    mutating func acknowledge(_ id: Envelope.ID) { push(requests[id]?.phase == .due ? wire.dialect.acknowledge : nil, about: id) }
-
-    mutating func abandon(_ id: Envelope.ID) -> Request? {
-        switch requests[id] {
-        case let request? where request.phase != .interrupting:
-            withdraw(.request(id))
-            let cancel = request.isLive && input < .ended ? wire.dialect.cancel : nil
-            requests[id]?.phase = .interrupting
-            requests[id] = cancel == nil ? nil : requests[id]
-            push(cancel, about: id)
-            return request
-        default: return listeners.removeValue(forKey: id)?.request
+    private mutating func withdraw(_ request: Request) {
+        switch request.phase {
+        case .pending, .due: withdraw(.request(request.id))
+        default: return
         }
     }
 
-    private func requireOpen() throws(JSONRPCError) { try JSONRPCError.require(input < .ended, ending ?? .closed) }
+    mutating func deliver(_ id: Envelope.ID) {
+        switch requests[id]?.phase {
+        case .buffered?: requests[id]?.phase = .due
+        default: return
+        }
+    }
+
+    mutating func acknowledge(_ id: Envelope.ID) {
+        switch requests[id]?.phase {
+        case .due?: push(wire.dialect.acknowledge, about: id)
+        default: return
+        }
+    }
+
+    mutating func abandon(_ id: Envelope.ID) -> Request? {
+        requests.removeValue(forKey: id).map { request in
+            withdraw(request)
+            switch wire.dialect.cancel {
+            case let cancel? where request.pending == nil && input < .ended:
+                interrupts.insert(id)
+                push(cancel, about: id)
+            default: ()
+            }
+            return request
+        }
+    }
 
     // --- [LISTENERS]
 
     mutating func listen(to method: String, _ request: Request) throws(JSONRPCError) {
         try ending?.raise()
-        listeners[request.id] = (UTF8Key(method), request)
+        listeners[UTF8Key(method), default: [:]][request.id] = request
     }
 
-    func listeners(of method: String) -> [Request] { input == .open ? listeners.values.filter { $0.method == UTF8Key(method) }.map(\.request) : [] }
+    func listeners(of method: String) -> [Request] { input == .open ? listeners[UTF8Key(method)].map { Array($0.values) } ?? [] : [] }
+
+    mutating func removeListener(_ id: Envelope.ID, from method: String) -> Request? {
+        let key = UTF8Key(method)
+        let removed = listeners[key]?.removeValue(forKey: id)
+        _ = listeners[key]?.isEmpty == true ? listeners.removeValue(forKey: key) : nil
+        return removed
+    }
 
     // --- [CALLS]
 
@@ -205,15 +250,28 @@ struct Exchange: Sendable {
         complete(call.batch)
     }
 
+    func canStart(_ id: Envelope.ID) -> Bool { if case .running? = calls[id]?.phase { true } else { false } }
+
+    mutating func claim(_ id: Envelope.ID) -> Bool {
+        switch calls[id]?.phase {
+        case .stopped?: return false
+        default:
+            calls[id]?.phase = .answered
+            return true
+        }
+    }
+
     mutating func interrupt(_ id: Envelope.ID, onlyStream: Bool = false) -> (@Sendable () -> Void)? {
         let outcome: Result<Data?, any Error>
         switch calls[id]?.phase {
         case .running? where !onlyStream: outcome = .failure(CancellationError())
+        case .streaming? where !onlyStream:
+            withdraw(.chunk(id))
+            outcome = .success(nil)
         case .streaming?: outcome = .success(nil)
-        case .running?, .stopped?, nil: return nil
+        case .running?, .stopped?, .answered?, nil: return nil
         }
         calls[id]?.phase = .stopped
-        withdraw(.chunk(id))
         return calls[id].map { call in { @Sendable () -> Void in call.ending.resolve(with: outcome) } }
     }
 
@@ -232,25 +290,24 @@ struct Exchange: Sendable {
 
     mutating func complete(_ id: UUID?) {
         batches[id]?.outstanding -= 1
-        switch batches[id] {
-        case let batch? where batch.outstanding == 0:
-            batches[id] = nil
-            push(batch.record)
-        default: return
-        }
+        let completed = batches[id]?.outstanding == 0 ? batches.removeValue(forKey: id) : nil
+        push(completed?.reply())
     }
 
     mutating func answer(_ message: Data, to id: Envelope.ID? = nil, in batch: UUID? = nil) throws(JSONRPCError) {
-        let (releases, separator) = ([id].compactMap(\.self), batches[batch] == nil ? 0 : 1)
-        try JSONRPCError.require(message.count + separator <= wire.maxMessageBytes - (batches[batch]?.bytes.count ?? 0), .overflow(limit: wire.maxMessageBytes))
+        let releases = [id].compactMap(\.self)
+        let used = batches[batch]?.bytes.count ?? 0
+        let size = message.count + (used == 0 ? 0 : 1)
+        try JSONRPCError.require(size <= wire.maxMessageBytes - used, .overflow(limit: wire.maxMessageBytes))
         let holdsSlot = id.map { calls[$0] != nil } == true
-        let cost = holdsSlot ? 0 : message.count + separator
+        let cost = holdsSlot ? 0 : size + (used == 1 ? 1 : 0)
         try charge(cost)
         refused.formUnion(holdsSlot ? [] : releases)
         switch batch {
         case nil: push(Record(message: { message }, purpose: .reply, charge: cost, releases: releases))
         case let batch?:
-            batches[batch]?.bytes += message + Data(",".utf8)
+            batches[batch]?.bytes.append(message)
+            batches[batch]?.bytes.append(UInt8(ascii: ","))
             batches[batch]?.charge += cost
             batches[batch]?.releases += releases
         }
@@ -259,8 +316,12 @@ struct Exchange: Sendable {
     // --- [STREAMS]
 
     mutating func beginStream(_ id: Envelope.ID) -> Bool {
-        calls[id]?.beginStream()
-        return input < .ended
+        switch calls[id]?.phase {
+        case .running? where input < .ended:
+            calls[id]?.phase = .streaming(unacknowledged: nil)
+            return true
+        default: return false
+        }
     }
 
     mutating func stream(_ chunk: Data, _ acknowledgement: Deferred<Void, Never>, for id: Envelope.ID) {
@@ -281,35 +342,29 @@ struct Exchange: Sendable {
 }
 
 struct Request: Sendable {
-    enum Phase: Sendable { case pending, unanswered, granted, buffered, due, interrupting }
+    enum Phase: Sendable {
+        case pending(Deferred<Void, JSONRPCError>)
+        case unanswered, granted, buffered, due
+    }
 
     let id = Envelope.ID()
-    let sent = Deferred<Void, JSONRPCError>()
     let receive: @Sendable (Envelope, Phase) throws(JSONRPCError) -> Void
     let finish: @Sendable (JSONRPCError) -> Void
-    var phase = Phase.pending
+    var phase = Phase.unanswered
 
-    fileprivate var isLive: Bool { phase != .pending && phase != .interrupting }
-
-    fileprivate var taken: Self? {
-        var taken = self
-        taken.phase = phase == .pending ? .unanswered : .granted
-        return phase == .interrupting ? nil : taken
-    }
+    var pending: Deferred<Void, JSONRPCError>? { if case .pending(let sent) = phase { sent } else { nil } }
 
     func end(_ error: JSONRPCError) {
-        sent.resolve(with: .failure(error))
+        pending?.resolve(with: .failure(error))
         finish(error)
     }
-
-    fileprivate mutating func deliver() { phase = phase == .buffered ? .due : phase }
 }
 
 struct Call: Sendable {
     fileprivate enum Phase: Sendable {
         case running
         case streaming(unacknowledged: Deferred<Void, Never>?)
-        case stopped
+        case stopped, answered
     }
 
     let id: Envelope.ID
@@ -320,12 +375,4 @@ struct Call: Sendable {
     fileprivate var holds = 1
 
     init(_ id: Envelope.ID?, in batch: UUID?) { (self.id, replyID, self.batch) = (id ?? Envelope.ID(), id, id == nil ? nil : batch) }
-
-    fileprivate mutating func beginStream() {
-        phase =
-            switch phase {
-            case .running: .streaming(unacknowledged: nil)
-            case .streaming, .stopped: phase
-            }
-    }
 }

@@ -1,6 +1,5 @@
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
-internal import CasePathsCore
 package import Concurrency
 internal import Encoding
 internal import Synchronization
@@ -81,14 +80,14 @@ package final class NotificationStream: AsyncSequence, Sendable {
             isolation actor: isolated (any Actor)?, binding bind: (ElementNotification<AXElementHandle>) throws(AccessibilityError) -> Value
         ) async throws(AccessibilityError) -> Value? {
             var (delivered, gap) = (Value?.none, 0)
-            while delivered == nil, var entry = await events?.next(isolation: actor) {
+            while delivered == nil, !Task.isCancelled, var entry = await events?.next(isolation: actor), !Task.isCancelled {
                 let lost = entry.index - expected
                 (gap, missed, expected) = (gap + lost, missed + lost, entry.index + 1)
                 entry.notice.missed = gap
                 let bound = stream.isCurrent(entry) ? Result { () throws(AccessibilityError) in try bind(entry.notice) } : nil
-                events = bound?[case: \.failure] == nil ? events : nil
-                let value = try bound?.get()
-                delivered = stream.isCurrent(entry) ? value : nil
+                let current = stream.isCurrent(entry) ? bound : nil
+                events = current?.failure == nil ? events : nil
+                delivered = try current?.get()
             }
             let isFinished = delivered == nil && events != nil
             missed += isFinished && !Task.isCancelled ? stream.feed.count - expected : 0

@@ -4,6 +4,27 @@ internal import DequeModule
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct History<Value: Equatable>: Equatable {
+    public struct Group<Key: Equatable> {
+        public let key: Key
+        public let opening: History
+        public private(set) var accepted: History
+
+        public init(_ key: Key, in history: History) { (self.key, opening, accepted) = (key, history, history) }
+
+        public func taking(_ next: Value) -> History {
+            switch next {
+            case opening.current: opening.replacing(next)
+            case _ where accepted.current == opening.current: opening.recording(next)
+            default: accepted.replacing(next)
+            }
+        }
+
+        public consuming func accepting(_ history: History) -> Self {
+            accepted = history
+            return self
+        }
+    }
+
     public private(set) var current: Value
     public let limit: Int
     private var past: Deque<Value> = []
@@ -18,7 +39,7 @@ public struct History<Value: Equatable>: Equatable {
     public var canRedo: Bool { !future.isEmpty }
 
     public mutating func commit(_ next: Value) { self = next == current ? self : recording(next) }
-    public mutating func amend(_ next: Value) { current = next }
+    public mutating func amend(_ next: Value) { self = replacing(next) }
     @discardableResult public mutating func undo() -> Bool { Self.step(&current, from: &past, to: &future) }
     @discardableResult public mutating func redo() -> Bool { Self.step(&current, from: &future, to: &past) }
 
@@ -27,11 +48,16 @@ public struct History<Value: Equatable>: Equatable {
         let latest = CollectionOfOne(mapped.current)
         func steps(_ values: Deque<Value>) -> Deque<Value> {
             let pairs = chain(values.map(transform), latest).adjacentPairs()
-            return Deque(pairs.lazy.filter { $0.0 != $0.1 }.map(\.0))
+            return Deque(pairs.lazy.filter { earlier, later in earlier != later }.map(\.0))
         }
         mapped.past = steps(past)
         mapped.future = steps(future)
         return mapped
+    }
+
+    private consuming func replacing(_ next: Value) -> Self {
+        current = next
+        return self
     }
 
     private consuming func recording(_ next: Value) -> Self {
@@ -52,3 +78,4 @@ public struct History<Value: Equatable>: Equatable {
 }
 
 extension History: Sendable where Value: Sendable {}
+extension History.Group: Sendable where Value: Sendable, Key: Sendable {}

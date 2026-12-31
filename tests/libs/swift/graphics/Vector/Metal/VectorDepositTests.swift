@@ -20,14 +20,17 @@ internal import VectorLayout
         ring = try FrameRing(device: device)
     }
 
-    @Test(arguments: [([], [.picture]), ([.contacts], [.contacts]), ([.deposits], [.deposits]), ([.contacts, .deposits], [.contacts, .deposits])] as [([vector_deposit_role], [vector_deposit_role])])
-    func aStrokeMakesTheLayersAskedForAtTheSizeOfItsPlaces(asked: [vector_deposit_role], made: [vector_deposit_role]) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func aStrokeMakesTheLayersAskedForAtTheSizeOfItsPlaces(contacts: Bool, deposits: Bool) async throws {
+        let choices: [vector_deposit_role?] = [contacts ? .contacts : nil, deposits ? .deposits : nil]
+        let asked = choices.compactMap(\.self)
+        let made = asked.isEmpty ? [.picture] : asked
         let coverage = try device.texture(.r8, 4, 3) { _, _ in .max }
         let places = try device.texture(.rgba32, 8, 6) { _, _ in SIMD4(0, 0, 1, 0) }
         let plan = try Self.deposit.plan(VectorDeposit.Stroke(coverage: coverage, places: places), making: Set(asked))
         let (first, second) = (try await plan.run(label: "Deposit", on: ring), try await plan.run(label: "Deposit", on: ring))
-        let layers: [vector_deposit_role] = [.picture, .deposits, .contacts]
-        expectNoDifference(layers.filter { role in first[role]?.texture != nil }, layers.filter(made.contains))
+        let layers: [vector_deposit_role] = [.picture, .contacts, .deposits]
+        expectNoDifference(layers.filter { role in first[role]?.texture != nil }, made)
         try made.forEach { role in
             let (texture, other) = (try #require(first[role]?.texture), try #require(second[role]?.texture))
             #expect(texture !== other)

@@ -19,7 +19,7 @@ internal import Testing
     var next: Int? = 1
     var loading: Int?
     var isNearEnd: Bool?
-    var pages: [Int?] = []
+    var pages: [Int] = []
 
     func host() -> NSView { Offscreen().host(FeedList(feed: self), size: CGSize(width: 100, height: 100)) }
 }
@@ -30,7 +30,7 @@ private struct FeedList: View {
     var body: some View {
         let screens = feed.screens
         ScrollView { Color.clear.frame(height: feed.length) }.scrollPrefetch(feed.next, within: screens, loading: $feed.loading, load: feed.loads.dependency) { _, page in
-            feed.pages.append(try? page.get())
+            do { feed.pages.append(try page.get()) } catch { Issue.record(error) }
         }.onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.isNear(.bottom, within: screens)
         } action: { _, near in
@@ -136,7 +136,8 @@ struct ScrollingTests {
         let host = feed.host()
         var requests = feed.loads.calls.makeAsyncIterator()
         let page = try #require(await requests.next())
-        try #require(page.input == 1 && feed.loading == page.input)
+        try #require(page.input == 1)
+        try #require(feed.loading == 1)
         try #require(await Observations { feed.isNearEnd == true }.contains(true))
         feed.length += feed.screens * host.bounds.height
         host.layoutSubtreeIfNeeded()

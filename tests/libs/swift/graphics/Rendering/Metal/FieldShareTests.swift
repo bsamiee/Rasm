@@ -22,7 +22,8 @@ internal import Testing
             let found = unsafe distribution.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_distribution.self) }
             let ends = [Float(0), 1].map { share in withUnsafePointer(to: found) { place in unsafe field_distribution_value(place, share) } }
             #expect(found.count == shape.count, "\(shape.extent)")
-            #expect(abs(ends[0] - shape.least) < 1 / 256 && abs(ends[1] - shape.most) < 1 / 256, "\(shape.extent) \(ends)")
+            #expect(abs(ends[0] - shape.least) < 1 / 256, "\(shape.extent) \(ends)")
+            #expect(abs(ends[1] - shape.most) < 1 / 256, "\(shape.extent) \(ends)")
         }
     }
 }

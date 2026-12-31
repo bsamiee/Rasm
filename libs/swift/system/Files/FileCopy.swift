@@ -84,19 +84,12 @@ extension FilePath.CopyOptions {
 }
 
 private final class Copying {
-    private struct Survey {
-        var bytes: UInt64 = 0
-        var files = 0
-        var sources: Set<Stat.Identity> = []
-    }
-
     private let source: FilePath
     private let destination: FilePath
     private let options: FilePath.CopyOptions
     private let ignoresAttribute: ((String) -> Bool)?
     private let isTree: Bool
-    private let isOccupied: Bool
-    private var sources: Set<Stat.Identity> = []
+    private var sources: Set<Stat.Identity>?
     private var progress: CopyProgress?
     private var quit: (from: FilePath, to: FilePath, cause: Errno?)?
 
@@ -104,20 +97,21 @@ private final class Copying {
         (self.source, self.destination, self.options, self.ignoresAttribute) = (source, destination, options, ignoresAttribute)
         let original = try FileError.catching(at: source) { try source.stat(followTargetSymlink: options.followsLinks) }
         let output = try FileError.catching(at: destination) { try destination.status(followingLinks: options.followsDestination) }
-        let folder = (try? destination.status()).flatMap { status in status.type == .directory ? status.identity : nil }
+        let target = options.followsDestination ? output : try? destination.status()
+        let folder = target?.type == .directory ? target?.identity : nil
         isTree = options.contains(.recursive) && original.type == .directory
-        isOccupied = isTree && folder != nil
+        sources = isTree && folder != nil ? [] : nil
         try FileError.require(!source.isSameFile(as: destination), .system(.invalidArgument, at: destination))
         try FileError.require(original.type == .directory || output?.type != .directory, .system(.isDirectory, at: destination))
+        try FileError.require(!isTree || options.isDisjoint(with: [.pack, .unpack]), .system(.invalidArgument, at: destination))
         let root = try isTree ? FileError.catching(at: source, { try source.resolved() }) : source
         let places = try isTree ? FileError.catching(at: destination, { try destination.followingLinks() }) : (path: destination, links: [])
-        let overlaps = root.isInside(folder) || (places.links + [places.path]).contains { place in place.isInside(original.identity) }
-        try FileError.require(!isTree || !overlaps, .system(.invalidArgument, at: destination))
+        let overlaps = isTree && (root.isInside(folder) || (places.links + [places.path]).contains { place in place.isInside(original.identity) })
+        try FileError.require(!overlaps, .system(.invalidArgument, at: destination))
     }
 
     func run(manager: ProgressManager?, clock: some Clock<Duration>) throws(FileError) {
-        let survey = manager == nil && !isOccupied ? Survey() : try surveyed()
-        sources = isOccupied ? survey.sources : []
+        let survey = manager == nil && sources == nil ? (bytes: UInt64.zero, files: 0) : try surveyed()
         progress = manager.map { manager in
             let start = clock.now
             return CopyProgress(manager, bytes: survey.bytes, files: survey.files) { start.duration(to: clock.now) }
@@ -127,25 +121,29 @@ private final class Copying {
         progress?.finish()
     }
 
-    private func surveyed() throws(FileError) -> Survey {
+    private func surveyed() throws(FileError) -> (bytes: UInt64, files: Int) {
         let root = try options.followsLinks ? FileError.catching(at: source, source.resolved) : source
-        var survey = Survey()
+        var survey = (bytes: UInt64.zero, files: 0)
         try root.forEachEntry(descending: isTree) { (path: FilePath, status: Stat) throws(FileError) in
             try FileError.checkCancellation()
             let isFollowed = status.type == .symbolicLink && options.followsLinks
-            let reached: Stat = try FileError.catching(at: path) { try path.stat(followTargetSymlink: isFollowed) }
+            let reached = try isFollowed ? FileError.catching(at: path) { try path.stat() } : status
             let size = options.copiesData && reached.type == .regular ? UInt64(clamping: reached.size) : 0
             survey.bytes += min(size, .max - survey.bytes)
             survey.files += status.type == .directory ? 0 : 1
-            survey.sources.formUnion([status.identity, reached.identity])
+            switch (isFollowed, status.type) {
+            case (true, _): sources?.formUnion([status.identity, reached.identity])
+            case (false, let kind) where kind == .directory || status.linkCount > 1: sources?.insert(status.identity)
+            default: break
+            }
         }
         return survey
     }
 
     private func overlaps(_ from: FilePath, _ to: FilePath, isFolder: Bool) -> Bool {
-        let output = sources.isEmpty ? nil : try? to.status(followingLinks: isFolder || options.followsDestination)
+        let output = sources == nil ? nil : try? to.status(followingLinks: isFolder || options.followsDestination)
         let link = options.followsLinks && (try? from.status(followingLinks: false))?.type == .symbolicLink ? try? from.resolved() : nil
-        return output.map { output in sources.contains(output.identity) } == true || link?.isInside((try? destination.status())?.identity) == true
+        return from.isSameFile(as: to) || output.flatMap { output in sources?.contains(output.identity) } == true || link?.isInside((try? destination.status())?.identity) == true
     }
 
     private func transfer() throws(FileError) {
@@ -157,7 +155,7 @@ private final class Copying {
             return unsafe copying?.receive(what, stage: stage, state: state, from: from, to: to) ?? COPYFILE_QUIT
         }
         let bytes = unsafe source.withPlatformString { path in unsafe Array(UnsafeBufferPointer(start: path, count: source.length)) }
-        let name: [CChar] = bytes + (isTree ? [CChar(UInt8(ascii: "/")), 0] : [0])
+        let name: [CChar] = bytes + (isTree && !source.components.isEmpty ? [CChar(UInt8(ascii: "/")), 0] : [0])
         try FileError.withCleanup { () throws(FileError) in
             try FileError.catching(at: source) {
                 _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self)) }
@@ -172,12 +170,14 @@ private final class Copying {
     }
 
     private func receive(_ what: Int32, stage: Int32, state: copyfile_state_t?, from: UnsafePointer<CChar>?, to: UnsafePointer<CChar>?) -> Int32 {
-        let entry = unsafe (from: from.map(FilePath.init(platformString:)) ?? source, to: to.map(FilePath.init(platformString:)) ?? destination)
+        lazy var entry = unsafe (from: from.map(FilePath.init(platformString:)) ?? source, to: to.map(FilePath.init(platformString:)) ?? destination)
         switch (what, stage) {
         case _ where quit != nil: return COPYFILE_QUIT
         case _ where Task.isCancelled: return refuse(entry, .canceled)
         case (COPYFILE_RECURSE_FILE, COPYFILE_START) where overlaps(entry.from, entry.to, isFolder: false): return refuse(entry, .invalidArgument)
-        case (COPYFILE_RECURSE_DIR, COPYFILE_START) where overlaps(entry.from, entry.to, isFolder: true): return refuse(entry, .invalidArgument)
+        case (COPYFILE_RECURSE_DIR, COPYFILE_START) where overlaps(entry.from, entry.to, isFolder: true),
+            (COPYFILE_RECURSE_DIR_CLEANUP, COPYFILE_START) where overlaps(entry.from, entry.to, isFolder: true):
+            return refuse(entry, .invalidArgument)
         case (COPYFILE_COPY_XATTR, COPYFILE_START):
             let isIgnored = unsafe ignoresAttribute(of: state)
             return Task.isCancelled ? refuse(entry, .canceled) : isIgnored ? COPYFILE_SKIP : COPYFILE_CONTINUE
@@ -187,7 +187,7 @@ private final class Copying {
             return refuse(entry, unsafe record.flatMap { record in unsafe record.pointee.fts_errno == 0 ? nil : Errno(rawValue: record.pointee.fts_errno) })
         case (_, COPYFILE_ERR): return refuse(entry, nil)
         case (COPYFILE_COPY_DATA, COPYFILE_PROGRESS): progress?.advance(unsafe copiedBytes(in: state))
-        case (COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
+        case (COPYFILE_RECURSE_FILE, COPYFILE_FINISH) where progress != nil:
             let cloned = unsafe value(COPYFILE_STATE_WAS_CLONED, of: state, default: false) ? try? entry.from.stat(followTargetSymlink: false).size : nil
             progress?.finishFile(unsafe cloned.map { size in UInt64(clamping: size) } ?? copiedBytes(in: state))
         default: ()
@@ -226,7 +226,7 @@ final class CopyProgress {
         let divisor = 1 + ((work - 1) >> (Double.significandBitCount + 1))
         (self.manager, self.elapsed, self.divisor, units) = (manager, elapsed, divisor, Int(1 + (work - 1) / divisor))
         (manager.totalByteCount, manager.totalFileCount) = (bytes, files)
-        manager.setCounts { [units] _, total in total = units }
+        manager.setCounts { [units] completed, total in (completed, total) = (0, units) }
     }
 
     func advance(_ copied: UInt64) {
@@ -249,7 +249,7 @@ final class CopyProgress {
     private func publish(_ bytes: UInt64) {
         let reached = min(Int((UInt128(bytes) + UInt128(manager.completedFileCount)) / divisor), units - 1)
         let seconds = elapsed() / .seconds(1)
-        let rate = seconds > 0 ? Double(bytes) / seconds : 0
+        let rate = seconds > 0 && bytes > 0 ? Double(bytes) / seconds : .nan
         let remaining = Double(manager.totalByteCount - bytes) / rate
         manager.completedByteCount = bytes
         manager.setCounts { completed, _ in completed = reached }

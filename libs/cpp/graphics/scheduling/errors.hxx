@@ -28,6 +28,9 @@
 
 #ifdef __OBJC__
 #include <array>
+#include <unordered_set>
+
+#include "data/outcomes/traversal.hxx"
 
 #import <Foundation/Foundation.h>
 #include <MacTypes.h>
@@ -176,10 +179,7 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 
 #ifdef __OBJC__
 
-inline auto text(NSString* _Nullable held) -> std::string_view {
-    const char* const found = held.UTF8String;
-    return found != nullptr ? std::string_view{found} : std::string_view{};
-}
+inline auto text(NSString* _Nullable held [[clang::lifetimebound]]) -> std::string_view { return data::outcomes::text_of(held.UTF8String); }
 
 inline auto reported_fault(NSError* error) -> std::optional<Fault> {
     NSArray<NSErrorDomain>* const domains = @[ MTL4CommandQueueErrorDomain, MTLCommandBufferErrorDomain, @"IOGPUCommandQueueErrorDomain" ];
@@ -198,21 +198,40 @@ inline auto reported_fault(NSError* error) -> std::optional<Fault> {
     return domain != NSNotFound ? std::optional{reason()} : std::nullopt;
 }
 
-inline auto fault_of(NSError* _Nullable error, const std::vector<NSError*>& above = {}) -> std::optional<Fault> {
-    return filled(error).and_then([&](NSError* held) {
-        const auto path = std::views::concat(above, std::views::single(held)) | std::ranges::to<std::vector<NSError*>>();
-        NSArray<NSError*>* const inner = held.underlyingErrors;
-        auto causes = std::views::indices(inner.count)
-                      | std::views::transform([&](NSUInteger index) -> NSError* { return inner[index]; })
-                      | std::views::filter([&](NSError* cause) { return !std::ranges::contains(path, cause); });
-        const auto worst = [&](std::optional<Fault> most, NSError* cause) { return std::max(most, fault_of(cause, path)); };
-        return causes.empty() ? reported_fault(held) : std::ranges::fold_left(causes, std::optional<Fault>{}, worst);
+inline auto fault_of(NSError* root) -> std::optional<Fault> {
+    struct Frame {
+        NSError* held;
+        NSArray<NSError*>* causes;
+        NSUInteger next{};
+    };
+    std::optional<Fault> worst;
+    std::unordered_set<const void*> active;
+    const auto enter = [&](NSError* held) {
+        active.insert((__bridge const void*)held);
+        return Frame{.held = held, .causes = held.underlyingErrors};
+    };
+    data::outcomes::walk(std::vector{enter(root)}, [&](std::vector<Frame> path) -> std::optional<std::vector<Frame>> {
+        auto& frame = path.back();
+        const auto fresh = [&](NSUInteger at) { return !active.contains((__bridge const void*)frame.causes[at]); };
+        auto children = std::views::iota(frame.next, frame.causes.count) | std::views::filter(fresh);
+        const auto follow = [&](NSUInteger at) {
+            frame.next = at + 1U;
+            path.push_back(enter(frame.causes[at]));
+        };
+        const auto finish = [&] {
+            worst = frame.next == 0U ? std::max(worst, reported_fault(frame.held)) : worst;
+            active.erase((__bridge const void*)frame.held);
+            path.pop_back();
+        };
+        children.empty() ? finish() : follow(children.front());
+        return path.empty() ? std::nullopt : std::optional{std::move(path)};
     });
+    return worst;
 }
 
 inline auto failure(NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::unexpected<Failure> {
     const auto reason = [&] {
-        switch (fault_of(error).value_or(Fault::unknown)) {
+        switch (filled(error).and_then(fault_of).value_or(Fault::unknown)) {
         case Fault::discarded:
             return Cause::interrupted;
         case Fault::out_of_memory:

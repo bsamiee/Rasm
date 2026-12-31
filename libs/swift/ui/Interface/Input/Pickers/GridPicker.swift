@@ -39,7 +39,7 @@ public struct GridPicker<ID: Hashable, Tiles: View>: View {
             let marked = slots.index(of: selection)
             Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
                 ForEach(tiles.enumerated().chunks(ofCount: columns), id: \.first?.offset) { row in GridRow { ForEach(row, id: \.offset) { index, tile in cell(tile, isSelected: index == marked) } } }
-            }.focusable(slots.offered.first != nil).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
+            }.focusable(slots.offered.first != nil, interactions: .activate).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
                 slots.step(delta, from: selection).map { id in $selection.commit(id) } != nil
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
@@ -49,7 +49,7 @@ public struct GridPicker<ID: Hashable, Tiles: View>: View {
         let (id, explain) = (tile.containerValues.tag(for: ID.self), tile.containerValues.unavailableOption)
         return Button {
             switch (explain, id) {
-            case (let explain?, _): explain()
+            case (let explain?, _): explain.value()
             case (nil, let id?): $selection.commit(id)
             case (nil, nil): ()
             }
@@ -102,15 +102,8 @@ private struct TileButtonStyle: ButtonStyle {
     }
 }
 
-private struct UnavailableOptionKey: ContainerValueKey { static var defaultValue: (@MainActor () -> Void)? { nil } }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ContainerValues {
-    var unavailableOption: (@MainActor () -> Void)? {
-        get { self[UnavailableOptionKey.self] }
-        set { self[UnavailableOptionKey.self] = newValue }
-    }
-}
+extension ContainerValues { @Entry var unavailableOption: Reference<@MainActor () -> Void>? }
 
-extension View { public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> some View { containerValue(\.unavailableOption, explain) } }
+extension View { public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> some View { containerValue(\.unavailableOption, Reference(explain)) } }

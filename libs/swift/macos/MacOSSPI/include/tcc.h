@@ -53,7 +53,7 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
 
 // --- [SERVICES]
 
-[[gnu::nothrow]] SPI_PROPERTY(tcc_service_identifier, name) static inline CFStringRef _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED {
+[[gnu::nothrow]] CF_SWIFT_NAME(getter:tcc_service_identifier.name(self:)) static inline CFStringRef _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED {
 #define TCC_SERVICE_SYMBOL(identifier, symbol) [[clang::weak_import]] extern const CFStringRef _Nullable kTCCService##symbol;
     TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_SYMBOL)
 #undef TCC_SERVICE_SYMBOL

@@ -1,5 +1,6 @@
 internal import AppKit
 internal import Color
+internal import Containers
 public import CoreGraphics
 internal import Desktop
 public import Effects
@@ -52,6 +53,8 @@ public enum RadialMenuPart: Equatable, Sendable {
     public var tickStrength: Float = 0.35
     public var stepStrength: Float = 0.25
     public var pointerStrength: Float = 0.5
+    public var pointerRadius: CGFloat? = nil
+    public var glassThickness: Float? = nil
     public var hdrBoost: Float = 0.15
     public var entryScale: Float = 0.84
     public var slotGap: CGFloat = 0
@@ -70,10 +73,14 @@ public enum RadialMenuPart: Equatable, Sendable {
         value.size = size.isPositiveFinite ? size : .zero
         (value.cornerRadius, value.thickness, value.rimIntensity, value.rippleAmplitude, value.rippleCyclesPerSecond, value.hdrBoost, value.glyphScaleRatio) = clampedHUDMetrics(
             cornerRadius, thickness, rimIntensity, rippleAmplitude, rippleCyclesPerSecond, hdrBoost, glyphScaleRatio)
-        value.rippleWidth = min(0.5, clampedHUDMetric(rippleWidth))
-        (value.tickStrength, value.stepStrength, value.pointerStrength) = (min(1, clampedHUDMetric(tickStrength)), min(1, clampedHUDMetric(stepStrength)), min(1, clampedHUDMetric(pointerStrength)))
+        value.rippleWidth = rippleWidth.clamped(to: 0...0.5, fallback: 0)
+        (value.tickStrength, value.stepStrength, value.pointerStrength) = (
+            tickStrength.clamped(to: 0...1, fallback: 0), stepStrength.clamped(to: 0...1, fallback: 0), pointerStrength.clamped(to: 0...1, fallback: 0)
+        )
         value.borderWidth = borderWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
-        value.entryScale = entryScale.isFinite ? min(max(entryScale, 0), 1) : 1
+        value.entryScale = entryScale.clamped(to: 0...1, fallback: 1)
+        value.pointerRadius = pointerRadius.flatMap { $0.isFinite ? max(0, $0) : nil }
+        value.glassThickness = glassThickness.flatMap { $0.isFinite ? max(0, $0) : nil }
         (value.slotGap, value.slotRounding, value.slotFlow) = clampedHUDMetrics(slotGap, slotRounding, slotFlow)
         return value
     }
@@ -98,7 +105,7 @@ public enum RadialMenuPart: Equatable, Sendable {
         case .cover:
             [
                 LayerBody(
-                    surface: light.glass(thickness: Float(thickness) / 4, strength: rimIntensity),
+                    surface: light.glass(thickness: glassThickness ?? Float(thickness) / 4, strength: rimIntensity),
                     styles: [.stroke(.lit(from: light.angle, shade: light.shade(or: 0.5), thickness: width, side: -1), opacity: rimIntensity)])
             ]
         case .hub: [LayerBody(surface: nil, styles: [.stroke(RegionLine(thickness: width))])]
@@ -109,11 +116,16 @@ public enum RadialMenuPart: Equatable, Sendable {
     func canvasSize(for metrics: RadialMetrics, sectors: [RadialSector], appearance: OverlayAppearance = .standard, pixelLength: CGFloat) -> CGSize {
         let reach = max(CGFloat(metrics.outerRadius), sectors.map { sector in CGFloat(sector.band.upperBound) }.max() ?? 0)
         let ring = effect_layer_region.ring(center: .zero, radii: 0...reach)
-        let steps = (1..<metrics.visibleSteps + 1).flatMap { index in [RadialMenuPart.step(index - 1), .tick(index)] }
-        let slots = sectors.flatMap { sector in [RadialMenuPart.slot(sector.id, isLit: false), .slot(sector.id, isLit: true)] }
-        let waves = metrics.visibleSteps > 0 ? [RadialMenuPart.waves(2 * metrics.outerRadius / metrics.ringStepWidth, toward: .zero)] : []
-        let layers = ([.ring, .pointer, .cover, .hub, .center] + slots + steps + waves).flatMap { part in appearance.menu(part, self) }
-        let thrown: CGFloat = layers.map { layer in RegionGroup(ring, layer: layer).spread() }.max() ?? 0
+        let context = EffectContext.idle.with { $0.pixelLength = pixelLength }
+        let count = metrics.visibleSteps
+        func spread(of part: RadialMenuPart) -> CGFloat { appearance.menu(part, self).lazy.map { layer in RegionGroup(ring, layer: layer).spread(in: context) }.max() ?? 0 }
+        let base = max(spread(of: .ring), spread(of: .cover), spread(of: .hub), spread(of: .center))
+        let pointer = spread(of: .pointer) + (pointerRadius ?? 2 * (borderWidth ?? pixelLength))
+        let steps = (0..<count).reduce(CGFloat.zero) { widest, index in max(widest, spread(of: .step(index)), spread(of: .tick(index + 1))) }
+        let thrown = sectors.reduce(max(base, pointer, steps)) { widest, sector in
+            let waves = count > 0 ? spread(of: .waves(2 * metrics.outerRadius / metrics.ringStepWidth, toward: .degrees(sector.angle - 90))) : 0
+            return max(widest, waves, spread(of: .slot(sector.id, isLit: false)), spread(of: .slot(sector.id, isLit: true)))
+        }
         let diameter = 2 * (reach + thrown + 2 * pixelLength)
         return CGSize(width: max(diameter, size.width), height: max(diameter, size.height))
     }
@@ -128,19 +140,15 @@ public enum RadialMenuPart: Equatable, Sendable {
     private let model: RadialMenuModel
     private let panel: SurfacePanel<ObservedRadialMenu>
     private var invocation: (menu: RadialMenuPresentation, accent: AdaptiveColor?)?
-    private var appeared: UUID?
-    private var placed: (menu: RadialMenuPresentation, size: CGSize)?
+    private var placed: (display: Desktop.Display, frame: CGRect, advanceRadius: Double?)?
 
     init(configuration: RadialMenuConfiguration = RadialMenuConfiguration(), appearance: OverlayAppearance = .standard, host: PanelHost = .live, send: @escaping @MainActor (RadialInput) -> Void) {
-        let clamped = configuration.clamped
-        self.configuration = clamped
+        self.configuration = configuration.clamped
         self.appearance = appearance
         self.send = send
         let model = RadialMenuModel()
         self.model = model
-        self.panel = SurfacePanel(profile: .hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(clamped.cornerRadius), interactive: true), host: host) {
-            ObservedRadialMenu(model: model)
-        }
+        panel = SurfacePanel(profile: .hudOverlay(), theme: appearance.theme ?? .system, host: host) { ObservedRadialMenu(model: model) }
     }
 
     func show(_ menu: RadialMenuPresentation, accent: AdaptiveColor? = nil) {
@@ -162,50 +170,57 @@ public enum RadialMenuPart: Equatable, Sendable {
     func extents(of policy: DesktopPolicy, on displays: [Desktop.Display]) -> [Desktop.Display.ID: CGSize] {
         let sectors = policy.radialSectors
         return Dictionary(
-            uniqueKeysWithValues: displays.map { display in
-                (display.id, configuration.canvasSize(for: policy.radialMetrics, sectors: sectors, appearance: appearance, pixelLength: 1 / display.drawingScale))
-            })
+            displays.filter(\.canPresent).map { display in
+                let style = resolved(on: display)
+                return (display.id, style.canvasSize(for: policy.radialMetrics, sectors: sectors, appearance: appearance, pixelLength: 1 / display.drawingScale))
+            }
+        ) { first, _ in first }
+    }
+
+    private func resolved(on display: Desktop.Display) -> RadialMenuConfiguration {
+        var resolved = configuration
+        resolved.borderWidth = configuration.borderWidth ?? appearance.environment(scale: display.drawingScale).hairlineWidth
+        return resolved
     }
 
     private func refresh() {
         switch (invocation, configuration.isHidden) {
-        case (let (menu, accent)?, false):
-            let id = appeared ?? menu.invocation
-            appeared = id
+        case (let (menu, accent)?, false) where !menu.display.isRetired && menu.display.quartzToAppKit != nil:
+            let configuration = resolved(on: menu.display)
+            let pixelLength = 1 / menu.display.drawingScale
+            let size = menu.canvasSize ?? configuration.canvasSize(for: menu.metrics, sectors: menu.sectors, appearance: appearance, pixelLength: pixelLength)
             let icons = (configuration.labels == .hidden ? [:] : menu.commands).mapKeyedValues { slot, command in configuration.slots[slot]?.icon ?? RadialIcon(command) }
             let authored = menu.selection.flatMap { _ in menu.selectedID.map { slot in configuration.slots[slot] } ?? configuration.center }
             let title = authored?.title ?? menu.selection.map { command in String(localized: command.title) } ?? String(localized: "No Window Action", bundle: .module)
             let respond: (RadialInput.Action) -> @MainActor () -> Void = { [send] action in { send(RadialInput(invocation: menu.invocation, action: action)) } }
-            let choices = menu.isLatched ? menu.commands.sorted { lhs, rhs in lhs.key < rhs.key } : []
+            let choices = menu.isLatched ? menu.sectors.compactMap { sector in menu.commands[sector.id].map { command in (sector.id, command) } } : []
             let content = RadialMenuOverlay.Content(
                 sectors: menu.sectors, litID: menu.selectedID, isSelected: menu.selection != nil, title: title, icon: authored?.icon ?? RadialIcon(menu.selection), slots: icons,
-                onTap: menu.canAdvance ? respond(.advance) : nil,
+                layout: (size, pixelLength), onTap: menu.canAdvance ? respond(.advance) : nil,
                 choices: choices.map { slot, command in .init(id: slot, title: configuration.slots[slot]?.title ?? String(localized: command.title), activate: respond(.activate(slot))) })
-            model.shown = (id, RadialMenuOverlay(menu.state, metrics: menu.metrics, configuration: configuration, appearance: appearance).showing(content), accent)
-            place(menu)
-        case (nil, _), (_, true):
-            (appeared, placed) = (nil, nil)
+            var overlay = RadialMenuOverlay(menu.state, metrics: menu.metrics, configuration: configuration, appearance: appearance)
+            overlay.content = content
+            model.shown = (menu.invocation, overlay, accent)
+            place(menu, in: size)
+        default:
+            placed = nil
             panel.dismiss(animated: false)
             model.shown = nil
         }
     }
 
-    private func place(_ menu: RadialMenuPresentation) {
-        let isPlaced = placed.map { placed in
-            (placed.menu.state.origin, placed.menu.metrics, placed.menu.canAdvance, placed.menu.display, placed.menu.sectors) == (
-                menu.state.origin, menu.metrics, menu.canAdvance, menu.display, menu.sectors
-            )
-        }
-        let size = isPlaced == true ? placed?.size : nil
-        let canvas = size ?? configuration.canvasSize(for: menu.metrics, sectors: menu.sectors, appearance: appearance, pixelLength: 1 / menu.display.drawingScale)
-        let frame = CGRect(origin: menu.state.origin, size: .zero).insetBy(dx: -canvas.width / 2, dy: -canvas.height / 2)
-        placed = (menu, canvas)
-        switch menu.display.quartzToAppKit {
-        case let transform? where size == nil || !panel.isPresented:
+    private func place(_ menu: RadialMenuPresentation, in size: CGSize) {
+        let frame = CGRect(origin: menu.state.origin, size: .zero).insetBy(dx: -size.width / 2, dy: -size.height / 2)
+        let next = (display: menu.display, frame: frame, advanceRadius: menu.canAdvance ? menu.metrics.commitRadius : nil)
+        switch menu.display.placement(of: frame) {
+        case let placement? where !panel.isPresented || !menu.display.configuration.isCurrentAttachment || placed.map({ $0 != next }) != false:
             panel.applyProfile(.hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(configuration.cornerRadius), interactive: menu.canAdvance))
             panel.setHitRegion { point, bounds in menu.canAdvance && hypot(point.x - bounds.midX, point.y - bounds.midY) <= menu.metrics.commitRadius }
-            panel.show(at: .frame(frame.applying(transform)), referenceScreen: menu.display.id.screen)
-        case .some, nil: ()
+            let shown = panel.show(at: .frame(placement.appKit), referenceScreen: menu.display.id.screen) && panel.isPresented && !menu.display.isRetired
+            placed = shown ? next : nil
+            (shown ? nil : panel)?.dismiss(animated: false)
+        case .some: ()
+        case nil: hide()
         }
     }
 }
@@ -243,12 +258,13 @@ private struct ObservedRadialMenu: View {
         var title: String
         var icon: RadialIcon?
         var slots: [Int: RadialIcon]
+        var layout: (size: CGSize, pixelLength: CGFloat)?
         var onTap: (@MainActor () -> Void)?
         var choices: [Choice] = []
     }
 
     @Init(.ignore) @Environment(\.motionPolicy) private var motionPolicy
-    @Init(.ignore) @Environment(\.theme) private var theme
+    @Init(.ignore) @Environment(\.theme) private var inheritedTheme
     @Init(.ignore) @Environment(\.hairlineWidth) private var hairline
     @Init(.ignore) @Environment(\.pixelLength) private var pixelLength
 
@@ -258,50 +274,53 @@ private struct ObservedRadialMenu: View {
     public var entrance: Double = 1
     public var appearance: OverlayAppearance = .standard
     public var onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
-    @Init(.ignore) private var content: Content? = nil
+    @Init(.ignore) fileprivate var content: Content? = nil
 
-    public var body: some View {
+    private var theme: Theme { appearance.theme ?? inheritedTheme }
+
+    public var body: some View { configuration.isHidden ? nil : menu }
+
+    private var menu: some View {
+        let drawn = content == nil ? resolved : configuration
         let content = content ?? described
-        let drawn = drawn
-        let size = drawn.canvasSize(for: metrics, sectors: content.sectors, appearance: appearance, pixelLength: pixelLength)
+        let pixel = content.layout?.pixelLength ?? pixelLength
+        let size = content.layout?.size ?? drawn.canvasSize(for: metrics, sectors: content.sectors, appearance: appearance, pixelLength: pixel)
+        let center = glyph(content, using: drawn)
+        let progress = entrance.clamped(to: 0...1, fallback: 1)
         let groups = state.groups(
             in: size, metrics: metrics, drawn, sectors: content.sectors, lit: content.litID, appearance: appearance, isSelected: content.isSelected, moves: motionPolicy.permitsMotion,
-            pixelLength: pixelLength)
-        ZStack {
+            pixelLength: pixel)
+        return ZStack {
             RegionSurface(groups, onPresentation: onPresentation).environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height).allowsHitTesting(false)
                 .accessibilityHidden(true)
-            ring(content).allowsHitTesting(false).accessibilityHidden(true)
+            ring(content, using: drawn).allowsHitTesting(false).accessibilityHidden(true)
             switch content.onTap {
             case let advance?:
-                Button(action: advance) { glyph(content).frame(width: 2 * metrics.commitRadius, height: 2 * metrics.commitRadius).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel(
+                Button(action: advance) { center.frame(width: 2 * metrics.commitRadius, height: 2 * metrics.commitRadius).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel(
                     Text("Advance Window Action", bundle: .module)
                 ).accessibilityValue(Text(content.title))
-            case nil: glyph(content).accessibilityLabel(Text(content.title)).allowsHitTesting(false)
+            case nil: center.accessibilityLabel(Text(content.title)).allowsHitTesting(false)
             }
         }.accessibilityActions { ForEach(content.choices) { choice in Button(choice.title, action: choice.activate) } }.scaleEffect(
-            CGFloat(drawn.entryScale) + (1 - CGFloat(drawn.entryScale)) * entrance
-        ).opacity(min(max(entrance, 0), 1))
+            CGFloat(drawn.entryScale) + (1 - CGFloat(drawn.entryScale)) * progress
+        ).opacity(progress).environment(\.theme, theme)
     }
 
-    private var drawn: RadialMenuConfiguration {
+    private var resolved: RadialMenuConfiguration {
         var drawn = configuration.clamped
         drawn.borderWidth = drawn.borderWidth ?? hairline
         return drawn
     }
 
     private var described: Content {
-        let slot = state.currentSlot.flatMap { slot in configuration.slots[slot] }
-        let shown = state.currentSlot == nil ? configuration.center : slot
-        let icons = configuration.labels == .hidden ? [:] : configuration.slots.filter { slot, _ in (0..<state.slotCount).contains(slot) }.compactMapValues { slot in slot.icon }
-        return Content(
-            sectors: RadialSector.ring((0..<state.slotCount).map(DesktopPolicy.RadialPlacement.slot), metrics: metrics), litID: state.currentSlot,
-            isSelected: state.currentSlot != nil || configuration.center != nil, title: shown?.title ?? "", icon: shown?.icon, slots: icons)
-    }
-
-    func showing(_ content: Content) -> Self {
-        var menu = self
-        menu.content = content
-        return menu
+        let shown = state.currentSlot.map { configuration.slots[$0] } ?? configuration.center
+        let count = state.slotCount
+        let slots = configuration.slots.filter { slot, _ in (0..<count).contains(slot) }
+        let icons = configuration.labels == .hidden ? [:] : slots.compactMapValues { $0.icon }
+        let distinct = 2 * Double.pi * metrics.outerRadius / Double(pixelLength)
+        let sector = { (index: Int) in RadialSector.slot(index, count: count, metrics: metrics) }
+        let sectors = Double(count) <= distinct ? (0..<count).map(sector) : Set(slots.keys).union([state.currentSlot].compactMap(\.self)).sorted().map(sector)
+        return Content(sectors: sectors, litID: state.currentSlot, isSelected: state.currentSlot != nil || configuration.center != nil, title: shown?.title ?? "", icon: shown?.icon, slots: icons)
     }
 
     fileprivate func entering(_ share: Double) -> Self {
@@ -310,13 +329,13 @@ private struct ObservedRadialMenu: View {
         return menu
     }
 
-    private func ring(_ content: Content) -> some View {
+    private func ring(_ content: Content, using configuration: RadialMenuConfiguration) -> some View {
         let thickness = min(CGFloat(metrics.outerRadius), configuration.thickness)
         let radius = CGFloat(metrics.outerRadius) - thickness / 2
         return ZStack {
             ForEach(content.sectors) { sector in
                 let place = sector.center(from: .zero)
-                content.slots[sector.id].map { icon in symbol(icon, side: thickness) }?.foregroundStyle(
+                content.slots[sector.id].map { icon in symbol(icon, side: thickness, ratio: configuration.glyphScaleRatio) }?.foregroundStyle(
                     content.isSelected && content.litID == sector.id ? theme.colors.primary : theme.colors.secondary
                 ).offset(x: place.x, y: place.y)
             }
@@ -326,18 +345,18 @@ private struct ObservedRadialMenu: View {
         }
     }
 
-    private func glyph(_ content: Content) -> some View {
+    private func glyph(_ content: Content, using configuration: RadialMenuConfiguration) -> some View {
         let side = min(theme.spacing.xl, metrics.outerRadius * 2)
         let isCentered = content.isSelected && content.litID == nil
-        return content.icon.map { icon in
-            symbol(icon, side: side).contentTransition(.symbolEffect(.replace)).symbolEffect(.drawOn, isActive: isCentered && motionPolicy.permitsMotion).foregroundStyle(theme.colors.primary)
-                .accessibilityLabel(Text(content.title))
+        return (configuration.labels == .hidden ? nil : content.icon).map { icon in
+            symbol(icon, side: side, ratio: configuration.glyphScaleRatio).contentTransition(.symbolEffect(.replace)).symbolEffect(.drawOn, isActive: isCentered && motionPolicy.permitsMotion)
+                .foregroundStyle(theme.colors.primary).accessibilityLabel(Text(content.title))
         }
     }
 
-    @ContentBuilder private func symbol(_ icon: RadialIcon, side: CGFloat) -> some View {
+    @ContentBuilder private func symbol(_ icon: RadialIcon, side: CGFloat, ratio: CGFloat) -> some View {
         switch icon {
-        case .symbol(let name): Image(systemName: name).font(.system(size: side * configuration.glyphScaleRatio, weight: .semibold)).accessibilityHidden(true)
+        case .symbol(let name): Image(systemName: name).font(.system(size: side * ratio, weight: .semibold)).accessibilityHidden(true)
         case .region(let region):
             Canvas { context, size in
                 let stroke = theme.spacing.xxs / 2
@@ -345,7 +364,7 @@ private struct ObservedRadialMenu: View {
                 let outline = Path(roundedRect: bounds, cornerRadius: theme.radii.control / 2)
                 context.fill(Path { path in path.addRect(region.denormalized(in: bounds).intersection(bounds)) }, with: .foreground)
                 context.stroke(outline, with: .foreground, lineWidth: stroke)
-            }.frame(width: side, height: side * configuration.glyphScaleRatio)
+            }.frame(width: side, height: side * ratio)
         }
     }
 }
@@ -391,8 +410,8 @@ private struct RadialShape {
 
 extension RadialMetrics {
     fileprivate var visibleSteps: Int {
-        let steps = ((outerRadius - innerRadius) / ringStepWidth).rounded(.up)
-        return ringStepWidth > 0 ? Int(exactly: min(max(steps, 0), 1024)) ?? 0 : 0
+        let steps = ringStepWidth.isFinite && ringStepWidth > 0 ? ((outerRadius - innerRadius) / ringStepWidth).rounded(.up) : 0
+        return Int(exactly: max(steps, 0)) ?? 0
     }
 }
 
@@ -424,16 +443,17 @@ extension RadialState {
             let whole = sector(slot, extent(slot))
             let (first, last) = (max(step(Double(ringIndex)), near), min(step(Double(ringIndex) + 1), outer))
             let inUse = isRoot(slot) && maxVisitedRing > 0 && first < last ? [PlacedPart(part: .step(ringIndex), regions: [sector(slot, first...last)])] : []
-            let ticks = (0..<(isRoot(slot) ? min(maxVisitedRing, metrics.visibleSteps) : 0)).compactMap { index -> PlacedPart? in
+            let visibleSteps = metrics.visibleSteps
+            let ticks = (0..<(isRoot(slot) ? min(max(0, maxVisitedRing), visibleSteps) : 0)).compactMap { index -> PlacedPart? in
                 let radius = step(Double(index) + 1)
                 let line = (radius - pixelLength / 2)...(radius + pixelLength / 2)
                 return near < radius && radius < outer ? PlacedPart(part: .tick(index + 1), regions: [sector(slot, line)]) : nil
             }
-            let ripples = moves && metrics.visibleSteps > 0 && configuration.rippleAmplitude > 0 && configuration.rippleWidth > 0 && configuration.rippleCyclesPerSecond > 0
+            let ripples = moves && visibleSteps > 0 && configuration.rippleAmplitude > 0 && configuration.rippleWidth > 0 && configuration.rippleCyclesPerSecond > 0
             let waves = ripples ? [PlacedPart(part: .waves(2 * metrics.outerRadius / metrics.ringStepWidth, toward: arc(slot, 0).middle), regions: [whole])] : []
             let place = CGPoint(x: center.x + accumulatedDelta.dx, y: center.y + accumulatedDelta.dy)
-            let dot = effect_layer_region.ring(center: place, radii: 0...(2 * (configuration.borderWidth ?? pixelLength)))
-            let pointer = (near...outer).contains(hypot(accumulatedDelta.dx, accumulatedDelta.dy)) ? [PlacedPart(part: .pointer, regions: [dot])] : []
+            let dot = effect_layer_region.ring(center: place, radii: 0...(configuration.pointerRadius ?? 2 * (configuration.borderWidth ?? pixelLength)))
+            let pointer = extent(slot).contains(hypot(accumulatedDelta.dx, accumulatedDelta.dy)) ? [PlacedPart(part: .pointer, regions: [dot])] : []
             return [[PlacedPart(part: .slot(slot.id, isLit: true), regions: [whole])], inUse, ticks, waves, pointer].flatMap(\.self)
         }
         let disc = { (radius: Double) in effect_layer_region.ring(center: center, radii: 0...CGFloat(radius)) }

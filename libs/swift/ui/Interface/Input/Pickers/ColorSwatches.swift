@@ -30,14 +30,14 @@ public struct ColorSwatchBar: View {
         FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
             ForEach(swatches.enumerated(), id: \.offset) { _, swatch in
                 Group {
-                    if let onSelect {
+                    switch onSelect {
+                    case let onSelect?:
                         Button {
                             onSelect(swatch)
                         } label: {
                             tile(swatch)
                         }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.control))
-                    } else {
-                        tile(swatch).focusable(isEnabled, interactions: .edit)
+                    case nil: tile(swatch).focusable(isEnabled, interactions: .edit)
                     }
                 }.copyable([swatch.color.swiftUIColor])
             }
@@ -54,7 +54,7 @@ public struct ColorSwatchBar: View {
                 .theme(border), in: theme.surfaceShape(.control), widthMultiplier: width
             ).overlay {
                 Image(systemName: "checkmark").font(theme.typography.caption2.weight(.bold)).foregroundStyle((swatch.color.prefersLightForeground ? PerceptualColor.white : .black).swiftUIColor)
-                    .opacity(size)
+                    .opacity(size).accessibilityHidden(true)
             }
             showsWeights ? weight?.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(.theme(.secondary)) : nil
         }.draggable(swatch.color.swiftUIColor).help(Text(verbatim: swatch.color.formatted(.hex))).accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(

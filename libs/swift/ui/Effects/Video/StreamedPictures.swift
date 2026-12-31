@@ -7,9 +7,16 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@TaggedCodable(tag: "kind") public enum PictureMotion: Sendable {
+@TaggedCodable(tag: "kind") public enum PictureMotion: Sendable, EffectInput {
     case picture(_ picture: FieldPicture, field: shading_motion_field? = nil)
     case field(_ field: Field)
+
+    var authoredColors: [EffectColor] {
+        switch self {
+        case .picture(let picture, _): picture.authoredColors
+        case .field(let field): field.authoredColors
+        }
+    }
 
     var drivers: EffectDriver {
         switch self {

@@ -1,12 +1,12 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 internal import DequeModule
 internal import Dispatch
 internal import Encoding
 internal import Foundation
+internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
@@ -16,7 +16,7 @@ internal import System
 protocol NativeObserver: Sendable {
     func add(_ name: CFString, on element: AXUIElement, context: UnsafeMutableRawPointer?) -> AXError
     func remove(_ name: CFString, on element: AXUIElement) -> AXError
-    func detach()
+    func detach() async
 }
 
 final class SharedObserver: Sendable {
@@ -27,30 +27,57 @@ final class SharedObserver: Sendable {
             let mode: String
         }
 
-        static let shared = Pool { process, runLoop throws(AccessibilityError) in try RunLoopObserver(process: process, runLoop: runLoop ?? (Pool.thread.runLoop, .commonModes)) }
-        private static let thread = DedicatedRunLoopThread(name: "Accessibility observation")
+        static let shared = Pool()
+        private static let thread = DedicatedRunLoopThread.Startup(name: "Accessibility observation")
 
-        fileprivate let create: @Sendable (ProcessInstance, (loop: CFRunLoop, mode: CFRunLoopMode)?) throws(AccessibilityError) -> any NativeObserver
+        private let create: (@Sendable (ProcessInstance, (loop: CFRunLoop, mode: CFRunLoopMode)?) throws(AccessibilityError) -> any NativeObserver)?
         private let observers = Mutex<[Key: (observer: SharedObserver, members: Int)]>([:])
 
-        init(create: @escaping @Sendable (ProcessInstance, (loop: CFRunLoop, mode: CFRunLoopMode)?) throws(AccessibilityError) -> any NativeObserver) { self.create = create }
+        init(create: (@Sendable (ProcessInstance, (loop: CFRunLoop, mode: CFRunLoopMode)?) throws(AccessibilityError) -> any NativeObserver)? = nil) { self.create = create }
+
+        fileprivate func attach(_ process: ProcessInstance, on runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)?, ready: Deferred<any NativeObserver, AccessibilityError>) {
+            let mode: CFRunLoopMode = runLoop?.mode ?? .commonModes
+            let attach: @Sendable () -> Void = { [create, requested = create == nil ? nil : runLoop, weak ready] in
+                let result = Result<any NativeObserver, AccessibilityError> { () throws(AccessibilityError) in
+                    try AccessibilityError.require(ready?.isResolved == false, .cancelled)
+                    return switch create {
+                    case let create?: try create(process, requested)
+                    case nil: try RunLoopObserver(process: process, runLoop: (CFRunLoopGetCurrent(), mode))
+                    }
+                }
+                switch (ready?.resolve(with: result), result) {
+                case (let attached, .success(let abandoned)) where attached != true: Task.detached { await abandoned.detach() }
+                default: break
+                }
+            }
+            switch runLoop {
+            case _ where create != nil: attach()
+            case let loop?:
+                CFRunLoopPerformBlock(loop.loop, loop.mode.rawValue, attach)
+                CFRunLoopWakeUp(loop.loop)
+            case nil: Self.thread.perform(attach)
+            }
+        }
 
         func join(_ process: ProcessInstance, on runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)?, for worker: ProcessRequests) -> SharedObserver {
             let key = Key(process: process, loop: runLoop.map { ObjectIdentifier($0.loop) }, mode: (runLoop?.mode ?? .commonModes).rawValue as String)
             return observers.withLock { held in
-                let (observer, members) = held[key] ?? (SharedObserver(key: key, runLoop: runLoop, pool: self, retirement: worker.makeRetirement()), 0)
+                let existing = held[key].flatMap { $0.observer.ready.result?.failure == nil ? $0 : nil }
+                let (observer, members) = existing ?? (SharedObserver(key: key, runLoop: runLoop, pool: self, local: process.pid == worker.calls.localPID), 0)
                 held[key] = (observer, members + 1)
                 return observer
             }
         }
 
-        fileprivate func leave(_ observer: SharedObserver) {
-            let last = observers.withLock { held in
-                let members = held[observer.key]?.members ?? 1
-                held[observer.key] = members > 1 ? (observer, members - 1) : nil
-                return members > 1 ? nil : observer
+        fileprivate func leave(_ observer: SharedObserver) -> Bool {
+            observers.withLock { held in
+                switch held[observer.key] {
+                case let current? where current.observer === observer:
+                    held[observer.key] = current.members == 1 ? nil : (observer, current.members - 1)
+                    return current.members == 1
+                default: return false
+                }
             }
-            last?.detach()
         }
     }
 
@@ -58,13 +85,14 @@ final class SharedObserver: Sendable {
         let worker: ProcessRequests
         var owner: ProcessInstance?
         let timeout: Duration?
+        var isRetiring = false
     }
 
     struct Member: Sendable {
-        let id: UUID
+        let id = UUID()
+        let active = DispatchGroup()
         let element: AXElementHandle
         let sender: Sender
-        let receive: @Sendable (ElementNotification<AXElementHandle>, _ ticket: Int) -> Void
     }
 
     struct Target: Hashable, Sendable {
@@ -76,12 +104,20 @@ final class SharedObserver: Sendable {
         let target: Target
         let start: ContinuousClock.Instant
         let end: ContinuousClock.Instant?
+        let now: @Sendable () -> ContinuousClock.Instant
+        var generation: UUID?
         let reply = Deferred<AXError, AccessibilityError>()
 
         var id: ObjectIdentifier { ObjectIdentifier(reply) }
 
-        @discardableResult func settle(_ answer: Result<AXError, AccessibilityError>, at now: ContinuousClock.Instant) -> Bool {
-            let isTimely = end.map { now < $0 } ?? true
+        var expired: Bool { end.map { now() >= $0 } == true }
+
+        func interrupt(_ cause: AccessibilityError, submitted: Bool) {
+            reply.resolve(with: .failure(submitted ? .unansweredMayHaveRun : expired ? .system(.timedOut) : cause))
+        }
+
+        @discardableResult func settle(_ answer: Result<AXError, AccessibilityError>) -> Bool {
+            let isTimely = !expired
             return reply.resolve(with: isTimely ? answer : .failure(.unansweredMayHaveRun)) && isTimely
         }
     }
@@ -103,11 +139,7 @@ final class SharedObserver: Sendable {
 
         struct Ticket: Sendable {
             let number: Int
-            var change: Change?
-            var isLive = false
-
-            var isHeld: Bool { isLive || change != nil }
-            var lapsed: Self { Self(number: number) }
+            let change: Change?
         }
 
         let element: AXElementHandle
@@ -116,126 +148,165 @@ final class SharedObserver: Sendable {
         var phase = Phase.preparing
         var isDestroyed = false
         var tickets: [UUID: Ticket] = [:]
-
-        var isHeld: Bool { tickets.values.contains(where: \.isHeld) }
+        var owedBy: UUID?
+        var retirement: Change?
 
         mutating func release(_ id: UUID) -> Bool {
-            let isShared = tickets.contains { $0.key != id && $0.value.isHeld }
-            tickets[id] = isShared ? nil : tickets[id]?.lapsed
-            return tickets[id] != nil
+            let last = tickets.removeValue(forKey: id) != nil && tickets.isEmpty
+            owedBy = last ? id : owedBy
+            return owedBy == id && !isDestroyed && phase != .preparing
         }
     }
 
     private struct State: Sendable {
-        var members: [UUID: (member: Member, arrivals: Deque<Arrival>)] = [:]
+        var members: [UUID: (member: Member, handler: @Sendable (ElementNotification<AXElementHandle>, Int) -> Void, arrivals: Deque<Arrival>, targets: OrderedSet<Target>)] = [:]
         var targets: [Target: Registration] = [:]
         private var issued = 0
 
-        mutating func join(_ change: Change, as id: UUID) throws(AccessibilityError) -> AXError? {
-            let registration = targets[change.target]
-            issued += 1
+        mutating func apply(_ change: Change, as id: UUID, adding: Bool) throws(AccessibilityError) -> AXError? {
+            let target = change.target
+            let registration = targets[target]
+            let acquired = registration?.tickets[id] != nil
             switch (change.reply.result, registration?.phase) {
             case (let settled?, _): return try settled.get()
             case _ where members[id] == nil: throw .cancelled
+            case _ where change.expired: throw .system(.timedOut)
+            case _ where !adding: return relinquish(target, as: id) ? nil : acquired ? .success : .notificationNotRegistered
             case _ where registration?.isDestroyed == true: throw .notOpen
-            case (nil, .confirmed?):
-                let ticket = registration?.tickets[id].flatMap { $0.isLive ? $0 : nil }
-                targets[change.target]?.tickets[id] = ticket ?? Registration.Ticket(number: issued, isLive: true)
-                return ticket == nil ? .success : .notificationAlreadyRegistered
-            case (nil, .uncertain?) where registration?.isHeld == true: return .cannotComplete
-            case (nil, .preparing?), (nil, .adding?):
-                targets[change.target]?.tickets[id] = Registration.Ticket(number: issued, change: change)
-                return nil
-            default: return nil
+            case _ where registration?.tickets.values.contains(where: { $0.change?.expired != true }) != true: return nil
+            case (nil, .confirmed?) where acquired: return .notificationAlreadyRegistered
+            case (nil, .uncertain?): return .cannotComplete
+            default: return acquire(change, as: id)
             }
         }
 
-        mutating func prepare(_ registration: Registration, for change: Change, as id: UUID) {
+        @discardableResult mutating func acquire(_ change: Change, as id: UUID) -> AXError? {
             issued += 1
-            targets[change.target] = registration
-            targets[change.target]?.tickets[id] = Registration.Ticket(number: issued, change: change)
+            let confirmed = targets[change.target]?.phase == .confirmed
+            members[id]?.targets.append(change.target)
+            targets[change.target]?.tickets[id] = Registration.Ticket(number: issued, change: confirmed ? nil : change)
+            (confirmed ? change.reply : nil)?.resolve(.success)
+            return confirmed ? .success : nil
         }
 
         mutating func submit(_ change: Change, as id: UUID) throws(AccessibilityError) {
             let registration = targets[change.target]
             try AccessibilityError.require(registration?.isDestroyed == false, .notOpen)
             try AccessibilityError.require(members[id] != nil && registration?.tickets[id]?.change?.id == change.id, .cancelled)
+            try AccessibilityError.require(!change.expired, .system(.timedOut))
             targets[change.target]?.phase = .adding
         }
 
-        mutating func answer(_ target: Target, _ status: AXError, at now: ContinuousClock.Instant) {
+        mutating func answer(_ target: Target, _ status: AXError) {
+            let retirement = targets[target]?.retirement
+            retirement.flatMap { $0.expired ? $0 : nil }?.reply.resolve(with: .failure(.unansweredMayHaveRun))
             let answer: Result<AXError, AccessibilityError> = status == .notificationAlreadyRegistered ? .failure(.accessibility(AccessibilityStatus(status))) : .success(status)
-            let tickets = targets[target]?.tickets.mapValues { Registration.Ticket(number: $0.number, isLive: $0.change?.settle(answer, at: now) == true) }
-            targets[target]?.tickets = tickets ?? [:]
+            let pending = targets[target]?.tickets ?? [:]
+            let accepted: [UUID: Registration.Ticket] = pending.compactMapValues { ticket in ticket.change?.settle(answer) == true ? Registration.Ticket(number: ticket.number, change: nil) : nil }
+            let owner = accepted.isEmpty ? pending.min { left, right in left.value.number < right.value.number }?.key : nil
+            let previous = targets[target]?.owedBy
+            targets[target]?.owedBy = owner ?? previous
+            pending.keys.filter { accepted[$0] == nil && $0 != owner }.forEach { members[$0]?.targets.remove(target) }
+            targets[target]?.tickets = accepted
             targets[target]?.phase = status == .success ? .confirmed : .uncertain
-            targets[target] = status == .success || status == .cannotComplete ? targets[target] : nil
+            switch status {
+            case .success, .cannotComplete: targets[target].flatMap { $0.tickets.isEmpty ? $0.callback : nil }?.cancel()
+            default: discard(target)
+            }
         }
 
-        mutating func discard(_ target: Target) { targets[target] = targets[target].flatMap { $0.phase == .preparing ? nil : $0 } }
+        mutating func discard(_ target: Target) {
+            let removed = targets.removeValue(forKey: target)
+            removed?.tickets.keys.forEach { members[$0]?.targets.remove(target) }
+            switch removed?.owedBy {
+            case let owner?: members[owner]?.targets.remove(target)
+            case nil: break
+            }
+        }
+
+        private mutating func relinquish(_ target: Target, as id: UUID) -> Bool {
+            let owed = targets[target]?.release(id) == true
+            let empty = targets[target].flatMap { $0.tickets.isEmpty ? $0 : nil }
+            empty?.callback.cancel()
+            switch empty {
+            case let registration? where registration.isDestroyed: discard(target)
+            default: break
+            }
+            _ = owed ? nil : members[id]?.targets.remove(target)
+            return owed
+        }
 
         mutating func interrupt(_ change: Change, as id: UUID, cause: AccessibilityError) {
             let registration = targets[change.target]
             let waiting = registration?.tickets[id].flatMap { $0.change?.id == change.id ? $0 : nil }
             let isSubmitted = waiting != nil && registration?.phase == .adding || registration?.phase == .removing(change.id)
-            targets[change.target]?.tickets[id] = waiting == nil ? registration?.tickets[id] : isSubmitted ? waiting?.lapsed : nil
-            change.reply.resolve(with: .failure(isSubmitted ? .unansweredMayHaveRun : cause))
+            switch waiting {
+            case .some: _ = relinquish(change.target, as: id)
+            case nil: break
+            }
+            change.interrupt(cause, submitted: isSubmitted)
         }
 
-        mutating func withdraw(_ id: UUID, cause: AccessibilityError) -> [Target] {
-            members[id] = nil
-            let held = targets.compactMap { target, registration in registration.tickets[id].map { (target: target, ticket: $0) } }
-            held.compactMap(\.ticket.change).forEach { interrupt($0, as: id, cause: cause) }
-            return held.sorted { left, right in left.ticket.number < right.ticket.number }.map(\.target).filter { targets[$0]?.release(id) == true }
-        }
-
-        mutating func release(_ change: Change, as id: UUID) throws(AccessibilityError) -> AXError? {
-            let isAcquired = targets[change.target]?.tickets[id] != nil
-            switch change.reply.result {
-            case let settled?: return try settled.get()
-            case nil:
-                let isOwed = targets[change.target]?.release(id) == true
-                return isOwed ? nil : isAcquired ? .success : .notificationNotRegistered
+        mutating func withdraw(_ member: Member, cause: AccessibilityError, start: ContinuousClock.Instant, end: ContinuousClock.Instant) -> [Change] {
+            let id = member.id
+            let held = members.removeValue(forKey: id)?.targets ?? []
+            return held.compactMap { target in
+                targets[target]?.tickets[id]?.change?.interrupt(cause, submitted: targets[target]?.phase == .adding)
+                return (relinquish(target, as: id) ? targets[target]?.generation : nil).map { generation in
+                    let change = Change(target: target, start: start, end: end, now: member.sender.worker.currentInstant, generation: generation)
+                    targets[target]?.retirement = change
+                    return change
+                }
             }
         }
 
-        mutating func installation(of target: Target) -> AXElementHandle? {
-            targets[target] = targets[target].flatMap { $0.isDestroyed && !$0.isHeld ? nil : $0 }
-            return targets[target].flatMap { $0.isDestroyed ? nil : $0.element }
+        func installation(for change: Change) -> AXElementHandle? {
+            targets[change.target].flatMap { registration in
+                let matches = change.generation.map { $0 == registration.generation } ?? true
+                return matches && !registration.isDestroyed && registration.tickets.isEmpty && !change.reply.isResolved ? registration.element : nil
+            }
         }
 
-        mutating func dismiss(_ change: Change) throws(AccessibilityError) -> Registration? {
-            let registration = targets[change.target]
-            try AccessibilityError.require(!change.reply.isResolved, .cancelled)
-            try AccessibilityError.require(registration?.isDestroyed == false, .notOpen)
-            targets[change.target]?.phase = registration?.isHeld == true ? .confirmed : .removing(change.id)
-            return registration.flatMap { $0.isHeld ? nil : $0 }
+        mutating func dismiss(_ change: Change) throws(AccessibilityError) {
+            try AccessibilityError.require(installation(for: change) != nil, .notOpen)
+            try AccessibilityError.require(!change.expired, .system(.timedOut))
+            targets[change.target]?.phase = .removing(change.id)
         }
 
-        mutating func dismissed(_ change: Change, _ status: AXError, at now: ContinuousClock.Instant) {
-            change.settle(.success(status), at: now)
+        mutating func dismissed(_ change: Change, _ status: AXError) {
+            change.settle(.success(status))
+            targets[change.target]?.retirement?.settle(.success(status))
             targets[change.target]?.phase = .uncertain
-            targets[change.target] = status.confirmsNotificationRemoval || targets[change.target]?.isDestroyed == true ? nil : targets[change.target]
+            switch targets[change.target] {
+            case let registration? where status.confirmsNotificationRemoval || registration.isDestroyed: discard(change.target)
+            default: break
+            }
         }
 
         func expire(_ change: Change) {
+            let current = targets[change.target]
             let reason: AccessibilityError =
-                switch targets[change.target]?.phase {
+                switch current?.phase {
+                case _ where current?.generation != change.generation || current?.isDestroyed == true: .notOpen
                 case .adding?, .removing?: .unansweredMayHaveRun
                 default: .system(.timedOut)
                 }
             change.reply.resolve(with: .failure(reason))
         }
 
-        mutating func receive(
-            _ notice: Deferred<ElementNotification<AXElementHandle>, Never>, destroying element: AXElementHandle?, on target: Target, generation: UUID
-        ) -> (recipients: [UUID]?, workers: [ProcessRequests])? {
+        mutating func receive(_ notice: Deferred<ElementNotification<AXElementHandle>, Never>, destroying element: AXElementHandle?, on target: Target, generation: UUID) -> [UUID]? {
             switch targets[target] {
-            case let registration? where registration.generation == generation:
-                let held = registration.tickets.filter(\.value.isHeld)
+            case let registration?
+            where registration.generation == generation && !registration.isDestroyed && !registration.tickets.isEmpty && (registration.phase == .adding || registration.phase == .confirmed):
+                let held = registration.tickets
                 held.forEach { id, ticket in members[id]?.arrivals.append(Arrival(notice: notice, target: target, ticket: ticket.number)) }
-                let retired = element.map { element in targets.keys.filter { $0.element == element } } ?? []
-                retired.forEach { targets[$0]?.isDestroyed = true }
-                return (held.isEmpty ? nil : Array(held.keys), element == nil ? [] : members.values.map(\.member.sender.worker))
+                switch element {
+                case let element?:
+                    targets.keys.filter { $0.element == element }.forEach { targets[$0]?.isDestroyed = true }
+                    ProcessRequests.destroy(element, forgottenBy: members.values.map(\.member.sender.worker))
+                case nil: break
+                }
+                return Array(held.keys)
             default: return nil
             }
         }
@@ -253,7 +324,20 @@ final class SharedObserver: Sendable {
         func delivers(_ ticket: Int, on target: Target, to id: UUID) -> Bool {
             let registration = targets[target]
             let held = registration?.tickets[id]
-            return registration?.phase == .confirmed && held?.isLive == true && held?.number == ticket && (registration?.isDestroyed == false || target.name == .uiElementDestroyed)
+            return registration?.phase == .confirmed && held?.number == ticket && (registration?.isDestroyed == false || target.name == .uiElementDestroyed)
+        }
+
+        func acquire(_ arrival: Arrival, for id: UUID) -> (@Sendable () -> Void)? {
+            switch (members[id], arrival.notice.result) {
+            case (let subscriber?, .success(var notice)?) where delivers(arrival.ticket, on: arrival.target, to: id):
+                notice.target = subscriber.member.element
+                subscriber.member.active.enter()
+                return { [notice, active = subscriber.member.active, receive = subscriber.handler] in
+                    defer { active.leave() }
+                    receive(notice, arrival.ticket)
+                }
+            default: return nil
+            }
         }
     }
 
@@ -264,23 +348,23 @@ final class SharedObserver: Sendable {
     private let pool: Pool
     private let queue: DispatchSerialQueue
     private let delivery = DispatchSerialQueue(label: String(reflecting: Arrival.self), qos: .userInitiated)
-    private let retirement: ProcessRequests
     private let state = Mutex(State())
     private let turns = AsyncLock(keyedBy: AXElementHandle.self)
+    private let withdrawals = DispatchGroup()
 
-    private init(key: Pool.Key, runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)?, pool: Pool, retirement: ProcessRequests) {
-        (self.key, self.pool, self.retirement) = (key, pool, retirement)
-        queue = DispatchSerialQueue(label: String(reflecting: Self.self), qos: .userInitiated, target: key.process.pid == retirement.calls.localPID ? .main : nil)
-        queue.async { [ready] in ready.resolve(with: Result { () throws(AccessibilityError) in try pool.create(key.process, runLoop) }) }
+    private init(key: Pool.Key, runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)?, pool: Pool, local: Bool) {
+        (self.key, self.pool) = (key, pool)
+        queue = DispatchSerialQueue(label: String(reflecting: Self.self), qos: .userInitiated, target: local ? .main : nil)
+        queue.async { [ready] in pool.attach(key.process, on: runLoop, ready: ready) }
     }
 
     // --- [MEMBERSHIP]
 
-    func admit(_ member: Member) { state.withLock { $0.members[member.id] = (member, []) } }
+    func admit(_ member: Member, receiving handler: @escaping @Sendable (ElementNotification<AXElementHandle>, Int) -> Void) { state.withLock { $0.members[member.id] = (member, handler, [], []) } }
 
     func receives(_ name: NSAccessibility.Notification, for member: Member) -> Bool {
         let registration = state.withLock { $0.targets[Target(element: member.element, name: name)] }
-        return registration?.phase == .confirmed && registration?.isDestroyed == false && registration?.tickets[member.id]?.isLive == true
+        return registration?.phase == .confirmed && registration?.isDestroyed == false && registration?.tickets[member.id] != nil
     }
 
     func delivers(_ ticket: Int, of name: NSAccessibility.Notification, to member: Member) -> Bool {
@@ -293,117 +377,143 @@ final class SharedObserver: Sendable {
     }
 
     func withdraw(_ member: Member, throwing cause: AccessibilityError) -> @Sendable () async -> [(name: NSAccessibility.Notification, result: Result<AXError, AccessibilityError>)] {
-        let (start, timeout) = (retirement.currentInstant(), member.sender.worker.policy.cleanupTimeout(for: member.sender.timeout))
-        let removals = state.withLock { $0.withdraw(member.id, cause: cause) }.map { Change(target: $0, start: start, end: start.advanced(by: timeout)) }
-        return { [self] in await retire(removals, within: timeout, until: start.advanced(by: timeout)) }
-    }
-
-    private func retire(_ removals: [Change], within timeout: Duration, until end: ContinuousClock.Instant) async -> [(name: NSAccessibility.Notification, result: Result<AXError, AccessibilityError>)]
-    {
+        let worker = member.sender.worker
+        let (start, timeout) = (worker.currentInstant(), worker.policy.cleanupTimeout(for: member.sender.timeout))
+        let end = start.advanced(by: timeout)
+        withdrawals.enter()
+        let (removals, released) = state.withLock { held in
+            let released = held.members[member.id]
+            return (held.withdraw(member, cause: cause, start: start, end: end), released)
+        }
+        extendLifetime(released)
+        let detach = pool.leave(self) ? ready : nil
+        detach?.resolve(with: .failure(.cancelled))
         let done = Deferred<Void, Never>()
-        Task { [self] in
-            await Dictionary(grouping: removals, by: \.target.element).concurrentForEach { [self] group in
-                _ = try? await turns.withLock(for: group.key) { await clear(group.value, through: Sender(worker: retirement, timeout: timeout)) }
+        Task.detached { [self] in
+            switch removals.first {
+            case let first?: _ = try? await turns.withLock(for: first.target.element) { await clean(removals, with: worker, timeout: timeout) }
+            case nil: break
             }
-            done.resolve()
-            pool.leave(self)
-        }
-        _ = await retirement.waitUntil(end) { await done.outcome() != nil }
-        return removals.compactMap { change in
-            state.withLock { $0.expire(change) }
-            return switch change.reply.result {
-            case nil, .failure(.noSuchProcess)?, .failure(.notOpen)?: nil
-            case let result?: (change.target.name, result)
+            withdrawals.leave()
+            switch detach?.result {
+            case .success(let native)?:
+                withdrawals.notify(queue: .global()) {
+                    Task {
+                        await native.detach()
+                        done.resolve()
+                    }
+                }
+            default: done.resolve()
             }
         }
-    }
-
-    private func detach() { queue.async { [ready] in ready.result?[case: \.success]?.detach() } }
-
-    // --- [REGISTRATION]
-
-    func apply(_ change: Change, adding isAddition: Bool, for member: Member) async {
-        let outcome = await Result { () async throws(AccessibilityError) in try await isAddition ? add(change, for: member) : remove(change, for: member) }
-        change.reply.resolve(with: outcome)
-    }
-
-    private func join(_ change: Change, for member: Member) throws(AccessibilityError) -> AXError? { try state.withLock { held throws(AccessibilityError) in try held.join(change, as: member.id) } }
-
-    private func add(_ change: Change, for member: Member) async throws(AccessibilityError) -> AXError {
-        switch try join(change, for: member) {
-        case let settled?: return settled
-        case nil:
-            return try await turns.withLock(for: member.element) { () async throws(AccessibilityError) in
-                switch try join(change, for: member) {
-                case let settled?: return settled
-                case nil:
-                    try await reconcile(change, for: member)
-                    return try await install(change, for: member)
+        return { [self] in
+            _ = await worker.waitUntil(end) { await done.outcome() != nil }
+            return removals.compactMap { change in
+                state.withLock { $0.expire(change) }
+                return switch change.reply.result {
+                case nil, .failure(.noSuchProcess)?, .failure(.notOpen)?: nil
+                case let result?: (change.target.name, result)
                 }
             }
         }
     }
 
-    private func reconcile(_ change: Change, for member: Member) async throws(AccessibilityError) {
-        let removal = Change(target: change.target, start: change.start, end: change.end)
-        await clear([removal], through: member.sender)
-        let owed = removal.reply.result.flatMap { $0 == .failure(.notOpen) ? nil : $0 }
-        let status = try owed?.get() ?? .success
-        try AccessibilityError.require(status.confirmsNotificationRemoval, .accessibility(AccessibilityStatus(status)))
+    // --- [REGISTRATION]
+
+    func apply(_ change: Change, adding isAddition: Bool, for member: Member) async {
+        func claim() throws(AccessibilityError) -> AXError? { try state.withLock { held throws(AccessibilityError) in try held.apply(change, as: member.id, adding: isAddition) } }
+        let outcome = await Result { () async throws(AccessibilityError) -> AXError in
+            try member.sender.worker.check(member.sender.owner)
+            try AccessibilityError.require(!change.expired, .system(.timedOut))
+            let shared = isAddition ? try claim() : nil
+            return switch shared {
+            case let settled?: settled
+            case nil:
+                try await turns.withLock(for: member.element) { () async throws(AccessibilityError) in
+                    switch try claim() {
+                    case let settled?: return settled
+                    case nil where isAddition: return try await install(change, for: member)
+                    case nil:
+                        await clear([change], through: member.sender)
+                        return try change.reply.result.required(or: .missing).get()
+                    }
+                }
+            }
+        }
+        change.reply.resolve(with: outcome)
     }
 
     private func install(_ change: Change, for member: Member) async throws(AccessibilityError) -> AXError {
         let (generation, target) = (UUID(), change.target)
+        switch state.withLock({ $0.targets[target]?.generation }) {
+        case let prior?:
+            let removal = Change(target: target, start: change.start, end: change.end, now: change.now, generation: prior)
+            await clear([removal], through: member.sender)
+            let status = try removal.reply.result.required(or: .missing).get()
+            try AccessibilityError.require(status.confirmsNotificationRemoval, AccessibilityError(status, process: key.process, call: .action))
+        case nil: break
+        }
         let callback = Self.callbacks.register { [weak self] element, name, info in self?.receive(element, name: name, info: info, on: target, generation: generation) }
-        state.withLock { $0.prepare(Registration(element: member.element, generation: generation, callback: callback), for: change, as: member.id) }
-        defer { state.withLock { $0.discard(target) } }
-        return try await submit(on: member.element, through: member.sender, startingAt: change.start) { [self] native throws(AccessibilityError) in
+        try state.withLock { held throws(AccessibilityError) in
+            try AccessibilityError.require(held.members[member.id] != nil && !change.reply.isResolved, .cancelled)
+            held.targets[target] = Registration(element: member.element, generation: generation, callback: callback)
+            held.acquire(change, as: member.id)
+        }
+        defer {
+            state.withLock { held in
+                switch held.targets[target]?.phase {
+                case .preparing?: held.discard(target)
+                default: break
+                }
+            }
+            flush()
+        }
+        let answer = try await submit(on: member.element, through: member.sender, startingAt: change.start) { [self] native throws(AccessibilityError) in
             try ProcessRequests.send(member.element.element, call: .action, until: change.end) { () throws(AccessibilityError) in
                 try state.withLock { held throws(AccessibilityError) in try held.submit(change, as: member.id) }
                 let answer = unsafe native.add(target.name.rawValue as CFString, on: member.element.element, context: callback.context)
-                state.withLock { $0.answer(target, answer, at: member.sender.worker.currentInstant()) }
-                flush()
+                state.withLock { $0.answer(target, answer) }
                 return answer
             }
         }
+        let unclaimed = state.withLock { held in held.targets[target]?.owedBy.flatMap { held.members[$0]?.member.sender } }
+        switch unclaimed {
+        case let sender?:
+            let worker = sender.worker
+            let timeout = worker.policy.cleanupTimeout(for: sender.timeout)
+            let start = worker.currentInstant()
+            let removal = Change(target: target, start: start, end: start.advanced(by: timeout), now: worker.currentInstant, generation: generation)
+            await Task.detached { [self] in await clean([removal], with: worker, timeout: timeout) }.value
+        case nil: break
+        }
+        return answer
     }
 
-    private func remove(_ change: Change, for member: Member) async throws(AccessibilityError) -> AXError {
-        try await turns.withLock(for: member.element) { () async throws(AccessibilityError) in
-            switch try state.withLock({ held throws(AccessibilityError) in try held.release(change, as: member.id) }) {
-            case let settled?: return settled
-            case nil:
-                await clear([change], through: member.sender)
-                return try change.reply.result.required(or: .missing).get()
-            }
-        }
+    private func clean(_ removals: [Change], with worker: ProcessRequests, timeout: Duration) async {
+        let retiring = worker.makeRetirement()
+        defer { retiring.shutdown() }
+        await clear(removals, through: Sender(worker: retiring, timeout: timeout, isRetiring: true))
     }
 
     private func clear(_ changes: [Change], through sender: Sender) async {
-        let installed = state.withLock { held in changes.map { (change: $0, element: held.installation(of: $0.target)) } }
+        let installed = state.withLock { held in changes.map { (change: $0, element: held.installation(for: $0)) } }
         await Dictionary(grouping: installed) { $0.element.map { ObjectIdentifier($0.element) } }.values.concurrentForEach { [self] group in
             let outcome = await Result { () async throws(AccessibilityError) in
                 let element = try group[0].element.required(or: .notOpen)
                 try await submit(on: element, through: sender, startingAt: group[0].change.start) { [self] native in
-                    group.forEach { change, _ in
-                        change.reply.resolve(with: Result { () throws(AccessibilityError) in try dismiss(change, on: element, from: native, at: sender.worker.currentInstant) })
-                    }
+                    group.forEach { change, _ in change.reply.resolve(with: Result { () throws(AccessibilityError) in try dismiss(change, on: element, from: native) }) }
                 }
             }
             group.forEach { change, _ in change.reply.resolve(with: outcome.flatMap { _ in .failure(.missing) }) }
         }
     }
 
-    private func dismiss(_ change: Change, on element: AXElementHandle, from native: any NativeObserver, at now: () -> ContinuousClock.Instant) throws(AccessibilityError) -> AXError {
+    private func dismiss(_ change: Change, on element: AXElementHandle, from native: any NativeObserver) throws(AccessibilityError) -> AXError {
         try ProcessRequests.send(element.element, call: .action, until: change.end) { () throws(AccessibilityError) in
-            switch try state.withLock({ held throws(AccessibilityError) in try held.dismiss(change) }) {
-            case nil: return .success
-            case let registration?:
-                registration.callback.cancel()
-                let answer = native.remove(change.target.name.rawValue as CFString, on: element.element)
-                state.withLock { $0.dismissed(change, answer, at: now()) }
-                return answer
-            }
+            try state.withLock { held throws(AccessibilityError) in try held.dismiss(change) }
+            let answer = native.remove(change.target.name.rawValue as CFString, on: element.element)
+            state.withLock { $0.dismissed(change, answer) }
+            return answer
         }
     }
 
@@ -411,7 +521,7 @@ final class SharedObserver: Sendable {
         on element: AXElementHandle, through sender: Sender, startingAt start: ContinuousClock.Instant, _ operation: @escaping @Sendable (any NativeObserver) throws(AccessibilityError) -> Value
     ) async throws(AccessibilityError) -> Value {
         let native = try ready.result.required(or: .notOpen).get()
-        let options = RequestOptions(ignoresCircuit: sender.worker === retirement, call: .action, timeout: sender.timeout, start: start, registrar: queue, target: element, owner: sender.owner)
+        let options = RequestOptions(ignoresCircuit: sender.isRetiring, call: .action, timeout: sender.timeout, start: start, registrar: queue, target: element, owner: sender.owner)
         return try await sender.worker.perform(options) { () throws(AccessibilityError) in try operation(native) }
     }
 
@@ -420,12 +530,7 @@ final class SharedObserver: Sendable {
     private func receive(_ element: AXUIElement, name: CFString, info: CFDictionary, on target: Target, generation: UUID) {
         let notice = Deferred<ElementNotification<AXElementHandle>, Never>()
         let destroyed = NSAccessibility.Notification(rawValue: name as String) == .uiElementDestroyed ? AXElementHandle(element) : nil
-        let reception = state.withLock { $0.receive(notice, destroying: destroyed, on: target, generation: generation) }
-        switch (destroyed, reception) {
-        case (let sender?, let reception?): ProcessRequests.destroy(sender, forgottenBy: reception.workers)
-        default: ()
-        }
-        switch reception?.recipients {
+        switch state.withLock({ $0.receive(notice, destroying: destroyed, on: target, generation: generation) }) {
         case let recipients?:
             delivery.async { [self] in
                 notice.resolve(ElementNotification(element, name: name, info: info, target: target.element.element))
@@ -437,17 +542,7 @@ final class SharedObserver: Sendable {
 
     private func flush() { delivery.async { [self] in deliver(to: state.withLock { Array($0.members.keys) }) } }
 
-    private func deliver(to ids: [UUID]) {
-        ids.forEach { id in
-            state.withLock { $0.settled(for: id) }.forEach { arrival in
-                let recipient = state.withLock { held in held.delivers(arrival.ticket, on: arrival.target, to: id) ? held.members[id]?.member : nil }
-                switch (recipient, arrival.notice.result) {
-                case (let member?, .success(let notice)?): member.receive(notice, arrival.ticket)
-                default: ()
-                }
-            }
-        }
-    }
+    private func deliver(to ids: [UUID]) { ids.forEach { id in state.withLock { $0.settled(for: id) }.forEach { arrival in state.withLock { $0.acquire(arrival, for: id) }?() } } }
 }
 
 private final class RunLoopObserver: NativeObserver {
@@ -467,8 +562,13 @@ private final class RunLoopObserver: NativeObserver {
     func add(_ name: CFString, on element: AXUIElement, context: UnsafeMutableRawPointer?) -> AXError { unsafe AXObserverAddNotification(observer, element, name, context) }
     func remove(_ name: CFString, on element: AXUIElement) -> AXError { AXObserverRemoveNotification(observer, element, name) }
 
-    func detach() {
-        CFRunLoopPerformBlock(runLoop.loop, runLoop.mode.rawValue) { [self] in _ = source.withLock { $0.take() } }
-        CFRunLoopWakeUp(runLoop.loop)
+    func detach() async {
+        await withCheckedContinuation { completion in
+            CFRunLoopPerformBlock(runLoop.loop, runLoop.mode.rawValue) { [self] in
+                _ = source.withLock { $0.take() }
+                completion.resume()
+            }
+            CFRunLoopWakeUp(runLoop.loop)
+        }
     }
 }

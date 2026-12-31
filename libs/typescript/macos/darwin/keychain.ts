@@ -9,10 +9,10 @@ import { sdk } from '#/sdk';
 
 const { kSecAttrKeyClass } = sdk.strings.SecItem;
 const SECURITY: Record.ReadonlyRecord<string, { readonly key: string; readonly values: Record.ReadonlyRecord<string, string> }> = sdk.strings.SecItem;
-const ATTRIBUTES = Struct.Record(Struct.keys(sdk.strings.SecItem), Schema.optionalKey(PropertyList));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const ATTRIBUTES = Struct.Record(Struct.keys(sdk.strings.SecItem), Schema.optionalKey(PropertyList));
 const Attributes = Schema.Union([Schema.Struct({ ...ATTRIBUTES, kSecAttrType: Schema.optionalKey(Schema.Never) }), Schema.Struct({ ...ATTRIBUTES, kSecAttrKeyType: Schema.optionalKey(Schema.Never) })]);
 type Attributes = typeof Attributes.Type;
 type Item = { readonly [Name in keyof typeof ATTRIBUTES]?: PropertyList } & Record.ReadonlyRecord<string, PropertyList>;
@@ -59,8 +59,10 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         }),
 }) {
     static readonly Attributes = Attributes;
+
     static readonly layerNoDeps = Layer.effect(this, Ffi.use(this.make));
     static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
+
     static readonly layerKeyValueStore = (service: string, attributes: Attributes = {}) =>
         Layer.effect(
             KeyValueStore.KeyValueStore,
@@ -112,14 +114,17 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toSecurity = (attribute: PropertyList, name: string): [string, PropertyList] => Option.match(Record.get(SECURITY, name), { onNone: () => [name, attribute], onSome: ({ key, values }) => [key, Predicate.isString(attribute) ? Option.getOrElse(Record.get(values, attribute), () => attribute) : attribute] });
+
 const namesWithout = (skipped: keyof typeof ATTRIBUTES): ReadonlyMap<string, { readonly name: string; readonly values: ReadonlyMap<string, string> }> =>
     new Map(
         Record.toEntries(SECURITY)
             .filter(([name]) => name !== skipped)
             .map(([name, { key, values }]) => [key, { name, values: new Map(Record.toEntries(values).map(([value, text]) => [text, value])) }]),
     );
+
 const NAMES_OF_KEYS = namesWithout('kSecAttrType');
 const NAMES = namesWithout('kSecAttrKeyType');
+
 const fromSecurity = (item: Record.ReadonlyRecord<string, PropertyList>): Item => {
     const names = kSecAttrKeyClass.key in item ? NAMES_OF_KEYS : NAMES;
     return Record.mapEntries(item, (attribute, raw) => UndefinedOr.match(names.get(raw), { onUndefined: () => [raw, attribute], onDefined: ({ name, values }) => [name, Predicate.isString(attribute) || Predicate.isNumber(attribute) ? (values.get(String(attribute)) ?? attribute) : attribute] }));

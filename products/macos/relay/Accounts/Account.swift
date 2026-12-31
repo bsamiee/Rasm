@@ -114,7 +114,6 @@ struct SignInAttempt: Sendable {
     let provider: Provider
     let run: AccountOperation.Run
     var phase = Phase.pending
-    var isUnseen = false
 
     var id: UUID { phase[case: \.connected] ?? run.account }
     var isRunning: Bool { phase.is(\.pending) || phase.is(\.cancelling) }

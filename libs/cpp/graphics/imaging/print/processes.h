@@ -23,7 +23,7 @@
 
 enum { imaging_plate_constant_exposure = 0, imaging_plate_constant_marks = 2 };
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_separation_table {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_separation_table : uint32_t {
     imaging_separation_table_coarsest MEANING("Colors along a side of the first table. Each next one doubles its steps and starts from the last") = 3U,
     imaging_separation_table_side = 33U
 } imaging_separation_table;
@@ -89,7 +89,7 @@ typedef struct SUBJECT(variation) imaging_print_press {
     imaging_film_variation mottle MEANING("Clouds in a solid");
     imaging_film_variation streaks MEANING("Lines from rollers, squeegees or the grain of a block");
     imaging_film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
-    imaging_ink_wash wash MEANING("Pools of thin ink in place of an even film");
+    imaging_ink_wash wash UNUSED_WHEN_ZERO MEANING("Pools of thin ink in place of an even film");
     imaging_scattered_marks splatter MEANING("Drops thrown beside the picture");
     float brush PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the stroke across the streaks, 0 for a roller with even ink loss") USUAL(0.0F, 0.03F);
     imaging_brush_profile thinning MEANING("First gaps at the sides as a loaded brush spends its ink");

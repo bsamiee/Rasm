@@ -24,12 +24,19 @@ internal import simd
 
     // --- [POSES]
 
-    @Test(arguments: [false, true]) func anObliqueViewIsHandedOnAsThePoseThatDrewIt(isTilted: Bool) async throws {
+    @Test(arguments: [false, true], [false, true]) func anObliqueViewIsHandedOnAsThePoseThatDrewIt(isTilted: Bool, isSolid: Bool) async throws {
+        let form: MaterialScene.Shape.Form =
+            switch (isSolid, studio.library.drawsScenes) {
+            case (true, false): try Test.cancel("A cube needs ray tracing")
+            case (true, true): .cube
+            case (false, _): .plane
+            }
         var view = material_view.corner
         (view.distance, view.share, view.up.x) = (0, 0.75, isTilted ? 1 : 0)
-        var shape = MaterialScene.Shape(.uniform(material_texel_unformed()), as: isTilted ? .plane : .cube)
+        var shape = MaterialScene.Shape(.uniform(material_texel_unformed()), as: form)
         (shape.center, shape.size) = (SIMD3(2, -1, 3), SIMD2(3, 2))
         let scene = try await MaterialScene([shape], in: studio.library)
+        #expect(scene.bounds.center != .zero)
         let camera = scene.shot(view, aspect: 1.5).view.camera
         let (eye, up) = (SIMD3<Double>(simd_make_float3(camera.view_to_world.rows.3)), SIMD3<Double>(simd_make_float3(camera.view_to_world.rows.1)))
         let picture = try await shown(shape, .views([view]))
@@ -58,16 +65,16 @@ internal import simd
     // --- [SHEETS]
 
     @Test func aSheetOfViewsHasNoPose() async throws {
-        let picture = try await shown(.init(.uniform(material_texel_unformed()), as: .cube), .views([.face, .grazing]), width: 128)
+        let picture = try await shown(.init(.uniform(material_texel_unformed()), as: .plane), .views([.face, .grazing]), width: 128)
         #expect(picture.pose == nil)
     }
 
     @Test(arguments: [([.face, .grazing, .corner], 1_001, 64), ([], 64, 64), ([.face], 64, 0)] as [([material_view], Int, Int)]) func aSizeItsViewsCannotShareIsRefused(
         views: [material_view], width: Int, height: Int
-    ) async { await #expect(throws: RenderingError.unmet(.parameters)) { try await shown(.init(.uniform(material_texel_unformed()), as: .cube), .views(views), width: width, height: height) } }
+    ) async { await #expect(throws: RenderingError.unmet(.parameters)) { try await shown(.init(.uniform(material_texel_unformed()), as: .plane), .views(views), width: width, height: height) } }
 
     @Test func aPictureNoTextureCanHoldIsRefusedByItsLongestSide() async throws {
         let limit = try GPU.current.device.maximumTexture2DExtent
-        await #expect(throws: RenderingError.unmet(.capacity(.max, limit: limit))) { try await shown(.init(.uniform(material_texel_unformed()), as: .cube), .views([.face]), width: 64, height: .max) }
+        await #expect(throws: RenderingError.unmet(.capacity(.max, limit: limit))) { try await shown(.init(.uniform(material_texel_unformed()), as: .plane), .views([.face]), width: 64, height: .max) }
     }
 }

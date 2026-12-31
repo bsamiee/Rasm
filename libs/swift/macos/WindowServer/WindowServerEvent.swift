@@ -89,7 +89,7 @@ extension WindowServerNotification {
         switch (kind, event) {
         case (.missionControlStateChanged?, _): handler?.missionControl()
         case (_, let event?): handler?.event(event)
-        case (_, nil): return
+        case (_, nil): ()
         }
     }
 

@@ -35,6 +35,7 @@ actor CodexClient: ProviderClient {
     private nonisolated let activeHome: URL
     private let locations: FileLocations
     private let tool: ProviderTool
+    private let clients: @Sendable (URL) throws(AccountError) -> [CodexProcess]
     private let open: @Sendable (URL) async throws(any Error) -> Void
     private let logger = Logger(label: String(reflecting: CodexClient.self))
     private let serverTurns = AsyncLock(keyedBy: URL.self)
@@ -42,10 +43,10 @@ actor CodexClient: ProviderClient {
     private var storesLoginInFile = false
 
     init(
-        locations: FileLocations, environment: [Environment.Key: String],
+        locations: FileLocations, environment: [Environment.Key: String], clients: @escaping @Sendable (URL) throws(AccountError) -> [CodexProcess] = CodexClient.runningClients,
         opening open: @escaping @Sendable (URL) async throws(any Error) -> Void = { page in _ = try await NSWorkspace.shared.open(page, configuration: .init()) }
     ) {
-        (self.locations, self.open) = (locations, open)
+        (self.locations, self.clients, self.open) = (locations, clients, open)
         tool = ProviderTool(.openAI, .name("codex"), environment: environment, withholding: ["CODEX_", "OPENAI_"])
         activeHome = environment.directory("CODEX_HOME") ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
     }
@@ -69,7 +70,7 @@ actor CodexClient: ProviderClient {
     func write(_ login: CodexLogin, to store: LoginStore) async throws(AccountError) {
         let isDue = store != .active && login.renewsAt.map { renewal in renewal <= .now } == true
         let active = isDue ? try read(.active).held : nil
-        switch active?.data == login.data ? try clients() : [] {
+        switch active?.data == login.data ? try clients(activeHome) : [] {
         case []: try await CodexLogin.file(in: home(of: store)).write(login.data)
         case let holders: throw AccountError.loginRenewing(holders)
         }
@@ -126,7 +127,7 @@ actor CodexClient: ProviderClient {
             return try await work()
         }
         do throws(AccountError) { try await daemon("version", executable: executable, within: .seconds(15)) } catch where !error.isCancellation { return try await admitted() }
-        let (overrides, sessions) = (try daemonOverrides(), try clients().filter { client in client.terminal != nil })
+        let (overrides, sessions) = (try daemonOverrides(), try clients(activeHome).filter { client in client.terminal != nil })
         try AccountError.checkCancellation()
         switch sessions {
         case []: try await withTaskCancellationShield { () async throws(AccountError) in try await daemon("stop", executable: executable, within: Self.daemonLimit) }
@@ -141,7 +142,7 @@ actor CodexClient: ProviderClient {
         return (settings?.featureOverrides ?? [:]).sorted { first, second in first.key < second.key }.flatMap { feature in ["-c", "features.\(feature.key)=\(feature.value)"] }
     }
 
-    private nonisolated func clients() throws(AccountError) -> [CodexProcess] {
+    private static func runningClients(in activeHome: URL) throws(AccountError) -> [CodexProcess] {
         let home = FilePath(activeHome.resolvingSymlinksInPath())
         return try AccountError.catching(
             ProcessInstance.all(in: .user()) { path in path.lastComponent?.string == "codex" }.map { instance throws(Errno) -> CodexProcess? in

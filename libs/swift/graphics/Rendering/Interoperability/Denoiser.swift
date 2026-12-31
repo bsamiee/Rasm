@@ -59,7 +59,9 @@ internal import Synchronization
         extendLifetime((binary, queue))
     }
 
-    @concurrent public func denoise(_ request: Request, after producers: [GPUSubmission] = [], progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
+    @concurrent public func denoise(
+        _ request: Request, after producers: [GPUSubmission] = [], progressInterval: Duration = .milliseconds(100), progress: (@Sendable (Double) async -> Void)? = nil
+    ) async throws(RenderingError) {
         try await GPUSubmission.awaitSuccess(of: producers)
         try RenderingError.checkCancellation()
         let cancelled = AtomicCell<UInt32>(0)
@@ -75,7 +77,8 @@ internal import Synchronization
         case nil: try await run(sharing: nil)
         case let progress?:
             let share = AtomicCell<Double>()
-            async let _: Void = AsyncTimerSequence(interval: .milliseconds(100), clock: .continuous).forEach { _ in await progress(share.progress) }
+            try RenderingError.require(progressInterval > .zero, .parameters)
+            async let _: Void = AsyncTimerSequence(interval: progressInterval, clock: .continuous).forEach { _ in await progress(share.progress) }
             try await run(sharing: share)
         }
     }
@@ -119,7 +122,7 @@ internal import Synchronization
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension denoising_interface {
-    private static let name = "librasm-denoising.dylib"
+    private static let name = "lib\(libraryNameForDenoising).dylib"
     private static let found = Mutex<(library: NativeLibrary, table: Self)?>(nil)
 
     fileprivate static func loaded(from library: URL?) throws(RenderingError) -> (library: NativeLibrary, table: Self) {

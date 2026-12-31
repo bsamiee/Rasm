@@ -1,3 +1,4 @@
+internal import Containers
 internal import Encoding
 @unsafe @preconcurrency internal import Metal
 internal import Synchronization
@@ -11,19 +12,25 @@ final class ReflectedRecords: Sendable {
         var accepted: (host: RecordLayout, count: Int)?
     }
 
-    private let entries = Mutex<[ObjectIdentifier: Entry]>([:])
+    private let entries = Mutex(BoundedCache<ObjectIdentifier, Entry>(capacity: 256))
 
     func layout(of binding: any MTLBufferBinding, holding host: RecordLayout?, bytes: Int) throws(RenderingError) -> RecordLayout {
         let key = ObjectIdentifier(binding)
-        let entry = entries.withLock { entries in entries[key] } ?? Entry(binding: binding, layout: RecordLayout(binding))
+        let entry = entries.value(forKey: key) { Entry(binding: binding, layout: RecordLayout(binding)) }
         let shader = entry.layout
-        let count = bytes / max(shader.stride, 1)
-        let isKnown = host == nil || entry.accepted.map { known in known.host == host && count <= known.count } == true
-        let failure = isKnown ? nil : host.flatMap { host in host.refusal.map(RenderingError.refused) ?? shader.refusal(of: host, count: count, named: binding.name).map(RenderingError.unmet) }
-        try failure?.raise()
         try RenderingError.require(bytes >= shader.stride, .recordSize(binding: binding.name, host: bytes, shader: shader.stride))
-        try RenderingError.require(host.map { host in bytes.isMultiple(of: max(host.stride, 1)) } ?? true, .region)
-        entries.withLock { entries in entries[key] = isKnown ? entry : Entry(binding: binding, layout: shader, accepted: host.map { host in (host, count) }) }
+        try host.map { host throws(RenderingError) in
+            try host.refusal.map(RenderingError.refused)?.raise()
+            try RenderingError.require(shader.stride > 0 && host.stride > 0 && bytes.isMultiple(of: host.stride), .region)
+            let count = bytes / shader.stride
+            switch entry.accepted {
+            case let known? where known.host == host && count <= known.count: return
+            default:
+                try shader.refusal(of: host, count: count, named: binding.name).map(RenderingError.unmet)?.raise()
+                let accepted = Entry(binding: binding, layout: shader, accepted: (host, count))
+                extendLifetime(entries.withLock { entries in entries.insert(accepted, forKey: key).displaced })
+            }
+        }
         return shader
     }
 }

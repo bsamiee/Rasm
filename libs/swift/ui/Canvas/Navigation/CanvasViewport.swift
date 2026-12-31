@@ -2,9 +2,37 @@ public import CoreGraphics
 public import Desktop
 internal import Foundation
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct CanvasFit: Equatable, Sendable {
+    public var margin: CGFloat = 0
+    public var maximumScale: CGFloat = 1
+    public var followsContent: Bool = true
+}
+
+public enum CanvasLimits: Equatable, Sendable {
+    case content
+    case bounds(CGRect)
+    case unlimited
+}
+
+@MemberwiseInit(.public) public struct CanvasExtent: Equatable, Sendable {
+    public var content: CGRect? = nil
+    public var limits: CanvasLimits = .content
+    public var fit: CanvasFit = CanvasFit()
+    public var rubberBand: RubberBand? = nil
+
+    var region: CGRect? {
+        switch limits {
+        case .content: content
+        case .bounds(let region): region
+        case .unlimited: nil
+        }
+    }
+}
 
 public struct CanvasViewport: Equatable, Sendable {
     public struct Placement: Equatable, Sendable {
@@ -65,7 +93,7 @@ public struct CanvasViewport: Equatable, Sendable {
     fileprivate var inverseLinearTransform: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians) }
 
     var destination: Self? { viewportSize.isPositiveFinite ? requested : nil }
-    private var requested: Self? { heading.flatMap { heading in replacing(offset: heading.offset, scale: heading.scale, rotation: heading.rotation, followsFit: heading.followsFit) } }
+    var requested: Self? { heading.flatMap { heading in replacing(offset: heading.offset, scale: heading.scale, rotation: heading.rotation, followsFit: heading.followsFit) } }
 
     // --- [VISIBILITY]
 
@@ -77,7 +105,9 @@ public struct CanvasViewport: Equatable, Sendable {
     }
 
     public func isVisible(_ content: CGRect, in bounds: CGRect? = nil, margin: CGFloat = 0) -> Bool {
-        (bounds ?? self.bounds).insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport))
+        let padding = margin.isFinite ? max(0, margin) : 0
+        let screen = (bounds ?? self.bounds).insetBy(dx: -padding, dy: -padding)
+        return screen.intersects(content.applying(worldToViewport)) && content.intersects(visibleWorldBounds(in: bounds, margin: padding))
     }
 
     // --- [PIXELS]
@@ -203,10 +233,13 @@ public struct CanvasViewport: Equatable, Sendable {
         return replacing(offset: CGPoint(x: anchor.x - projected.x, y: anchor.y - projected.y), scale: scale, rotation: rotation, followsFit: followsFit)
     }
 
-    func replacing(offset: CGPoint? = nil, scale: CGFloat? = nil, rotation: Angle? = nil, backingScale: CGFloat? = nil, followsFit: Bool? = nil, viewportSize: CGSize? = nil) -> Self? {
+    func replacing(
+        offset: CGPoint? = nil, scale: CGFloat? = nil, rotation: Angle? = nil, backingScale: CGFloat? = nil, followsFit: Bool? = nil, viewportSize: CGSize? = nil,
+        scaleRange: ClosedRange<CGFloat>? = nil
+    ) -> Self? {
         Self(
             offset: offset ?? self.offset, scale: scale ?? self.scale, rotation: rotation ?? self.rotation, backingScale: backingScale ?? self.backingScale, followsFit: followsFit ?? self.followsFit,
-            viewportSize: viewportSize ?? self.viewportSize, scaleRange: scaleRange)
+            viewportSize: viewportSize ?? self.viewportSize, scaleRange: scaleRange ?? self.scaleRange)
     }
 
     private static func normalizedAngle(_ angle: Angle) -> Angle {
@@ -290,3 +323,5 @@ private enum CanvasCoordinateSpace: Hashable { case viewport }
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace { public static var canvasViewport: Self { .named(CanvasCoordinateSpace.viewport) } }
+
+extension EnvironmentValues { @Entry var canvasExtent = CanvasExtent() }

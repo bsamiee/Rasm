@@ -1,4 +1,3 @@
-internal import CustomDump
 internal import EffectsLayout
 internal import Fixtures
 internal import Imaging
@@ -34,6 +33,6 @@ private func styled(_ styles: [LayerStyle]) async throws -> Raster<SIMD4<Float>>
             let blue: Float = distance < 0 ? 1 - covered : 0
             return SIMD4(covered, 0, blue, covered + blue)
         }
-        expectNoDifference(drawn.snapped(to: expected, within: 0.002), expected)
+        try drawn.expect(matches: expected, within: 0.002)
     }
 }

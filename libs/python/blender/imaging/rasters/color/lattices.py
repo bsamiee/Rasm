@@ -126,4 +126,4 @@ def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATTICE_SIZES", "Lattice", "Logarithmic", "Rational", "Shaper", "Uniform", "cube_split"]
+__all__ = ["LATTICE_SIZES", "Lattice", "Logarithmic", "Rational", "Shaper", "SingleFloat", "Uniform", "cube_split"]

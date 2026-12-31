@@ -11,39 +11,57 @@ public struct GraphOverview: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.theme.radii.control) private var cornerRadius
+    @Environment(\.hairlineWidth) private var hairline
+    @Environment(\.canvasProjection) private var canvasProjection
+    @Environment(\.canvasNavigation) private var navigation
+    @Environment(\.isEnabled) private var isEnabled
 
-    private let nodes: [(frame: CGRect, highlighted: Bool)]
+    private let layers: (plain: [CGRect], highlighted: [CGRect])
     private let extent: CanvasExtent
 
     @Binding private var viewport: CanvasViewport
 
     public init(nodes: [(frame: CGRect, highlighted: Bool)], viewport: Binding<CanvasViewport>, within extent: CanvasExtent) {
-        self.nodes = nodes
+        self.init(layers: Self.layers(of: nodes), viewport: viewport, within: extent)
+    }
+
+    init(layers: (plain: [CGRect], highlighted: [CGRect]), viewport: Binding<CanvasViewport>, within extent: CanvasExtent) {
+        self.layers = layers
         self.extent = extent
         _viewport = viewport
     }
 
+    static func layers(of nodes: [(frame: CGRect, highlighted: Bool)]) -> (plain: [CGRect], highlighted: [CGRect]) {
+        let (plain, highlighted) = nodes.partitioned(by: \.highlighted)
+        return (plain.map(\.frame), highlighted.map(\.frame))
+    }
+
     public var body: some View {
-        let size = graphStyle.overview.size
+        let style = graphStyle.overview
+        let size = style.size
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let overview = CanvasViewport().resized(to: size, backingScale: 1)
-        let projection = extent.content.flatMap { overview.fitted(to: $0, policy: CanvasFit(margin: graphStyle.overview.margin, maximumScale: .infinity)) }
-        let (plain, highlighted) = nodes.partitioned(by: \.highlighted)
+        let projection = extent.content.flatMap { overview.fitted(to: $0, policy: CanvasFit(margin: style.margin, maximumScale: .infinity)) }
+        let placed = canvasProjection?.viewport ?? viewport
+        let pans = isEnabled && navigation.contains(.pan) && projection != nil
         let pan = { (value: DragGesture.Value) in
-            viewport = projection.map { fitted in viewport.centering(on: value.location.applying(fitted.viewportToWorld)).constrained(to: extent.region) } ?? viewport
+            $viewport.commit(projection.map { fitted in viewport.centering(on: value.location.applying(fitted.viewportToWorld)).constrained(to: extent.region) } ?? viewport)
         }
 
         ZStack(alignment: .topLeading) {
             projection.map { fitted in
-                GraphMap(plain: plain.map(\.frame), highlighted: highlighted.map(\.frame), transform: fitted.worldToViewport, colors: [palette[.border].swiftUIColor, palette[.accent].swiftUIColor])
-                    .equatable().overlay { Path(viewport.bounds).applying(viewport.viewportToWorld.concatenating(fitted.worldToViewport)).stroke(palette[.primary].swiftUIColor, lineWidth: 1) }
+                GraphMap(plain: layers.plain, highlighted: layers.highlighted, transform: fitted.worldToViewport, colors: [palette[.border].swiftUIColor, palette[.accent].swiftUIColor]).equatable()
+                    .overlay {
+                        Path(placed.bounds).applying(placed.viewportToWorld.concatenating(fitted.worldToViewport)).stroke(
+                            palette[.primary].swiftUIColor, lineWidth: style.viewportLineWidth ?? hairline)
+                    }
             }
-        }.environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height, alignment: .topLeading).background(palette[.panel].swiftUIColor, in: shape).clipShape(shape)
-            .hairlineBorder(palette[.border].swiftUIColor, in: shape).contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged(pan).onEnded(pan)).accessibilityElement(
-                children: .ignore
-            ).accessibilityLabel(Text("Graph Overview", bundle: .module)).accessibilityScrollAction { edge in
+        }.environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height, alignment: .topLeading).background(
+            style.fill.map { palette[$0].swiftUIColor } ?? .clear, in: shape
+        ).clipShape(shape).hairlineBorder(palette[.border].swiftUIColor, in: shape).contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged(pan).onEnded(pan), isEnabled: pans)
+            .accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module)).accessibilityScrollAction { edge in
                 let (direction, size) = (edge.outwardNormal, viewport.viewportSize)
-                viewport = viewport.translated(by: CGSize(width: -direction.dx * size.width, height: -direction.dy * size.height)).constrained(to: extent.region)
+                $viewport.commit(pans ? viewport.translated(by: CGSize(width: -direction.dx * size.width, height: -direction.dy * size.height)).constrained(to: extent.region) : viewport)
             }
     }
 }

@@ -73,7 +73,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_diffusion_front
     imaging_diffusion_front_line MEANING("Pixels that do so in the rows where fronts open and meet") = 32U
 } imaging_diffusion_front;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_palette_limit {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_palette_limit : uint32_t {
     imaging_dither_palette_limit_mixture = 8U,
     imaging_dither_palette_limit_weights = 64U,
     imaging_dither_palette_limit_cached = 256U,
@@ -214,11 +214,9 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_role
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
-    const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(const imaging_dither* _Nonnull dither, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Makes noise whose neighbors differ as much as they can, so the eye finds no grain or pattern in it") size_t imaging_noise_mask_plan(
-    const imaging_noise_mask* _Nonnull mask, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Makes noise whose neighbors differ as much as they can, so the eye finds no grain or pattern in it") size_t imaging_noise_mask_plan(const imaging_noise_mask* _Nonnull mask, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

@@ -36,6 +36,7 @@ public final class EventTap: Sendable {
 
         func retire() {
             registration.cancel()
+            isEnabled = false
             CFRunLoopGetCurrent() === thread.runLoop ? remove() : thread.runLoop.perform { [self] in remove() }
         }
 
@@ -94,7 +95,7 @@ public final class EventTap: Sendable {
 
     public var isEnabled: Bool {
         get { live.withLock { $0 }?.isEnabled == true }
-        set { live.withLock { $0 }?.isEnabled = newValue }
+        set { live.withLock { $0?.isEnabled = newValue } }
     }
 
     public static func installed(limit: Int = 256) throws(WindowServerError) -> [CGEventTapInformation] {

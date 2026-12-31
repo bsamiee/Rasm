@@ -14,8 +14,8 @@ public struct RecognitionQuad: Encodable, Equatable, Sendable {
     public let lowerRight: CGPoint
 }
 
-public struct RecognizedLine: Encodable, Equatable, Sendable {
-    public struct Word: Encodable, Equatable, Sendable {
+public struct RecognizedLine: Encodable, Sendable {
+    public struct Word: Encodable, Sendable {
         public let text: String
         public let quad: RecognitionQuad?
         public let confidence: Float?
@@ -100,6 +100,36 @@ extension String {
 
 extension Float { var finite: Self? { isFinite ? self : nil } }
 
-extension RecognizedTextObservation.Direction: NamedCase {}
-
-extension KeyedEncodingContainer { fileprivate mutating func encode(_ languages: [Locale.Language], forKey key: Key) throws(any Error) { try encode(languages.map(\.minimalIdentifier), forKey: key) } }
+extension RecognizedLine {
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        enum CodingKeys: CodingKey {
+            case text
+            case confidence
+            case quad
+            case words
+            case alternatives
+            case languages
+            case direction
+            case isTitle
+            case shouldWrapToNextLine
+        }
+        let writing: String? = direction.flatMap { direction in
+            switch direction {
+            case .leftToRight: "leftToRight"
+            case .rightToLeft: "rightToLeft"
+            case .topToBottom: "topToBottom"
+            @unknown default: nil
+            }
+        }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(text, forKey: .text)
+        try fields.encodeIfPresent(confidence, forKey: .confidence)
+        try fields.encodeIfPresent(quad, forKey: .quad)
+        try fields.encode(words, forKey: .words)
+        try fields.encode(alternatives, forKey: .alternatives)
+        try fields.encode(languages.map(\.minimalIdentifier), forKey: .languages)
+        try fields.encodeIfPresent(writing, forKey: .direction)
+        try fields.encode(isTitle, forKey: .isTitle)
+        try fields.encodeIfPresent(shouldWrapToNextLine, forKey: .shouldWrapToNextLine)
+    }
+}

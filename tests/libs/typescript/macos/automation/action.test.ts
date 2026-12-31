@@ -1,13 +1,13 @@
 import { assert, describe, it } from '@effect/vitest';
+import { assertDefined } from '@effect/vitest/utils';
 import { Action } from '@rasm/macos-automation/action';
-import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Duration, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStep = Schema.decodeSync(Action.Step);
-const readStep = Schema.decodeUnknownResult(Action.Step);
 const readOutcome = Schema.decodeUnknownResult(Schema.toCodecJson(Action.Outcome));
+const readStep = Schema.decodeUnknownResult(Action.Step);
 const { validate } = Schema.toStandardSchemaV1(Action.Step, { parseOptions: { errors: 'first' } })['~standard'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -16,6 +16,7 @@ const KEY = { _tag: 'key', key: 'tab' } as const;
 const POINTER = { _tag: 'pointer', pointer: [13, -29] } as const;
 const TRAVEL = 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll';
 const UNREAD = { _tag: 'AutomationError', reason: 'refused', values: [], message: 'free memory refused' } as const;
+
 const loaded = (load: unknown) => ({ outcomes: [], state: { _tag: 'running', active: true, status: { _tag: 'responding' }, windows: [] }, released: [], diagnosis: { usage: { $error: UNREAD }, powerAssertions: {}, load, faults: [] } });
 const sampled = (reading: object) => ({ processorsIdle: [0.5, null], vmStatistics: { free_count: -4 }, end: { vmStatistics: { free_count: 12 }, swapUsage: { xsu_used: 0 }, loadAverage: [1.5, 1, 0.5], ...reading } });
 
@@ -94,18 +95,22 @@ describe('Action.Outcome', () => {
     it.each([
         { name: 'a measured zero', load: sampled({ memoryFreePercentage: 0 }), percentage: Result.succeed(0) },
         { name: 'a failed sample beside the readings of its interval', load: sampled({ memoryFreePercentage: { $error: UNREAD } }), percentage: Result.fail('free memory refused') },
-        { name: 'an interval that failed whole', load: { $error: { ...UNREAD, message: 'load refused' } }, percentage: Result.fail('load refused') },
     ])('tells apart $name in the free memory of a diagnosis', ({ load, percentage }) => {
         const { diagnosis } = Result.getOrThrow(readOutcome(loaded(load)));
-        const reading = Result.fromNullishOr(diagnosis, () => AutomationError.of({ _tag: 'invalidReply' }, 'diagnosis')).pipe(
-            Result.flatMap((held) => held.load),
-            Result.flatMap(({ end }) => end.memoryFreePercentage),
-            Result.mapError((failure) => failure.message),
-        );
-        assert.deepStrictEqual(reading, percentage);
+        assertDefined(diagnosis);
+        const { processorsIdle, vmStatistics, end } = Result.getOrThrow(diagnosis.load);
+        assert.deepStrictEqual({ processorsIdle, vmStatistics }, { processorsIdle: [0.5, null], vmStatistics: { free_count: -4 } });
+        assert.deepStrictEqual({ ...end, memoryFreePercentage: Result.mapError(end.memoryFreePercentage, (failure) => failure.message) }, { vmStatistics: { free_count: 12 }, swapUsage: { xsu_used: 0 }, loadAverage: [1.5, 1, 0.5], memoryFreePercentage: percentage });
     });
 
-    it('refuses an interval without its free memory reading', () => {
-        assert.isTrue(Result.isFailure(readOutcome(loaded(sampled({})))));
+    it('preserves the failure of the entire sampling interval', () => {
+        const { diagnosis } = Result.getOrThrow(readOutcome(loaded({ $error: { ...UNREAD, message: 'load refused' } })));
+        assertDefined(diagnosis);
+        assert.strictEqual(Result.getOrThrow(Result.flip(diagnosis.load)).message, 'load refused');
+    });
+
+    it.each([{}, { memoryFreePercentage: 0.5 }, { memoryFreePercentage: { $error: UNREAD, value: 0 } }])('refuses an interval with an invalid free memory reading %j', (reading) => {
+        const failure = Result.getOrThrow(Result.flip(readOutcome(loaded(sampled(reading)))));
+        assert.include(failure.message, 'memoryFreePercentage');
     });
 });

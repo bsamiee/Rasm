@@ -25,12 +25,13 @@ internal import System
         let exhausted = HostError.system(.sysctl(name), .noMemory)
         let required = try unsafe read(into: nil, capacity: 0)
         let room = min(max(required, capacity), limit)
-        try HostError.require(required <= room, exhausted)
+        try HostError.require(required >= 0 && required <= room, exhausted)
         do throws(HostError) {
             return try required == 0
                 ? ""
                 : String(unsafeUninitializedCapacity: room) { buffer throws(HostError) in
                     let count = try unsafe read(into: buffer.baseAddress, capacity: room)
+                    try HostError.require((0...room).contains(count), .size(.sysctl(name), expected: room, read: count))
                     return unsafe buffer.prefix(count).firstIndex(of: 0) ?? count
                 }
         } catch where error == exhausted && room < limit { return try string(capacity: room + min(room, limit - room), limit: limit) }
@@ -38,7 +39,12 @@ internal import System
 
     private func read(into buffer: UnsafeMutableRawPointer?, capacity: Int) throws(HostError) -> Int {
         var size = capacity
-        _ = try HostError.catching(fileCall { unsafe query(name, buffer, &size) }) { code in .system(.sysctl(name), code) }
+        _ = try HostError.catching(
+            fileCall(retryingInterrupts: true) {
+                size = capacity
+                return unsafe query(name, buffer, &size)
+            }
+        ) { code in .system(.sysctl(name), code) }
         return size
     }
 }

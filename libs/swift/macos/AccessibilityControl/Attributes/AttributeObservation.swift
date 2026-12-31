@@ -48,8 +48,8 @@ internal import Encoding
     package func requiredValue() throws(AccessibilityError) -> AttributeValue<Reference> {
         switch self {
         case .value(let value): value
-        case .refused(let status): throw AccessibilityError(status)
-        case .unanswered: throw .unanswered
+        case .refused(let status): throw status.responseError()
+        case .unanswered: throw AXError.cannotComplete.responseError()
         case .null: throw .null
         case .missing: throw .missing
         case .malformed: throw .malformed

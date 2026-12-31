@@ -35,7 +35,7 @@ extension FocusInputEvent {
 @MainActor @Observable final class FocusModalityTracker {
     private struct Trap { weak var root: NSView? }
 
-    private static let trackers = NSMapTable<NSWindow, FocusModalityTracker>.weakToWeakObjects()
+    private static let trackers = WindowRegistry<FocusModalityTracker>()
     private static var shared = SharedInstance<EventMonitor>()
 
     private(set) var modality: FocusModality = .pointer
@@ -51,7 +51,7 @@ extension FocusInputEvent {
     private let monitor = shared.value {
         EventMonitor.local(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
             let window = event.type == .keyDown ? event.window ?? NSApp.keyWindow : event.window
-            return window.flatMap { window in trackers.object(forKey: window)?.receives(event, in: window) } == true ? nil : event
+            return window.flatMap { window in trackers[window]?.receives(event, in: window) } == true ? nil : event
         }
     }
 
@@ -61,14 +61,14 @@ extension FocusInputEvent {
         observation = WindowObservation(for: window) { [weak self] event, state in self?.isKey = event != .willClose && state.isKey }
     }
 
-    static func `for`(_ window: NSWindow) -> FocusModalityTracker { window.registered(in: trackers, creating: Self.init(window:)) }
-    static func attached(to window: NSWindow) -> FocusModalityTracker? { trackers.object(forKey: window) }
+    static func `for`(_ window: NSWindow) -> FocusModalityTracker { trackers.value(for: window, creating: Self.init(window:)) }
+    static func attached(to window: NSWindow) -> FocusModalityTracker? { trackers[window] }
 
     func record(_ event: FocusInputEvent) { modality = event.modality }
 
     func recordKeyboardInput(_ event: NSEvent) {
-        let isNavigation = event.modifierFlags.isDisjoint(with: [.command, .control, .option]) && ![Key.Special.return, .enter].contains { $0.codes.key == event.keyCode }
-        modality = event.type == .keyDown && isNavigation ? .keyboard : modality
+        let isNavigation = event.type == .keyDown && event.modifierFlags.isDisjoint(with: [.command, .control, .option]) && ![Key.Special.return, .enter].contains { $0.codes.key == event.keyCode }
+        modality = isNavigation ? .keyboard : modality
     }
 
     func addTrap(_ root: NSView) { traps.append(Trap(root: root)) }
@@ -82,8 +82,10 @@ extension FocusInputEvent {
     private func receives(_ event: NSEvent, in window: NSWindow) -> Bool {
         let isTab = event.type == .keyDown && event.keyCode == Key.Special.tab.codes.key && event.modifierFlags.isDisjoint(with: [.command, .control, .option])
         let trap = isTab && window.isKeyWindow && !window.hasMarkedText && unmodifiedShortcutMonitor?.isActive != true ? activeTrap(in: window) : nil
-        modality = event.type == .keyDown ? modality : .pointer
-        recordKeyboardInput(event)
+        switch event.type {
+        case .keyDown: recordKeyboardInput(event)
+        default: record(.pointerDown)
+        }
         trap.map { root in _ = FocusTrap.step(inside: root, in: window, backward: event.modifierFlags.contains(.shift)) }
         return trap != nil
     }
@@ -148,7 +150,7 @@ extension EnvironmentValues {
     var resolvedFocusModality: FocusModality { focusModality ?? windowFocusModality ?? .pointer }
 }
 
-extension NSTextInputContext { static var isComposing: Bool { current?.client.hasMarkedText() == true } }
+extension NSTextInputContext { package static var isComposing: Bool { current?.client.hasMarkedText() == true } }
 
 extension NSWindow { var hasMarkedText: Bool { (firstResponder as? any NSTextInputClient)?.hasMarkedText() == true } }
 

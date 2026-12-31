@@ -20,6 +20,77 @@ private enum Revocation {
     case process
 }
 
+private final class DestructionObserver: NativeObserver {
+    let registered = Deferred<Void, Never>()
+    let reply = Deferred<Void, Never>()
+    let removed = Deferred<Void, Never>()
+    let registrations = Recorded<NSAccessibility.Notification>()
+    let removals = Recorded<NSAccessibility.Notification>()
+    let deliveries = Recorded<@Sendable () -> Void>()
+
+    func add(_ name: CFString, on element: AXUIElement, context: UnsafeMutableRawPointer?) -> AXError {
+        registrations.append(.init(rawValue: name as String))
+        let callback = unsafe SharedObserver.callbacks[context]
+        let handle = AXElementHandle(element)
+        deliveries.append { callback?(handle.element, NSAccessibility.Notification.uiElementDestroyed.rawValue as CFString, [:] as CFDictionary) }
+        registered.resolve()
+        _ = reply.wait()
+        return .success
+    }
+
+    func remove(_ name: CFString, on _: AXUIElement) -> AXError {
+        removals.append(.init(rawValue: name as String))
+        removed.resolve()
+        return .success
+    }
+
+    func detach() {}
+
+    let listings = Recorded<AXElementHandle>()
+    let identities = Recorded<pid_t>()
+    let confirmed = Deferred<Void, Never>()
+
+    func withWindows(pid: pid_t, capacity: Int, afterListings count: Int, _ exercise: (ProcessRequests, ProcessWindows) async throws -> Void) async throws {
+        let process = ProcessInstance(pid: pid, started: 100)
+        var calls = application(process) { [listings] element in
+            listings.append(AXElementHandle(element))
+            return [element]
+        }
+        calls.observers = SharedObserver.Pool { [self] _, _ in self }
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
+        defer { await client.finish() }
+        let worker = try client.worker(for: process)
+        let windows = ProcessWindows(worker: worker, policy: .init(windowCacheCapacity: capacity, hiddenWindowSearch: .init(limit: 0))) { [identities, confirmed] _, pid in
+            identities.append(pid)
+            (identities.elements.count == count + 1 ? confirmed : nil)?.resolve()
+            return 7
+        }
+        defer {
+            reply.resolve()
+            windows.retire()
+            _ = await windows.retired.wait()
+        }
+        try await exercise(worker, windows)
+    }
+}
+
+private func application(_ process: ProcessInstance, listing windows: @escaping @Sendable (AXUIElement) -> [AXUIElement]) -> HostCalls {
+    HostCalls(
+        localPID: -1, instance: { _ in process }, presence: { _ in .living }, exit: { _ async throws(Errno) in try await (Deferred<Void, Errno>().outcome() ?? .failure(.canceled)).get() },
+        processes: { _ in (process.pid, process.pid) }, setTimeout: { _, _ in .success },
+        copyAttributes: { application, names, output in
+            let absent: AnyObject? = AXValue.encode(AXError.noValue)
+            output =
+                (names as? [String] ?? []).map { name -> AnyObject in
+                    switch NSAccessibility.Attribute(rawValue: name) {
+                    case .windows: windows(application) as NSArray
+                    default: absent ?? NSNull()
+                    }
+                } as CFArray
+            return .success
+        })
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowIdentityTests {
@@ -31,55 +102,40 @@ struct WindowIdentityTests {
 
     private static let elements: [UInt64: HiddenWindows.Answer] = [2: .window(70), 5: .window(71), 6: .part, 9: .window(72)]
 
-    private let table = WindowProcesses(policy: .init())
-    private let worker = ProcessRequests(pid: .max, identity: ProcessInstance(pid: .max, started: 1))
-
     // --- [LOOKUPS]
 
-    @Test func aFinishedTableRefusesTheLookupsAndProcessesThatComeLater() async throws {
+    @Test(arguments: [(true, AccessibilityError.cancelled), (false, .noSuchProcess)]) func endingTheTableOrProcessRevokesItsLookups(endingTable: Bool, failure: AccessibilityError) async throws {
+        let process = ProcessInstance(pid: .max, started: 1)
+        let worker = ProcessRequests(pid: process.pid, policy: .init(), stall: { nil }, clock: HeldClock.stopped, identity: process, calls: application(process) { _ in [] })
+        let table = WindowProcesses(policy: .init())
+        defer { await table.finish() }
         let windows = try table.windows(through: worker)
         let again = try table.windows(through: worker)
         #expect(again === windows)
-        await table.finish()
+        switch endingTable {
+        case true: await table.finish()
+        case false: worker.shutdown(.noSuchProcess)
+        }
         #expect(throws: AccessibilityError.cancelled) { try windows.read(7) { _ in true } }
-        #expect(throws: AccessibilityError.cancelled) { try table.windows(through: worker) }
-    }
-
-    @Test func aProcessWhoseRequestsEndTakesItsLookupsWithIt() async throws {
-        let windows = try table.windows(through: worker)
-        worker.shutdown(.noSuchProcess)
-        #expect(throws: AccessibilityError.cancelled) { try windows.read(7) { _ in true } }
-        #expect(throws: AccessibilityError.noSuchProcess) { try table.windows(through: worker) }
-        await table.finish()
+        #expect(throws: failure) { try table.windows(through: worker) }
     }
 
     @Test(arguments: [(nil, .success(nil)), (.window, .failure(.notOpen)), (.process, .failure(.cancelled))] as [(Revocation?, Result<Bool?, AccessibilityError>)])
     private func aLookupRevokedWhileItsAppAnswersFindsNothing(revocation: Revocation?, expected: Result<Bool?, AccessibilityError>) async throws {
         let process = ProcessInstance(pid: 701, started: 100)
         let revoke = Mutex<@Sendable () -> Void>({})
-        let calls = HostCalls(
-            localPID: -1, instance: { _ in process }, presence: { _ in .living }, exit: { _ async throws(Errno) in try await (Deferred<Void, Errno>().outcome() ?? .failure(.canceled)).get() },
-            processes: { _ in (process.pid, process.pid) }, setTimeout: { _, _ in .success },
-            copyAttributes: { _, names, output in
-                let run = revoke.withLock { revoke in revoke }
-                run()
-                let absent: AnyObject? = AXValue.encode(AXError.noValue)
-                output =
-                    (names as? [String] ?? []).map { name -> AnyObject in
-                        switch NSAccessibility.Attribute(rawValue: name) {
-                        case .windows: [] as NSArray
-                        default: absent ?? NSNull()
-                        }
-                    } as CFArray
-                return .success
-            })
+        let calls = application(process) { _ in
+            revoke.withLock(\.self)()
+            return []
+        }
         let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
         defer { await client.finish() }
         let worker = try client.worker(for: process)
-        let windows = ProcessWindows(process: process, worker: worker, policy: .init(hiddenWindowSearch: .init(limit: 0)))
+        let windows = ProcessWindows(worker: worker, policy: .init(hiddenWindowSearch: .init(limit: 0)))
         defer {
             revoke.withLock { revoke in revoke = {} }
             windows.retire()
+            _ = await windows.retired.wait()
         }
         revoke.withLock { revoke in
             revoke = {
@@ -94,7 +150,77 @@ struct WindowIdentityTests {
         expectNoDifference(found.mapError(\.cause), expected)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func repeatedLookupsShareOnePendingWatchAtCapacity(revoked: Bool) async throws {
+        let observer = DestructionObserver()
+        try await observer.withWindows(pid: 702, capacity: 1, afterListings: 2) { worker, windows in
+            let reads = try await worker.access(worker.application) { target throws(AccessibilityError) in
+                try [7, 7].map { (id: CGWindowID) throws(AccessibilityError) in try windows.read(id) { element in element == target } }
+            }
+            expectNoDifference(reads, [true, true])
+            try await observer.registered.value()
+            #expect(windows.observation(for: 7) == nil)
+            expectNoDifference(observer.listings.elements.count, 2)
+            expectNoDifference(observer.identities.elements, [702, 702])
+            (revoked ? windows : nil)?.invalidate(7)
+            observer.reply.resolve()
+            try await (revoked ? observer.removed : observer.confirmed).value()
+            let cached = try await worker.access(worker.application) { target throws(AccessibilityError) in
+                try windows.observation(for: 7).flatMap { watch throws(AccessibilityError) in try windows.read(7) { element in element == target && element == watch.handle.element } }
+            }
+            expectNoDifference(cached, revoked ? nil : true)
+            expectNoDifference(observer.listings.elements.count, 2)
+        }
+        expectNoDifference(observer.identities.elements, revoked ? [702, 702] : [702, 702, 702, 702])
+        expectNoDifference(observer.registrations.elements, [.uiElementDestroyed])
+        expectNoDifference(observer.removals.elements, [.uiElementDestroyed])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRevokedCallbackAndAnOldLookupFailureLeaveTheReplacementWatchAlone() async throws {
+        let observer = DestructionObserver()
+        try await observer.withWindows(pid: 703, capacity: 3, afterListings: 3) { worker, windows in
+            let first = try await worker.access(worker.application) { _ throws(AccessibilityError) in try windows.read(7) { _ in true } }
+            expectNoDifference(first, true)
+            try await observer.registered.value()
+            let late = try #require(observer.deliveries.elements.first)
+            windows.invalidate(7)
+            observer.reply.resolve()
+            try await observer.removed.value()
+            let old = await Result { () async throws(AccessibilityError) -> Bool? in
+                try await worker.access(worker.application) { _ throws(AccessibilityError) in
+                    try windows.read(7) { element throws(AccessibilityError) -> Bool in
+                        windows.invalidate(7)
+                        let rebound = try windows.read(7) { replacement in replacement == element }
+                        expectNoDifference(rebound, true)
+                        throw .notOpen
+                    }
+                }
+            }
+            expectNoDifference(old.mapError(\.cause), .failure(.notOpen))
+            try await observer.confirmed.value()
+            let published = try await worker.perform { windows.observation(for: 7)?.key }
+            let replacement = try #require(published)
+            late()
+            let cached = try await worker.access(worker.application) { target throws(AccessibilityError) in try windows.read(7) { element in element == target } }
+            expectNoDifference(cached, true)
+            expectNoDifference(windows.observation(for: 7)?.key, replacement)
+            expectNoDifference(observer.listings.elements.count, 3)
+            expectNoDifference(observer.identities.elements, [703, 703, 703, 703, 703])
+        }
+        expectNoDifference(observer.registrations.elements, [.uiElementDestroyed, .uiElementDestroyed])
+        expectNoDifference(observer.removals.elements, [.uiElementDestroyed, .uiElementDestroyed])
+    }
+
     // --- [TABS]
+
+    @Test func aForgottenWindowDoesNotReturnWithAnOldBar() {
+        var tabs = TabGroups<String>(capacity: 1)
+        _ = tabs.settle([1: .shown("first")], of: [1])
+        expectNoDifference(tabs.settle([2: .shown("first")], of: [2]), [[1, 2]])
+        tabs.forget(1)
+        expectNoDifference(tabs.settle([3: .shown("first")], of: [3]), [[2, 3]])
+        expectNoDifference(tabs.settle([4: .shown("second")], of: [4]), [[4]])
+        expectNoDifference(tabs.settle([5: .shown("first")], of: [5]), [[5]])
+    }
 
     @Test func tabsShownInTurnUnderOneBarAreOneGroupUntilOneIsTornOff() {
         var tabs = TabGroups<String>(capacity: 8)
@@ -116,6 +242,15 @@ struct WindowIdentityTests {
     ) { expectNoDifference(TabGroups<String>.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: prior), expected) }
 
     // --- [HIDDEN_WINDOWS]
+
+    @Test func forgettingAWindowReopensItsNumberWithoutDisturbingItsNeighbors() {
+        var hidden = HiddenWindows(capacity: 3)
+        let now = ContinuousClock().systemEpoch
+        let walk = HiddenWindows.walk(for: 72, from: 0, limit: 10) { number, _ in Self.elements[number] ?? .nothing }
+        hidden.record(walk, for: 72, retryingAt: now.advanced(by: .seconds(5)))
+        hidden.forget(71)
+        expectNoDifference([70, 71, 72, 73].map { id in hidden.lookup(id, at: now) }, [.known(2), .unknown(from: 5), .known(9), .unknown(from: 5)])
+    }
 
     @Test func aSearchForAWindowTheAppDoesNotListGoesOnWhereItLastAnswered() {
         var asked: [UInt64] = []

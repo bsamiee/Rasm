@@ -12,12 +12,9 @@ public struct RegionSurface: View {
         let effects: ImageEffectChain?
         let size: CGSize
         let part: CGRect?
-
-        static func == (left: Self, right: Self) -> Bool { left.groups == right.groups && (left.effects == nil) == (right.effects == nil) && (left.size, left.part) == (right.size, right.part) }
     }
 
     @Environment(\.self) private var environment
-    @Environment(\.layoutDirection) private var direction
 
     private let groups: [RegionGroup]
     private let effects: ImageEffectChain?
@@ -30,47 +27,53 @@ public struct RegionSurface: View {
     ) { (self.groups, self.effects, self.configuration, self.onPresentation) = (groups, effects, configuration, onPresentation) }
 
     public var body: some View {
+        let sheet = RegionSheet(groups: groups)
+        let colors = sheet.authoredColors + (effects?.authoredColors ?? [])
+        let cadence: EffectPass.Cadence = sheet.drivers.union(effects?.drivers ?? []).contains(.clock) ? .display : .demand
         GeometryReader { proxy in
-            ForEach(parts(of: proxy.size), id: \.role) { _, part in
+            ForEach(parts(of: proxy.size, colors: colors), id: \.role) { _, part in
                 let shown = part ?? CGRect(origin: .zero, size: proxy.size)
-                surface(over: part, of: proxy.size).environment(\.layoutDirection, direction).frame(width: shown.width, height: shown.height).offset(x: shown.minX, y: shown.minY)
+                let state = Drawing(groups: groups, effects: effects, size: proxy.size, part: part)
+                let content = MetalSurfaceContent(state: state, program: Self.program, cadence: cadence, invalidation: effects?.isOpaque == true ? .update : .change())
+                MetalSurface(content, configuration: configuration, colors: colors, onPresentation: reported)
+                    .environment(\.layoutDirection, environment.layoutDirection).frame(width: shown.width, height: shown.height).offset(x: shown.minX, y: shown.minY)
             }
         }.environment(\.layoutDirection, .leftToRight)
     }
 
-    private func parts(of size: CGSize) -> [(role: Int, part: CGRect?)] {
+    private func parts(of size: CGSize, colors: [EffectColor]) -> [(role: Int, part: CGRect?)] {
+        switch (effects, onPresentation) {
+        case (nil, nil): break
+        default: return [(role: 0, part: nil)]
+        }
         let (whole, drawn) = (CGRect(origin: .zero, size: size), groups.filter(\.isDrawable))
-        let splits = effects == nil && onPresentation == nil && !drawn.isEmpty
-        let context = EffectContext(resolving: environment, authoredColors: splits ? RegionSheet(groups: groups).authoredColors : [])
+        let context = EffectContext(resolving: environment, authoredColors: colors)
         let emptied = { (hole: CGRect, group: RegionGroup) -> CGRect in
             let inset = hole.isNull ? -1 : group.opening(in: context)
             return inset < 0 ? .null : hole.intersection(group.frame.insetBy(dx: inset, dy: inset))
         }
-        let hole = splits ? drawn.reduce(whole, emptied).insetBy(dx: 2, dy: 2).inward(to: context.pixelLength) : .null
+        let hole = drawn.isEmpty ? .null : drawn.reduce(whole, emptied).insetBy(dx: 2 * context.pixelLength, dy: 2 * context.pixelLength).inward(to: context.pixelLength)
         return 2 * hole.width * hole.height > whole.width * whole.height ? whole.strips(around: hole) : [(role: 0, part: nil)]
     }
 
-    private func surface(over part: CGRect?, of size: CGSize) -> some View {
-        let sheet = RegionSheet(groups: groups)
-        let program: MetalSurfaceProgram<Drawing> = .encoder { graph, drawing throws(RenderingError) in
-            let (state, whole) = (drawing.state, CGRect(origin: .zero, size: drawing.state.size))
-            let sheet = RegionSheet(groups: state.groups).settled(in: drawing.frame.context)
-            let frame = drawing.frame.with { frame in (frame.bounds, frame.canvas) = (whole, state.part ?? whole) }
-            let page =
-                try state.effects == nil
-                ? drawing.target : graph.effectTexture(like: drawing.target, format: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            try sheet.encode(EffectTextures(destination: page, session: drawing.session), in: frame, into: &graph)
-            try state.effects?.encode(EffectTextures(source: page, destination: drawing.target, session: drawing.session), in: frame, into: &graph)
-        }
-        let isMoving = sheet.drivers.union(effects?.drivers ?? []).contains(.clock)
-        let content = MetalSurfaceContent(
-            state: Drawing(groups: groups, effects: effects, size: size, part: part), program: program, cadence: isMoving ? .display : .demand, invalidation: effects == nil ? .change() : .update)
-        let reported = onPresentation.map { report in
+    private static let program: MetalSurfaceProgram<Drawing> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
+        let (state, whole) = (drawing.state, CGRect(origin: .zero, size: drawing.state.size))
+        let sheet = RegionSheet(groups: state.groups).settled(in: drawing.frame.context)
+        let frame = drawing.frame.with { frame in (frame.bounds, frame.canvas) = (whole, state.part ?? whole) }
+        let page =
+            try state.effects == nil
+            ? drawing.target : graph.effectTexture(like: drawing.target, format: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        try sheet.encode(EffectTextures(destination: page, session: drawing.session), in: frame, into: &graph)
+        try state.effects?.encode(EffectTextures(source: page, destination: drawing.target, session: drawing.session), in: frame, into: &graph)
+    }
+
+    private var reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? {
+        onPresentation.map { report in
             { @MainActor @Sendable (shown: SurfacePresentation<Drawing>?) in
-                report(shown.map { drawn in SurfacePresentation(state: drawn.state.groups, frame: drawn.frame, target: drawn.target, presented: drawn.presented, gpu: drawn.gpu) })
+                report(
+                    shown.map { drawn in SurfacePresentation(state: drawn.state.groups, device: drawn.device, frame: drawn.frame, target: drawn.target, presented: drawn.presented, gpu: drawn.gpu) })
             }
         }
-        return MetalSurface(content, configuration: configuration, colors: sheet.authoredColors + (effects?.authoredColors ?? []), onPresentation: reported)
     }
 }
 

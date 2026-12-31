@@ -109,8 +109,7 @@ MEANING("Times closer than their spacing the rows crowd in the darkest places") 
     return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
 }
 
-[[gnu::nothrow]] size_t imaging_stripes_plan(
-    const imaging_stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_stripes_plan(const imaging_stripes* _Nonnull rows, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

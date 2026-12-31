@@ -7,12 +7,6 @@ public struct LayoutThatFits: Layout {
         fileprivate let layouts: [AnyLayout]
         fileprivate var layoutCaches: [AnyLayout.Cache]
         fileprivate var selection: (axes: Axis.Set, proposal: ProposedViewSize, index: Int, size: CGSize)?
-
-        fileprivate consuming func refreshed(subviews: LayoutSubviews) -> Self {
-            layoutCaches.indices.forEach { index in layouts[index].updateCache(&layoutCaches[index], subviews: subviews) }
-            selection = nil
-            return self
-        }
     }
 
     private let axes: Axis.Set
@@ -32,51 +26,53 @@ public struct LayoutThatFits: Layout {
     }
 
     public func makeCache(subviews: Subviews) -> CacheData { CacheData(layouts: layouts, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
-    public func updateCache(_ cache: inout CacheData, subviews: Subviews) { cache = reusable(consume cache)?.refreshed(subviews: subviews) ?? makeCache(subviews: subviews) }
+    public func updateCache(_ cache: inout CacheData, subviews: Subviews) { prepare(&cache, for: subviews, refreshing: true) }
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { selectLayout(for: proposal, subviews: subviews, cache: &cache)?.size ?? .zero }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: ()) { layout, layoutCache in
-            layout.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &layoutCache)
+        switch selectLayout(for: proposal, subviews: subviews, cache: &cache)?.index {
+        case let index?: layouts[index].placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[index])
+        case nil: break
         }
     }
 
     public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: nil) { layout, layoutCache in
-            layout.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &layoutCache)
+        selectLayout(for: proposal, subviews: subviews, cache: &cache).flatMap { choice in
+            layouts[choice.index].explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[choice.index])
         }
     }
 
     public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: nil) { layout, layoutCache in
-            layout.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &layoutCache)
+        selectLayout(for: proposal, subviews: subviews, cache: &cache).flatMap { choice in
+            layouts[choice.index].explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[choice.index])
         }
     }
 
     public func spacing(subviews: Subviews, cache: inout CacheData) -> ViewSpacing {
-        cache = reusable(cache) ?? makeCache(subviews: subviews)
+        prepare(&cache, for: subviews)
         return layouts.indices.reduce(.zero) { spacing, index in spacing.union(layouts[index].spacing(subviews: subviews, cache: &cache.layoutCaches[index])) }
     }
 
-    private func reusable(_ cache: consuming CacheData) -> CacheData? { layouts.isTriviallyIdentical(to: cache.layouts) ? cache : nil }
-
-    private func withSelectedLayout<Result>(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData, fallback: Result, body: (AnyLayout, inout AnyLayout.Cache) -> Result) -> Result
-    {
-        switch selectLayout(for: proposal, subviews: subviews, cache: &cache) {
-        case let selected?: body(layouts[selected.index], &cache.layoutCaches[selected.index])
-        case nil: fallback
+    private func prepare(_ cache: inout CacheData, for subviews: Subviews, refreshing: Bool = false) {
+        switch cache.layouts {
+        case let previous where !layouts.isTriviallyIdentical(to: previous): cache = makeCache(subviews: subviews)
+        case _ where refreshing:
+            cache.selection = nil
+            layouts.indices.forEach { index in layouts[index].updateCache(&cache.layoutCaches[index], subviews: subviews) }
+        default: break
         }
     }
 
-    private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> (axes: Axis.Set, proposal: ProposedViewSize, index: Int, size: CGSize)? {
-        cache = reusable(cache) ?? makeCache(subviews: subviews)
+    private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> (index: Int, size: CGSize)? {
+        prepare(&cache, for: subviews)
         switch (cache.selection, layouts.indices.last) {
-        case (let selection?, _) where selection.axes == axes && selection.proposal == proposal: return selection
+        case (let selection?, _) where selection.axes == axes && selection.proposal == proposal: return (selection.index, selection.size)
         case (_, nil): return nil
         case (_, let last?):
-            let maxWidth = axes.contains(.horizontal) ? proposal.width ?? .infinity : .infinity
-            let maxHeight = axes.contains(.vertical) ? proposal.height ?? .infinity : .infinity
-            let ideal = ProposedViewSize(width: axes.contains(.horizontal) ? nil : proposal.width, height: axes.contains(.vertical) ? nil : proposal.height)
+            let (horizontal, vertical) = (axes.contains(.horizontal), axes.contains(.vertical))
+            let maxWidth = horizontal ? proposal.width?.nonnegativeFinite ?? .infinity : .infinity
+            let maxHeight = vertical ? proposal.height?.nonnegativeFinite ?? .infinity : .infinity
+            let ideal = ProposedViewSize(width: horizontal ? nil : proposal.width, height: vertical ? nil : proposal.height)
             let index =
                 maxWidth.isInfinite && maxHeight.isInfinite
                 ? 0
@@ -86,7 +82,7 @@ public struct LayoutThatFits: Layout {
                 } ?? last
             let size = layouts[index].sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[index])
             cache.selection = (axes, proposal, index, size)
-            return cache.selection
+            return (index, size)
         }
     }
 }

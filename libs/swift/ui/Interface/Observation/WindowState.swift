@@ -25,21 +25,21 @@ public import SwiftUI
 
     @MainActor public init(window: NSWindow, application: NSApplication = .shared) {
         let resolvedScreen = window.screen ?? NSScreen.main
-        self.windowNumber = window.windowNumber
-        self.frame = window.frame
-        self.contentLayoutRect = window.contentLayoutRect
-        self.screenFrame = resolvedScreen?.frame ?? .zero
-        self.screenVisibleFrame = resolvedScreen?.visibleFrame ?? .zero
-        self.backingScaleFactor = window.backingScaleFactor
-        self.isKey = window.isKeyWindow
-        self.isMain = window.isMainWindow
-        self.isVisible = window.isVisible
-        self.isMiniaturized = window.isMiniaturized
-        self.isFullScreen = window.styleMask.contains(.fullScreen)
-        self.isLiveResizing = window.inLiveResize
-        self.isOccluded = !isVisible || !window.occlusionState.contains(.visible)
-        self.isActiveApplication = application.isActive
-        self.screenHeadroom = resolvedScreen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
+        windowNumber = window.windowNumber
+        frame = window.frame
+        contentLayoutRect = window.contentLayoutRect
+        screenFrame = resolvedScreen?.frame ?? .zero
+        screenVisibleFrame = resolvedScreen?.visibleFrame ?? .zero
+        backingScaleFactor = window.backingScaleFactor
+        isKey = window.isKeyWindow
+        isMain = window.isMainWindow
+        isVisible = window.isVisible
+        isMiniaturized = window.isMiniaturized
+        isFullScreen = window.styleMask.contains(.fullScreen)
+        isLiveResizing = window.inLiveResize
+        isOccluded = !isVisible || !window.occlusionState.contains(.visible)
+        isActiveApplication = application.isActive
+        screenHeadroom = resolvedScreen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
     }
 
     public var visibility: WindowVisibility { WindowVisibility(self) }

@@ -1,42 +1,62 @@
 id: no-gpu-wait-without-deadline
 snapshots:
+  "func read() async throws { let task = try context.startTask(toRender: image, to: output); try await renders.run(on: .global()) { _ = try task.waitUntilCompleted() } }":
+    labels:
+    - source: task.waitUntilCompleted()
+      style: primary
+      start: 137
+      end: 162
+  "func read() async throws { try await renders.run(on: .global()) { _ = event.wait(untilSignaledValue: 3, timeoutMS: .max) } }":
+    labels:
+    - source: "event.wait(untilSignaledValue: 3, timeoutMS: .max)"
+      style: primary
+      start: 70
+      end: 120
+  "func read() async throws { try await renders.run(on: .global()) { _ = try context.startTask(toRender: image, to: output).waitUntilScheduled() } }":
+    labels:
+    - source: "try context.startTask(toRender: image, to: output).waitUntilScheduled()"
+      style: primary
+      start: 70
+      end: 141
+  "func read() async throws { try await renders.run(on: .global()) { command.waitUntilCompleted() } }":
+    labels:
+    - source: command.waitUntilCompleted()
+      style: primary
+      start: 66
+      end: 94
+  "func read() async throws { try await renders.run(on: .global()) { command.waitUntilScheduled() } }":
+    labels:
+    - source: command.waitUntilScheduled()
+      style: primary
+      start: 66
+      end: 94
+  "func read() async throws { try await renders.run(on: .global()) { try bridging { _ = event.wait(untilSignaledValue: 3, timeoutMS: UInt64.max) } } }":
+    labels:
+    - source: "event.wait(untilSignaledValue: 3, timeoutMS: UInt64.max)"
+      style: primary
+      start: 85
+      end: 141
   "func read() throws { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() }":
     labels:
     - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted()"
       style: primary
       start: 25
       end: 101
-    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted"
-      style: secondary
-      start: 25
-      end: 99
   "func read() { DispatchQueue.global().async { command.waitUntilCompleted() } }":
     labels:
     - source: command.waitUntilCompleted()
       style: primary
       start: 45
       end: 73
-    - source: command.waitUntilCompleted
-      style: secondary
-      start: 45
-      end: 71
   "func read() { _ = event.wait(untilSignaledValue: 3, timeoutMS: .max) }":
     labels:
     - source: "event.wait(untilSignaledValue: 3, timeoutMS: .max)"
       style: primary
       start: 18
       end: 68
-    - source: event.wait
-      style: secondary
-      start: 18
-      end: 28
   "func read() { command.waitUntilCompleted() }":
     labels:
     - source: command.waitUntilCompleted()
       style: primary
       start: 14
       end: 42
-    - source: command.waitUntilCompleted
-      style: secondary
-      start: 14
-      end: 40

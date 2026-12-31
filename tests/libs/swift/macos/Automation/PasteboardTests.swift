@@ -21,6 +21,21 @@ private func withPasteboard<Value>(_ body: (NSPasteboard.Name) async throws -> V
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PasteboardTests {
+    @Test func concealmentFollowsTheReaderEvenWhenThePasteboardIsUnchanged() async throws {
+        try await withPasteboard { name in
+            let board = NSPasteboard(name: name)
+            let marker = NSPasteboard.PasteboardType("com.example.private")
+            board.declareTypes([.string, marker], owner: nil)
+            try #require(board.setString("draft", forType: .string))
+            try #require(board.setData(Data(), forType: marker))
+            let hidden = try await Automation::Pasteboard(reading: true, from: name, policy: .init(concealedTypes: [marker]))
+            let visible = try await Automation::Pasteboard(reading: true, from: name)
+            #expect(hidden.changeCount == visible.changeCount)
+            expectNoDifference(hidden.content, .concealed)
+            expectNoDifference(visible.content, .text(value: "draft"))
+        }
+    }
+
     @Test(.temporaryFolder) func whatIsCopiedIsReadBack() async throws {
         let folder = try TemporaryFolder.current.url.resolvingSymlinksInPath()
         let files = try ["first.txt", "second.txt"].map { name in

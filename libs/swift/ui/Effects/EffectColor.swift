@@ -17,6 +17,8 @@ public indirect enum EffectColor: Hashable, Sendable {
     public static let black = Self.stated(.black)
     public static let clear = Self.stated(.clear)
 
+    public init(_ color: PerceptualColor) { self = .light(color.linearRGBA(.sRGB), headroom: color.headroom.map(Float.init)) }
+
     public static func light(_ light: packed_float3, opacity: Float = 1) -> Self { .light(SIMD4(light.x, light.y, light.z, opacity)) }
 
     public func opacity(_ opacity: Double) -> Self { .faded(self, to: Float(opacity)) }
@@ -172,7 +174,7 @@ extension EffectColor: Codable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension BinaryFloatingPoint { var unitClamped: Self { Swift.min(Swift.max(self, 0), 1) } }
+extension BinaryFloatingPoint { var unitClamped: Self { isNaN ? 0 : Swift.min(Swift.max(self, 0), 1) } }
 
 extension SIMD4<Float> {
     func faded(by share: Float) -> Self { Self(x, y, z, w * share.unitClamped) }

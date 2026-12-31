@@ -74,7 +74,7 @@ struct Glyph_vertex_out {
     const auto pictured = [&] {
         const vector_glyph_picture picture = pictures[glyph.picture];
         const float4 bounds(picture.bounds);
-        const Sample_grid grid{uint2(picture.width, picture.height), [&](const uint2 at) { return float4(texels[picture.first_texel + at.y * picture.width + at.x]); }};
+        const Sample_grid grid{uint2(picture.width, picture.height), [&](const uint2 at) { return float4(texels[picture.first_texel + size_t(at.y) * picture.width + at.x]); }};
         const float reach = metal::max(blur.x, blur.y);
         const float2 moving = float2(blur.x >= blur.y, blur.y > blur.x);
         const auto sample = [&](const float2 offset) {

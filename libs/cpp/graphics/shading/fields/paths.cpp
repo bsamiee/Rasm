@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -97,10 +98,12 @@ struct Bends {
 
     auto draw(std::uint32_t row, std::uint32_t node, std::uint32_t use) const -> float {
         const auto root = shading_mixed_word(shading_mixed_word(shading_mixed_word(field ^ row) ^ node) ^ use);
-        const auto knot = std::floor(held.drift);
-        const auto share = held.drift - knot;
-        const auto drawn = [root](float place) { return std::ldexp(static_cast<float>(shading_mixed_word(root ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(place))) >> 8U), -23) - 1.0F; };
-        return std::lerp(drawn(knot), drawn(knot + 1.0F), share * share * (3.0F - 2.0F * share));
+        const auto drift = std::isfinite(held.drift) ? held.drift : 0.0F;
+        const auto knot = std::floor(drift);
+        const auto share = drift - knot;
+        const auto first = static_cast<std::uint32_t>(static_cast<std::int64_t>(std::fmod(knot, 0x1p32F)));
+        const auto drawn = [root](std::uint32_t place) { return std::ldexp(static_cast<float>(shading_mixed_word(root ^ place) >> 8U), -23) - 1.0F; };
+        return std::lerp(drawn(first), drawn(first + 1U), share * share * (3.0F - 2.0F * share));
     }
 
     auto sway(std::uint32_t row, std::uint32_t node, std::uint32_t side) const -> double {
@@ -165,14 +168,15 @@ auto spread(std::uint64_t cell) -> std::uint64_t {
 }
 
 auto along_curve(std::span<const Box> hulls) {
-    constexpr auto cells = 0x1p21F;
+    constexpr auto cells = 0x1p21;
     const auto pieces = std::views::indices(hulls.size() / 2UZ);
     const auto whole = std::ranges::fold_left(hulls.first(2UZ * pieces.size()), Box{}, &Box::joined);
     const auto code = [&](const Box& box) {
         return std::ranges::fold_left(std::views::indices(3UZ), std::uint64_t{}, [&](std::uint64_t held, std::size_t axis) {
-            const auto extent = whole.high[axis] - whole.low[axis];
-            const auto share = extent > 0.0F ? (0.5F * (box.low[axis] + box.high[axis]) - whole.low[axis]) / extent : 0.0F;
-            return held | (spread(static_cast<std::uint64_t>(std::clamp(share * cells, 0.0F, cells - 1.0F))) << axis);
+            const auto low = double{whole.low[axis]};
+            const auto extent = double{whole.high[axis]} - low;
+            const auto share = extent > 0.0 ? (0.5 * (double{box.low[axis]} + double{box.high[axis]}) - low) / extent : 0.0;
+            return held | (spread(static_cast<std::uint64_t>(std::clamp(share * cells, 0.0, cells - 1.0))) << axis);
         });
     };
     auto codes = pieces | std::views::transform([&](std::size_t piece) {
@@ -208,7 +212,9 @@ auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_w
     const auto rows = beyond<field_waypoint>(ordered, waypoints.size());
     const auto hulls = leaves | std::views::transform(Box::of) | std::ranges::to<std::vector>();
     const auto order = along_curve(hulls);
-    const auto indices = std::views::indices(2UZ * order.size()) | std::views::transform([&](std::size_t index) { return order[static_cast<std::ptrdiff_t>(index / 2UZ)] + index % 2UZ; });
+    const auto indices = std::views::indices(leaves.size()) | std::views::transform([&](std::size_t index) {
+        return index / 2UZ < order.size() ? order[static_cast<std::ptrdiff_t>(index / 2UZ)] + index % 2UZ : index;
+    });
     std::ranges::transform(indices, ordered.begin(), [&](std::size_t index) { return leaves[index]; });
     std::ranges::copy(waypoints, rows.begin());
     std::ranges::copy(extents, beyond<field_path_extent>(rows, extents.size()).begin());
@@ -334,7 +340,7 @@ auto standing_at(std::span<const field_branch_station> given, float time) -> std
     const auto stands = [&](std::size_t row) {
         const auto& to = given[row];
         const bool came = to.arrival <= time;
-        return to.parent == 0U ? came : numbers[to.parent - 1U] > 0U && (came || given[to.parent - 1U].arrival < time);
+        return to.parent == 0U ? came : to.parent <= row && numbers[to.parent - 1U] > 0U && (came || given[to.parent - 1U].arrival < time);
     };
     std::ranges::for_each(std::views::indices(given.size()) | std::views::filter(stands), [&](std::size_t row) {
         const auto& to = given[row];
@@ -375,15 +381,18 @@ packed_float3 field_branch_turned(const field_branch_bends* _Nonnull const bends
     return Bends{*bends}.turned(Vector3::of(heading), double{turn}, double{around}).packed();
 }
 
-size_t field_branches_bend(const field_branch_station* _Nullable const stations,
+size_t field_branches_bend(const field_branch_station* _Nullable const stations [[clang::noescape]],
     const size_t count,
     const field_branch_bends* _Nonnull const bends,
-    field_branch_station* _Nullable const bent,
+    field_branch_station* _Nullable const bent [[clang::noescape]],
     const size_t capacity) noexcept {
-    const auto given = borrowed(stations, count);
+    const auto given = borrowed(stations, std::in_range<std::uint32_t>(count) ? count : 0UZ);
     const Bends shape{*bends};
     const auto pieces = [&](const field_branch_station& station) { return station.parent > 0U ? 1UZ << shape.halvings() : 1UZ; };
-    const auto total = std::ranges::fold_left(given, 0UZ, [&](std::size_t sum, const field_branch_station& station) { return sum + pieces(station); });
+    const auto needed = std::ranges::fold_left(std::views::indices(given.size()), 0UZ, [&](std::size_t sum, std::size_t index) {
+        return given[index].parent <= index ? std::saturating_add(sum, pieces(given[index])) : std::numeric_limits<std::size_t>::max();
+    });
+    const auto total = std::in_range<std::uint32_t>(needed) ? needed : 0UZ;
     const auto rows = borrowed(bent, total <= capacity ? total : 0UZ);
     const auto writing = rows.empty() ? 0UZ : given.size();
     std::vector<std::size_t> last(rows.empty() ? 0UZ : writing + 1UZ);
@@ -419,27 +428,32 @@ size_t field_branches_bend(const field_branch_station* _Nullable const stations,
     return total;
 }
 
-size_t field_branches_trim(const field_branch_station* _Nullable const stations,
+size_t field_branches_trim(const field_branch_station* _Nullable const stations [[clang::noescape]],
     const size_t count,
     const float time,
     const field_branch_girth* _Nullable const girth,
-    field_branch_station* _Nullable const trimmed,
+    field_branch_station* _Nullable const trimmed [[clang::noescape]],
     const size_t capacity) noexcept {
-    auto rows = standing_at(borrowed(stations, count), time);
+    auto rows = standing_at(borrowed(stations, std::in_range<std::uint32_t>(count) ? count : 0UZ), time);
     std::ranges::for_each(borrowed(girth, 1UZ), [&](const field_branch_girth& asked) { thicken(rows, asked); });
     const auto room = borrowed(trimmed, rows.size() <= capacity ? rows.size() : 0UZ);
     std::ranges::copy(std::span{rows}.first(room.size()), room.begin());
     return rows.size();
 }
 
-size_t field_tree_size(const field_waypoint* _Nullable const waypoints, const uint32_t count) noexcept { return tree_bytes(2UZ * joined_count(borrowed(waypoints, count)), count); }
+size_t field_tree_size(const field_waypoint* _Nullable const waypoints [[clang::noescape]], const uint32_t count) noexcept {
+    const auto rows = borrowed(waypoints, count);
+    return rows.size() == count ? tree_bytes(2UZ * joined_count(rows), count) : 0UZ;
+}
 
-void field_tree_write(const field_waypoint* _Nullable const waypoints, const uint32_t count, const float corner, field_tree* _Nonnull const tree) noexcept {
+void field_tree_write(const field_waypoint* _Nullable const waypoints [[clang::noescape]], const uint32_t count, const float corner, field_tree* _Nonnull const tree) noexcept {
     constexpr auto rounding = 0x1p-20F;
-    const Paths paths{borrowed(waypoints, count)};
+    const auto rows = borrowed(waypoints, count);
+    const auto size = 2UZ * joined_count(rows);
+    const Paths paths{size <= field_tree_leaf_limit ? rows : rows.first(0UZ)};
     std::vector<double> along(paths.rows.size());
     std::vector<field_tree_leaf> leaves;
-    leaves.reserve(2UZ * joined_count(paths.rows));
+    leaves.reserve(paths.rows.empty() ? 0UZ : size);
     std::ranges::for_each(paths.indices() | std::views::filter([&](std::uint32_t row) { return joined(paths.rows, row); }), [&](std::uint32_t row) {
         const auto& to = paths.rows[row];
         const auto& from = paths.rows[to.from];
@@ -473,8 +487,8 @@ void field_tree_write(const field_waypoint* _Nullable const waypoints, const uin
 
 size_t field_outline_tree_size(const uint32_t leaf_count) noexcept { return tree_bytes(leaf_count, 0UZ); }
 
-field_tree field_outline_tree_layout(const uint32_t leaf_count, const float seam) noexcept { return layout_of(leaf_count, 0U, seam); }
+field_tree field_outline_tree_layout(const uint32_t leaf_count, const float seam) noexcept { return leaf_count <= field_tree_leaf_limit ? layout_of(leaf_count, 0U, seam) : field_tree{}; }
 
-void field_outline_tree_write(const field_tree_leaf* _Nullable const leaves, const uint32_t leaf_count, const float seam, field_tree* _Nonnull const tree) noexcept {
-    write_tree(borrowed(leaves, leaf_count), {}, {}, seam, *tree);
+void field_outline_tree_write(const field_tree_leaf* _Nullable const leaves [[clang::noescape]], const uint32_t leaf_count, const float seam, field_tree* _Nonnull const tree) noexcept {
+    write_tree(borrowed(leaves, leaf_count <= field_tree_leaf_limit ? leaf_count : 0U), {}, {}, seam, *tree);
 }

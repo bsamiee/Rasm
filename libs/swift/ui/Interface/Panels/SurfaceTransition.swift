@@ -112,7 +112,7 @@ extension SurfaceTransitionConfiguration {
         let duration = configuration.duration(for: phase)
         let final = configuration.sample(phase: phase, progress: 1)
 
-        switch (window, window.flatMap { $0.screen ?? NSScreen.main }) {
+        switch (window, window?.screen) {
         case (let window?, let screen?) where duration > 0 && !activity.isPaused:
             let initial = interruption ?? configuration.sample(phase: phase, progress: 0)
             let start = CACurrentMediaTime()

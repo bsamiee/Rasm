@@ -1,4 +1,5 @@
 internal import Algorithms
+private import Darwin
 internal import Foundation
 internal import libxml2
 
@@ -23,15 +24,20 @@ struct HTMLNode {
 
     private init(_ node: xmlNodePtr, depth: Int = 0) {
         let isElement = unsafe node.pointee.type == XML_ELEMENT_NODE && depth < Self.deepest
-        let name = unsafe isElement ? String(cString: node.pointee.name) : ""
+        let name = unsafe isElement ? node.pointee.name.map { name in unsafe String(cString: name) } ?? "" : ""
         let properties = unsafe (isElement ? node.pointee.properties : nil).map { first in unsafe Array(sequence(first: first) { property in unsafe property.pointee.next }) } ?? []
         let children = unsafe isElement ? Self.shown(in: node).map { child in unsafe Self(child, depth: depth + 1) } : []
         self.name = name
         self.children = children
         text = unsafe isElement ? "" : Self.text(under: node)
         attributes = unsafe Dictionary(
-            properties.map { property in unsafe (String(cString: property.pointee.name), property.pointee.children?.pointee.content.map { value in unsafe String(cString: value) } ?? "") },
-            uniquingKeysWith: { first, _ in first })
+            properties.compactMap { property in
+                unsafe property.pointee.name.map { name in
+                    let content = unsafe xmlNodeListGetString(node.pointee.doc, property.pointee.children, 1)
+                    defer { unsafe free(content) }
+                    return unsafe (String(cString: name), content.map { value in unsafe String(cString: value) } ?? "")
+                }
+            }, uniquingKeysWith: { first, _ in first })
         holdsBlock = Self.blocks.contains(name) || children.contains(where: \.holdsBlock)
     }
 
@@ -65,7 +71,7 @@ struct HTMLNode {
 
     static func parse(_ html: String) -> [Self] {
         let options = [HTML_PARSE_RECOVER, HTML_PARSE_NOERROR, HTML_PARSE_NOWARNING, HTML_PARSE_NONET].reduce(0) { options, option in options | Int32(option.rawValue) }
-        let document = unsafe htmlReadDoc(html, nil, "UTF-8", options)
+        let document = unsafe Int32(exactly: html.utf8.count).flatMap { length in unsafe htmlReadMemory(html, length, nil, "UTF-8", options) }
         defer { unsafe xmlFreeDoc(document) }
         return unsafe document.flatMap { document in unsafe xmlDocGetRootElement(document) }.map { root in unsafe [Self(root)] } ?? []
     }
@@ -202,7 +208,10 @@ extension String {
     fileprivate var escapingMarks: String { unsafe replacing(MarkdownPattern.blank, with: " ").replacing(MarkdownPattern.special) { match in "\\\(match.0)" } }
     fileprivate var escapingOpening: String { unsafe replacing(MarkdownPattern.opening) { match in match.1.first?.isNumber == true ? "\(match.1)\\" : "\\\(match.1)" } }
     fileprivate var markdownTarget: String { unsafe contains(MarkdownPattern.spaced) ? "<\(self)>" : self }
-    fileprivate var markdownCode: String { markdownCodeMarks.opening + self + markdownCodeMarks.closing }
+    fileprivate var markdownCode: String {
+        let (opening, closing) = markdownCodeMarks
+        return opening + self + closing
+    }
 
     fileprivate func fence(ofAtLeast count: Int) -> String { String(repeating: "`", count: Swift.max(count, 1 + (unsafe matches(of: MarkdownPattern.ticks).map(\.0.count).max() ?? 0))) }
 

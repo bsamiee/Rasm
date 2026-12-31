@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Containers
 internal import CoreGraphics
 internal import Encoding
@@ -71,26 +72,26 @@ public struct FieldTarget: Sendable {
 final class FieldDistributions: Sendable {
     private struct Input: Hashable, Sendable {
         let share: FieldShare
-        let versions: [FieldPicture: FieldImages.Version]
+        let versions: [FieldPicture: FieldUploads.Version]
     }
 
     private struct Display: Sendable {
         let requested: SIMD2<Float>
-        let answer: Data?
+        let answer: (extent: SIMD2<Float>, data: Data)?
     }
 
     @TaskLocal private static var measuring: Set<FieldShare> = []
 
     private let distributions = PipelineCache<Input, Data>(limit: 256)
     private let earlier = Mutex(BoundedCache<Input, Display>(capacity: 256))
+    private let refreshes = AsyncLock(keyedBy: Input.self)
 
     func distribution(for share: FieldShare, pictures: OrderedSet<FieldPicture>, on renderer: Renderer) throws(RenderingError) -> Data {
         let name = share.field.record.name
         try RenderingError.require(!Self.measuring.contains(share), .circular, at: name, stating: "\(name) requests its own unfinished measurement")
-        let images = FieldImages.current
-        let inputs = try pictures.elements.map { picture throws(RenderingError) in (picture, try images.resolved(picture)) }
-        let versions = Dictionary(uniqueKeysWithValues: inputs.map { ($0.0, $0.1.version) })
-        let retained = Dictionary(uniqueKeysWithValues: inputs.compactMap { picture, resolved in resolved.image.map { (picture, $0) } })
+        let inputs = try pictures.elements.map { picture throws(RenderingError) in (picture, try renderer.fieldUploads.resolved(picture)) }
+        let retained = Dictionary(uniqueKeysWithValues: inputs)
+        let versions = retained.mapValues { value in value.version }
         let exact = Input(share: share, versions: versions)
         let display = Input(share: share.anywhere, versions: versions)
         let (old, displaced) = earlier.withLock { held in
@@ -98,21 +99,35 @@ final class FieldDistributions: Sendable {
             return (value, held.insert(Display(requested: share.extent, answer: value), forKey: display).displaced)
         }
         extendLifetime(displaced)
-        let fallback = SubmissionWaits.current?.showsEarlier == true ? old : nil
-        let ready = try distributions.ready(for: exact, requiring: fallback == nil ? .measuredField(name) : nil) { [self] () async throws(RenderingError) in
+        @Sendable func measure() async throws(RenderingError) -> Data {
             let active = Self.measuring.union([share])
-            let data = try await Self.$measuring.withValue(active) {
-                await FieldImages.$retained.withValue(retained) { await Result { () async throws(RenderingError) in try await share.measured(on: renderer) } }
+            return try await Self.$measuring.withValue(active) {
+                await FieldUploads.$retained.withValue(retained) { await Result { () async throws(RenderingError) in try await share.measured(on: renderer) } }
             }.get()
-            publish(data, for: display, at: share.extent)
-            return data
         }
-        ready.map { publish($0, for: display, at: share.extent) }
-        return try RenderingError.require(ready ?? fallback, or: .unmet(.measuredField(name)))
+        switch (old, SubmissionWaits.current) {
+        case (let old?, _) where old.extent == share.extent: return old.data
+        case (let old?, let waits?) where waits.showsEarlier:
+            let refresh = SubmissionWaits.Lookup(exact, from: self, as: Data.self)
+            let ready = waits.ready(refresh, requiring: nil) { [self] () async throws(RenderingError) in
+                try await refreshes.withLock(for: display) { () async throws(RenderingError) in
+                    let requested = earlier.withLock { held in held.peek(display)?.requested }
+                    try RenderingError.require(requested == share.extent, .cancelled)
+                    let data = try await distributions.value(for: exact, compile: measure)
+                    publish(data, for: display, at: share.extent)
+                    return data
+                }
+            }
+            return ready ?? old.data
+        default:
+            let answer = try distributions.prepared(for: exact, requiring: .measuredField(name), compile: measure)
+            publish(answer, for: display, at: share.extent)
+            return answer
+        }
     }
 
     private func publish(_ answer: Data, for key: Input, at extent: SIMD2<Float>) {
-        let displaced = earlier.withLock { entries in entries.peek(key)?.requested == extent ? entries.insert(Display(requested: extent, answer: answer), forKey: key).displaced : [] }
+        let displaced = earlier.withLock { entries in entries.peek(key)?.requested == extent ? entries.insert(Display(requested: extent, answer: (extent, answer)), forKey: key).displaced : [] }
         extendLifetime(displaced)
     }
 }
@@ -136,15 +151,14 @@ extension FieldShare {
         let pictures = try extent.isFinite && extent.min() > 0 ? field.sources(over: extent) : nil
         switch pictures {
         case let pictures? where pictures.allSatisfy(\.isMeasurable):
-            let devices = pictures.compactMap { picture -> (any MTLDevice)? in
+            let devices = try pictures.elements.map { picture throws(RenderingError) -> (any MTLDevice)? in
                 switch picture.source {
-                case .texture(let texture): texture.device
+                case .texture(let texture): try picture.sampled(texture).device
                 default: nil
                 }
-            }
+            }.compactMap(\.self)
             let renderer = try Renderer.current(for: devices.first)
             try RenderingError.require(devices.allSatisfy { $0 === renderer.device }, .sameDevice)
-            try RenderingError.require(pictures.allSatisfy { $0.part == nil }, .region)
             let value = try renderer.fieldDistributions.distribution(for: self, pictures: pictures, on: renderer)
             return FieldMeasurement(field, measure, distribution: value)
         default: return nil
@@ -184,7 +198,7 @@ extension Pass {
             var turns: [Field: [FieldTarget.Shape: Int]] = [:]
             var writes: [StorageIdentity.Region] = []
             var groups: OrderedDictionary<FieldTarget.Shape, [FieldTarget]> = [:]
-            try targets.encodeEach { target throws(RenderingError) in
+            try targets.forEach { target throws(RenderingError) in
                 let shape = try target.shape(on: renderer.device, counting: &turns)
                 let regions = StorageIdentity.regions(of: target.texture)
                 try RenderingError.require(!StorageIdentity.overlaps(writes, regions), .disjointStorage)
@@ -204,23 +218,23 @@ extension Pass {
         _ targets: [FieldTarget], as shape: FieldTarget.Shape, over box: FieldBox, under conditions: FieldConditions, avoiding writes: [StorageIdentity.Region],
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (pass: Self, isMoving: Bool) {
-        let roots = targets.map { target in AuthoredRecord(UInt32.zero, [.field(target.field, at: \.self)]) }
-        let record = roots.dropFirst().reduce(roots[0]) { record, root in record.followed(by: root) }
+        let stride = RecordArena.aligned(MemoryLayout<UInt32>.stride)
+        let length = (targets.count - 1) * stride + MemoryLayout<UInt32>.stride
+        let members = targets.enumerated().map { index, target in AuthoredRecord.Member(offset: index * stride, .field(target.field)) }
+        let record = AuthoredRecord(name: String(describing: UInt32.self), layout: RecordLayout(of: UInt32.self), stating: Data(count: length), members)
         let lowered = try record.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
         let device = targets[0].texture.device
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
-            try RenderingError.require(picture.part == nil, .region)
             let texture = try picture.texture(on: device, made: made)
             try RenderingError.require(!StorageIdentity.overlaps(writes, StorageIdentity.regions(of: texture)), .disjointStorage)
-            try RenderingError.require(texture.sampleCount == 1, .sampleCount(1))
-            try RenderingError.require(texture.allows(.shaderRead), .textureUsage(.shaderRead))
             return texture
         }
-        let stride = MemoryLayout<MTLResourceID>.stride
-        try RenderingError.require(pictures.count <= (device.maxBufferLength - lowered.chain.count) / stride, .capacity(pictures.count, limit: device.maxBufferLength / stride))
+        let width = MemoryLayout<MTLResourceID>.stride
+        let remaining = device.maxBufferLength - lowered.chain.count
+        try RenderingError.require(remaining >= 0 && pictures.count <= remaining / width, .capacity(pictures.count, limit: max(0, remaining / width)))
         var chain: [UInt8] = []
-        chain.reserveCapacity(lowered.chain.count + pictures.count * stride)
+        chain.reserveCapacity(lowered.chain.count + pictures.count * width)
         chain.append(contentsOf: lowered.chain)
         pictures.forEach { picture in withUnsafeBytes(of: picture.gpuResourceID) { bytes in unsafe chain.append(contentsOf: bytes) } }
         let bindings = Self.bindings(buffers: [
@@ -229,7 +243,7 @@ extension Pass {
             .array(targets.map(\.output), accesses: targets.map { target in PassResourceUsage(resource: target.texture, access: .write(stages: .dispatch)) })
         ])
         let pass = Self(
-            shape.isVolume ? "shading_fields_box" : "shading_fields_plane", bindings: bindings, library: .rendering, constants: [40: .bool(false)],
+            shape.isVolume ? "shading_fields_box" : "shading_fields_plane", bindings: bindings, library: .rendering, constants: [Int(field_sparse_constant): .bool(false)],
             grid: .threads(MTLSize(width: shape.cells.x, height: shape.cells.y, depth: shape.cells.z)))
         return (pass, lowered.isMoving)
     }

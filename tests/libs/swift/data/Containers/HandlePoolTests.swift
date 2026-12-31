@@ -26,6 +26,13 @@ private enum EditOutcome: CaseIterable, Codable {
     case refused
 }
 
+private func number(_ access: () throws(HandlePoolError) -> Int, sourceLocation: SourceLocation = #Testing::sourceLocation) -> Int? {
+    do throws(HandlePoolError) { return try access() } catch {
+        #expect(error.is(\.missingHandle), sourceLocation: sourceLocation)
+        return nil
+    }
+}
+
 private let operations = Gen.oneOf(Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.refuse), Gen.int(in: 0...8).map(Operation.take), Gen.int(in: 0...8).map(Operation.double)).array(
     of: 0...60)
 
@@ -59,13 +66,15 @@ struct HandlePoolTests {
                         }
                     case .take(let age):
                         let handle = issued.dropLast(age).last
-                        expectNoDifference(handle.flatMap { try? pool.take($0).number }, handle.flatMap { held.removeValue(forKey: $0) })
+                        expectNoDifference(handle.flatMap { key in number { () throws(HandlePoolError) in try pool.take(key).number } }, handle.flatMap { held.removeValue(forKey: $0) })
                     case .double(let age):
                         let handle = issued.dropLast(age).last
                         let doubled = handle.flatMap { handle in
-                            try? pool.mutate(handle) { token in
-                                token.number &*= 2
-                                return token.number
+                            number { () throws(HandlePoolError) in
+                                try pool.mutate(handle) { token in
+                                    token.number &*= 2
+                                    return token.number
+                                }
                             }
                         }
                         let expected = handle.flatMap { handle in
@@ -75,7 +84,7 @@ struct HandlePoolTests {
                         expectNoDifference(doubled, expected)
                     }
                 }
-                expectNoDifference(issued.map { try? pool.read($0) { $0.number } }, issued.map { held[$0] })
+                expectNoDifference(issued.map { key in number { () throws(HandlePoolError) in try pool.read(key) { $0.number } } }, issued.map { held[$0] })
                 expectNoDifference(Set(pool.handles), Set(held.keys))
             }, sourceLocation: #Testing::sourceLocation)
     }
@@ -92,7 +101,7 @@ struct HandlePoolTests {
         }
         expectNoDifference(releases.elements, [1])
 
-        var pool = HandlePool<Token>(capacity: 2)
+        var pool = HandlePool<Token>(capacity: 1)
         var failed: HandlePool<Token>.Handle?
         #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) {
             try pool.insert { (handle: HandlePool<Token>.Handle) throws(HandlePoolError) -> Token in
@@ -101,22 +110,39 @@ struct HandlePoolTests {
             }
         }
         let first = try #require(failed)
-        let second = try pool.insert(Token(number: 2, releases: releases))
-        let third = try pool.insert(Token(number: 3, releases: releases))
+        #expect(pool.handles.isEmpty)
+        var issued: HandlePool<Token>.Handle?
+        let second = try pool.insert { handle in
+            issued = handle
+            return Token(number: 2, releases: releases)
+        }
+        #expect(issued == second)
         let taken = try pool.take(second)
-        let fourth = try pool.insert(taken)
+        let third = try pool.insert(taken)
         [first, second].forEach { retired in
             let failure = #expect(throws: HandlePoolError.self) { try pool.read(retired) { $0.number } }
             #expect(failure?.is(\.missingHandle) == true)
         }
         var foreign = HandlePool<Token>()
-        let foreignFailure = #expect(throws: HandlePoolError.self) { try foreign.remove(fourth) }
-        expectNoDifference(foreignFailure?.is(\.mismatchedPool), true)
-        let surviving = try pool.take(third)
-        _ = consume pool
+        let foreignFailure = #expect(throws: HandlePoolError.self) { try foreign.remove(third) }
+        #expect(foreignFailure?.is(\.mismatchedPool) == true)
+        let refused = try pool.mutate(third) { _ in Result<Void, Refusal>.failure(Refusal()) }
+        #expect(throws: Refusal()) { try refused.get() }
+        expectNoDifference(try pool.read(third) { $0.number }, 2)
+        expectNoDifference(releases.elements, [1])
+        try pool.remove(third)
         expectNoDifference(releases.elements, [1, 2])
-        _ = consume surviving
+        _ = try pool.insert(Token(number: 3, releases: releases))
+        _ = consume pool
         expectNoDifference(releases.elements, [1, 2, 3])
+    }
+
+    @Test func editingACopyKeepsTheOriginal() {
+        struct Value: Editable { var number: Int }
+        let original = Value(number: 1)
+        let revised = original.with { $0.number += 1 }
+        #expect(original.number == 1)
+        #expect(revised.number == 2)
     }
 
     @Test(arguments: EditOutcome.allCases) private func editingConsumesTheTakenValueEvenWhenItThrows(outcome: EditOutcome) throws {

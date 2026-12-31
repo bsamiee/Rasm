@@ -77,9 +77,9 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
         }
     }
 
-    public func resolvedHeadroom(for requested: PixelContract, dynamicRange: CALayer.DynamicRange) -> CGFloat {
+    public func resolvedHeadroom(for requested: PixelContract, dynamicRange: CALayer.DynamicRange, usesReferenceHeadroom: Bool = true) -> CGFloat {
         let display = min(potentialHeadroom, currentHeadroom ?? potentialHeadroom)
-        let limit = referenceHeadroom > 0 ? min(display, referenceHeadroom) : display
+        let limit = usesReferenceHeadroom && referenceHeadroom > 0 ? min(display, referenceHeadroom) : display
         return dynamicRange == .standard ? 1 : CGFloat(max(1, min(requested.dynamicRange.effectiveHeadroom, limit)))
     }
 
@@ -107,7 +107,8 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
         configuration.with { shown in
             shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
             shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
-            shown.toneMapping = shown.dynamicRangePreference == .standard || referenceHeadroom > 0 || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
+            shown.usesReferenceHeadroom = configuration.usesReferenceHeadroom && referenceHeadroom > 0
+            shown.toneMapping = shown.dynamicRangePreference == .standard || shown.usesReferenceHeadroom || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
             shown.upscaling = enlarges ? configuration.upscaling : .compositor
             shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
         }

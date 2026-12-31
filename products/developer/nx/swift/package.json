@@ -30,8 +30,10 @@
     },
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
+        "@rasm/compilation": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
+        "@rasm/nx-cpp": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rgrove/parse-xml": "catalog:",
         "effect": "catalog:",

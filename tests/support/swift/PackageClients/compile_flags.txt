@@ -1,0 +1,5 @@
+-xc++
+-std=c++2d
+-fno-cxx-modules
+-ISources/CoatLayout
+-I../../../../libs/cpp

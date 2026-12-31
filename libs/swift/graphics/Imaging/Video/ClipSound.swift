@@ -29,6 +29,8 @@ private let pcm: [String: any Sendable] = [
     public var length: Duration? = nil
 }
 
+final class Soundtrack: AVMutableComposition { var folder: StagingFolder? }
+
 extension ClipSound {
     struct Format {
         private static let surround = 6
@@ -52,7 +54,7 @@ extension ClipSound {
     }
 
     struct Mix {
-        let composition: AVMutableComposition
+        let composition: Soundtrack
         let volumes: AVMutableAudioMix
         let format: Format
 
@@ -108,9 +110,10 @@ extension ClipSound {
     private func sources(from low: Double, to high: Double, of range: Range<Double>) throws(RenderingError) -> [(place: Range<Double>, source: Range<Double>)] {
         let lap = loop.map { loop in loop / .seconds(1) }
         let ends = lap.map { lap in ((low / lap).rounded(.down), (high / lap).rounded(.up)) } ?? (0, 1)
-        try RenderingError.require(ends.1 - ends.0 <= Double(Self.mostLaps), .capacity(Int(clamping: Int128(ends.1 - ends.0)), limit: Self.mostLaps))
-        return stride(from: ends.0, to: max(ends.1, ends.0 + 1), by: 1).compactMap { count in
-            let begin = (lap ?? 0) * count
+        let laps = Int(exactly: ends.1 - ends.0) ?? .max
+        try RenderingError.require(laps <= Self.mostLaps, .capacity(laps, limit: Self.mostLaps))
+        return (0..<max(laps, 1)).compactMap { index in
+            let begin = (lap ?? 0) * (ends.0 + Double(index))
             let (from, to) = (max(low, begin + range.lowerBound), min(high, begin + min(range.upperBound, lap ?? range.upperBound)))
             return from < to ? (from..<to, from - begin..<to - begin) : nil
         }
@@ -147,6 +150,7 @@ extension ClipSound {
         let samples = try AVAssetReaderTrackOutput(track: track, outputSettings: pcm).samples(of: asset, in: heard)
         var written: AVAudioFile?
         while let sample = try await samples.next() {
+            try RenderingError.checkCancellation()
             try sample.withUnsafeSampleBuffer { buffer throws(any Error) in
                 let block = try buffer.block()
                 let file = try written ?? block.map { block throws(any Error) in try AVAudioFile(forWriting: decoded, holding: block.format) }
@@ -159,6 +163,7 @@ extension ClipSound {
         let block = try RenderingError.require(AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: framesPerBlock), or: .unreadable(asset.url, as: "a sound"))
         let target = try AVAudioFile(forWriting: url, holding: source.processingFormat)
         try stride(from: source.length, to: 0, by: -Int(framesPerBlock)).forEach { end throws(any Error) in
+            try RenderingError.checkCancellation()
             let start = max(end - AVAudioFramePosition(framesPerBlock), 0)
             source.framePosition = start
             try source.read(into: block, frameCount: AVAudioFrameCount(end - start))
@@ -176,11 +181,13 @@ extension ClipSound {
 
     static func mix(_ sounds: [Self], over timeline: ImageTimeline, in folder: URL) async throws(RenderingError) -> Mix? {
         var (pieces, streams): ([Piece], [AudioStreamBasicDescription]) = ([], [])
-        try await sounds.filter { sound in sound.volume != 0 }.async.forEach { sound async throws(RenderingError) in
+        try sounds.forEach { sound throws(RenderingError) in
             let name = sound.url.lastPathComponent
             try RenderingError.require(sound.speed.isPlayable, .invalid, at: "speed", stating: "\(name): the speed of a sound is no number")
-            try RenderingError.require(sound.volume.isFinite && sound.volume > 0, .invalid, at: "volume", stating: "\(name): a sound plays at a volume of 0 or more")
+            try RenderingError.require(sound.volume.isFinite && sound.volume >= 0, .invalid, at: "volume", stating: "\(name): a sound plays at a volume of 0 or more")
             try RenderingError.require(sound.loop.map { period in period > .zero } ?? true, .invalid, at: "loop", stating: "\(name): a sound repeats after a time above 0")
+        }
+        try await sounds.lazy.filter { sound in sound.volume != 0 }.async.forEach { sound async throws(RenderingError) in
             try await RenderingError.bridging(as: { _ in Task.isCancelled ? .cancelled : .unreadable(sound.url, as: "a sound") }) {
                 let asset = AVURLAsset(url: sound.url)
                 try await asset.loadTracks(withMediaType: .audio).async.forEach { track async throws(any Error) in
@@ -209,7 +216,7 @@ extension ClipSound {
             lanes.append(contentsOf: free == nil ? [[]] : [])
             lanes[free ?? lanes.count - 1].append(piece)
         }
-        let (composition, volumes) = (AVMutableComposition(), AVMutableAudioMix())
+        let (composition, volumes) = (Soundtrack(), AVMutableAudioMix())
         volumes.inputParameters = try lanes.map { lane throws(RenderingError) in
             let line = try RenderingError.require(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid), or: .unreadable(nil, as: "a mix of sounds"))
             line.segments = segments(of: lane.map(\.segment))
@@ -230,8 +237,6 @@ extension ClipSound {
     }
 }
 
-private final class MixedItem: AVPlayerItem { fileprivate var folder: StagingFolder? }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [ClipSound] {
@@ -239,8 +244,9 @@ extension [ClipSound] {
         try timeline.requireFrames()
         let folder = try StagingFolder()
         return try await ClipSound.mix(self, over: timeline, in: folder.url).map { mix -> AVPlayerItem in
-            let item = MixedItem(asset: mix.composition)
-            (item.audioMix, item.folder) = (mix.volumes, folder)
+            mix.composition.folder = folder
+            let item = AVPlayerItem(asset: mix.composition)
+            item.audioMix = mix.volumes
             return item
         }
     }

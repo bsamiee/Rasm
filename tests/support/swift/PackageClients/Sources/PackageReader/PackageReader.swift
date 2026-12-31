@@ -12,6 +12,7 @@ internal import Surface
     internal import Rendering
     internal import SchedulingLayout
     internal import SurfaceDigest
+    internal import SurfaceDigests
     internal import VectorLayout
 #endif
 
@@ -78,6 +79,7 @@ private struct Reading: Encodable {
         let mesh = meshSize
         let reach = reachSize
         let denoising = String(denoisingDigest, radix: 16)
+        let selected = [digests.meshes, digests.denoising].map { String($0, radix: 16) }
 
         let glyphSize = MemoryLayout<vector_glyph>.size
         let glyphAlignment = MemoryLayout<vector_glyph>.alignment
@@ -93,12 +95,18 @@ private struct Reading: Encodable {
         let preservedView: Bool
 
         let design: String
+        let computed: Refusal?
         let preservedHalo: Bool
         let preservedImageHalo: Bool
         let openedWithoutCatalog: Bool
         let unregistered: String
 
         init(halo: Halo) throws(any Error) {
+            do throws(RenderingError) {
+                _ = try RecordStorage<Ring>(fields: [.init("diameter", \.diameter), .init("color", \.color)])
+                computed = nil
+            } catch { computed = error.refusal.map(Refusal.init) }
+
             var changed = studio_coat.lime
             changed.grain.size = 0.00075
             millimeters = [grainSizeInMillimeters(), grainSizeInMillimeters(changed)]
@@ -134,12 +142,7 @@ private struct Reading: Encodable {
     static func main() throws(any Error) {
         let encoder = JSONEncoder()
         #if HAS_RENDERING
-            let reading: any Encodable =
-                switch Result(catching: { () throws(RenderingError) in try Halo(radius: 7.5, color: .white) }) {
-                case .success(let halo): try Reading(halo: halo)
-                case .failure(.refused(let refusal)): Refusal(refusal)
-                case .failure(let error): throw error
-                }
+            let reading = try Reading(halo: Halo(radius: 7.5, color: .white))
         #else
             let reading = Reading()
         #endif

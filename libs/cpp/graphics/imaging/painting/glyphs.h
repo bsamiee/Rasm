@@ -103,8 +103,7 @@ static inline shading_kernel_origin imaging_glyph_grid(const imaging_glyph_page 
     return page.texels.x != 0U && page.texels.y != 0U ? page.texels : grid;
 }
 
-[[gnu::nothrow]] size_t imaging_glyph_plan(
-    const imaging_glyph_page* _Nonnull page, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_glyph_plan(const imaging_glyph_page* _Nonnull page, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

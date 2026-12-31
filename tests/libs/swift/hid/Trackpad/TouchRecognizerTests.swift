@@ -14,8 +14,9 @@ private struct Touch: Sendable {
     var y = 0.5
     var state = MultitouchContact.State.touching
     var majorAxis = 10.0
+    var fingerID: Int32?
 
-    var contact: MultitouchContact { MultitouchContact(pathID: id, fingerID: id, state: state, position: CGPoint(x: x, y: y), majorAxis: majorAxis) }
+    var contact: MultitouchContact { MultitouchContact(pathID: id, fingerID: fingerID ?? id, state: state, position: CGPoint(x: x, y: y), majorAxis: majorAxis) }
 }
 
 private func pair(_ first: Double, _ second: Double, y: Double = 0.5) -> [Touch] { [Touch(id: 1, x: first, y: y), Touch(id: 2, x: second, y: y)] }
@@ -23,6 +24,9 @@ private func pair(_ first: Double, _ second: Double, y: Double = 0.5) -> [Touch]
 private let (landed, travelled) = (pair(0.3, 0.5) + [Touch(id: 3, x: 0.7)], pair(0.4, 0.6) + [Touch(id: 3, x: 0.8)])
 
 private let endings: [(touches: [Touch], transition: TouchRecognizer.Transition)] = [
+    ([Touch(id: 9, x: 0.5, majorAxis: 30)], .ended(.contactCountChanged(to: 0))), ([Touch(id: 3, x: 0.8, state: .breakTouch), Touch(id: 3, x: 0.8, state: .breakTouch)], .cancelled(.selectionChanged)),
+    (travelled + [Touch(id: 3, x: 0.8, state: .breakTouch)], .cancelled(.selectionChanged)), (pair(0.4, 0.6) + [Touch(id: 3, x: 0.8, fingerID: 4)], .cancelled(.contactReplaced)),
+    (pair(0.4, 0.6) + [Touch(id: 4, x: 0.8, fingerID: 3)], .cancelled(.contactReplaced)), (pair(0.4, 0.6) + [Touch(id: 3, x: 0.8, state: .init(rawValue: .max))], .cancelled(.selectionChanged)),
     ([], .ended(.lifted)), (pair(0.4, 0.6), .ended(.contactCountChanged(to: 2))), (pair(0.4, 0.6) + [Touch(id: 4, x: 0.8)], .cancelled(.contactReplaced)),
     (pair(0.4, 0.6) + [Touch(id: 3, x: 0.8, state: .makeTouch)], .cancelled(.contactReplaced)), (pair(0.4, 0.6) + [Touch(id: 2, x: 0.8)], .cancelled(.selectionChanged)),
     (pair(0.4, 0.6) + [Touch(id: 3, x: 0.8, majorAxis: 30)], .cancelled(.selectionChanged)), (pair(0.4, 0.6) + [Touch(id: 3, x: .nan)], .cancelled(.selectionChanged))
@@ -58,8 +62,33 @@ struct TouchRecognizerTests {
 
     // --- [EVENTS]
 
-    @Test func eachCandidateIsOfferedInOrderUntilOneIsAdmitted() throws {
-        var (recognizer, offered) = (TouchRecognizer.recognizing(), [TouchRecognizer.Event]())
+    @Test func reverseLandingAndSkippedNumbersKeepAllThreeOrigins() throws {
+        var recognizer = TouchRecognizer.recognizing([.swipe])
+        let first = landed.reversed().map { touch in Touch(id: touch.id, x: touch.x, state: .makeTouch) }
+        #expect(recognizer.receive(first, at: 0, number: 1) == nil)
+        #expect(recognizer.receive(first, at: 10, number: 2) == nil)
+        expectNoDifference(recognizer.contacts.map(\.pathID), [1, 2, 3])
+        let travelledFrame = recognizer.receive(travelled, at: 100, number: 90)
+        let event = try #require(travelledFrame)
+        expectNoDifference(event.startedAt, .zero)
+        expectNoDifference(event.number, 90)
+        expectNoDifference(event.fingerCount, 3)
+        expectNoDifference(event.transition, .began)
+        #expect(abs(event.translation.dx - 0.1) < 1e-9)
+    }
+
+    @Test(arguments: [(0.08, true), (0.6, false)]) func aPinchUsesTheRelativeChangeInSpan(threshold: Double, begins: Bool) {
+        var recognizer = TouchRecognizer.recognizing([.pinch]) { configuration in configuration.pinchThreshold = threshold }
+        #expect(recognizer.receive(pair(0.4, 0.6), at: 0) == nil)
+        #expect(recognizer.receive(pair(0.4, 0.6), at: 50) == nil)
+        let event = recognizer.receive(pair(0.35, 0.65), at: 100)
+        expectNoDifference(event?.gesture, begins ? .pinch : nil)
+        expectNoDifference(event.map { event in (event.scale * 100).rounded() }, begins ? 150 : nil)
+    }
+
+    @Test(arguments: [[TouchRecognizer.Gesture.pinch, .swipe], [.pinch, .pinch, .swipe, .swipe]]) func eachCandidateIsOfferedOnceInOrderUntilOneIsAdmitted(_ priority: [TouchRecognizer.Gesture]) throws
+    {
+        var (recognizer, offered) = (TouchRecognizer.recognizing(priority), [TouchRecognizer.Event]())
         #expect(recognizer.receive(pair(0.4, 0.6), at: 0) == nil)
         let swipe = recognizer.receive(pair(0.4, 0.8).reversed(), at: 100) { proposal in
             offered.append(proposal)
@@ -95,6 +124,8 @@ struct TouchRecognizerTests {
         #expect(recognizer.receive([], at: 60, from: 2) == nil)
         let equalEvent = recognizer.receive(pair(0.5, 0.7) + [Touch(id: 3, x: 0.9)], at: 50, number: 59)
         let equal = try #require(equalEvent)
+        expectNoDifference(equal.number, 59)
+        expectNoDifference(equal.transition, .changed)
         #expect(abs(equal.translation.dx - 0.2) < 1e-9)
         expectNoDifference(equal.velocity, nil)
         let stillEvent = recognizer.receive(pair(0.5, 0.7) + [Touch(id: 3, x: 0.9)], at: 70)
@@ -190,7 +221,10 @@ struct TouchRecognizerTests {
     @Test func onlyAChangedPolicyCancels() throws {
         var recognizer = try TouchRecognizer.swiping()
         var configuration = recognizer.configuration
+        configuration.recognitionOrder = [.swipe, .swipe]
+        configuration.requiredStabilityFrames = 0
         expectNoDifference(recognizer.configure(configuration), nil)
+        expectNoDifference(recognizer.receive(travelled, at: 55)?.transition, .changed)
         configuration.swipeThreshold = 0.2
         expectNoDifference(recognizer.configure(configuration)?.transition, .cancelled(.policyChanged))
     }

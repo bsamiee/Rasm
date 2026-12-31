@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import AppKit
 internal import Applications
 internal import CasePathsCore
 internal import Containers
@@ -28,7 +30,7 @@ extension DesktopState {
     // --- [OBSERVATION]
 
     mutating func observe(_ snapshots: [WindowSnapshot]) -> [DesktopEffect] {
-        let observations = snapshots.map { ingest($0) }
+        let observations = snapshots.reversed().lazy.uniqued(on: \.id).reversed().map { ingest($0) }
         let updates = observations.map { observation in
             let window = observation.window
             let previous = observation.previous
@@ -174,7 +176,7 @@ extension DesktopState {
         case .window(let number, .created): admit(.init(rawValue: number))
         case .window(_, .removedFromSpace), .window(_, .moved), .window(_, .resized), .window(_, .titleChanged), .window(_, .reordered): []
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()
-        case .frontmostApplicationChanged(let pid): revealStash(of: pid, bundleID: windows.values.first { window in window.pid == pid }?.bundleID)
+        case .frontmostApplicationChanged(let pid): revealStash(of: pid, process: frontmostPID == pid ? frontmost?.process : nil, bundleID: frontmostPID == pid ? frontmost?.bundleIdentifier : nil)
         case .missionControlChanged(let isActive): cover(isActive)
         case .secureInputChanged(enabled: true): interruptInput()
         case .secureInputChanged(enabled: false): []
@@ -239,14 +241,14 @@ extension DesktopState {
     }
 
     private mutating func evict(_ windowID: WindowSnapshot.ID, from key: LogicalWorkspaceKey?) {
-        layoutWorkspaces = layoutWorkspaces.mapKeyedValues { held, workspace in
-            held != key
-                ? workspace
-                : workspace.mapLayouts { layout in LogicalWorkspace.Layout(mode: layout.mode, tiling: layout.tiling.removing(windowID), strip: layout.strip.retaining { member in member != windowID })
-                }.with { next in
-                    next.focused = workspace.focused == windowID ? nil : workspace.focused
-                    next.stripMotion = next.strip == workspace.strip ? workspace.stripMotion : nil
-                }
+        key.map { key in
+            layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
+                workspace.mapLayouts { layout in LogicalWorkspace.Layout(mode: layout.mode, tiling: layout.tiling.removing(windowID), strip: layout.strip.retaining { member in member != windowID }) }
+                    .with { next in
+                        next.focused = workspace.focused == windowID ? nil : workspace.focused
+                        next.stripMotion = next.strip == workspace.strip ? workspace.stripMotion : nil
+                    }
+            }
         }
     }
 
@@ -283,8 +285,10 @@ extension DesktopState {
             focusFailure = .application(error)
             return []
         case .success(let application):
+            let activated = application.flatMap { $0.process == frontmost?.process ? nil : $0 }
             (frontmost, focusFailure) = (application, nil)
-            return focusedWindow?.pid == application?.process.pid ? [] : observeFocus(nil)
+            let focus = focusedWindow?.process == application?.process && focusedWindow?.pid == application?.process.pid ? [] : observeFocus(nil)
+            return focus + (activated.map { revealStash(of: $0.process.pid, process: $0.process, bundleID: $0.bundleIdentifier) } ?? [])
         }
     }
 

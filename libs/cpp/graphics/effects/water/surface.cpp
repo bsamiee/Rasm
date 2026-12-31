@@ -47,7 +47,7 @@ auto drawable(const effect_water_scene& scene, const scheduling_request& request
         within("bands.count", scene.bands.count, 0.0, effect_water_most_bands),
         within_limits(scene, scene.window.rings, scene.steps, scene.samples, scene.gathering.cells, scene.gathering.depths, scene.gathering.dispersion),
         within("gathering.depths", scene.gathering.depths, scene.gathering.cells > 0U ? 1U : 0U, +effect_water_most_depths),
-        within("lamp_count", scene.lamp_count, 0U, scene.lamps != nullptr ? std::uint32_t{effect_water_most_lamps} : 0U),
+        scheduling::direct_lamps("lamp_count", scene.lamps, scene.lamp_count, effect_water_most_lamps),
         within("ripples.highest", double{ripples.highest}, 0.0, greatest_finite),
         within("ripples.size", narrowest, scheduling::includes(request.held, effect_water_role_ripples) ? scheduling::least_normal : 0.0, greatest_finite));
 }

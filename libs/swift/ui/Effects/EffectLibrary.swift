@@ -23,11 +23,14 @@ public enum EffectLibrary: Sendable {
 
     // --- [PIPELINES]
 
-    public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary { try Renderer.shared(for: device).pipelineLibrary(bundle: bundle) }
+    public static func pipelineLibrary(on device: any MTLDevice, using renderer: Renderer? = nil) throws(RenderingError) -> PipelineLibrary {
+        try renderer.orShared(for: device).pipelineLibrary(bundle: bundle)
+    }
 
-    @concurrent public static func prewarm(_ chain: EffectChain, in frame: EffectFrame, maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount) async -> [RenderingError] {
-        let grids = await FieldGrids()
-        let held = frame.with { frame in frame.grids = frame.grids ?? grids }
+    @concurrent public static func prewarm(
+        _ chain: EffectChain, in frame: EffectFrame, on renderer: Renderer? = nil, maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) async -> [RenderingError] {
+        let held = frame.with { frame in frame.grids = frame.grids ?? FieldGrids(renderer: renderer) }
         let first = chain.inlinePasses(in: held)
         await held.grids?.settle()
         return await prewarm(passes: first.allSatisfy(\.isSettled) ? first : chain.inlinePasses(in: held), maxConcurrent: maxConcurrent)
@@ -49,8 +52,8 @@ public enum EffectLibrary: Sendable {
         return failures.compactMap { failure in failure == .cancelled ? nil : failure } + (Task.isCancelled ? [.cancelled] : [])
     }
 
-    @concurrent static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {
-        let renderer = try Renderer.shared(for: device)
+    @concurrent static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat, on supplied: Renderer? = nil) async throws(RenderingError) -> Renderer {
+        let renderer = try supplied.orShared(for: device)
         try await pipelines.concurrentForEach(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
             try RenderingError.checkCancellation()
             switch pipeline {

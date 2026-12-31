@@ -31,9 +31,8 @@ describe('targets of SwiftPM products', () => {
         const archive = join(workspace.root, 'dist/products/signer-cli/signer-cli.zip');
         workspace.write({ [executable]: 'unsigned' }).commands({
             swift: String.raw`case "$1" in build) printf "%s\n" "$*" >> build.log ;; esac`,
-            codesign: String.raw`for file; do :; done
-printf '%s\n' "$*" >> signing.log
-printf ' signed' >> "$file"`,
+            codesign: String.raw`printf '%s\n' "$*" >> signing.log
+printf ' signed' >> "${'$'}{!#}"`,
         });
 
         await expect(workspace.execute(installExecutor, { ...task, target: 'install' })).resolves.toStrictEqual({ success: true });

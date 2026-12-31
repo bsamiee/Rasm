@@ -26,8 +26,7 @@ internal import ShadingLayout
 
     public init(_ region: effect_layer_region, layer: LayerBody, picture: RegionPicture? = nil, opacity: Double = 1) { self.init([region], layer: layer, picture: picture, opacity: opacity) }
 
-    var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
-    fileprivate var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
+    var isDrawable: Bool { frame.isDrawable && opacity > 0 }
     fileprivate var readsContent: Bool { layer.beside.picture?.source == .content || picture?.readsContent == true }
 
     fileprivate var unplaced: [RenderingError.Refusal] {
@@ -63,6 +62,11 @@ internal import ShadingLayout
     }
 }
 
+extension RegionGroup: EffectInput {
+    var drivers: EffectDriver { layer.drivers.union(picture?.drivers ?? []) }
+    var authoredColors: [EffectColor] { layer.authoredColors + (picture?.authoredColors ?? []) }
+}
+
 public indirect enum RegionPicture: Codable, Equatable, Sendable {
     case picture(FieldPicture)
     case sheet([RegionGroup])
@@ -75,11 +79,19 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         self = try stated.decodeIfPresent(FieldPicture.self, forKey: .picture).map(Self.picture) ?? .sheet(stated.decode([RegionGroup].self, forKey: .sheet))
     }
 
-    fileprivate var effects: [any Effect] {
+    fileprivate var drivers: EffectDriver {
         switch self {
-        case .picture(let picture): [FieldPreview(.picture(picture))]
-        case .sheet(let groups): groups.flatMap(\.effects)
-        case .change(let transition, let leaving, let arriving, let progress, _): [transition.effect(at: progress)] + leaving.effects + (arriving?.effects ?? [])
+        case .picture(let picture): picture.drivers
+        case .sheet(let groups): groups.drivers
+        case .change(let transition, let leaving, let arriving, let progress, _): transition.effect(at: progress).drivers.union(leaving.drivers).union(arriving?.drivers ?? [])
+        }
+    }
+
+    fileprivate var authoredColors: [EffectColor] {
+        switch self {
+        case .picture(let picture): picture.authoredColors
+        case .sheet(let groups): groups.authoredColors
+        case .change(let transition, let leaving, let arriving, let progress, _): transition.effect(at: progress).authoredColors + leaving.authoredColors + (arriving?.authoredColors ?? [])
         }
     }
 
@@ -121,15 +133,18 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 
     fileprivate func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         switch self {
-        case .picture: return effects.flatMap { effect in effect.refusals(in: frame) }
+        case .picture(let picture): return FieldPreview(.picture(picture)).refusals(in: frame)
         case .sheet(let groups): return RegionSheet(groups: groups).refusals(in: frame)
         case .change(let transition, let leaving, let arriving, let progress, let place):
-            let own: [RenderingError.Refusal] = transition.effect(at: progress).refusals(in: place.map(frame.placing) ?? frame)
-            return own + leaving.refusals(in: frame) + (arriving?.refusals(in: frame) ?? [])
+            let own = place.map(frame.placing) ?? frame
+            let from = leaving.refusals(in: own).map { refusal in refusal.within("from") }
+            let to = arriving?.refusals(in: own).map { refusal in refusal.within("to") } ?? []
+            return transition.effect(at: progress).refusals(in: own) + from + to
         }
     }
 
-    fileprivate func drawn(over size: CGSize, in frame: EffectFrame, by textures: EffectTextures, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    fileprivate func drawn(in frame: EffectFrame, by textures: EffectTextures, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let size = frame.bounds.size
         let form = shading_color_pixel(space: frame.context.destination)
         func page(_ extent: SIMD2<Int>, _ graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
             try graph.effectTexture(like: textures.destination, size: extent, label: "Effects.RegionPicture", usage: [.shaderRead, .shaderWrite, .renderTarget])
@@ -142,9 +157,13 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
             try RegionSheet(groups: groups).encode(textures.with { held in held.destination = page }, over: nil, in: shown(page), into: &graph)
             return page
         case .change(let transition, let leaving, let arriving, let progress, let place):
+            let own = place.map(frame.placing) ?? frame
             func side(_ picture: Self, _ index: Int, _ graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-                try picture.drawn(over: place?.size ?? size, in: frame, by: textures.with { held in held.session = textures.session.instance(index) }, into: &graph)
+                try RenderingError.located(at: index == 0 ? "from" : "to") { () throws(RenderingError) in
+                    try picture.drawn(in: own, by: textures.with { held in held.session = textures.session.instance(index) }, into: &graph)
+                }
             }
+            try RenderingError.require(own.bounds.isDrawable, .invalid, at: "within", stating: "A transition needs a finite placement of positive size")
             let first = try side(leaving, 0, &graph)
             let second = try arriving.map { arriving throws(RenderingError) in try side(arriving, 1, &graph) }
             let most: SIMD2<Int> = pointwiseMax(first.extent, second?.extent ?? .one)
@@ -157,35 +176,45 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 
 @DefaultedCodable @MemberwiseInit(.public) public struct RegionSheet: ComputeEffect {
     private struct Placed {
+        let index: Int
         let group: RegionGroup
         let picture: (any MTLTexture)?
         let beside: (any MTLTexture)?
     }
 
     private struct Run {
-        var groups: [Placed] = []
-        var pictures: [any MTLTexture] = []
-        var numbers: [ObjectIdentifier: UInt32] = [:]
+        let groups: ArraySlice<Placed>
+        let pictures: [ObjectIdentifier: (offset: Int, texture: any MTLTexture)]
 
-        func adding(_ placed: Placed) -> Self {
-            let fresh = [placed.picture, placed.beside].compactMap(\.self).uniqued(on: ObjectIdentifier.init).filter { picture in numbers[ObjectIdentifier(picture)] == nil }
-            return Self(groups: groups + [placed], pictures: pictures + fresh, numbers: numbers.merging(zip(fresh.map(ObjectIdentifier.init), UInt32(pictures.count + 1)...)) { held, _ in held })
+        init(taking remaining: inout ArraySlice<Placed>) {
+            var table: [ObjectIdentifier: (offset: Int, texture: any MTLTexture)] = [:]
+            groups = remaining.prefix { row in
+                let added = [row.picture, row.picture === row.beside ? nil : row.beside].compacted().filter { picture in table[ObjectIdentifier(picture)] == nil }
+                switch table.count + added.count {
+                case ...Int(effect_layer_most_pictures):
+                    added.forEach { picture in table[ObjectIdentifier(picture)] = (table.count, picture) }
+                    return true
+                default: return false
+                }
+            }
+            pictures = table
+            remaining.removeFirst(groups.count)
         }
 
-        func number(_ picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { picture in numbers[ObjectIdentifier(picture)] } ?? 0 }
+        func number(_ picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { picture in pictures[ObjectIdentifier(picture)].map { slot in UInt32(slot.offset + 1) } } ?? 0 }
     }
 
     public var groups: [RegionGroup]
 
-    public var drivers: EffectDriver { EffectDriver(groups.flatMap(\.effects).map { effect in effect.drivers }) }
-    public var authoredColors: [EffectColor] { groups.flatMap(\.effects).flatMap { effect in effect.authoredColors } }
+    public var drivers: EffectDriver { groups.drivers }
+    public var authoredColors: [EffectColor] { groups.authoredColors }
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        groups.flatMap { group -> [RenderingError.Refusal] in
+        groups.enumerated().flatMap { index, group -> [RenderingError.Refusal] in
             let own = frame.placing(group.frame)
-            let parts: [[RenderingError.Refusal]] = [group.unplaced, group.layer.refusals(in: own), group.picture?.refusals(in: own) ?? []]
-            return Array(parts.joined())
+            let layer = (group.unplaced + group.layer.refusals(in: own)).map { refusal in refusal.within("groups[\(index)].layer") }
+            return layer + (group.picture?.refusals(in: own).map { refusal in refusal.within("groups[\(index)].picture") } ?? [])
         }
     }
 
@@ -196,21 +225,19 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
     fileprivate func encode(_ textures: EffectTextures, over background: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let placed: [Placed] = try groups.enumerated().filter(\.element.isDrawable).map { index, group throws(RenderingError) -> Placed in
             let (beside, own) = (group.layer.beside, frame.placing(group.frame))
-            try RenderingError.require(none: group.unplaced)
-            try beside.refusal?.raise()
+            try RenderingError.require(none: group.unplaced.map { refusal in refusal.within("groups[\(index)].layer") })
             let read = textures.with { held in held.session = textures.session.instance(index) }
-            let picture = try group.picture.map { picture throws(RenderingError) in try picture.drawn(over: group.frame.size, in: own, by: read, into: &graph) }
-            return Placed(group: group, picture: picture, beside: try graph.texture(of: beside.picture, over: read, in: own))
+            let picture = try RenderingError.located(at: "groups[\(index)].picture") { () throws(RenderingError) in try group.picture?.drawn(in: own, by: read, into: &graph) }
+            let adjacent = try RenderingError.located(at: "groups[\(index)].layer") { () throws(RenderingError) in
+                try beside.refusal?.raise()
+                return try graph.texture(of: beside.picture, over: read, in: own)
+            }
+            return Placed(index: index, group: group, picture: picture, beside: adjacent)
         }
-        let runs: [Run] = placed.reduce(into: []) { runs, placed in
-            let joined = (runs.last ?? Run()).adding(placed)
-            let fits: Bool = joined.pictures.count <= Int(effect_layer_most_pictures)
-            let kept: [Run] = fits ? runs.dropLast() : runs
-            runs = kept + [fits ? joined : Run().adding(placed)]
-        }
+        let runs = sequence(state: placed[...]) { remaining -> Run? in remaining.isEmpty ? nil : Run(taking: &remaining) }
         switch background {
         case let background?: try graph.transferEffect(background, into: textures.destination, context: frame.context)
-        case nil where runs.isEmpty: try graph.clearEffect(textures.destination)
+        case nil where placed.isEmpty: try graph.clearEffect(textures.destination)
         case nil: break
         }
         try runs.enumerated().forEach { index, run throws(RenderingError) in try graph.encode(try Self.plan(of: run, onto: textures.destination, isCleared: index == 0 && background == nil, in: frame))
@@ -224,26 +251,43 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
             let (group, own) = (drawn.group, frame.placing(drawn.group.frame))
             let (place, backing) = (own.bounds.offsetBy(dx: -whole.minX, dy: -whole.minY), group.layer.surface?.backing ?? LayerBacking())
             let (layer, _, refusals) = unsafe group.layer.lowered(in: own, storing: target.pixelFormat, by: arena)
-            try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
+            try RenderingError.require(none: refusals.compactMap { refusal in refusal.reason == .invalid ? refusal.within("groups[\(drawn.index)].layer") : nil })
             return unsafe effect_layer_placed(
-                rectangle: SIMD4(Float(place.minX), Float(place.minY), Float(place.width), Float(place.height)), layer: UnsafePointer(arena.list([layer]).unsafelyUnwrapped),
-                opacity: Float(group.opacity.unitClamped), picture: run.number(drawn.picture), beside: run.number(drawn.beside), across: backing.across, down: backing.down)
+                rectangle: SIMD4(Float(place.minX), Float(place.minY), Float(place.width), Float(place.height)), layer: arena.value(layer), opacity: Float(group.opacity.unitClamped),
+                picture: run.number(drawn.picture), beside: run.number(drawn.beside), across: backing.across, down: backing.down)
         }
         nonisolated(unsafe) let sheet = unsafe effect_layer_sheet(
             groups: arena.list(placed), group_count: placed.count, size: packed_float2(whole.size), encoding: frame.context.destination.stored(in: target.pixelFormat).displayEncoding,
             cleared: isCleared ? 1 : 0)
-        let pictures = try run.pictures.enumerated().map { index, picture throws(RenderingError) -> (Pass.Plan.Role, Pass.Plan.Resource?) in
+        let pictures = try run.pictures.values.map { index, picture throws(RenderingError) -> (Pass.Plan.Role, Pass.Plan.Resource?) in
             (try Pass.Plan.Role(effect_layer_sheet_role.pictures, offset: index), .texture(picture))
         }
-        return Pass.Plan(
-            size: target.extent, reading: Dictionary(uniqueKeysWithValues: pictures), writing: [Pass.Plan.Role(effect_layer_sheet_role.target): .texture(target)], library: EffectLibrary.planLibrary
-        ) { request, storage, bytes, refusal in
-            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: sheet) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
+        return unsafe Pass.Plan(
+            effect_layer_sheet_plan, reading: Dictionary(uniqueKeysWithValues: pictures), writing: [Pass.Plan.Role(effect_layer_sheet_role.target): .texture(target)],
+            library: EffectLibrary.planLibrary
+        ) { storage in
+            storage.keep(arena)
+            return unsafe sheet
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGRect {
+    fileprivate var isDrawable: Bool { !isInfinite && origin.x.isFinite && origin.y.isFinite && size.width.isFinite && size.width > 0 && size.height.isFinite && size.height > 0 }
+}
+
+extension RenderingError {
+    fileprivate static func located<Value>(at path: String, _ operation: () throws(Self) -> Value) throws(Self) -> Value {
+        do throws(Self) { return try operation() } catch {
+            switch error {
+            case .refused(let refusal): throw .refused(refusal.within(path))
+            default: throw error
+            }
+        }
+    }
+}
 
 extension LayerStyle {
     fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side.over }

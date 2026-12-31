@@ -23,16 +23,15 @@ private func shows(_ query: String, in candidate: SearchableCandidate, matching:
     let (phrase, title, others) = (folded(query), folded(candidate.title), (candidate.keywords + [candidate.subtitle ?? ""]).map(folded))
     let wanted = words(phrase)
     let inPhrase = phrase.isEmpty || title.contains(phrase) || ((matching == .phrase || wanted.isEmpty) && others.contains { $0.contains(phrase) })
-    var starts = ([title] + others).flatMap(words)
-    let inWords = wanted.sorted { first, second in first.count > second.count }.allSatisfy { word in starts.firstIndex { $0.hasPrefix(word) }.map { starts.remove(at: $0) } != nil }
-    var rest = title[...]
-    let inLetters = wanted.joined().allSatisfy { letter in
-        rest.firstIndex(of: letter).map { index in
-            rest = rest[title.index(after: index)...]
-            return true
-        } ?? false
+    func usesDistinctWords() -> Bool {
+        var starts = ([title] + others).flatMap(words)
+        return wanted.sorted { first, second in first.count > second.count }.allSatisfy { word in starts.firstIndex { $0.hasPrefix(word) }.map { starts.remove(at: $0) } != nil }
     }
-    return inPhrase || (!wanted.isEmpty && matching != .phrase && (inWords || (matching == .fuzzy && inLetters)))
+    func spellsInOrder() -> Bool {
+        var remaining = title[...]
+        return wanted.joined().allSatisfy { letter in remaining.firstIndex(of: letter).map { index in remaining = title[title.index(after: index)...] } != nil }
+    }
+    return inPhrase || (!wanted.isEmpty && matching != .phrase && (usesDistinctWords() || (matching == .fuzzy && spellsInOrder())))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -51,7 +50,8 @@ struct SearchTests {
     }
 
     @Test(arguments: [
-        ("app", "en", ["App", "app.fill", "Apple Terminal", "Plus App", "Big Apple", "Kidnapper"]), ("ntw", "en", ["New Tab Window", "Antiwar Poster"]), ("設定", "ja", ["設定", "設定を開く", "日本語設定"]),
+        ("app", "en", ["App", "app.fill", "Apple Terminal", "Plus App", "Big Apple", "Kidnapper"]), ("ntw", "en", ["New Tab Window", "Antiwar Poster"]), ("cp", "en", ["Command Palette", "Clip"]),
+        ("in", "en", ["In Page", "Inside", "Domain in Use", "Pain"]), ("設定", "ja", ["設定", "設定を開く", "日本語設定"]),
         ("\u{4EAC}\u{90FD}", "ja", ["\u{53E4}\u{90FD}\u{4EAC}\u{90FD}", "\u{6771}\u{4EAC}\u{90FD}\u{5E81}"])
     ]) func ranksWordBoundariesBeforeInteriors(query: String, language: String, titles: [String]) {
         let lang = Locale(identifier: language)
@@ -62,27 +62,57 @@ struct SearchTests {
     @Test(
         arguments: [
             ("new win", SearchMatcher.Matching.phrase, "New Window", true), ("new win", .phrase, "Window, New", false), ("new win", .words, "Window, New", true), ("nw", .words, "New Window", false),
-            ("nw", .fuzzy, "New Window", true), ("open open", .words, "Open Window", false), ("open open", .words, "Open Open", true), ("app-fill", .words, "app.fill", true),
-            ("c++", .words, "C++ Guide", true), ("⌘", .words, "Press ⌘", true)
+            ("nw", .fuzzy, "New Window", true), ("ew", .words, "New", true), ("ew indow", .words, "New Window", false), ("op open", .words, "Open Op", true),
+            ("open open", .words, "Open Window", false), ("open open", .words, "Open Open", true), ("app-fill", .words, "app.fill", true), ("c++", .words, "C++ Guide", true),
+            ("⌘", .words, "Press ⌘", true)
         ] as [(String, SearchMatcher.Matching, String, Bool)]) func matchesByModeAndSeparators(query: String, matching: SearchMatcher.Matching, title: String, matches: Bool)
     { expectNoDifference(SearchMatcher(query, locale: locale, matching: matching).matches(title), matches) }
 
     @Test(arguments: [
-        ("ab", "a____a_b", 5, ["a", "b"]), ("ab", "xaab", 2, ["ab"]), ("win new", "New Window", 0, ["New", "Win"]), ("cafe", "  Ｃａｆé   Menu  ", 2, ["Ｃａｆé"]), ("strasse", "Straße", 0, ["Straße"]),
-        ("cafe", "Cafe\u{301}", 0, ["Cafe\u{301}"])
+        ("ab", "a____a_b", 5, ["a", "b"]), ("ab", "a_b a___b", 0, ["a", "b"]), ("ab", "a_b a_b", 0, ["a", "b"]), ("open", "Reopen", 2, ["open"]), ("ab", "xaab", 2, ["ab"]),
+        ("win new", "New Window", 0, ["New", "Win"]), ("cafe", "  Ｃａｆé   Menu  ", 2, ["Ｃａｆé"]), ("strasse", "Straße", 0, ["Straße"]), ("cafe", "Cafe\u{301}", 0, ["Cafe\u{301}"]),
+        ("ff", "ﬀ" + String(repeating: "x", count: 64), 0, ["ﬀ"]), ("cafe menu", "  Ｃａｆé   Menu  ", 2, ["Ｃａｆé   Menu"]), ("menu", "Ｃａｆé\u{3000}\tMenu", 6, ["Menu"]),
+        ("open file", "Open \u{200E} File", 0, ["Open \u{200E} File"])
     ]) func emphasizesTightestAndFoldedSourceSubstrings(query: String, title: String, offset: Int, parts: [String]) {
         let match = SearchMatcher(query, locale: locale).match(SearchableCandidate(title: title))
         expectNoDifference(emphasized(title, match?.title), parts)
         expectNoDifference(match?.title.first?.lowerBound, title.index(title.startIndex, offsetBy: offset))
-        expectNoDifference(emphasized(title, SearchMatcher(query, locale: locale).match(SearchableCandidate(title: "Editor", subtitle: title))?.subtitle), parts)
+    }
+
+    @Test(
+        arguments: [
+            ("ab", "a____a_b", nil), ("ab", "xaab", nil), ("win new", "New Window", ["New", "Win"]), ("cafe", "  Ｃａｆé   Menu  ", ["Ｃａｆé"]), ("strasse", "Straße", ["Straße"]),
+            ("cafe", "Cafe\u{301}", ["Cafe\u{301}"])
+        ] as [(String, String, [String]?)]) func subtitlesMatchWordStartsWithoutFuzzyTitleFallback(query: String, subtitle: String, expected: [String]?)
+    {
+        let match = SearchMatcher(query, locale: locale).match(SearchableCandidate(title: "Editor", subtitle: subtitle))
+        expectNoDifference(emphasized(subtitle, match?.subtitle), expected)
+    }
+
+    @Test(arguments: [
+        ("cafe menu", "  Ｃａｆé   Menu  ", "Ｃａｆé   Menu"), ("ff", "ﬀile", "ﬀ"), ("menu", "First\n\u{301}line of menu", "menu"), ("open file", "Open \u{200E} File", "Open \u{200E} File"),
+        ("שלום", "שָׁלוֹם", "שָׁלוֹם"), ("محمد", "مُحَمَّد", "مُحَمَّد")
+    ]) func highlightsTheSourcePhraseInASubtitle(query: String, subtitle: String, expected: String) {
+        let candidate = SearchableCandidate(title: "Editor", subtitle: subtitle)
+        let match = SearchMatcher(query, locale: locale, matching: .phrase).match(candidate)
+        expectNoDifference(emphasized(subtitle, match?.subtitle), [expected])
+        expectNoDifference(SearchIndex([candidate], locale: locale, candidate: \.self).ranked(query, matching: .phrase), [candidate])
+    }
+
+    @Test(arguments: [("é", "ae\u{301}a", true), ("e\u{301}", "aéa", true), ("e", "e\u{301}", false), ("x", "x\u{302}", false), ("x", "x\u{302}ax", true)]) func keepsMarksWithoutFolding(
+        query: String, title: String, matches: Bool
+    ) {
+        let index = SearchIndex([title], locale: locale, folding: []) { SearchableCandidate(title: $0) }
+        expectNoDifference(index.ranked(query, matching: .phrase), matches ? [title] : [])
+        expectNoDifference(SearchMatcher(query, locale: locale, matching: .phrase, folding: []).matches(title), matches)
     }
 
     @Test(
         arguments: [
             ("\u{645}\u{62D}\u{645}\u{62F}", "\u{645}\u{64F}\u{62D}\u{64E}\u{645}\u{651}\u{64E}\u{62F}", "ar", true),
             ("\u{645}\u{6CC}\u{62E}\u{648}\u{627}\u{647}\u{645}", "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}", "fa", true),
-            ("\u{30AC}\u{30A4}\u{30C9}", "\u{FF76}\u{FF9E}\u{FF72}\u{FF84}\u{FF9E}", "ja", true), ("install", "Install Update", "tr", true),
-            ("\u{E01}\u{E34}\u{E19}", "\u{E01}\u{E31}\u{E19}", "th", false)
+            ("\u{30AC}\u{30A4}\u{30C9}", "\u{FF76}\u{FF9E}\u{FF72}\u{FF84}\u{FF9E}", "ja", true), ("install", "Install Update", "tr", true), ("שלום", "שָׁלוֹם", "he", true), ("❤", "❤️", "en", true),
+            ("🇸🇸", "🇺🇸🇸🇸", "en", true), ("\u{E01}\u{E34}\u{E19}", "\u{E01}\u{E31}\u{E19}", "th", false)
         ] as [(String, String, String, Bool)]) func readsPastMarksAndWidthsByScript(query: String, title: String, language: String, matches: Bool)
     { expectNoDifference(SearchMatcher(query, locale: Locale(identifier: language), matching: .phrase).matches(title), matches) }
 
@@ -91,27 +121,44 @@ struct SearchTests {
         expectNoDifference(listed, [titles, titles])
     }
 
-    @Test func preservesCanonicalWordStartsRepeatedKeywordsAndBoundedSinglePass() throws {
-        let (precomposed, decomposed) = ("가 beta", "\u{1100}\u{200B}\u{1161} beta")
-        [[(1, precomposed), (2, decomposed)], [(2, decomposed), (1, precomposed)]].forEach { rows in
-            let indexed = SearchIndex(rows, locale: locale) { SearchableCandidate(title: $0.1) }.ranked("beta 가", matching: .words)
-            expectNoDifference(indexed.map { Array($0.1.utf8) }, rows.map { Array($0.1.utf8) })
-        }
+    @Test(arguments: [["가 beta", "\u{1100}\u{200B}\u{1161} beta"], ["\u{1100}\u{200B}\u{1161} beta", "가 beta"]]) func preservesEachSpellingInEncounterOrder(rows: [String]) {
         let matcher = SearchMatcher("beta 가", locale: locale, matching: .words)
-        func offsets(in text: String, spans: [Range<String.Index>]) -> [Range<Int>] {
-            spans.map { text.utf8.distance(from: text.startIndex, to: $0.lowerBound)..<text.utf8.distance(from: text.startIndex, to: $0.upperBound) }
-        }
-        expectNoDifference(offsets(in: precomposed, spans: try #require(matcher.match(SearchableCandidate(title: precomposed))).title), [0..<3, 4..<8])
-        expectNoDifference(offsets(in: decomposed, spans: try #require(matcher.match(SearchableCandidate(title: "Other", subtitle: decomposed))).subtitle), [0..<3, 6..<9, 10..<14])
-        #expect(SearchMatcher("open open", locale: locale, matching: .words).match(SearchableCandidate(title: "Window", keywords: ["open", "open"])) != nil)
-        #expect(SearchMatcher("open open", locale: locale, matching: .words).match(SearchableCandidate(title: "Window", keywords: ["open"])) == nil)
+        let expected = rows.map { Array($0.utf8) }
+        let candidates = rows.map { SearchableCandidate(title: $0) }
+        let indexed = SearchIndex(candidates, locale: locale, candidate: \.self)
+        expectNoDifference(matcher.ranked(candidates, candidate: \.self).map { Array($0.title.utf8) }, expected)
+        expectNoDifference(indexed.ranked("beta 가", matching: .words).map { Array($0.title.utf8) }, expected)
+    }
 
+    @Test(arguments: [("가 beta", [0..<3, 4..<8]), ("\u{1100}\u{200B}\u{1161} beta", [0..<3, 6..<9, 10..<14])]) func emphasizesTheOriginalBytesInEachField(text: String, expected: [Range<Int>]) throws {
+        let matcher = SearchMatcher("beta 가", locale: locale, matching: .words)
+        let title = try #require(matcher.match(SearchableCandidate(title: text)))
+        let subtitle = try #require(matcher.match(SearchableCandidate(title: "Other", subtitle: text)))
+        [title.title, subtitle.subtitle].forEach { spans in
+            expectNoDifference(spans.map { text.utf8.distance(from: text.startIndex, to: $0.lowerBound)..<text.utf8.distance(from: text.startIndex, to: $0.upperBound) }, expected)
+        }
+    }
+
+    @Test func eachRepeatedTermNeedsItsOwnKeywordAndLeavesNoVisibleSpan() throws {
+        let matcher = SearchMatcher("open open", locale: locale, matching: .words)
+        let match = try #require(matcher.match(SearchableCandidate(title: "Window", keywords: ["open", "open"])))
+        #expect(match.title.isEmpty)
+        #expect(match.subtitle.isEmpty)
+        #expect(matcher.match(SearchableCandidate(title: "Window", keywords: ["open"])) == nil)
+        let subtitle = "Open Window"
+        let spread = try #require(matcher.match(SearchableCandidate(title: "Window", keywords: ["open"], subtitle: subtitle)))
+        #expect(spread.title.isEmpty)
+        expectNoDifference(emphasized(subtitle, spread.subtitle), ["Open"])
+    }
+
+    @Test func boundsSelectionInASinglePass() {
         let rows = (1...5).map { (id: $0, title: "Open A") } + [(id: 6, title: "Open")]
         let open = SearchMatcher("open", locale: locale)
         expectNoDifference(open.ranked(AnySequence { rows.makeIterator() }, limit: 2) { SearchableCandidate(title: $0.title) }.map(\.id), [6, 1])
         expectNoDifference(open.ranked(AnySequence { rows.makeIterator() }, limit: 2) { $0.id == 6 ? nil : SearchableCandidate(title: $0.title) }.map(\.id), [1, 2])
         let selected = SearchMatcher.select(1...6, limit: 2) { [3.0, 5.0, 4.0, 6.0, 1.0, 2.0][$0 - 1] }
-        expectNoDifference([selected.entries, [selected.count]], [[5, 6], [6]])
+        expectNoDifference(selected.entries, [5, 6])
+        #expect(selected.count == 6)
         var reads = 0
         let counted = AnySequence {
             var iterator = rows.makeIterator()
@@ -121,6 +168,7 @@ struct SearchTests {
             }
         }
         expectNoDifference(open.ranked(counted, limit: 0) { SearchableCandidate(title: $0.title) }.map(\.id), [])
+        expectNoDifference(open.ranked(counted, limit: .min) { SearchableCandidate(title: $0.title) }.map(\.id), [])
         expectNoDifference(reads, 0)
         expectNoDifference(SearchMatcher(" ", locale: locale).ranked(counted, limit: 2) { SearchableCandidate(title: $0.title) }.map(\.id), [1, 2])
         expectNoDifference(reads, 2)
@@ -138,12 +186,13 @@ struct SearchIndexTests {
                 let (folding, limit) = (folding ?? [], limit.flatMap(\.self))
                 let rows = Array((candidates + candidates.prefix(2)).enumerated())
                 let keep: ((offset: Int, element: SearchableCandidate)) -> Bool = { $0.offset % 3 != 1 }
+                let index = SearchIndex(rows, locale: locale, folding: folding, candidate: \.element)
                 [SearchMatcher.Matching.phrase, .words, .fuzzy].forEach { matching in
                     let direct = SearchMatcher(query, locale: locale, matching: matching, folding: folding).ranked(rows, limit: limit) { keep($0) ? $0.element : nil }.map(\.offset)
-                    let indexed = SearchIndex(rows, locale: locale, folding: folding, candidate: \.element).ranked(query, matching: matching, limit: limit, where: keep).map(\.offset)
+                    let indexed = index.ranked(query, matching: matching, limit: limit, where: keep).map(\.offset)
                     expectNoDifference(indexed, direct)
-                    let unlimited = SearchIndex(candidates, locale: locale, folding: folding, candidate: \.self).ranked(query, matching: matching)
-                    expectNoDifference(unlimited.isEmpty, !candidates.contains { shows(query, in: $0, matching: matching, folding: folding) })
+                    let expected = rows.filter { shows(query, in: $0.element, matching: matching, folding: folding) }.map(\.offset)
+                    expectNoDifference(index.ranked(query, matching: matching).map(\.offset).sorted(), expected)
                 }
             }, sourceLocation: #Testing::sourceLocation)
     }
@@ -164,43 +213,63 @@ struct SearchIndexTests {
         expectNoDifference(SearchIndex(["I"], locale: turkish, folding: [.caseInsensitive]) { SearchableCandidate(title: $0) }.ranked("i"), [])
     }
 
-    @Test func ranksSuppliedDirectionsBehindSpellingAndHandlesCancellation() async throws {
-        let rows = ["A", "B", "C", "D", "QX"]
-        let directions = ([[2, 0], nil, [0, 3], [-4, 0], [-4, 0]] as [[Double]?]).map { $0.flatMap { SearchMeaning<String>.direction($0, dimension: 2) } }
-        let wanted = try #require(SearchMeaning<String>.direction([1, 0], dimension: 2))
-        let index = SearchIndex(rows, locale: locale) { SearchableCandidate(title: $0) }
-        let matcher = SearchMatcher("qx", locale: locale, matching: .phrase)
+    @Test(arguments: [[0, 0], [1], [1, 2, 3], [1, .nan], [.infinity, 1]] as [[Double]]) func rejectsVectorsWithoutAFiniteDirectionOfTheRequestedSize(vector: [Double]) {
+        #expect(SearchMeaning<String>.direction(vector, dimension: 2) == nil)
+    }
 
-        func rank(within threshold: Double, limit: Int? = nil, query: [Double]? = wanted, where include: (String) -> Bool = { _ in true }) -> [String] {
-            let meaning: ((Int) -> Double?)? =
-                threshold >= 0 ? { row in directions[row].flatMap { stated in query.flatMap { SearchMeaning<String>.separation(of: stated, from: $0, within: threshold) } } } : nil
-            return index.ranked(matcher, over: rows.indices, limit: limit, where: include, meaning: meaning)
+    @Test(arguments: [Double.leastNonzeroMagnitude, Double.greatestFiniteMagnitude]) func normalizesBothExtremesAndAcceptsAnIdenticalDiagonalAtZero(magnitude: Double) throws {
+        expectNoDifference(SearchMeaning<String>.direction([magnitude, 0], dimension: 2), [1, 0])
+        let diagonal = try #require(SearchMeaning<String>.direction([magnitude, magnitude], dimension: 2))
+        expectNoDifference(SearchMeaning<String>.separation(of: diagonal, from: diagonal, within: 0), 0)
+        #expect(SearchMeaning<String>.separation(of: diagonal, from: [1], within: 2) == nil)
+    }
+
+    struct Meaning {
+        private let rows = ["A", "B", "C", "D", "QX"]
+        private let index: SearchIndex<String>
+        private let matcher = SearchMatcher("qx", locale: locale, matching: .phrase)
+
+        init() { index = SearchIndex(rows, locale: locale) { SearchableCandidate(title: $0) } }
+
+        @Test(arguments: [(0.0, ["QX", "A"]), (1, ["QX", "A", "C"]), (2, ["QX", "A", "C", "D"]), (.infinity, ["QX", "A", "C", "D"]), (-1, ["QX"]), (.nan, ["QX"])] as [(Double, [String])])
+        func ranksSuppliedDirectionsBehindSpelling(threshold: Double, expected: [String]) throws {
+            let directions = ([[2, 0], nil, [0, 3], [-4, 0], [-4, 0]] as [[Double]?]).map { $0.flatMap { SearchMeaning<String>.direction($0, dimension: 2) } }
+            let wanted = try #require(SearchMeaning<String>.direction([1, 0], dimension: 2))
+            let meaning: (Int) -> Double? = { row in directions[row].flatMap { SearchMeaning<String>.separation(of: $0, from: wanted, within: threshold) } }
+            expectNoDifference(index.ranked(matcher, over: rows.indices, limit: nil, where: { _ in true }, meaning: meaning), expected)
+            expectNoDifference(index.ranked(matcher, over: rows.indices, limit: 1, where: { $0 != "QX" }, meaning: meaning), Array(expected.dropFirst().prefix(1)))
         }
 
-        expectNoDifference(rank(within: 1), ["QX", "A", "C"])
-        expectNoDifference(rank(within: 2), ["QX", "A", "C", "D"])
-        expectNoDifference(rank(within: 1, limit: 1, where: { $0 != "QX" }), ["A"])
-        expectNoDifference([rank(within: 1, query: nil), rank(within: -1), rank(within: .nan)], [["QX"], ["QX"], ["QX"]])
-        #expect(SearchMeaning<String>.direction([0, 0], dimension: 2) == nil && SearchMeaning<String>.direction([1, .nan], dimension: 2) == nil)
-        expectNoDifference(SearchMeaning<String>.direction([Double.leastNonzeroMagnitude, 0], dimension: 2), [1, 0])
-
-        let cancelled = Task {
-            _ = await AsyncStream<Int> { _ in }.first { _ in true }
-            return await SearchMeaning(index) == nil
-        }
-        cancelled.cancel()
-        #expect(await cancelled.value)
-        switch await SearchMeaning(index) {
-        case nil: expectNoDifference(index.ranked("qx"), ["QX"])
-        case let meaning?:
-            let stopped = Task {
-                await meaning.ranked("") { _ in
-                    Task.cancelCurrent()
-                    return true
-                }
+        @Test func cancellationDuringConstructionKeepsLexicalResultsAvailable() async {
+            expectNoDifference(index.ranked(matcher, over: rows.indices, limit: nil, where: { _ in true }, meaning: nil), ["QX"])
+            let cancelled = Task { [index] in
+                Task.cancelCurrent()
+                return await SearchMeaning(index) == nil
             }
-            let ranked = await stopped.value
-            expectNoDifference(ranked, [])
+            #expect(await cancelled.value)
+            expectNoDifference(index.ranked("qx"), ["QX"])
+        }
+
+        @Test func aLoadedModelPreservesSpellingAndDiscardsPartialResultsOnCancellation() async throws {
+            switch await SearchMeaning(index) {
+            case nil: try Test.cancel("No sentence embedding is installed for this locale")
+            case let meaning?:
+                let blank = await meaning.ranked("")
+                let exact = await meaning.ranked("qx", limit: 1)
+                let lexical = await meaning.ranked("qx", within: -1)
+                expectNoDifference([blank, exact, lexical], [rows, ["QX"], ["QX"]])
+                let visited = Recorded<String>()
+                let stopped = Task {
+                    await meaning.ranked("") { row in
+                        visited.append(row)
+                        Task.cancelCurrent()
+                        return true
+                    }
+                }
+                let ranked = await stopped.value
+                expectNoDifference(visited.elements, ["A"])
+                expectNoDifference(ranked, [])
+            }
         }
     }
 }

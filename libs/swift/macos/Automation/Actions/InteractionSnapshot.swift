@@ -39,11 +39,13 @@ struct InteractionSnapshot: Sendable {
 
     func covered(in after: Self, by target: pid_t) -> [CGWindowID] {
         let foremost = stack.firstIndex { $0.ownerPID == target } ?? stack.endIndex
-        let targets = after.stack.indexed().filter { _, window in window.ownerPID == target }.map { index, window in (before: position(of: window) ?? foremost, after: index, frame: window.bounds) }
-        return after.stack.indexed().filter { index, window in
-            window.ownerPID != target
-                && position(of: window).map { prior in targets.contains { candidate in candidate.after < index && candidate.before > prior && candidate.frame.intersects(window.bounds) } } == true
-        }.map { _, window in window.id }
+        let targets = after.stack.indexed().compactMap { index, window in window.ownerPID == target ? (before: position(of: window) ?? foremost, after: index, frame: window.bounds) : nil }
+        return after.stack.indexed().compactMap { index, window in
+            switch position(of: window) {
+            case let prior? where window.ownerPID != target && targets.contains(where: { $0.after < index && $0.before > prior && $0.frame.intersects(window.bounds) }): window.id
+            default: nil
+            }
+        }
     }
 
     func raises(in after: Self, by target: pid_t) -> [CGWindowID] {
@@ -67,7 +69,7 @@ struct InteractionSnapshot: Sendable {
         let behind = front != target
         let changes: [(invariant: ActionStep.StepOutcome.Disturbance.Invariant, changed: Bool)] = [
             (.pointer, warped), (.front, behind && after.front == target), (.keyFocus, keyFocus != target && after.keyFocus == target),
-            (.windowOrder, behind && !covered(in: after, by: target).isEmpty), (.windowFrame, moved)
+            (.windowOrder, behind && !granted.contains(.windowOrder) && !covered(in: after, by: target).isEmpty), (.windowFrame, moved)
         ]
         return changes.filter { $0.changed && !granted.contains($0.invariant) }.map(\.invariant)
     }
@@ -76,23 +78,27 @@ struct InteractionSnapshot: Sendable {
         _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], rekeyed: Bool, settling reads: some AsyncSequence<(read: Result<Self, AutomationError>, last: Bool), Never> & Sendable,
         by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     ) async -> (disturbances: [ActionStep.StepOutcome.Disturbance], failure: AutomationError?) {
-        let outcomes = reads.compactMap { read, last -> Result<(remaining: [ActionStep.StepOutcome.Disturbance.Invariant], pointer: Pointer?), AutomationError>? in
+        let outcomes = reads.compactMap { read, last -> Result<(remaining: [ActionStep.StepOutcome.Disturbance.Invariant], sample: Self), AutomationError>? in
             switch read {
             case .failure(let error): return .failure(error)
             case .success(let sample):
                 let remaining = self.broken(in: sample, by: target, aimed: aimed, granted: granted)
-                return last || !remaining.contains(.windowOrder) ? .success((remaining, sample.pointer)) : nil
+                return last || !remaining.contains(.windowOrder) ? .success((remaining, sample)) : nil
             }
         }
         let outcome = await outcomes.first { _ in true }
-        let settled = try? outcome?.get()
+        let settled = outcome?.success
         let remaining = settled?.remaining ?? broken
-        let restoredPointer =
-            switch (pointer, settled?.pointer) {
-            case (let original?, let current?): original.location == current.location
-            default: false
-            }
-        let repairs = broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: invariant == .pointer ? restoredPointer : !remaining.contains(invariant)) }
+        let repairs = broken.map { invariant in
+            let repaired =
+                switch invariant {
+                case .pointer: pointer != nil && pointer?.location == settled?.sample.pointer?.location
+                case .front: settled != nil && front == settled?.sample.front
+                case .keyFocus: settled != nil && keyFocus == settled?.sample.keyFocus
+                default: !remaining.contains(invariant)
+                }
+            return ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: repaired)
+        }
         return (repairs + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : []), outcome?.failure)
     }
 
@@ -119,41 +125,35 @@ extension InteractionSnapshot {
     }
 
     func repairDisturbances(
-        after: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, on connection: ServerConnection, within settle: Duration,
-        clock: some Clock<Duration>
+        after: Self, current: Result<Self, AutomationError>, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, on connection: ServerConnection,
+        within settle: Duration, clock: some Clock<Duration>
     ) async -> (disturbances: [ActionStep.StepOutcome.Disturbance], failure: AutomationError?) {
         let broken = broken(in: after, by: target, aimed: aimed, granted: granted)
-        return broken.isEmpty ? ([], nil) : await restoring(broken, after: after, by: target, aimed: aimed, granted: granted, on: connection, within: settle, clock: clock)
-    }
-
-    private func restoring(
-        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], after: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
-        on connection: ServerConnection, within settle: Duration, clock: some Clock<Duration>
-    ) async -> (disturbances: [ActionStep.StepOutcome.Disturbance], failure: AutomationError?) {
-        let raises = broken.contains(.windowOrder) ? raises(in: after, by: target) : []
-        let reorders = Result { () throws(AutomationError) in try raises.isEmpty ? nil : AutomationError.catching { try connection.notifications(for: [.windowReordered], windows: Set(raises)) } }
-        let notifications = reorders.success.flatMap(\.self)
+        let raises = broken.contains(.windowOrder) ? current.success.map { self.raises(in: $0, by: target) } ?? [] : []
+        switch raises {
+        case [] where broken.isEmpty: return ([], current.failure)
+        case []: return await disturbances(broken, rekeyed: false, settling: [(read: current, last: true)].async, by: target, aimed: aimed, granted: granted)
+        default: break
+        }
+        let reorders = Result { () throws(AutomationError) in try AutomationError.catching { try connection.notifications(for: [.windowReordered], windows: Set(raises)) } }
+        let notifications = reorders.success
         defer { notifications?.cancel() }
-        let front = raises.isEmpty ? nil : after.front
+        let front = current.success?.front
         let held = await keyWindow(of: front, on: connection)
         let raised = await raise(raises, under: front, on: connection)
-        let current = await keyWindow(of: raised.isMoved ? front : nil, on: connection)
-        let rekeyed = raised.isMoved && held.failure == nil && current.failure == nil && current != held
+        let key = await keyWindow(of: raised.isMoved ? front : nil, on: connection)
+        let rekeyed = raised.isMoved && held.failure == nil && key.failure == nil && key != held
         let deadline = clock.now.advanced(by: settle)
-        let (signals, signal) = AsyncStream<Bool>.makeStream()
-        signal.yield(raises.isEmpty)
-        let reads = signals.map { @Sendable last in (read: Result { () throws(AutomationError) -> Self in try Self(on: connection) }, last: last) }
-        let settled = await withDiscardingTaskGroup { group in
-            group.addTask { _ = try? await notifications?.forEach { _ in signal.yield(false) } }
-            group.addTask {
-                _ = await Result(catching: { () async throws(any Error) in try await clock.sleep(until: deadline, tolerance: .zero) })
-                signal.yield(true)
-                signal.finish()
-            }
-            defer { group.cancelAll() }
-            return await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, granted: granted)
+        let changes = [notifications].compactMap(\.self).async.flatMap { stream in stream.results().map { _ in false } }
+        let timeout = [true].async.map { last in
+            try? await clock.sleep(until: deadline, tolerance: .zero)
+            return last
         }
-        return (settled.disturbances, AutomationError([settled.failure, reorders.failure, held.failure, current.failure] + raised.failures))
+        let reads = chain([false].async, merge(changes, timeout)).map { last in
+            (read: Result { () throws(AutomationError) -> Self in try Self(on: connection) }, last: last)
+        }
+        let settled = await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, granted: granted)
+        return (settled.disturbances, AutomationError([settled.failure, reorders.failure, held.failure, key.failure] + raised.failures))
     }
 
     private func keyWindow(of front: pid_t?, on connection: ServerConnection) async -> Result<CGWindowID?, AutomationError> {
@@ -176,12 +176,12 @@ extension InteractionSnapshot {
                     await Result { () async throws(AutomationError) in try await AutomationError.catching { try await connection.window(for: window, reading: []) } }
                 }
                 let windows = zip(listed.elements, records).compactMap { window, record in
-                    (try? record.get()).flatMap { current in stack[id: current.id]?.sameOwner(as: current) == true ? (current.id, window) : nil }
+                    record.success.flatMap(\.self).flatMap { current in stack[id: current.id]?.sameOwner(as: current) == true ? (current.id, window) : nil }
                 }
                 return (windows, listed.failures.map { AutomationError($0) } + records.compactMap(\.failure))
             }
         }
-        let elements = Dictionary(found.compactMap { try? $0.get().windows }.joined()) { first, _ in first }
+        let elements = Dictionary(found.compactMap { $0.success?.windows }.joined()) { first, _ in first }
         let targets = raises.compactMap { elements[$0] }
         let outcomes = await Array(
             targets.async.map { window in
@@ -194,7 +194,7 @@ extension InteractionSnapshot {
                     }
                 }
             })
-        let failures = found.flatMap { entry in entry.failure.map { [$0] } ?? (try? entry.get().failures) ?? [] }
+        let failures = found.flatMap { entry in entry.failure.map { [$0] } ?? entry.success?.failures ?? [] }
         return (outcomes.contains(.success(true)), failures + outcomes.compactMap(\.failure))
     }
 }

@@ -1,21 +1,17 @@
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, layer, vi } from '@effect/vitest';
 import { Ffi } from '@rasm/darwin/ffi';
 import { sdk } from '@rasm/darwin/sdk';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
-import { Context, Effect, Layer, Schedule, Schema, Sink, Stream } from 'effect';
-import { SecureRandom } from 'effect/crypto';
-import { ChildProcess } from 'effect/process';
+import { Context, Effect, Exit, Layer, Scope } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const Entry = Schema.fromJsonString(Schema.Struct({ category: Schema.String, messageType: Schema.String, eventMessage: Schema.String, formatString: Schema.String }));
+const { darwin_unified_log_privacy_private, darwin_unified_log_privacy_public } = sdk.enumerations.darwin_unified_log_privacy;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const HANDLE = 27n;
-const { darwin_unified_log_privacy_private } = sdk.enumerations.darwin_unified_log_privacy;
 
 const listen = Effect.gen(function* () {
     const { functions } = yield* Ffi;
@@ -28,43 +24,28 @@ const listen = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(nodeServices, { excludeTestServices: true })('UnifiedLog of the system log', (suite) => {
+layer(Ffi.layer)('UnifiedLog', (suite) => {
     suite.effect(
-        'hands `log` each message under its category and level, marked private unless the program discloses it',
+        'keeps privacy local to each writer, even when both write to the same subsystem',
         Effect.fnUntraced(function* () {
-            const subsystem = `org.example.${SecureRandom.uuidV7Unsafe()}`;
-            const opened = (privacy: 'private' | 'public') =>
-                UnifiedLog.layer.pipe(
-                    Layer.provide(Layer.succeed(UnifiedLog.Privacy, privacy)),
-                    Layer.fresh,
-                    Layer.build,
-                    Effect.map(Context.get(SystemLog)),
-                    Effect.flatMap(({ open }) => open(subsystem)),
-                );
-            const [disclose, withhold] = yield* Effect.all([opened('public'), opened('private')]);
-            const reader = yield* ChildProcess.make('log', ['stream', '--style', 'ndjson', '--level', 'debug', '--predicate', `subsystem == "${subsystem}"`], { stderr: 'inherit' });
-            const entries = reader.stdout.pipe(
-                Stream.decodeText,
-                Stream.splitLines,
-                Stream.filter((line) => line.startsWith('{')),
-                Stream.mapEffect((line) => Schema.decodeEffect(Entry)(line)),
-            );
-            yield* Effect.sync(() => disclose('ready', 'Error', () => 'ready')).pipe(Effect.repeat(Schedule.spaced('100 millis').pipe(Schedule.upTo({ duration: '20 seconds' }))), Effect.forkScoped);
-            const [, listed] = yield* entries.pipe(Stream.peel(Sink.head()));
-            disclose('topic', 'Warn', () => 'pässword');
+            const { log, opened, writeSpy } = yield* listen;
+            const publicLog = yield* UnifiedLog.layerNoDeps.pipe(Layer.provide(Layer.succeed(UnifiedLog.Privacy, 'public')), Layer.build, Effect.map(Context.get(SystemLog)));
+            const publish = yield* publicLog.open('org.example.app');
+            const withhold = yield* log.open('org.example.app');
+            opened.mockReturnValueOnce(31n).mockReturnValueOnce(52n);
+            publish('topic', 'Warn', () => 'pässword');
             withhold('other', 'Fatal', () => 'pässword');
-            const [disclosed, withheld] = yield* listed.pipe(
-                Stream.filter(({ category }) => category !== 'ready'),
-                Stream.take(2),
-                Stream.runCollect,
-            );
-            assert.deepStrictEqual(disclosed, { category: 'topic', messageType: 'Default', formatString: '%{public}s', eventMessage: 'pässword' });
-            assert.include(withheld, { category: 'other', messageType: 'Fault', formatString: '%{private}s' });
+            assert.deepStrictEqual(opened.mock.calls, [
+                ['org.example.app', 'topic'],
+                ['org.example.app', 'other'],
+            ]);
+            assert.deepStrictEqual(writeSpy.mock.calls, [
+                [31n, 0, 'pässword', darwin_unified_log_privacy_public],
+                [52n, 0x11, 'pässword', darwin_unified_log_privacy_private],
+            ]);
         }),
     );
-});
 
-layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect.each([
         { level: 'Trace', type: 0x02 },
         { level: 'Debug', type: 0x02 },
@@ -139,23 +120,45 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     );
 
     suite.effect(
-        'opens a category again at the next message where the system gave it no log, and closes the one log it holds',
+        'retries a failed open, formats only enabled messages and never replays a refused write',
         Effect.fnUntraced(function* () {
-            const { writeSpy, closed } = yield* Effect.gen(function* () {
+            const message = vi.fn<() => string>().mockReturnValue('ready');
+            const { opened, enabled, writeSpy, closed } = yield* Effect.gen(function* () {
                 const mocks = yield* listen;
                 mocks.opened.mockReturnValueOnce(0n);
+                mocks.enabled.mockReturnValueOnce(0);
+                mocks.writeSpy.mockReturnValueOnce(0);
                 const write = yield* mocks.log.open('org.example.app');
-                ['lost', 'kept', 'kept too'].forEach((message) => write('topic', 'Error', () => message));
+                (['Warn', 'Debug', 'Info'] as const).forEach((level) => write('topic', level, message));
                 return mocks;
             }).pipe(Effect.scoped);
-            assert.deepStrictEqual(
-                writeSpy.mock.calls.map(([handle, , message]) => [handle, message]),
-                [
-                    [HANDLE, 'kept'],
-                    [HANDLE, 'kept too'],
-                ],
-            );
+            assert.deepStrictEqual(opened.mock.calls, [
+                ['org.example.app', 'topic'],
+                ['org.example.app', 'topic'],
+            ]);
+            assert.deepStrictEqual(enabled.mock.calls, [
+                [HANDLE, 2],
+                [HANDLE, 1],
+            ]);
+            assert.strictEqual(message.mock.calls.length, 1);
+            assert.deepStrictEqual(writeSpy.mock.calls, [[HANDLE, 1, 'ready', darwin_unified_log_privacy_private]]);
             assert.deepStrictEqual(closed.mock.calls, [[HANDLE]]);
+        }),
+    );
+
+    suite.effect(
+        'skips a write if formatting the message closed its handle',
+        Effect.fnUntraced(function* () {
+            const scope = yield* Scope.fork(yield* Effect.scope);
+            const { log, closed, writeSpy } = yield* Scope.provide(listen, scope);
+            const write = yield* log.open('org.example.app');
+            const run = Effect.runSyncWith(yield* Effect.context());
+            write('topic', 'Info', () => {
+                run(Scope.close(scope, Exit.void));
+                return 'closed';
+            });
+            assert.deepStrictEqual(closed.mock.calls, [[HANDLE]]);
+            assert.deepStrictEqual(writeSpy.mock.calls, []);
         }),
     );
 

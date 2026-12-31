@@ -12,8 +12,7 @@ internal import SimulationLayout
 
 private let bases: [String: [Int]] = Dictionary(
     uniqueKeysWithValues: (1..<field_kind.added.rawValue).compactMap { number in
-        field_kind(rawValue: number).map { kind -> (String, [Int]) in
-            let type = unsafe field_kind_type(kind).pointee
+        field_kind(rawValue: number).flatMap { kind in unsafe field_kind_type(kind)?.pointee }.map { type -> (String, [Int]) in
             let members = unsafe UnsafeBufferPointer(start: type.members, count: type.member_count)
             return unsafe (String(cString: type.name), members.compactMap { member in member.kind == .basis ? Int(member.offset) : nil })
         }
@@ -35,7 +34,7 @@ extension RowRecord where Row: RawRepresentable<UInt32> { public static var numb
 
 public protocol ShapedRecord: RowRecord { static var plain: Self { get } }
 
-public struct SimulationRow<Row>: Equatable, Sendable {
+public struct SimulationRow<Row>: Equatable, Sendable, EffectInput {
     @TaggedCodable(tag: "kind") public enum Outline: Equatable, Sendable {
         case box
         case ellipse
@@ -64,12 +63,15 @@ public struct SimulationRow<Row>: Equatable, Sendable {
 
     var entry: (type: UInt32, record: AuthoredRecord) { (type, record) }
 
-    var drivers: EffectDriver {
+    private var outline: Field? {
         switch place?.outline {
-        case .following(let following)?: record.drivers.union(following.field.drivers)
-        case .box?, .ellipse?, .ring?, nil: record.drivers
+        case .following(let following)?: following.field
+        case .box?, .ellipse?, .ring?, nil: nil
         }
     }
+
+    var drivers: EffectDriver { record.drivers.union(outline?.drivers ?? []) }
+    var authoredColors: [EffectColor] { record.authoredColors + (outline?.authoredColors ?? []) }
 
     func setting(_ change: (AuthoredRecord) -> AuthoredRecord) -> Self {
         var row = self

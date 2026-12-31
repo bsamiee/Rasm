@@ -110,7 +110,7 @@ typedef struct imaging_detail_gain {
 
 typedef struct imaging_tone_by_area {
     imaging_local_tone tone;
-    const imaging_detail_gain* _Nullable gains MEANING("Narrowest first. A width between two takes a gain between theirs, and one past the ends the gain of the nearest");
+    const imaging_detail_gain* _Nullable COUNTED_BY(gain_count) gains MEANING("Narrowest first. A width between two takes a gain between theirs, and one past the ends the gain of the nearest");
     size_t gain_count;
     float area PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the area that shares one tone, 0 for each pixel alone") USUAL(0.0F, 0.2F);
     float veil PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width over which like light shares one haze, 0 to take a given veil as it is") USUAL(0.0F, 0.1F);
@@ -131,8 +131,7 @@ static_assert(sizeof(imaging_tone_by_area) == 176U && alignof(imaging_tone_by_ar
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RECORD(imaging_local_tone_role) size_t
-    imaging_local_tone_plan(const imaging_tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(imaging_local_tone_role) size_t imaging_local_tone_plan(const imaging_tone_by_area* _Nonnull tone, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

@@ -6,6 +6,7 @@ internal import IOKit.hidsystem
 internal import Keyboard
 internal import SwiftUI
 internal import Tagged
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -19,6 +20,17 @@ private let rightCommand = NSEvent.ModifierFlags(rawValue: UInt(NX_COMMANDMASK |
 struct CommandsTests {
 
     // --- [SHORTCUTS]
+
+    @MainActor @Test(arguments: [(NSEvent.ModifierFlags(), 1.0, true), ([], 0.75, false), (.shift, 1, false), (.command, 1, false), (.control, 1, false), (.option, 1, false)])
+    func onlyUnmodifiedEscapeFromTheCurrentOpeningCancels(modifiers: NSEvent.ModifierFlags, timestamp: TimeInterval, accepted: Bool) throws {
+        let window = OffscreenWindow(size: CGSize(width: 160, height: 80), style: .borderless)
+        defer { window.close() }
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: timestamp, windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
+                charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: Key.Special.escape.codes.key))
+        expectNoDifference(EventMonitor.isEscape(event, in: window, since: 1), accepted)
+    }
 
     @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
         let modifier = Keyboard::Modifier.command
@@ -47,10 +59,10 @@ struct CommandsTests {
         expectNoDifference(inventory.command(matching: space, requiringSideGain: nil)?.id, "open")
         expectNoDifference(inventory.command(runBy: .key("s"))?.id, "save")
         expectNoDifference(
-            Set(inventory.collisions),
+            inventory.collisions,
             [
-                ShortcutCollision(shortcut: .key("o"), command: "open", blocked: "reopen"), ShortcutCollision(shortcut: .physical(space), command: "open", blocked: "reopen"),
-                ShortcutCollision(shortcut: .key("s"), command: "save", blocked: "open")
+                ShortcutCollision(shortcut: .key("o"), command: "open", blocked: "reopen"), ShortcutCollision(shortcut: .key("s"), command: "save", blocked: "open"),
+                ShortcutCollision(shortcut: .physical(space), command: "open", blocked: "reopen")
             ])
     }
 
@@ -126,7 +138,7 @@ struct CommandsTests {
         }
         var heard: [String] = []
         let first = CommandInventory([Command("save", "Save") { heard.append("old") }])
-        #expect(found("save", in: first) != nil)
+        #expect(found("save", in: first)?.id == "save")
         let second = CommandInventory([Command("save", "Save") { heard.append("new") }], reusing: first)
         try await found("save", in: second)?.perform()
         expectNoDifference(heard, ["new"])

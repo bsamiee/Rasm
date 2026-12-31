@@ -19,12 +19,8 @@ public struct SurfaceLumaSensor: Sendable {
     public let maxAnalysisDimension: Int
     private let renderer: Renderer
 
-    public init(device: (any MTLDevice)? = nil, maxAnalysisDimension: Int = 256) throws(RenderingError) {
-        renderer =
-            switch device {
-            case let device?: try Renderer.shared(for: device)
-            case nil: try Renderer.shared
-            }
+    public init(device: (any MTLDevice)? = nil, renderer: Renderer? = nil, maxAnalysisDimension: Int = 256) throws(RenderingError) {
+        self.renderer = try renderer.orShared(for: device)
         self.maxAnalysisDimension = max(1, maxAnalysisDimension)
     }
 
@@ -52,20 +48,19 @@ public struct SurfaceLumaSensor: Sendable {
         let (width, height) = try CGSize(width: image.width, height: image.height).fittedPixels(longestSide: limit)
         let bitmap = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
         let context = PixelColorSpace.extendedLinearSRGB.cgColorSpace.flatMap { color in
-            unsafe CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, space: color,
-                bitmapInfo: bitmap)
+            unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bytesPerRow: 0, space: color, bitmapInfo: bitmap)
         }
         switch (context, unsafe context?.data) {
         case (let canvas?, let bytes?):
             canvas.setBlendMode(.copy)
             canvas.interpolationQuality = .high
             canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            let pixels = unsafe bytes.assumingMemoryBound(to: Float.self)
+            let stride = canvas.bytesPerRow / MemoryLayout<Float>.stride
+            let pixels = unsafe bytes.bindMemory(to: Float.self, capacity: stride * height)
             let sums: [Double] = (0..<4).map { channel in
                 (0..<height).reduce(0) { total, row in
                     var sum: Float = 0
-                    unsafe vDSP_sve(pixels + 4 * row * width + channel, 4, &sum, vDSP_Length(width))
+                    unsafe vDSP_sve(pixels + row * stride + channel, 4, &sum, vDSP_Length(width))
                     return total + Double(sum)
                 }
             }

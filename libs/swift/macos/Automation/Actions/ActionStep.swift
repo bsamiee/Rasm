@@ -3,11 +3,13 @@ public import AppKit
 public import CasePaths
 public import Containers
 public import CoreGraphics
+public import Desktop
 internal import Encoding
 internal import Foundation
 public import Keyboard
 internal import MemberwiseInit
 public import Pointer
+public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,7 +44,8 @@ public import Pointer
     public var menuDepth = 64
     public var hostDepth = 16
     public var landingTolerance: CGFloat = 4
-    public var frameTolerance: CGFloat = 1
+    public var frameWrite: FrameWritePolicy = .init(readBackTolerance: 1)
+    public var stash: StashPolicy = .init()
     public var resizeMargin: CGFloat = 4
     public var observations: Set<Observation> = []
     public var through: InputRoute.Kind?
@@ -57,12 +60,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
     init(_ action: Action, on target: ElementReference? = nil, from: InputRoute.Kind? = nil) { (self.action, self.target, self.from) = (action, target, from) }
 
-    public var aimed: ElementReference? {
-        switch action {
-        case .input(let input, _): target ?? input.path.first?.element
-        case .arrange, .press, .set, .copy, .select, .replace: target
-        }
-    }
+    public var aimed: ElementReference? { target ?? action[case: \.input]?.0.path.first?.element }
 
     public var description: String {
         switch action {
@@ -81,7 +79,7 @@ extension ActionStep {
 
     // --- [ACTION_TARGETS]
 
-    enum Action: Sendable {
+    @CasePathable enum Action: Sendable {
         case arrange(WindowLayoutAction, motion: WindowMotion)
         case press(NSAccessibility.Action)
         case set(AttributeScalar)
@@ -150,7 +148,6 @@ extension ActionStep {
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Pacing: Hashable, Sendable {
         public static let once = Self()
-        static let replyLimit = ActionPolicy.InputTiming.standard.replyLimit
 
         @Init(default: Duration.zero) public let hold: Duration
         @Init(default: 1) public let count: Int
@@ -455,7 +452,7 @@ extension ActionStep {
     fileprivate struct Milliseconds: Decodable {
         let duration: Duration
 
-        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Pacing.replyLimit / .milliseconds(1))) }
+        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Double(Int.max))) }
     }
 }
 
@@ -493,10 +490,13 @@ extension ActionStep {
                     }
             case .hold(let modifiers, let hold): self = try .hold(modifiers, for: hold.duration)
             }
+            try requireTiming(.standard)
         } catch AutomationError.invalidStep(let field, let rules) { throw field.refusal(rules.map(\.description).joined(separator: "; "), at: at) } catch let failure as AutomationError {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: at, debugDescription: failure.localizedDescription, underlyingError: failure))
         }
     }
+
+    func requireTiming(_ timing: ActionPolicy.InputTiming) throws(AutomationError) { try action[case: \.input]?.0.pacing.requireDuration(within: timing.replyLimit) }
 
     // --- [ELEMENTS]
 
@@ -560,22 +560,34 @@ extension ActionStep.TextRange {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension ActionStep.Pacing {
+    fileprivate func requireDuration(within limit: Duration) throws(AutomationError) {
+        let fields: [(ActionStep.Field, Duration)] = [(.hold, hold), (.every, every ?? .zero), (.jitter, jitter)]
+        let refused = fields.filter { $0.1 > limit }
+        try refused.first.map { first in AutomationError.invalidStep(field: first.0, rules: refused.map { field, value in .durationOutOfRange(field: field, value: value, allowed: .zero...limit) }) }?
+            .raise()
+        let maximum = max(1, Int(exactly: (limit / .milliseconds(1)).rounded(.down)) ?? Int.max)
+        try AutomationError.require(count <= maximum, .invalidStep(field: .count, rules: [.countOutOfRange(count, allowed: 1...maximum)]))
+        let repeatSpan = every ?? .zero
+        try AutomationError.require(repeatSpan <= (.seconds(Int64.max) - hold) / max(1, count - 1), .pastReplyDeadline(limit))
+        let run = repeatSpan * (count - 1) + hold
+        try AutomationError.require(run <= limit, .invalidStep(field: .every, rules: [.exceedsReplyDeadline(duration: run, limit: limit)]))
+    }
+}
+
 extension Input<ActionStep.PointerTarget> {
     fileprivate func checked() throws(AutomationError) -> Self {
-        let limit = ActionStep.Pacing.replyLimit
-        let keyed = pacing.edge != nil || pacing.hold > .zero || !modifiers.isDisjoint(with: [.command, .control])
+        let shortcut = !modifiers.isDisjoint(with: [.command, .control])
+        let keyed = pacing.edge != nil || pacing.hold > .zero || shortcut
         let typed: InputContact =
             switch contact {
             case .key(.code(Key.unmappedCode)): throw .invalidValue(.number(Double(Key.unmappedCode)))
             case .text(let text) where keyed && text.count == 1: .key(pacing.edge == nil ? Key(Character(text)) : .character(Character(text)))
             case .button, .hover, .wheel, .key, .text, .modifiers: contact
             }
-        let longest = Int(limit / .milliseconds(1))
-        let durations = Duration.zero...limit
+        let durations = Duration.zero...Duration.milliseconds(Int.max)
         let every = pacing.every ?? .zero
-        let boundedHold = min(max(pacing.hold, .zero), limit)
-        let spacing = boundedHold + min(max(pacing.jitter, .zero), limit)
-        let run = min(max(every, .zero), limit) * (min(max(pacing.count, 1), longest) - 1) + boundedHold
+        let spacing = min(max(pacing.hold, .zero), durations.upperBound) + min(max(pacing.jitter, .zero), durations.upperBound)
         let multi = (typed.text?.count ?? 0) > 1
         let samples: [ActionStep.Sample] = path.compactMap { target in target.point }
         let penned = samples.count(where: \.usesPen)
@@ -593,14 +605,13 @@ extension Input<ActionStep.PointerTarget> {
             (!durations.contains(pacing.hold), .hold, .durationOutOfRange(field: .hold, value: pacing.hold, allowed: durations)),
             (!durations.contains(every), .every, .durationOutOfRange(field: .every, value: every, allowed: durations)),
             (!durations.contains(pacing.jitter), .jitter, .durationOutOfRange(field: .jitter, value: pacing.jitter, allowed: durations)),
-            (!(1...longest).contains(pacing.count), .count, .countOutOfRange(pacing.count, allowed: 1...longest)), (run > limit, .every, .exceedsReplyDeadline(duration: run, limit: limit)),
+            (pacing.count < 1, .count, .countOutOfRange(pacing.count, allowed: 1...Int.max)),
             ((pacing.every ?? spacing) < spacing, .every, .intervalShorterThanHoldAndJitter(every: pacing.every ?? spacing, minimum: spacing)),
             (pacing.every == nil && pacing.jitter > .zero, .jitter, .jitterRequiresInterval(pacing.jitter))
         ]
         let written: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
-            (typed == .text(""), .text, .emptyText), (multi && !modifiers.isDisjoint(with: [.command, .control]), .modifiers, .multiCharacterShortcutModifiers),
-            (multi && pacing.edge != nil, .edge, .multiCharacterSingleEdge), (multi && pacing.hold > .zero, .hold, .multiCharacterHold),
-            (typed == .modifiers && modifiers.isEmpty, .modifiers, .emptyHoldModifiers)
+            (typed == .text(""), .text, .emptyText), (multi && shortcut, .modifiers, .multiCharacterShortcutModifiers), (multi && pacing.edge != nil, .edge, .multiCharacterSingleEdge),
+            (multi && pacing.hold > .zero, .hold, .multiCharacterHold), (typed == .modifiers && modifiers.isEmpty, .modifiers, .emptyHoldModifiers)
         ]
         let pointed: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
             (path.count > 1 && (reach != nil || pacing.count > 1), .path, .pathIncompatibleWithScrollOrRepeat(pointCount: path.count)), (offPlane, .pointer, .coordinatesOutOfRange(limit: Int32.max)),

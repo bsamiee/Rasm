@@ -68,8 +68,8 @@ public struct GraphNode<ContextMenuContent: View>: View {
 
     private var card: some View {
         let nodeStyle = graphStyle.node
-        let shape = RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-        let surface = theme.colors.surface
+        let shape = RoundedRectangle(cornerRadius: nodeStyle.cornerRadius ?? theme.radii.control, style: .continuous)
+        let surface = theme.colors[nodeStyle.fill]
         let selectedBorderWidth = nodeStyle.selectedBorderWidth ?? theme.controls.focusRingWidth
         let (borderColor, stroke): (AdaptiveColor, StrokeStyle) =
             switch state {
@@ -87,13 +87,13 @@ public struct GraphNode<ContextMenuContent: View>: View {
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
                 symbol.map { Glyph($0, size: glyphSize).accessibilityHidden(true) }
-                title.font(theme.typography.caption.weight(.semibold)).lineLimit(1).helpWhenTruncated(title)
+                title.font(theme.typography.caption.weight(.semibold)).lineLimit(nodeStyle.lineLimit).helpWhenTruncated(title)
                 badge.map { badge in
                     badge.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(secondaryInk).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, theme.spacing.xs)
                 }
             }
-            detail.map { text in text.font(theme.typography.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle).helpWhenTruncated(text) }
-            (differentiateWithoutColor ? tag?.label : nil).map { text in text.font(theme.typography.caption2).foregroundStyle(secondaryInk).lineLimit(1) }
+            detail.map { text in text.font(theme.typography.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(nodeStyle.lineLimit).truncationMode(.middle).helpWhenTruncated(text) }
+            (differentiateWithoutColor ? tag?.label : nil).map { text in text.font(theme.typography.caption2).foregroundStyle(secondaryInk).lineLimit(nodeStyle.lineLimit) }
         }.foregroundStyle(primaryInk).padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(surface, in: shape).overlay(alignment: .leading) {
             tag.map { tag in
                 Rectangle().fill(tag.color).frame(width: accentBarWidth).accessibilityElement(children: .ignore).accessibilityLabel(tag.label).accessibilityHidden(differentiateWithoutColor)

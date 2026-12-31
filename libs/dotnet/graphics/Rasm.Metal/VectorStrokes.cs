@@ -252,11 +252,13 @@ public static class VectorStrokes {
     private static unsafe Fin<T> Made<T>(Write write, Func<vector_paths, T> read) where T : notnull {
         scheduling_refusal refusal = default;
         nuint size = write(storage: null, 0, &refusal);
+        if (size < (nuint)sizeof(vector_paths))
+            return size is 0 ? refusal.Refused(nameof(vector_paths)) : Fault.Of(MetalReason.Invalid, nameof(vector_paths));
         void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
         try {
-            nuint written = size < (nuint)sizeof(vector_paths) ? size : write(storage, size, &refusal);
+            nuint written = write(storage, size, &refusal);
             return written is 0 ? refusal.Refused(nameof(vector_paths))
-                : written == size && size >= (nuint)sizeof(vector_paths) ? read(*(vector_paths*)storage) : Fault.Of(MetalReason.Invalid, nameof(vector_paths));
+                : written == size ? read(*(vector_paths*)storage) : Fault.Of(MetalReason.Invalid, nameof(vector_paths));
         } finally {
             NativeMemory.AlignedFree(storage);
         }
@@ -275,8 +277,8 @@ public static class VectorStrokes {
     }
 
     internal static Seq<VectorPath> Joined(ReadOnlyMemory<vector_path> paths, ReadOnlyMemory<VectorVerb> verbs, ReadOnlyMemory<Vector2> points, ReadOnlyMemory<float> weights = default) {
-        int[] firsts = [.. toSeq(paths.ToArray()).Scan(0, static (sum, path) => sum + (int)path.verb_count)];
-        (int Point, int Weight)[] places = [.. toSeq(verbs.ToArray()).Scan((Point: 0, Weight: 0), static (at, verb) => verb switch {
+        int[] firsts = [.. toSeq(MemoryMarshal.ToEnumerable(paths)).Scan(0, static (sum, path) => sum + (int)path.verb_count)];
+        (int Point, int Weight)[] places = [.. toSeq(MemoryMarshal.ToEnumerable(verbs)).Scan((Point: 0, Weight: 0), static (at, verb) => verb switch {
             VectorVerb.Move or VectorVerb.Line => (at.Point + 1, at.Weight),
             VectorVerb.Quadratic => (at.Point + 2, at.Weight),
             VectorVerb.Conic => (at.Point + 2, at.Weight + 1),

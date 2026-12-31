@@ -1,5 +1,6 @@
+public import AppKit
 internal import CasePaths
-internal import CoreGraphics
+public import CoreGraphics
 internal import Foundation
 internal import Interface
 internal import Pointer
@@ -19,6 +20,77 @@ public struct CanvasNavigation: OptionSet, Sendable {
     public let rawValue: UInt8
 
     public init(rawValue: UInt8) { self.rawValue = rawValue }
+}
+
+public struct CanvasWheelPolicy: Equatable, Sendable {
+    public enum ZoomDirection: Equatable, Sendable {
+        case scrolling
+        case physical
+    }
+
+    public static let standard = Self()
+
+    public let zoomModifiers: NSEvent.ModifierFlags
+    public let panPointsPerLine: CGSize
+    public let zoomPointsPerLine: CGFloat
+    public let zoomDistance: CGFloat
+    public let zoomDirection: ZoomDirection
+    public let capturesPanAtEdges: Bool?
+
+    public init(
+        zoomModifiers: NSEvent.ModifierFlags = [.command, .control], panPointsPerLine: CGSize = CGSize(width: 10, height: 10), zoomPointsPerLine: CGFloat = 10, zoomDistance: CGFloat = 100,
+        zoomDirection: ZoomDirection = .physical, capturesPanAtEdges: Bool? = nil
+    ) {
+        self.zoomModifiers = zoomModifiers
+        self.panPointsPerLine = CGSize(width: panPointsPerLine.width.isFinite ? max(0, panPointsPerLine.width) : 0, height: panPointsPerLine.height.isFinite ? max(0, panPointsPerLine.height) : 0)
+        self.zoomPointsPerLine = zoomPointsPerLine.isFinite ? max(0, zoomPointsPerLine) : 0
+        self.zoomDistance = zoomDistance.isFinite && zoomDistance > 0 ? zoomDistance : Self.standard.zoomDistance
+        self.zoomDirection = zoomDirection
+        self.capturesPanAtEdges = capturesPanAtEdges
+    }
+}
+
+enum CanvasWheelMode: Equatable, Sendable {
+    case pan
+    case zoom(anchor: CGPoint)
+
+    init(_ sample: WheelEvent, at anchor: CGPoint, policy: CanvasWheelPolicy) { self = sample.modifiers.isDisjoint(with: policy.zoomModifiers) ? .pan : .zoom(anchor: anchor) }
+
+    func applying(_ sample: WheelEvent, to viewport: CanvasViewport, policy: CanvasWheelPolicy) -> CanvasViewport {
+        switch (self, sample.hasMotion && !sample.timing.phase.contains(.cancelled)) {
+        case (.pan, true):
+            let delta = sample.points(lineSize: policy.panPointsPerLine)
+            return viewport.translated(by: CGSize(width: delta.dx, height: delta.dy))
+        case (.zoom(let anchor), true) where !sample.timing.isMomentum:
+            let delta = sample.unit == .points ? sample.delta.dy : sample.delta.dy * policy.zoomPointsPerLine
+            let direction = policy.zoomDirection == .physical && sample.isDirectionInvertedFromDevice ? -delta : delta
+            let multiplier = exp(direction / policy.zoomDistance)
+            let scale = multiplier == 0 ? viewport.scaleRange.lowerBound : viewport.scale * multiplier
+            return viewport.transformed(to: scale, anchoredAt: anchor)
+        case (.pan, false), (.zoom, _): return viewport
+        }
+    }
+}
+
+struct CanvasScroll {
+    let mode: CanvasWheelMode
+    let policy: CanvasWheelPolicy
+    var position: CanvasViewport
+    var applied: CanvasViewport
+
+    var navigation: CanvasNavigation {
+        switch mode {
+        case .pan: [.wheel, .pan]
+        case .zoom: [.wheel, .magnify]
+        }
+    }
+
+    func continues(after stage: WheelEvent.Timing.Stage) -> Bool {
+        switch (stage, mode) {
+        case (.gesture(.cancelled), _), (.momentum(.ended), _), (.momentum(.cancelled), _), (.gesture(.ended), .zoom): false
+        case (.ignored, _), (.preview, _), (.impulse, _), (.gesture, _), (.momentum, _): true
+        }
+    }
 }
 
 struct CanvasNavigator {
@@ -48,18 +120,24 @@ struct CanvasNavigator {
     private func moving(to target: CanvasViewport, with next: CanvasMotion? = nil) -> Self {
         let departing = motion?.dragging?.source
         var moved = self
-        moved.displaced.formUnion([departing == next?.dragging?.source ? nil : departing].compactMap(\.self))
+        moved.displaced.formUnion(departing.flatMap { $0 == next?.dragging?.source ? nil : [$0] } ?? [])
         (moved.viewport, moved.motion) = (target, next)
         return moved
     }
 
     // --- [GESTURES]
 
-    func beginning(_ input: CanvasGesture) -> Self? {
-        let held = motion?.dragging?.source
-        let isFree = held == nil || held != .transform && input.source == .transform
-        let drag = CanvasDrag(input.source, from: live, within: extent)
-        return isFree && !navigation.isEmpty && !displaced.contains(input.source) ? moving(to: drag.origin, with: .dragging(drag.tracking(input, within: extent))) : nil
+    func beginning(_ input: CanvasGesture, displayed: @autoclosure () -> CanvasViewport? = nil) -> Self? {
+        let transforms = input.source == .transform
+        let enabled = transforms ? !navigation.isDisjoint(with: [.magnify, .rotate]) : navigation.contains(.pan)
+        switch motion?.dragging {
+        case _ where !enabled || displaced.contains(input.source): return nil
+        case let held? where !transforms || held.source == .transform: return nil
+        case let held:
+            let start = held?.origin == viewport ? displayed() ?? live : live
+            let drag = CanvasDrag(input.source, from: start, within: extent)
+            return moving(to: drag.origin, with: .dragging(drag.tracking(input, within: extent)))
+        }
     }
 
     func tracking(_ input: CanvasGesture) -> Self? {
@@ -71,8 +149,8 @@ struct CanvasNavigator {
         case let drag? where drag.source == input.source:
             let isOwned = drag.origin == viewport && !navigation.isEmpty
             let final = drag.tracking(input, within: extent)
-            let launch = isOwned && spring != nil ? final.launch(on: input) : nil
-            let coast = launch.flatMap { launch in CanvasInertia(from: final.preview, velocity: launch.velocity, within: extent).map { (course: $0, since: launch.time) } }
+            let launch = isOwned && spring != nil ? final.launch(on: input, within: style.touchReleaseWindow) : nil
+            let coast = launch.flatMap { launch in CanvasInertia(from: final.preview, velocity: launch.velocity, within: extent, style: style).map { (course: $0, since: launch.time) } }
             let applied = shown(coast == nil ? final.preview.constrained(to: extent.region) : final.preview, by: input.source)
             return moving(to: isOwned ? applied : viewport, with: coast.map { .flying(CanvasFlight(course: .coast($0.course), since: $0.since, applied: applied)) })
         case .some, nil: return nil
@@ -93,9 +171,11 @@ struct CanvasNavigator {
         let policy = style.wheelPolicy
         let started = CanvasScroll(mode: CanvasWheelMode(onset, at: anchor, policy: policy), policy: policy, position: viewport.settled, applied: viewport.settled)
         let next = scrolled(started, by: sample)
-        let isMoved = motion?.dragging == nil && navigation.isSuperset(of: started.navigation) && next.position != viewport.settled
+        let captures = policy.capturesPanAtEdges ?? (extent.rubberBand != nil)
+        let capturesEdge = captures && started.mode == .pan && !sample.timing.phase.contains(.cancelled) && sample.points(lineSize: policy.panPointsPerLine) != .zero
+        let admits = motion?.dragging == nil && navigation.isSuperset(of: started.navigation) && (next.position != viewport.settled || capturesEdge)
         let sequence = sample.timing.stage == .impulse ? motion?.scrolling : next
-        return isMoved ? moving(to: next.applied, with: sequence.map(CanvasMotion.scrolling)) : nil
+        return admits ? moving(to: next.applied, with: sequence.map(CanvasMotion.scrolling)) : nil
     }
 
     func scrolling(_ sample: WheelEvent) -> Self? {
@@ -148,7 +228,7 @@ struct CanvasNavigator {
 
     // --- [FLIGHT]
 
-    var following: Self? { viewport.destination.flatMap { target in motion?.flying?.course.glide?.target == target ? nil : flying(to: target.constrained(to: extent.region)) } }
+    private var following: Self? { viewport.destination.map { flying(to: $0.constrained(to: extent.region)) } }
 
     var advancing: Self? {
         motion?.flying.map { flight in
@@ -164,7 +244,7 @@ struct CanvasNavigator {
         }
     }
 
-    var landing: Self? { motion?.flying.map { flight in moving(to: viewport.destination ?? (flight.applied == viewport ? viewport.constrained(to: extent.region) : viewport)) } }
+    var landing: Self? { motion?.flying.map { flight in moving(to: flight.applied == viewport ? viewport.destination ?? viewport.constrained(to: extent.region) : viewport) } }
 
     private func flying(to target: CanvasViewport) -> Self {
         let start = live
@@ -187,5 +267,12 @@ struct CanvasNavigator {
     }
 
     var interrupted: Self? { motion.flatMap { motion in motion.is(\.scrolling) ? nil : cancelled } }
-    var reconciled: Self? { motion?.dragging.flatMap { drag in drag.origin == viewport ? nil : moving(to: viewport) } }
+    var reconciled: Self? {
+        switch motion {
+        case .dragging(let drag)? where drag.origin == viewport: nil
+        case .flying(let flight)? where flight.applied == viewport: nil
+        case .dragging?, .flying?: moving(to: viewport).cancelled
+        case .scrolling?, nil: following
+        }
+    }
 }

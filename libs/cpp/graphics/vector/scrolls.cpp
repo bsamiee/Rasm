@@ -352,7 +352,7 @@ struct Scroll {
             .weights = path.weights.data(),
             .weight_count = path.weights.size()
         };
-        return trace(Outlined_paths{stroke}, {}, joint);
+        return Outlined_paths::trace(stroke).transform([&](const Outlined_paths& placed) { return trace(placed, {}, joint); }).value_or(std::vector<Edge>{});
     }
 
     auto curl(const Joint& joint) -> std::vector<Edge> {

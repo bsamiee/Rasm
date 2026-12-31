@@ -10,6 +10,7 @@ internal import Keyboard
 internal import Network
 internal import OrderedCollections
 internal import Pointer
+internal import Processes
 internal import Synchronization
 internal import System
 internal import Tagged
@@ -23,7 +24,7 @@ internal import Trackpad
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct WindowExecutionTests {
-    enum Route: CaseIterable { case link, message, intent, shortcut, gesture }
+    enum Route: CaseIterable { case link, message, intent, shortcut, gesture, radial }
     enum Ending: CaseIterable { case expiry, closure }
 
     private static let window = DesktopFixtures.makeWindow(id: 77, pid: 700)
@@ -83,8 +84,16 @@ internal import Trackpad
         case .gesture:
             await controller.dispatch(DesktopFixtures.swipe(.began, .execute(binding.command), over: Self.window))
             await controller.dispatch(DesktopFixtures.swipe(.ended(.lifted), .execute(binding.command), over: Self.window))
+        case .radial:
+            let invocation = DesktopFixtures.primaryUUID
+            let end = CGPoint(x: 540, y: 500)
+            await controller.dispatch(.input(.radial(RadialInput(invocation: invocation, action: .open(target: Self.window), location: CGPoint(x: 600, y: 500)))))
+            await controller.dispatch(.input(.pointerMoved(location: end, timestamp: .zero)))
+            await controller.dispatch(.input(.radial(RadialInput(invocation: invocation, action: .release, location: end))))
         }
-        expectNoDifference(requested.elements.written, [77: CGRect(x: 0, y: 40, width: 960, height: 1_040)])
+        let writes = requested.elements.flatMap(\.writes)
+        expectNoDifference(writes.map(\.windowID), [77])
+        expectNoDifference(writes.map(\.targetFrame), [CGRect(x: 0, y: 40, width: 960, height: 1_040)])
     }
 
     @Test func aPreviewIsPlacedOnceAndIsStaleAfterItsWindowMoved() async throws {
@@ -102,14 +111,20 @@ internal import Trackpad
 
     // --- [TARGETS]
 
-    @Test(arguments: [(8, nil), (9, .windowNotFound)] as [(Int32, WindowControlError?)]) func aCommandAtAPointGoesToTheWindowHitThere(connection: Int32, refused: WindowControlError?) async {
+    @Test(
+        arguments: [(8, 100, true, nil), (nil, 100, true, .windowNotFound), (9, 100, true, .windowNotFound), (8, 101, true, .windowNotFound), (8, 100, false, .windowNotFound)]
+            as [(Int32?, UInt64, Bool, WindowControlError?)]) func aCommandAtAPointGoesToTheWindowHitThere(connection: Int32?, started: UInt64, sameOpening: Bool, refused: WindowControlError?) async
+    {
         let under = DesktopFixtures.makeWindow(id: 78)
+        var hit = DesktopFixtures.makeWindow(id: 78, ownerConnection: connection)
+        hit.process = ProcessInstance(pid: 100, started: started)
+        hit.instance = sameOpening ? under.instance : DesktopFixtures.secondaryUUID
         var operations = WindowController.Operations.obliging
-        operations.hit = { _, _ in .content(DesktopFixtures.makeWindow(id: 78, ownerConnection: connection)) }
+        operations.hit = { [hit] _, _ in .content(hit) }
         let (controller, requested) = controller(DesktopFixtures.makeState(windows: [Self.window, under]), answering: operations)
         let refusal = await refusal(of: .place(.half(.left)), target: .underCursor(point: CGPoint(x: 200, y: 200)), by: controller)
         expectNoDifference(refusal, refused)
-        expectNoDifference(Array(requested.elements.written.keys), refused == nil ? [78] : [])
+        expectNoDifference(requested.elements.flatMap(\.writes).map(\.windowID), refused == nil ? [78] : [])
     }
 
     @Test(
@@ -180,13 +195,18 @@ internal import Trackpad
         expectNoDifference(revealed?.stashed.map(\.id), [77])
     }
 
-    @Test func theControllerGivesEveryStashedWindowBackAtItsEnd() async throws {
+    @Test(arguments: [(.left, CGPoint(x: -776, y: 100)), (.right, CGPoint(x: 3_336, y: 100)), (.up, CGPoint(x: 100, y: -536)), (.down, CGPoint(x: 100, y: 1_056))] as [(Direction, CGPoint)])
+    func theControllerGivesEveryStashedWindowBackAtItsEnd(edge: Direction, parked: CGPoint) async throws {
         let (controller, requested) = controller()
-        _ = try await controller.execute(.stash(edge: .left))
+        _ = try await controller.execute(.stash(edge: edge))
         let stashed = await controller.snapshot.stashed
         expectNoDifference(stashed.map(\.id), [77])
         try await controller.close()
-        expectNoDifference(requested.elements.written, [77: Self.window.frame])
+        let writes = requested.elements.flatMap(\.writes)
+        expectNoDifference(writes.map(\.windowID), [77, 77])
+        expectNoDifference(writes.map(\.targetFrame), [CGRect(origin: parked, size: Self.window.frame.size), Self.window.frame])
+        let closed = await refusal(of: .place(.half(.left)), by: controller)
+        expectNoDifference(closed, .windowServer(.notOpen))
     }
 
     // --- [LAYOUTS]

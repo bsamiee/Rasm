@@ -101,8 +101,7 @@ typedef struct SUBJECT(pattern) imaging_sort {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(
-    const imaging_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(const imaging_sort* _Nonnull sort, SCHEDULING_OUTPUT);
 
 MEANING("Farthest a pixel can take its color from, right and down in pixels. Past any picture along a line without a length after which its runs end") static inline packed_float2 imaging_sort_reach(
     const imaging_spans spans, const uint32_t follows) {

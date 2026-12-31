@@ -76,12 +76,19 @@ public struct Disk: Equatable, Identifiable, Sendable {
     struct Fields {
         let values: [String: Any]
         var observed: Set<String> = []
-        private(set) var paths: [String: any PartialKeyPath<Disk> & Sendable] = [:]
+        var paths: [String: any PartialKeyPath<Disk> & Sendable]?
+        private(set) var hasReading = false
+        private(set) var invalidChange = false
 
-        mutating func read<Value>(_ key: CFString, at path: @autoclosure () -> any KeyPath<Disk, Value?> & Sendable, as convert: (Any) -> Value? = { value in value as? Value }) -> Value? {
+        mutating func read<Value>(_ key: CFString, at path: @autoclosure () -> any KeyPath<Disk, Value?> & Sendable, as convert: (Any) -> Value? = { value in decodedProperty(value) }) -> Value? {
             let key = key as String
-            paths[key] = observed.contains(key) ? path() : nil
-            return values[key].flatMap(convert)
+            let raw = values[key]
+            let value = raw.flatMap(convert)
+            let changed = observed.contains(key)
+            hasReading = hasReading || value != nil
+            invalidChange = invalidChange || (changed && raw != nil && value == nil)
+            paths?[key] = changed ? path() : nil
+            return value
         }
     }
 
@@ -94,39 +101,41 @@ public struct Disk: Equatable, Identifiable, Sendable {
 
     init?(node: String?, _ fields: inout Fields) {
         let volume = Volume(&fields)
-        switch fields.values.isEmpty ? nil : ID(node: node, mountedAt: volume.path) {
-        case nil: return nil
-        case let id?:
-            self.id = id
-            self.volume = volume
-            media = Media(&fields)
-            device = Device(&fields)
-            isRepairing = fields.read(kDADiskDescriptionRepairRunningKey, at: \Disk.isRepairing)
-            appearanceDate = fields.read(kDADiskDescriptionAppearanceTimeKey, at: \Disk.appearanceDate) { seconds in (seconds as? Double).map(Date.init(timeIntervalSinceReferenceDate:)) }
+        self.volume = volume
+        media = Media(&fields)
+        device = Device(&fields)
+        isRepairing = fields.read(kDADiskDescriptionRepairRunningKey, at: \Disk.isRepairing)
+        appearanceDate = fields.read(kDADiskDescriptionAppearanceTimeKey, at: \Disk.appearanceDate) { seconds in
+            decodedProperty(seconds, as: Double.self).map(Date.init(timeIntervalSinceReferenceDate:))
+        }
+        switch ID(node: node, mountedAt: volume.path) {
+        case let id? where fields.hasReading && !fields.invalidChange: self.id = id
+        default: return nil
         }
     }
 
-    private var evidence: [PartialKeyPath<Disk>: AnyHashable] {
-        let facts: [PartialKeyPath<Disk>: AnyHashable?] = [
-            \.media.uuid: media.uuid, \.volume.uuid: volume.uuid, \.device.guid: device.guid, \.media.path: media.path, \.media.deviceNode: media.deviceNode, \.media.major: media.major,
-            \.media.minor: media.minor, \.media.isWhole: media.isWhole, \.appearanceDate: appearanceDate, \.volume.kind: volume.kind, \.volume.isNetwork: volume.isNetwork
-        ]
-        return facts.compactMapValues(\.self)
-    }
-
     func confirm(_ current: Disk) throws(DiskError) {
-        let (recorded, read) = (evidence, current.evidence)
-        let matching = Set(recorded.filter { fact, value in read[fact] == value }.keys)
-        let identifiers: Set<PartialKeyPath<Disk>> = [\.media.uuid, \.volume.uuid, \.device.guid]
-        let proofs: [Set<PartialKeyPath<Disk>>] =
-            switch id {
-            case .device where identifiers.isDisjoint(with: recorded.keys): [[\.media.path, \.media.major, \.media.minor]]
-            case .device: [[\.media.uuid], [\.volume.uuid], [\.device.guid, \.media.path]]
-            case .volume: [Set(recorded.keys).union([\.volume.kind, \.volume.isNetwork, \.media.major, \.media.minor])]
+        func agrees<Value: Equatable>(_ path: KeyPath<Disk, Value?>) throws(DiskError) -> Bool {
+            switch (self[keyPath: path], current[keyPath: path]) {
+            case (let held?, let found?) where held != found: throw .absent(id)
+            case (.some, nil): false
+            default: true
             }
-        let isContradicted = recorded.contains { fact, value in read[fact].map { answer in answer != value } ?? false }
-        try DiskError.require(id == current.id && !isContradicted, .absent(id))
-        try DiskError.require(proofs.contains { proof in matching.isSuperset(of: proof) }, .unreadable(id))
+        }
+        try DiskError.require(id == current.id, .absent(id))
+        let common = try [agrees(\.media.uuid), agrees(\.volume.uuid), agrees(\.appearanceDate), agrees(\.media.major), agrees(\.media.minor)]
+        let numbers = media.major != nil && media.minor != nil
+        let strong = media.uuid != nil || volume.uuid != nil
+        let sufficient: Bool
+        switch id {
+        case .device:
+            let details = try [agrees(\.device.guid), agrees(\.media.path), agrees(\.media.deviceNode), agrees(\.media.isWhole)]
+            sufficient = details.allSatisfy(\.self) && (strong || (media.path != nil && (device.guid != nil || numbers)))
+        case .volume:
+            let details = try [agrees(\.volume.kind), agrees(\.volume.isNetwork)]
+            sufficient = details.allSatisfy(\.self) && volume.kind != nil && volume.isNetwork != nil && numbers
+        }
+        try DiskError.require(sufficient && common.allSatisfy(\.self), .unreadable(id))
     }
 }
 
@@ -185,7 +194,7 @@ extension Disk.Device {
 
 extension Disk.ID: CustomStringConvertible {
     init?(node: String?, mountedAt path: URL?) {
-        switch node.map(Self.device) ?? path?.mountPoint.flatMap({ path in URL(filePath: path, directoryHint: .isDirectory) }).map(Self.volume) {
+        switch node.flatMap({ name in name.isEmpty ? nil : Self.device(name) }) ?? path?.mountPoint.flatMap({ path in URL(filePath: path, directoryHint: .isDirectory) }).map(Self.volume) {
         case nil: return nil
         case let id?: self = id
         }

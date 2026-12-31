@@ -420,9 +420,8 @@ auto measured(const imaging_measurement& measurement, const scheduling_request& 
 
 auto planned(const imaging_measurement& measurement, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto views = borrowed(measurement.scopes, measurement.scope_count);
-    constexpr auto most_rows = 16384.0;
     return every(sized(request, imaging_pixel_maximum_texture_side),
-        within("row_count", measurement.row_count, 1.0, most_rows),
+        within("row_count", measurement.row_count, 1.0, imaging_measurement_row_limit),
         part_within_limits<&imaging_measurement::ranks>(measurement),
         part_within_limits<&imaging_measurement::palette>(measurement),
         within("scope_count", measurement.scope_count, 0.0, imaging_scope_limit),

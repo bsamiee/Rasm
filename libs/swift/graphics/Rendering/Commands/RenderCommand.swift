@@ -1,3 +1,4 @@
+internal import Encoding
 @unsafe @preconcurrency internal import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,7 +11,7 @@ struct RenderCommand: Sendable {
 
         func encode(into graph: inout PassGraph) throws(RenderingError) {
             try graph.renderPass(descriptor: render.snapshot(), label: render.label, outputs: outputs.usages, usages: commands.flatMap(\.usages)) { scope, frame throws(RenderingError) in
-                try commands.encodeEach { command throws(RenderingError) in try command.encode(extent: outputs.extent, into: &scope, in: &frame) }
+                try commands.forEach { command throws(RenderingError) in try command.encode(extent: outputs.extent, into: &scope, in: &frame) }
             }
         }
     }
@@ -108,8 +109,9 @@ struct RenderCommand: Sendable {
         try scope.prepareDraw(usages)
         scope.setRenderPipelineState(pipeline)
         scope.configure(state, extent: extent)
-        try arguments.encodeEach { stage, bindings throws(RenderingError) in
-            scope.encoder.setArgumentTable(try bindings.table(in: &frame, residency: &scope.recording.residency), stages: stage)
+        try arguments.forEach { stage, bindings throws(RenderingError) in
+            let table = try bindings.table(in: &frame, residency: &scope.recording.residency)
+            scope.setArgumentTable(table, atStages: stage)
             (stage == .object ? bindings.threadgroupMemory : []).forEach { slot in scope.encoder.setObjectThreadgroupMemoryLength(slot.length, index: slot.index) }
         }
         memory.forEach { slot in scope.encoder.setThreadgroupMemoryLength(slot.length, offset: slot.offset ?? 0, index: slot.index) }

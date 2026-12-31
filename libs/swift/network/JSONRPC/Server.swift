@@ -57,7 +57,7 @@ public struct Server: Service {
         let connect = { @Sendable (onOpen: @escaping @Sendable () -> Void) in
             Peer(over: wire, grace: configuration.inputEndGrace, onDrop: onDrop, onOpen: onOpen) { method, envelope throws(any Error) in
                 let request = try envelope.request(Request.self, method: method)
-                return Incoming { peer, id throws(any Error) in try await perform(request).encoded(for: id, on: peer) }
+                return Incoming { try await perform(request) }
             }
         }
         serve = { () async throws(JSONRPCError) in
@@ -74,7 +74,7 @@ public struct Server: Service {
 }
 
 extension Server.Response {
-    fileprivate func encoded(for id: Envelope.ID?, on peer: Peer) async throws(any Error) -> Data? {
+    func encoded(for id: Envelope.ID?, on peer: Peer) async throws(any Error) -> Data? {
         switch (id, body) {
         case (nil, .chunks(let chunks)) where peer.wire.dialect.rules == .effect:
             try await chunks.forEach { _ in try Task.checkCancellation() }

@@ -1,7 +1,7 @@
 internal import Algorithms
 public import Foundation
+internal import HashTreeCollections
 internal import MemberwiseInit
-internal import Observation
 public import OrderedCollections
 public import SwiftUI
 internal import Tagged
@@ -22,47 +22,45 @@ public struct ReorderButtons: View {
     public init(_ id: some Hashable) { item = ReorderScope.identifier(id) }
     fileprivate init(item: AnyHashable) { self.item = item }
 
-    public var body: some View { ForEach(scope?.moves(of: item) ?? [], id: \.edge) { move in Button(move.title) { [weak scope = scope, item, edge = move.edge] in scope?.move(item, toward: edge) } } }
+    public var body: some View {
+        ForEach(scope?.moves(item) ?? [], id: \.edge) { move in Button(move.title) { [weak target = scope?.target, item, edge = move.edge] in target?.move(item, toward: edge) } }
+    }
 }
 
-@MainActor @Observable final class ReorderScope {
+@MainActor private struct ReorderScope {
     struct Move {
         let edge: Edge
         let title: LocalizedStringResource
         let perform: @MainActor () -> Void
     }
 
-    @MainActor final class Input: Equatable {
-        let moves: @MainActor (AnyHashable) -> [Move]
+    @MainActor final class Target {
+        var moves: (@MainActor (AnyHashable) -> [Move])?
 
-        init(moves: @escaping @MainActor (AnyHashable) -> [Move]) { self.moves = moves }
-
-        nonisolated static func == (lhs: Input, rhs: Input) -> Bool { lhs === rhs }
+        @discardableResult func move(_ id: AnyHashable, toward edge: Edge) -> Bool {
+            let move = moves?(id).first { move in move.edge == edge }
+            move?.perform()
+            return move != nil
+        }
     }
 
-    fileprivate var input: Input?
+    let target: Target
+    let moves: @MainActor (AnyHashable) -> [Move]
 
     static func identifier<ID: Hashable>(_ id: ID) -> AnyHashable { AnyHashable(Tagged<ReorderScope, ID>(rawValue: id)) }
-
-    func moves(of id: AnyHashable) -> [Move] { input?.moves(id) ?? [] }
-
-    @discardableResult func move(_ id: AnyHashable, toward edge: Edge) -> Bool {
-        let move = moves(of: id).first { move in move.edge == edge }
-        move?.perform()
-        return move != nil
-    }
 }
 
 private struct ReorderScopeModifier: ViewModifier {
-    let input: ReorderScope.Input
+    let moves: @MainActor (AnyHashable) -> [ReorderScope.Move]
 
     @Environment(\.isEnabled) private var isEnabled
 
-    @State private var scope = ReorderScope()
+    @State private var target: ReorderScope.Target?
 
     func body(content: Content) -> some View {
-        let live = isEnabled ? input : nil
-        content.environment(\.reorderScope, scope).onAppear { scope.input = live }.onChange(of: live) { _, live in scope.input = live }.onDisappear { scope.input = nil }
+        let scope = isEnabled ? target.map { ReorderScope(target: $0, moves: moves) } : nil
+        target?.moves = scope?.moves
+        return content.environment(\.reorderScope, scope).onAppear { target = target ?? ReorderScope.Target() }.onDisappear { target.take()?.moves = nil }
     }
 }
 
@@ -76,7 +74,7 @@ private struct ReorderItem: ViewModifier {
     func body(content: Content) -> some View {
         ZStack(alignment: .leading) { content }.accessibilityActions(category: .edit) { ReorderButtons(item: item) }.onFieldKey(KeyEquivalent.arrows) { press in
             let edge = press.heldModifiers == modifiers ? press.key.edge(in: layoutDirection) : nil
-            return edge.flatMap { edge in scope?.move(item, toward: edge) } == true
+            return edge.flatMap { edge in scope?.target.move(item, toward: edge) } == true
         }
     }
 }
@@ -87,42 +85,42 @@ extension RangeReplaceableCollection where Element: Identifiable {
     public func moving<CollectionID>(_ ids: [Element.ID], to destination: ReorderDifference<Element.ID, CollectionID>.Destination) -> Self? {
         let requested = Set(ids)
         let arrivals = filter { item in requested.contains(item.id) }
-        return arrivals.answers(requested) ? receiving(arrivals, at: destination.position) : nil
+        return receiving(arrivals, at: destination.position, matching: requested)
     }
 
-    func receiving<CollectionID>(_ arrivals: some Collection<Element>, at position: ReorderDifference<Element.ID, CollectionID>.Destination.Position) -> Self? {
-        let ids = Set(arrivals.map(\.id))
+    func receiving<CollectionID>(
+        _ arrivals: some Collection<Element>, at position: ReorderDifference<Element.ID, CollectionID>.Destination.Position, matching requested: Set<Element.ID>? = nil
+    ) -> Self? {
+        let ids = Set(arrivals.lazy.map(\.id))
+        let complete = !ids.isEmpty && ids.count == arrivals.count && (requested ?? ids) == ids
         let kept = filter { item in !ids.contains(item.id) }
-        let anchors = kept.indices.filter { index in position == .before(kept[index].id) }
-        let index: Index? = position == .end ? kept.endIndex : anchors.count == 1 ? anchors.first : nil
+        let anchors = position == .end ? [kept.endIndex] : kept.indices.filter { index in position == .before(kept[index].id) }
+        let index = complete && anchors.count == 1 ? anchors.first : nil
         return index.map { index in Self(chain(chain(kept[..<index], arrivals), kept[index...])) }
     }
 }
-
-extension Collection where Element: Identifiable { fileprivate func answers(_ requested: Set<Element.ID>) -> Bool { !isEmpty && count == requested.count && Set(lazy.map(\.id)) == requested } }
 
 extension Array where Element: Identifiable, Element.ID: Sendable {
     public func moving(_ ids: [Element.ID], to destination: ReorderDifference<Element.ID, Element.ID?>.Destination, children: WritableKeyPath<Element, Self?>) -> Self? {
         let outline = Outline(self) { item in item[keyPath: children] }
         let requested = Set(ids)
-        let carried = outline.rows.reduce(into: Set<Element.ID>()) { carried, row in carried.formUnion(requested.contains(row.id) || row.parent.map(carried.contains) == true ? [row.id] : []) }
-        let arrivals = outline.rows.filter { row in requested.contains(row.id) && row.parent.map(carried.contains) != true }
-        let isKnown = outline.isComplete && !requested.isEmpty && requested.allSatisfy { outline[$0] != nil }
-        let isOpen = destination.collectionID.map { parent in outline[parent]?.isBranch == true && !carried.contains(parent) } ?? true
+        let visible = outline.visible(expanded: Set(outline.ids).subtracting(requested))
+        let arrivals = visible.filter { requested.contains($0.id) }
+        let isKnown = outline.isComplete && requested.allSatisfy(outline.ids.contains)
+        let isOpen = destination.collectionID.map { parent in !requested.contains(parent) && visible.contains { $0.id == parent && $0.isBranch } } ?? true
         let siblings = outline.children(of: destination.collectionID).compactMap { outline[$0] }
         return (isKnown && isOpen ? siblings.receiving(arrivals, at: destination.position) : nil).map { received in
             let moved = Set(arrivals.map(\.id))
             let touched = outline.includingAncestors(of: Set(arrivals.compactMap(\.parent) + [destination.collectionID].compacted()))
-            let arranged = { (parent: Element.ID?, rebuilt: [Element.ID: Element]) in
+            func arranged(_ parent: Element.ID?, _ rebuilt: TreeDictionary<Element.ID, Element>) -> Self {
                 (parent == destination.collectionID ? received : outline.children(of: parent).filter { !moved.contains($0) }.compactMap { outline[$0] }).map { row in rebuilt[row.id] ?? row.item }
             }
-            return arranged(
-                nil,
-                outline.rows.reversed().filter { touched.contains($0.id) }.reduce(into: [:]) { rebuilt, row in
-                    var item = row.item
-                    item[keyPath: children] = arranged(row.id, rebuilt)
-                    rebuilt[row.id] = item
-                })
+            let rebuilt = visible.reversed().lazy.filter { touched.contains($0.id) }.reduce(TreeDictionary<Element.ID, Element>()) { rebuilt, row in
+                var item = row.item
+                item[keyPath: children] = arranged(row.id, rebuilt)
+                return rebuilt.merging(CollectionOfOne((row.id, item))) { _, updated in updated }
+            }
+            return arranged(nil, rebuilt)
         }
     }
 }
@@ -131,7 +129,7 @@ extension OrderedDictionary where Value: RangeReplaceableCollection, Value.Eleme
     public func moving(_ ids: [Value.Element.ID], to destination: ReorderDifference<Value.Element.ID, Key>.Destination) -> Self? {
         let requested = Set(ids)
         let arrivals = values.flatMap { items in items.filter { requested.contains($0.id) } }
-        let received = arrivals.answers(requested) ? self[destination.collectionID]?.receiving(arrivals, at: destination.position) : nil
+        let received = self[destination.collectionID]?.receiving(arrivals, at: destination.position, matching: requested)
         return received.map { target in
             var updated = mapValues { items in items.contains { requested.contains($0.id) } ? items.filter { !requested.contains($0.id) } : items }
             updated[destination.collectionID] = target
@@ -159,7 +157,7 @@ extension RandomAccessCollection where Element: Hashable & Sendable {
     }
 }
 
-extension EnvironmentValues { @Entry var reorderScope: ReorderScope? }
+extension EnvironmentValues { @Entry fileprivate var reorderScope: ReorderScope? }
 
 extension View {
     public func reorderItem(_ id: some Hashable, modifiers: EventModifiers = .option) -> some View { modifier(ReorderItem(item: ReorderScope.identifier(id), modifiers: modifiers)) }
@@ -168,12 +166,11 @@ extension View {
         steps: @escaping (ItemID) -> [ReorderStep<ItemID, CollectionID>], move: @escaping ([ItemID], ReorderDifference<ItemID, CollectionID>.Destination) -> Void
     ) -> some View {
         modifier(
-            ReorderScopeModifier(
-                input: ReorderScope.Input { item in
-                    (item.base as? Tagged<ReorderScope, ItemID>).map { item in
-                        steps(item.rawValue).map { step in ReorderScope.Move(edge: step.edge, title: step.title) { move([item.rawValue], step.destination) } }
-                    } ?? []
-                }))
+            ReorderScopeModifier { item in
+                (item.base as? Tagged<ReorderScope, ItemID>).map { item in
+                    steps(item.rawValue).map { step in ReorderScope.Move(edge: step.edge, title: step.title) { move([item.rawValue], step.destination) } }
+                } ?? []
+            })
     }
 
     public func reorders<Item: Identifiable>(

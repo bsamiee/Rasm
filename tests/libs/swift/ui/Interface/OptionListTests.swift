@@ -1,6 +1,7 @@
 internal import Foundation
 internal import Search
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -68,11 +69,31 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 
     // --- [SEARCH]
 
+    @Test func eachNewCatalogReadsItsVisibleOptionsOnce() {
+        var reads: [String] = []
+        let places = [Place("Aachen"), Place("Berlin"), Place("Bonn")]
+        func show(_ choices: [Place]) {
+            let picker = SearchPicker("City", choices, selection: Binding<String>.constant("Berlin")) { place in
+                reads.append(place.name)
+                return PickerOption(place.name)
+            }.searchPickerStyle(.inline())
+            let host = Offscreen().host(picker, size: CGSize(width: 240, height: 160))
+            host.layoutSubtreeIfNeeded()
+        }
+        show(places)
+        #expect(reads == ["Aachen", "Berlin", "Bonn"])
+        show([places[0], places[1], Place("Bonn", name: "Ihringen")])
+        #expect(reads == ["Aachen", "Berlin", "Bonn", "Aachen", "Berlin", "Ihringen"])
+    }
+
     @Test func aSearchFollowsItsOptionsAndItsLanguage() {
         let search = OptionSearch<String>()
         let (english, turkish) = (Locale(identifier: "en"), Locale(identifier: "tr"))
         let places = [Place("Aachen"), Place("Berlin"), Place("Bonn")]
-        #expect(search.ids(matching: "bo", in: entries(places), locale: english) == ["Bonn"])
+        let original = entries(places)
+        #expect(search.ids(matching: "be", in: original, locale: english) == ["Berlin"])
+        #expect(search.ids(matching: "bo", in: original, locale: english) == ["Bonn"])
+        #expect(search.ids(matching: "bon", in: original, locale: english) == ["Bonn"])
         let renamed = entries([Place("Aachen"), Place("Berlin"), Place("Bonn", name: "Ihringen")])
         #expect(search.ids(matching: "bo", in: renamed, locale: english) == [])
         #expect(search.ids(matching: "ih", in: renamed, locale: english) == ["Bonn"])

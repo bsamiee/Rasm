@@ -47,8 +47,7 @@ public struct ZoneStore: Hashable, Codable, Sendable {
     // --- [REGISTRATION]
 
     public consuming func registering(_ layout: ZoneLayout) -> Self {
-        let holder = layouts.values.first { existing in existing.quickHotkey == layout.quickHotkey }?.id
-        layouts[holder ?? layout.id]?.quickHotkey = nil
+        layout.quickHotkey.flatMap(self.layout(forQuickHotkey:)).map { existing in layouts[existing.id]?.quickHotkey = nil }
         layouts[layout.id] = layout
         return self
     }

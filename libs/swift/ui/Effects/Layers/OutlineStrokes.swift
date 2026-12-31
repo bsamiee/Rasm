@@ -44,14 +44,14 @@ public import SwiftUI
     public var breaks: [Break] = []
 
     public var drivers: EffectDriver { EffectDriver(breaks.map(\.center.drivers)).union(outline.drivers).union(tube.flicker > 0 && flickersPerSecond != 0 ? .clock : []) }
-    public var authoredColors: [EffectColor] { [gas, core, glass, bloom.color, wall?.color].compactMap(\.self) }
+    public var authoredColors: [EffectColor] { [gas, core, glass, bloom.color, wall?.color].compactMap(\.self) + outline.authoredColors }
     public var withoutFlashes: Self { with { steady in steady.tube.flicker = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (context, edge) = (frame.context, outline.edge(in: frame))
         let excess = RenderingError.Refusal.count(breaks.count, within: 0...Int(effect_layer_most_tube_breaks), at: "breaks").map(RenderingError.refused)
         let gaps = (excess == nil ? breaks : []).map { gap in
-            let center = gap.center.point(in: frame.bounds.size, following: context.interaction)
+            let center = gap.center.point(in: frame.bounds.size, following: context.decorativeInteraction)
             return effect_layer_tube_break(center: SIMD2(Float(center.x), Float(center.y)), radius: Float(frame.points(gap.radius)))
         }
         let lit = { (color: EffectColor) in color.sRGB(in: context) * SIMD4(gain, gain, gain, 1) }
@@ -81,7 +81,7 @@ public import SwiftUI
     public var stroke: EffectLength = 2
 
     public var drivers: EffectDriver { outline.drivers }
-    public var authoredColors: [EffectColor] { [color] }
+    public var authoredColors: [EffectColor] { [color] + outline.authoredColors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)
@@ -116,7 +116,7 @@ public import SwiftUI
     public var color: EffectColor = .theme(.accent)
 
     public var drivers: EffectDriver { width.drivers }
-    public var authoredColors: [EffectColor] { [color] }
+    public var authoredColors: [EffectColor] { [color] + width.authoredColors }
     public var appliesLimit: Bool { true }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }

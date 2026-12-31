@@ -6,39 +6,66 @@ internal import Encoding
 
 public struct PointerCalibration: Equatable, Sendable {
     public struct Resolutions: Equatable, Sendable {
-        private let stops: [Int]
-        private let positions: Range<Int>
+        private enum Stops: Equatable, Sendable {
+            case grid(origin: Int, step: Int)
+            case listed([Int])
+
+            subscript(index: Int) -> Int {
+                switch self {
+                case .grid(let origin, let step): origin + index * step
+                case .listed(let stops): stops[index]
+                }
+            }
+
+            func position(_ value: Int, after: Bool = false) -> Int {
+                switch self {
+                case .listed(let stops): return stops.partitioningIndex { stop in after ? stop > value : stop >= value }
+                case .grid(let origin, _) where value < origin: return 0
+                case .grid(let origin, let step):
+                    let (index, remainder) = (value - origin).quotientAndRemainder(dividingBy: step)
+                    return after || remainder != 0 ? index + 1 : index
+                }
+            }
+        }
+
+        private let stops: Stops
+        private let extent: ClosedRange<Int>
+        private var positions: Range<Int>
 
         public init(_ range: ClosedRange<Int>, step: Int) throws(PointerError) {
-            try Range.positive.check(Double(step))
-            try self.init(Array(stride(from: range.lowerBound, through: range.upperBound, by: step)))
+            try Range.positive.check(Double(range.lowerBound), Double(step))
+            stops = .grid(origin: range.lowerBound, step: step)
+            let last = (range.upperBound - range.lowerBound) / step
+            extent = range.lowerBound...stops[last]
+            positions = 0..<(last + 1)
         }
 
         public init(_ stops: [Int]) throws(PointerError) {
             let misplaced = chain(CollectionOfOne(0), stops).adjacentPairs().first { lower, upper in lower >= upper }
             try PointerError.require(!stops.isEmpty && misplaced == nil, .invalidQuantity(Double(misplaced?.1 ?? 0)))
-            self.init(stops: stops, positions: stops.indices)
+            self.stops = .listed(stops)
+            extent = stops[0]...stops[stops.count - 1]
+            positions = stops.indices
         }
 
-        private init(stops: [Int], positions: Range<Int>) { (self.stops, self.positions) = (stops, positions) }
-
         public func restricted(to bounds: ClosedRange<Int>) -> Self? {
-            let first = stops.partitioningIndex { stop in stop >= bounds.lowerBound }
-            let end = stops.partitioningIndex { stop in stop > bounds.upperBound }
-            let remaining = (first..<end).clamped(to: positions)
-            return remaining.isEmpty ? nil : Self(stops: stops, positions: remaining)
+            var result = self
+            result.positions = (stops.position(bounds.lowerBound)..<stops.position(bounds.upperBound, after: true)).clamped(to: positions)
+            return result.positions.isEmpty ? nil : result
         }
 
         public func nearest(to value: Double) throws(PointerError) -> Int {
+            try Range.finite.check(value)
             let extent = Double(stops[positions.lowerBound])...Double(stops[positions.upperBound - 1])
             return try PointerError.require(neighbor(of: extent.clamping(value)), or: .invalidQuantity(value))
         }
 
         fileprivate func neighbor(of value: Double) -> Int? {
-            let upper = stops.partitioningIndex { stop in Double(stop) >= value }
-            let neighbors = [upper - 1, upper].filter(positions.contains).map { position in stops[position] }
-            let isWithin = Double(stops[0])...Double(stops[stops.count - 1]) ~= value
-            return isWithin ? neighbors.min { left, right in (abs(Double(left) - value), -left) < (abs(Double(right) - value), -right) } : nil
+            let upper = stops.position(min(Int(exactly: value.rounded(.up)) ?? extent.upperBound, extent.upperBound))
+            let lower = Double(stops[upper]) == value ? upper : upper - 1
+            let within = Double(extent.lowerBound)...Double(extent.upperBound) ~= value
+            let neighbors = (lower...upper).lazy.filter(positions.contains).map { stops[$0] }
+            return within ? neighbors.min { left, right in (abs(Double(left) - value), -left) < (abs(Double(right) - value), -right) } : nil
         }
     }
 
@@ -69,7 +96,13 @@ public struct PointerCalibration: Equatable, Sendable {
 
     // --- [MEASUREMENT]
 
-    public var countSpeed: Double { get throws(PointerError) { try PointerError.require(reportRate, or: .missingInterval) * Self.millimetersPerInch / Double(10 * dpi) } }
+    public var countSpeed: Double {
+        get throws(PointerError) {
+            let speed = try PointerError.require(reportRate, or: .missingInterval) * (Self.millimetersPerInch / (10 * Double(dpi)))
+            try Range.positive.check(speed)
+            return speed
+        }
+    }
 
     public static func measure(_ counts: SIMD2<Int64>, horizontal: Self, vertical: Self, elapsed: Duration?) throws(PointerError) -> (millimeters: SIMD2<Double>, centimetersPerSecond: Double?) {
         let travel = SIMD2<Double>(counts) * millimetersPerInch / SIMD2(Double(horizontal.dpi), Double(vertical.dpi))
@@ -79,7 +112,7 @@ public struct PointerCalibration: Equatable, Sendable {
 
     public func resolution(forCountSpeed speed: Double) throws(PointerError) -> Double {
         try Range.positive.check(speed)
-        return try countSpeed * Double(dpi) / speed
+        return try (countSpeed * (Double(dpi) / speed)).finite
     }
 
     public func gain(pointsPerCount: Double) -> Double? { pointsPerMillimeter.map { density in pointsPerCount * Double(dpi) / (Self.millimetersPerInch * density) } }
@@ -90,28 +123,35 @@ public struct PointerCalibration: Equatable, Sendable {
     public func reading(at speed: Double, using transfer: PointerTransfer) throws(PointerError) -> Reading {
         try Range.nonnegative.check(speed)
         let counts = try speed / countSpeed
+        let reports = PointerTransfer.wholeReports(counts)
+        let whole = try PointerError.require(reports.first, or: .unrepresentable(counts))
+        let wholeCount = try PointerError.require(Int(exactly: whole.count), or: .unrepresentable(counts))
         let correction = try transfer.correction(over: reportRate.map { rate in 1 / rate })
-        let reports = PointerTransfer.wholeReports(counts).map { count, share in (count: count, share: share, pointsPerCount: transfer.pointsPerCount(for: count, correction: correction)) }
-        let pointsPerCount = try reports.reduce(0.0) { sum, report in sum + report.share * report.pointsPerCount }.finite
-        let whole = reports[0]
+        let first = transfer.pointsPerCount(for: whole.count, correction: correction)
+        let pointsPerCount = try reports.dropFirst().reduce(first * whole.share) { sum, report in sum + report.share * transfer.pointsPerCount(for: report.count, correction: correction) }.finite
         return Reading(
-            counts: max(1, counts), isLimit: counts < 1, wholeCount: try PointerError.require(Int(exactly: whole.count), or: .unrepresentable(whole.count)),
-            wholePoints: whole.count * whole.pointsPerCount, pointsPerCount: pointsPerCount, gain: gain(pointsPerCount: pointsPerCount),
-            pixelsPerCount: backingScale.map { scale in pointsPerCount * scale }, skipsPixels: backingScale.map { scale in abs(whole.pointsPerCount) * scale > 1 })
+            counts: max(1, counts), isLimit: counts < 1, wholeCount: wholeCount, wholePoints: try (whole.count * first).finite, pointsPerCount: pointsPerCount,
+            gain: gain(pointsPerCount: pointsPerCount), pixelsPerCount: backingScale.map { scale in pointsPerCount * scale }, skipsPixels: backingScale.map { scale in abs(first) * scale > 1 })
     }
 
     public func ticks(in speeds: ClosedRange<Double>) throws(PointerError) -> [(count: Int, speed: Double)] {
+        try Range.nonnegative.check(speeds.lowerBound, speeds.upperBound)
         let unit = try countSpeed
-        return Self.wholes(in: speeds.lowerBound / unit...speeds.upperBound / unit).map { count in (Int(count), count * unit) }
+        return try Self.wholes(in: speeds.lowerBound / unit...speeds.upperBound / unit).map { count in (count, Double(count) * unit) }
     }
 
     public func guides(pixelsPerCount range: ClosedRange<Double> = 0.25...4) throws(PointerError) -> [(pixelsPerCount: Double, gain: Double)] {
         try Range.positive.check(range.lowerBound, range.upperBound)
-        let reciprocals = Self.wholes(in: 1 / range.upperBound...1 / range.lowerBound).filter { count in count > 1 }.reversed().map { count in 1 / count }
-        return (reciprocals + Self.wholes(in: range)).compactMap { pixels in backingScale.flatMap { scale in gain(pointsPerCount: pixels / scale) }.map { gain in (pixels, gain) } }
+        let reciprocals = try Self.wholes(in: 1 / range.upperBound...1 / range.lowerBound).reversed().prefix { $0 > 1 }.map { 1 / Double($0) }
+        let values = try reciprocals + Self.wholes(in: range).map { Double($0) }
+        return values.compactMap { pixels in backingScale.flatMap { scale in gain(pointsPerCount: pixels / scale) }.map { gain in (pixels, gain) } }
     }
 
-    private static func wholes(in range: ClosedRange<Double>) -> [Double] { Array(stride(from: max(1, range.lowerBound.rounded(.up)), through: range.upperBound, by: 1)) }
+    private static func wholes(in range: ClosedRange<Double>) throws(PointerError) -> Range<Int> {
+        let end = try PointerError.require(Int(exactly: range.upperBound.rounded(.down)), or: .unrepresentable(range.upperBound))
+        let start = try PointerError.require(Int(exactly: max(1, range.lowerBound.rounded(.up))), or: .unrepresentable(range.lowerBound))
+        return start..<(end + 1)
+    }
 
     // --- [SELECTION]
 
@@ -123,7 +163,8 @@ public struct PointerCalibration: Equatable, Sendable {
     public func index(
         in table: AccelerationTable, matchingPointsPerCount target: Double, at speed: Double, through transfer: PointerTransfer, allowed: ClosedRange<Double>, current: Double
     ) throws(PointerError) -> (accepted: AccelerationCurve.Selection, encoded: AccelerationCurve.Selection) {
-        try Range.finite.check(target)
+        try Range.finite.check(target, current)
+        try Range.nonnegative.check(speed, allowed.lowerBound, allowed.upperBound)
         let output = { (index: Double) throws(PointerError) -> Double in
             var candidate = transfer
             candidate.curve = try .table(table, index: index)
@@ -132,16 +173,23 @@ public struct PointerCalibration: Equatable, Sendable {
         let word = 1 / Double.fixedPointScale
         let select = { (bounds: [Double], beside: (Double) -> [Double], choices: (Double) -> [Double]) throws(PointerError) -> AccelerationCurve.Selection in
             let edges = Set((bounds + table.rows.flatMap { row in beside(row.index) }).filter(allowed.contains)).sorted()
-            let solutions = try edges.adjacentPairs().map { low, high throws(PointerError) in
-                let (start, end) = try (output(low), output(high))
-                return choices((low...high).clamping(start == end ? current : low + (target - start) / (end - start) * (high - low)))
+            let samples = try edges.map { index throws(PointerError) in (index: index, value: try output(index)) }
+            let solutions = samples.adjacentPairs().flatMap { start, end in
+                let span = start.index...end.index
+                let distance = end.index - start.index
+                let delta = end.value - start.value
+                let root = delta == 0 ? current : start.index + (target - start.value) / delta * distance
+                return choices(span.clamping(root)).filter(span.contains).map { index in (index: index, value: start.value + (index - start.index) / distance * delta) }
             }
-            return try AccelerationCurve.selection(among: edges + solutions.joined(), nearest: target, current: current, by: .difference, reading: output)
+            let readings = chain(samples, solutions).lazy.map { index, value in AccelerationCurve.Selection(index: index, reading: value) }
+            return try AccelerationCurve.selection(among: readings, nearest: target, current: current, by: .difference)
         }
-        let words = [(allowed.lowerBound / word).rounded(.up) * word, (allowed.upperBound / word).rounded(.down) * word]
+        let upper = min(allowed.upperBound, Double(Int32.max) * word)
+        try PointerError.require(allowed.lowerBound <= upper, .infeasible)
+        let words = [(allowed.lowerBound / word).rounded(.up) * word, (upper / word).rounded(.down) * word]
         return (
             try select([allowed.lowerBound, allowed.upperBound], { index in [index.nextDown, index, index.nextUp] }, { index in [index] }),
-            try select(words, { index in [index - word, index, index + word] }, { index in [(index / word).rounded(.down) * word, (index / word).rounded(.up) * word] })
+            try select(words, { index in [index - word, index, index + word].filter { $0 <= upper } }, { index in [(index / word).rounded(.down) * word, (index / word).rounded(.up) * word] })
         )
     }
 }

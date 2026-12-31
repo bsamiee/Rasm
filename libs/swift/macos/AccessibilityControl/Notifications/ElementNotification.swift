@@ -10,7 +10,7 @@ public struct ElementNotification<Reference: Hashable & Sendable>: Sendable {
     public let name: NSAccessibility.Notification
     public let rawValue: AXUIElement
     public let binding: Result<Reference, AccessibilityError>
-    public let target: Reference
+    public internal(set) var target: Reference
     public let fields: [NSAccessibility.NotificationUserInfoKey: AttributeValue<Reference>]
     public var referenceErrors: [NSAccessibility.NotificationUserInfoKey: [Int: AccessibilityError]] = [:]
     public internal(set) var missed = 0

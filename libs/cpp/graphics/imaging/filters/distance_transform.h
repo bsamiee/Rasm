@@ -59,8 +59,7 @@ static inline uint32_t imaging_distance_laps(const shading_texture_wrap wrap) { 
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Passes that find the nearest site of each set, or how far each texel is from the edge between two, over a picture or the charts of a mesh") size_t imaging_distance_plan(
-    const imaging_distance_transform* _Nonnull transform, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that find the nearest site of each set, or how far each texel is from the edge between two, over a picture or the charts of a mesh") size_t imaging_distance_plan(const imaging_distance_transform* _Nonnull transform, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

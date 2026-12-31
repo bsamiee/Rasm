@@ -19,11 +19,12 @@ public struct LinePeer: ~Copyable, Sendable {
         }
     }
 
-    public func send(_ lines: String...) async throws { try await connection.send(Data(lines.flatMap { line in "\(line)\n".utf8 })) }
+    public func send(_ lines: String...) async throws { try await connection.send(Data(lines.lazy.flatMap { line in "\(line)\n".utf8 })) }
 
     public mutating func next() async throws -> String? {
         var line = try Self.next(in: &unread, atEnd: hasEnded)
-        while line == nil, !hasEnded, case let received = try await connection.receive(atLeast: 1, atMost: 65_536) {
+        while line == nil, !hasEnded {
+            let received = try await connection.receive(atLeast: 1, atMost: 65_536)
             let scanned = unread.count
             unread.append(received.content)
             hasEnded = received.metadata.endOfStream

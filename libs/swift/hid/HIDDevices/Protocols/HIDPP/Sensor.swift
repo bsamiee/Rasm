@@ -54,7 +54,7 @@ extension HIDPP {
 
 extension HIDPP.Device {
     public func sensorCount(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> UInt8 {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.query(turn.require(0x2201), 0)[0] }
+        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.query(0x2201)[0] }
     }
 
     public func sensor(at index: UInt8, layout: HIDPP.Sensor.Layout = .standard, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Sensor {
@@ -81,7 +81,11 @@ extension HIDPP.Device {
             let changed = try live.difference(interval, expecting: value) { $0.active }
             try DeviceError.require(live.supported.contains(interval), .unsupportedReport)
             let onboard = changed == nil ? nil : try await turn.feature(0x8100)
-            let mode = onboard == nil ? nil : try await turn.query(turn.require(0x8100), 2)[0]
+            let mode =
+                switch onboard {
+                case let feature?: try await turn.query(feature, 2)[0]
+                case nil: UInt8?.none
+                }
             try DeviceError.require(mode == nil || mode == HIDPP.Onboard.Mode.host.rawValue, .unsupportedRoute)
             return changed.map { [live.reading.feature.write(2, [$0], fields: [.reportInterval])] } ?? []
         }
@@ -98,7 +102,7 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func reportInterval() async throws(DeviceError) -> HIDPP.ReportInterval {
-        let capabilities = try await query(require(0x8060), 0)
-        return HIDPP.ReportInterval(reading: try await query(capabilities.feature, 1), capabilities: capabilities)
+        let (capabilities, reading) = try await settings(require(0x8060))
+        return HIDPP.ReportInterval(reading: reading, capabilities: capabilities)
     }
 }

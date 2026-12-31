@@ -80,9 +80,11 @@ extension SystemSleep {
     static func assertions(of pid: pid_t, in table: NSDictionary) throws(HostError) -> [Assertion.Kind: [String]] {
         let query = HostQuery.powerManagement
         let rows: [[String: Any]] = try table[pid as NSNumber].map { rows throws(HostError) in try query.decode(rows) } ?? []
-        let held = try rows.filter { row in row[kIOPMAssertionLevelKey] as? Int == kIOPMAssertionLevelOn }.map { row throws(HostError) -> (kind: Assertion.Kind, reason: String) in
-            try (Assertion.Kind(rawValue: query.decode(row[kIOPMAssertionTypeKey])), query.decode(row[kIOPMAssertionNameKey]))
-        }
+        let held = try rows.filter { row throws(HostError) in
+            let level: Int = try query.decode(row[kIOPMAssertionLevelKey])
+            try HostError.require(level == kIOPMAssertionLevelOff || level == kIOPMAssertionLevelOn, .unrecognized(query, String(level)))
+            return level == kIOPMAssertionLevelOn
+        }.map { row throws(HostError) -> (kind: Assertion.Kind, reason: String) in try (Assertion.Kind(rawValue: query.decode(row[kIOPMAssertionTypeKey])), query.decode(row[kIOPMAssertionNameKey])) }
         return Dictionary(grouping: held, by: \.kind).mapValues { assertions in Set(assertions.lazy.map(\.reason)).sorted() }
     }
 

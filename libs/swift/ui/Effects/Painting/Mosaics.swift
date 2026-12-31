@@ -27,7 +27,7 @@ internal import Synchronization
 
     public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
-    public var authoredColors: [EffectColor] { [joints] }
+    public var authoredColors: [EffectColor] { [joints] + guides.authoredColors + laid.values.authoredColors }
 
     private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
 
@@ -138,10 +138,11 @@ internal import Synchronization
 
     public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
-    public var authoredColors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
+    private var inks: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
+    public var authoredColors: [EffectColor] { inks + guides.authoredColors + laid.values.authoredColors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (inks, sheet) = (authoredColors.map { color in color.resolved(in: frame.context) }, sheet(over: frame))
+        let (inks, sheet) = (self.inks.map { color in color.resolved(in: frame.context) }, sheet(over: frame))
         let drawn = sheet.drawn
         var placed = placed(in: inks, space: .extendedLinearDisplayP3, side: sheet.side, count: drawn?.count ?? 0, weights: drawn?.weights ?? 0, over: frame)
         let pixels = frame.pixels
@@ -168,7 +169,7 @@ internal import Synchronization
             text.values.forEach { text in allocator.track(text) }
             return (characters: characters, text: text, count: drawn.count, weights: drawn.weights)
         }
-        var placed = placed(in: authoredColors.map { color in color.resolved(in: frame.context) }, space: working, side: sheet.side, count: held.count, weights: held.weights, over: frame)
+        var placed = placed(in: inks.map { color in color.resolved(in: frame.context) }, space: working, side: sheet.side, count: held.count, weights: held.weights, over: frame)
         placed.luminance = .init(working.gamut.luminanceWeights)
         let set = placed.held
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_glyph_role: any MTLTexture] {

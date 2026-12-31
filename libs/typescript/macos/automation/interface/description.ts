@@ -18,14 +18,17 @@ const LocatorPath = Schema.Struct({ key: Schema.Struct({ identifier: Schema.Stru
     Schema.NonEmptyArray,
     Schema.fromJsonString,
 );
+
 const Control = InterfaceElement.cases.control.mapFields((fields) => ({
     ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
     locator: LocatorPath,
     opens: Schema.optionalKey(LocatorPath),
     options: InterfaceElement.cases.option.mapFields((option) => ({ ...Struct.omit(option, ['_tag', 'ref', 'children']), locator: LocatorPath })).pipe(Schema.Array, Schema.optionalKey),
 }));
+
 const Container = InterfaceElement.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: LocatorPath, parent: Schema.optionalKey(LocatorPath), controls: Schema.Array(Control) }));
 const Pointer = InterfaceTree.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']));
+
 const Tools = Schema.Struct({
     tools: Schema.HashMap(
         Schema.String,
@@ -33,10 +36,12 @@ const Tools = Schema.Struct({
     ),
     toolbar: Schema.String.pipe(Schema.Array, Schema.Array, Schema.optionalKey),
 });
+
 const Operation = Schema.TaggedUnion({
     pointer: { locator: LocatorPath, input: Action.PointerInput.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
     press: { locator: LocatorPath, to: Schema.optionalKey(InterfaceElement.Scalar) },
 });
+
 class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     Schema.Struct({ containers: Schema.Array(Container), pointer: Schema.optionalKey(Pointer) }).check(
         Schema.makeFilter(
@@ -62,6 +67,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     static readonly Pointer = Pointer;
     static readonly Tools = Tools;
     static readonly Toolbar = { root: TOOLBAR, choice: CHOICE, canvas: Array.append(TOOLBAR, ['region' satisfies (typeof Control.Type)['kind'], 'canvas'] as const), tool: (id: string) => Array.append(TOOLBAR, ['tool', id] as const) };
+
     static readonly concat = (descriptions: readonly InterfaceDescription[]): InterfaceDescription => InterfaceDescription.make({ containers: descriptions.flatMap(({ containers }) => containers), ...UndefinedOr.map(pointerReducer.combineAll(descriptions.map(({ pointer }) => pointer)), (pointer) => ({ pointer })) });
 
     static readonly applyTools = (described: InterfaceDescription, { tools, toolbar = [] }: typeof Tools.Type): InterfaceDescription =>
@@ -84,6 +90,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 });
             },
         });
+
     static readonly compose = Effect.fnUntraced(function* <E, R>(tree: InterfaceTree, { containers, pointer }: InterfaceDescription, intern: (locators: readonly Locator[]) => Effect.Effect<HashMap.HashMap<Locator, Ref>, E, R>) {
         const paths = Array.dedupe([...locators(containers), ...Array.flatMapNullishOr(containers, Struct.get('parent')), ...Array.flatMapNullishOr(Array.flatMap(containers, Struct.get('controls')), Struct.get('opens'))]);
         const encoded = Array.map(paths, (path) => [path, encodePath(path)] as const);
@@ -92,9 +99,6 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         yield* Array.isReadonlyArrayEmpty(missing) ? Effect.void : new Cause.NoSuchElementError(`no reference for ${Array.map(missing, ([, locator]) => locator).join(', ')}`);
         const interned = HashMap.fromIterable(Array.map(encoded, ([path, locator]) => [path, { locator, ref: HashMap.getUnsafe(refs, locator) }] as const));
         const lookUp = (path: typeof LocatorPath.Type) => HashMap.getUnsafe(interned, path);
-
-        // --- [CONTAINERS]
-
         const native = InterfaceTree.flatten(tree.elements);
         const matches = Record.intersection(soleOfKind(containers.filter(({ parent }) => parent === undefined)), soleOfKind(native), ([described], [original]) => [original.ref, described] as const);
         const replacements = new Map<Ref | undefined, typeof Container.Type>(Record.values(matches));
@@ -121,12 +125,15 @@ const encodePath = Schema.encodeSync(LocatorPath);
 const choices = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls').forEach((control) => control.check(Schema.makeFilter(({ locator }) => Equal.equals(locator, CHOICE)))));
+
 const pointerReducer = UndefinedOr.makeReducer(Combiner.make<typeof InterfaceTree.Pointer.Type>((pointer, update) => ({ ...(update.tool === undefined ? pointer : Struct.omit(pointer, ['tool', 'shortcut', 'help'])), ...update })));
+
 const soleOfKind = <A extends { readonly kind: string }>(containers: readonly A[]) =>
     Record.filter(
         Array.groupBy(containers, ({ kind }): string => kind),
         Predicate.isTupleOf(1),
     );
+
 const locators = (containers: readonly (typeof Container.Type)[]): readonly (typeof LocatorPath.Type)[] => Array.flatMap(containers, ({ locator, controls }) => [locator, ...Array.flatMap(controls, ({ locator: control, options = [] }) => [control, ...Array.map(options, Struct.get('locator'))])]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

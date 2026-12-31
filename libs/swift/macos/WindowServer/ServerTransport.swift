@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
 internal import Desktop
@@ -33,6 +34,7 @@ package struct ServerTransport: Sendable {
     package var hardwareButtonHeld: @Sendable (CGMouseButton) -> Bool = { _ in false }
     package var setWindowCaptureIgnored: @Sendable (Bool, CGWindowID, Int32) -> CGError = { _, _, _ in .success }
     package var windows: @Sendable (Int32, WindowSelection, Bool, WindowRecord.Fields) -> [WindowRecord]? = { _, _, _, _ in nil }
+    var windowOwner: (@Sendable (CGWindowID, Int32) -> Int32)?
     package var placements: @Sendable ([CGWindowID], Int32) -> [CGWindowID: CGRect]? = { _, _ in nil }
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] }
     package var windowAt: @Sendable (CGPoint, Int32) throws(WindowServerError) -> WindowHit? = { _, _ throws(WindowServerError) in nil }
@@ -40,7 +42,7 @@ package struct ServerTransport: Sendable {
     package var spaceIDs: @Sendable (Int32, SpaceScope) -> [SpaceRecord.ID]? = { _, _ in nil }
     package var spaceRecord: @Sendable (Int32, SpaceRecord.ID, SpaceRecord.Fields) -> SpaceRecord = { _, id, _ in SpaceRecord(id: id, type: nil) }
     package var activeSpace: @Sendable (Int32) throws(WindowServerError) -> SpaceRecord.ID? = { _ in nil }
-    var changeMembership: @Sendable (Int32, [CGWindowID], [SpaceRecord.ID], skylight_space_membership) -> CGError = { _, _, _, _ in .notImplemented }
+    var changeMembership: @Sendable (Int32, [CGWindowID], [SpaceRecord.ID], skylight_space_membership, skylight_space_backend) -> CGError = { _, _, _, _, _ in .notImplemented }
     var spaceLayout: @MainActor @Sendable () -> SpaceLayout = { .separate }
     var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
     package var setCurrentSpace: @Sendable (Int32, UUID?, SpaceRecord.ID) -> CGError = { _, _, _ in .success }
@@ -65,9 +67,9 @@ extension ServerTransport {
         authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: ServerTransport.ignoreCapture(_:of:on:),
         windows: { connection, selection, excludesDesktop, fields in ServerTransport.windows(selection, excludingDesktopElements: excludesDesktop, reading: fields, on: connection) },
-        placements: ServerTransport.placements(of:on:), managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),
-        windowSpaces: { connection, window, scope in SpaceRecord.membership(of: window, in: scope, on: connection) }, spaceIDs: { connection, scope in SpaceRecord.listed(in: scope, on: connection) },
-        spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
+        windowOwner: unsafe SLSGetWindowOwner == nil ? nil : WindowRecord.owner(of:on:), placements: ServerTransport.placements(of:on:), managedDisplays: ServerTransport.queryManagedDisplays(on:),
+        windowAt: ServerTransport.window(at:on:), windowSpaces: { connection, window, scope in SpaceRecord.membership(of: window, in: scope, on: connection) },
+        spaceIDs: { connection, scope in SpaceRecord.listed(in: scope, on: connection) }, spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
         activeSpace: { connection throws(WindowServerError) in
             switch SLSGetActiveSpace?(connection) {
             case 0?: nil
@@ -75,13 +77,15 @@ extension ServerTransport {
             case nil: throw .init(CGError.notImplemented)
             }
         },
-        changeMembership: { connection, windows, spaces, membership in
+        changeMembership: { connection, windows, spaces, membership, backend in
             let spaces = spaces.map(\.rawValue)
-            return changeSkyLightMembership(connection: connection, windows: windows.span, spaces: spaces.span, membership: membership)
+            return changeSkyLightMembership(connection: connection, windows: windows.span, spaces: spaces.span, membership: membership, backend: backend)
         }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.ID.main.uuid) },
         spaceChanges: { NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .activeSpaceDidChange) },
         setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: (display?.uuidString ?? mainDisplayIdentifier) as CFString, space: space.rawValue) },
         setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.map(\.rawValue).span, visible: visible) })
+
+    static func integer<Value: FixedWidthInteger>(_ value: Any?) -> Value? { (value as? NSNumber).flatMap { JSONValue($0).integer }.flatMap { Value(exactly: $0) } }
 
     // --- [CONNECTIONS]
 

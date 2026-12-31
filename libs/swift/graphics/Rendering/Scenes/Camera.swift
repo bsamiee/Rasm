@@ -158,18 +158,24 @@ public struct CameraPose: Editable, Equatable, Sendable {
         return switch (framed, lens.isFlat) {
         case (false, _): self
         case (true, true): fittedFlat(to: bounds, aspect: aspect, filling: share)
-        case (true, false): fittedRound(to: bounds, aspect: aspect, filling: share)
+        case (true, false): fittedRound(to: bounds, through: window, filling: share)
         }
     }
 
-    private func fittedRound(to bounds: BoundingBox, aspect: Double, filling share: Double) -> Self {
-        direction(at: SIMD2(0.5, 0.5), aspect: aspect).flatMap { middle in
-            let steps: [Double] = (-8...8).map { step in Double(step) / 16 }
-            let border: [SIMD2<Double>] = steps.flatMap { step in [SIMD2(step, -0.5), SIMD2(step, 0.5), SIMD2(-0.5, step), SIMD2(0.5, step)] }
-            let edges = border.lazy.compactMap { place in direction(at: 0.5 + place * share, aspect: aspect) }
-            let sine = edges.filter { simd_dot($0, middle) > 0 }.map { simd_length(simd_cross($0, middle)) }.min() ?? 1
+    private func fittedRound(to bounds: BoundingBox, through window: shading_camera_lens, filling share: Double) -> Self {
+        func direction(_ place: SIMD2<Double>) -> SIMD3<Double>? {
+            let seen = shading_camera_direction(window, SIMD2<Float>(0.5 + place * share))
+            let ray = SIMD3<Double>(SIMD3<Float>(seen))
+            return ray.isFinite && simd_length_squared(ray) > 0 ? simd_normalize(ray) : nil
+        }
+        return direction(.zero).flatMap { axis in
+            let steps = (-8..<8).lazy.map { step in Double(step) / 16 }
+            let border = steps.flatMap { step in [SIMD2(step, -0.5), SIMD2(0.5, step), SIMD2(-step, 0.5), SIMD2(-0.5, -step)] }
+            let edges = border.compactMap(direction).filter { simd_dot($0, axis) > 0 }
+            let sine = edges.map { simd_length(simd_cross($0, axis)) }.min() ?? 1
             let radius = (bounds.maximum - bounds.minimum).magnitude / 2
             let reach = radius > 0 && sine > 0 ? radius / sine : distance
+            let middle = across(SIMD2(axis.x, axis.y)) - forward * axis.z
             let target = bounds.center.addingProduct(forward - middle, reach)
             return target.isFinite && reach.isFinite ? with { pose in (pose.target, pose.distance) = (target, reach) } : nil
         } ?? self
@@ -195,12 +201,6 @@ public struct CameraPose: Editable, Equatable, Sendable {
         let depth = reach > 0 ? (lens.isParallel ? (bounds.maximum - bounds.minimum).magnitude : reach) : distance
         return target.isFinite && depth.isFinite && depth > 0 && reach >= 0 && shading_camera_exists(fitted.filling(aspect: aspect))
             ? with { pose in (pose.target, pose.lens, pose.distance) = (target, fitted, depth) } : self
-    }
-
-    private func direction(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double>? {
-        let seen = shading_camera_direction(lens.filling(aspect: aspect), SIMD2<Float>(place))
-        let direction = across(SIMD2(Double(seen.x), Double(seen.y))) - forward * Double(seen.z)
-        return direction.isFinite && simd_length_squared(direction) > 0 ? simd_normalize(direction) : nil
     }
 
     private func across(_ image: SIMD2<Double>) -> SIMD3<Double> { right * image.x + up * image.y }

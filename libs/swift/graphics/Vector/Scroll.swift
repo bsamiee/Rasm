@@ -10,7 +10,7 @@ extension VectorPenLine {
     ) throws(RenderingError) -> [Self] {
         let knots = widths.map { knot in field_knot(at: knot.at, value: knot.value) }
         return try made(from: [region, guide] + leaves) { arena, paths, storage, size, refusal in
-            unsafe vector_paths_scroll(arena.value(design), paths, paths + 1, paths + 2, leaves.count, knots, knots.count, storage, size, refusal)
+            unsafe vector_paths_scroll(arena.value(design), paths, paths + 1, leaves.isEmpty ? nil : paths + 2, leaves.count, arena.buffer(knots), knots.count, storage, size, refusal)
         }
     }
 

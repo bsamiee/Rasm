@@ -297,9 +297,23 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .container(let container) where members.intersection(windowIDs) != side:
             let shares = container.shares(among: members)
             return container.index(holding: side).map { held in
-                container.children.indexed().filter { index, _ in shares[index] > 0 }.map { index, child in
-                    (path: path + [index], stored: child.weight, edited: child.weight * (index == held ? 1 + change / shares[held] : 1) / (1 + change))
-                } + container.children[held].node.growing(side, by: change / shares[held], among: members, at: path + [held])
+                let delta = max(-shares[held], change)
+                let gain = delta == 0 ? 0 : delta / shares[held]
+                let active = container.children.indices.lazy.filter { index in index == held || shares[index] > 0 }.map { index in container.children[index].weight }
+                let sum = active.reduce(0, +)
+                let unit = sum.isFinite ? 1 : active.max() ?? 1
+                let total = sum.isFinite ? sum : active.reduce(0) { total, weight in total + weight / unit }
+                return container.children.indexed().map { index, child in
+                    let weight = child.weight / unit
+                    let edited =
+                        switch index {
+                        case held where !delta.isFinite: total
+                        case held where delta != 0 && delta > -1: total * ((shares[held] + delta) / (1 + delta))
+                        case _ where shares[index] > 0 && delta > -1: weight / (1 + delta)
+                        default: weight
+                        }
+                    return (path: path + [index], stored: child.weight, edited: edited)
+                } + container.children[held].node.growing(side, by: gain, among: members, at: path + [held])
             } ?? []
         case .container, .stack: return []
         }

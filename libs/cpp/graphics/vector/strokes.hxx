@@ -311,7 +311,7 @@ struct Dash_pattern {
         fold(Steps<vector_curve_pieces>(count), Walk{first, 0U, 0.0F}, [&](const uint, const Walk at) {
             const float2 held = span(at);
             const float2 kept(wraps && held.x <= 0.0F ? -INFINITY : metal::max(held.x, 0.0F), wraps && held.y >= whole ? INFINITY : metal::min(held.y, whole));
-            const uint number = (as_type<uint>(int(at.cycle)) * pairs + at.pair) & (vector_none >> 1U);
+            const uint number = (wrap_hash_cell<uint>(at.cycle) * pairs + at.pair) & (vector_none >> 1U);
             const bool lasting = held.x < held.y && whole > 0.0F;
             kept.x < kept.y || (kept.x == kept.y && !lasting) ? emit(kept, number) : void();
             return next(at);
@@ -438,18 +438,21 @@ struct Placed_stroke {
             const float2 limits(lengths.traveled(part.x), lengths.traveled(part.y));
             const uint first = partition_point(0U, stroke.station_count, [&](const uint index) { return station(index) <= limits.x; });
             const uint end = partition_point(first, stroke.station_count, [&](const uint index) { return station(index) < limits.y; });
-            const uint rounds = metal::min(end - first, vector_none - 1U) + 1U;
 
             struct Progress {
                 float at;
                 bool regular;
             };
 
-            const auto step = [&](const uint index, const Progress held) {
-                const float next = index + 1U == rounds ? part.y : metal::clamp(lengths.parameter(station(first + index)), held.at, part.y);
+            const auto through = [&](const Progress held, const float next) {
                 return Progress{next, next > held.at ? draw(float2(held.at, next), held.regular) : held.regular};
             };
-            return fold(Steps<vector_none>(rounds), Progress{part.x, true}, step).regular;
+            const auto chunk = [&](const uint offset, const Steps<vector_curve_limit> rows, const Progress start) {
+                return fold(rows, start, [&](const uint index, const Progress held) {
+                    return through(held, metal::clamp(lengths.parameter(station(first + offset + index)), held.at, part.y));
+                });
+            };
+            return through(fold_chunks<vector_curve_limit>(end - first, Progress{part.x, true}, chunk), part.y).regular;
         };
         return stroke.station_count > 0U ? varying() : draw(part, true);
     }

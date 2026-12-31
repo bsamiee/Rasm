@@ -11,23 +11,27 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct RotatingFileTests {
+    private let folder: URL
+    private var url: URL { folder.appending(component: "records.log") }
+
+    init() throws { folder = try TemporaryFolder.current.url }
 
     // --- [ROTATION]
 
     @Test(arguments: [(7, ["1111\n22"]), (8, ["1111\n222"]), (9, ["1111\n", "2222"])]) func movesAFullFileAsideBeforeTheRecordPassingItsSize(size: Int, contents: [String]) throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(size: 8, backups: 1))
+        let file = RotatingFile(url, policy: .init(size: 8, backups: 1))
         try ["1111\n", String(repeating: "2", count: size - 5)].forEach { record in try file.append(Data(record.utf8)) }
         expectNoDifference(try file.urls.compactMap { url in try FileError.ifPresent { try String(contentsOf: url, encoding: .utf8) } }, contents)
     }
 
     @Test func dropsTheOldestBackup() throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(components: "nested", "records.log"), policy: .init(size: 8, backups: 2))
+        let file = RotatingFile(folder.appending(components: "nested", url.lastPathComponent), policy: .init(size: 8, backups: 2))
         try ["1111\n", "2222\n", "3333\n", "4444\n"].forEach { line in try file.append(Data(line.utf8)) }
         expectNoDifference(try file.urls.map { url in try String(contentsOf: url, encoding: .utf8) }, ["2222\n", "3333\n", "4444\n"])
     }
 
     @Test(arguments: [(59.0, "stale\ncurrent\n"), (60, "current\n")]) func removesAFileLastWrittenAtTheAge(age: TimeInterval, contents: String) throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(age: .seconds(60)))
+        let file = RotatingFile(url, policy: .init(age: .seconds(60)))
         try file.append(Data("stale\n".utf8), at: .testEpoch)
         try FileManager.default.setAttributes([.creationDate: Date.testEpoch, .modificationDate: Date.testEpoch], ofItemAtPath: file.url.path(percentEncoded: false))
         try file.append(Data("current\n".utf8), at: .testEpoch.addingTimeInterval(age))
@@ -40,8 +44,7 @@ internal import Testing
     @Test(arguments: [(UInt16(1), ["first\nlate\n", "fresh\n"]), (0, ["first\n", "late\nfresh\n"])]) func followsThePathWithinItsRefreshAndAtOnceWhereARotationDeletes(
         backups: UInt16, contents: [String]
     ) throws {
-        let folder = try TemporaryFolder.current.url
-        let (moved, file) = (folder.appending(component: "moved.log"), RotatingFile(folder.appending(component: "records.log"), policy: .init(backups: backups, refresh: .seconds(5))))
+        let (moved, file) = (folder.appending(component: "moved.log"), RotatingFile(url, policy: .init(backups: backups, refresh: .seconds(5))))
         try file.append(Data("first\n".utf8), at: .testEpoch)
         try FileManager.default.moveItem(at: file.url, to: moved)
         try file.append(Data("late\n".utf8), at: .testEpoch.addingTimeInterval(4))
@@ -50,8 +53,7 @@ internal import Testing
     }
 
     @Test(arguments: [[], ["opened\n"]]) func aFileAnotherProcessHoldsTakesTheRecordAndLosesNoBackup(earlier: [String]) throws {
-        let folder = try TemporaryFolder.current.url
-        let file = RotatingFile(folder.appending(component: "records.log"), policy: .init(size: 8, age: .seconds(60), backups: 1, refresh: .zero))
+        let file = RotatingFile(url, policy: .init(size: 8, age: .seconds(60), backups: 1, refresh: .zero))
         try earlier.forEach { record in
             try file.append(Data(record.utf8), at: .testEpoch)
             try FileManager.default.moveItem(at: file.url, to: folder.appending(component: "moved.log"))
@@ -70,7 +72,6 @@ internal import Testing
     }
 
     @Test func keepsEachRecordOfTwoWritersOverOneFile() async throws {
-        let url = try TemporaryFolder.current.url.appending(component: "records.log")
         let policy = RotatingFile.Policy(size: 64, backups: 400, refresh: .milliseconds(1))
         let writers = [RotatingFile(url, policy: policy), RotatingFile(url, policy: policy)]
         let records = writers.enumerated().map { writer in (0..<500).map { line in "\(writer.offset) \(line)" } }
@@ -83,7 +84,7 @@ internal import Testing
     }
 
     @Test func aDeletedFileIsCreatedAgainForTheNextRecord() throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(refresh: .seconds(5)))
+        let file = RotatingFile(url, policy: .init(refresh: .seconds(5)))
         try file.append(Data("first\n".utf8), at: .testEpoch)
         try file.url.remove()
         try file.append(Data("second\n".utf8), at: .testEpoch.addingTimeInterval(1))
@@ -93,7 +94,7 @@ internal import Testing
     // --- [REFUSALS]
 
     @Test func aFolderInABackupSlotIsNamedAndKeepsItsContents() throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(size: 8, backups: 1))
+        let file = RotatingFile(url, policy: .init(size: 8, backups: 1))
         let inside = file.urls[0].appending(component: "inside")
         try inside.writeAtomically(Data("kept".utf8))
         try file.append(Data("1111\n".utf8))
@@ -104,14 +105,14 @@ internal import Testing
     }
 
     @Test func aDateWithNoInstantIsRefusedBeforeAFileExists() throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"))
+        let file = RotatingFile(url)
         let failure = #expect(throws: FileError.self) { try file.append(Data("late\n".utf8), at: Date(timeIntervalSince1970: .infinity)) }
         expectNoDifference(failure?[case: \.system]?.0, .overflow)
         #expect(try file.url.status() == nil)
     }
 
     @Test func aReplacedFileOutOfReopeningsIsReportedUntilTheNextRecord() throws {
-        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(refresh: .zero, reopenings: 0))
+        let file = RotatingFile(url, policy: .init(refresh: .zero, reopenings: 0))
         try file.append(Data("first\n".utf8), at: .testEpoch)
         try Data("other\n".utf8).write(to: file.url, options: .atomic)
         #expect(throws: FileError.self) { try file.append(Data("lost\n".utf8), at: .testEpoch) }

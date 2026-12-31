@@ -1,4 +1,4 @@
-internal import AppKit
+public import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 internal import Concurrency
@@ -107,8 +107,12 @@ public struct LaunchdService: Sendable {
     var shutdownLimit: Duration? { startsCurrentProcess ? declaration?.plist.exitTimeout : nil }
 
     @MainActor public func statuses<Events: AsyncSequence<Void, Never> & Sendable>(
-        refreshingOn events: Events = AsyncStream<Void> { $0.finish() }
-    ) -> some AsyncSequence<SMAppService.Status, Never> & Sendable { merge(NotificationCenter.default.signals(of: NSApplication.self, for: .didBecomeActive), events).readings { status } }
+        whenActivating application: NSApplication = .shared, refreshingOn events: Events = AsyncStream<Void> { $0.finish() }
+    ) -> some AsyncSequence<SMAppService.Status, Never> & Sendable {
+        let activations = AsyncStream<Void>(
+            { _ in }, bufferingPolicy: .bufferingNewest(1), observing: { observer in NotificationCenter.default.addObserver(of: application, for: .didBecomeActive, using: observer) })
+        return merge(activations, events).readings { status }
+    }
 
     // --- [REGISTRATION]
 
@@ -128,7 +132,9 @@ public struct LaunchdService: Sendable {
                 let current = try await declaration?.fingerprint(using: operations)
                 let isCurrent = current == nil || current == operations.stored(fingerprintKey)
                 return isCurrent ? .unchanged : try await replace(with: current, using: operations)
-            case .notRegistered, .notFound: return try await install(declaration?.fingerprint(using: operations), using: operations)
+            case .notRegistered, .notFound:
+                try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
+                return try await install(declaration?.fingerprint(using: operations), using: operations)
             @unknown default: throw refusal(initial)
             }
         }
@@ -152,7 +158,6 @@ public struct LaunchdService: Sendable {
     }
 
     private func install(_ fingerprint: Data?, using operations: Operations) throws(HostingError) -> Registration {
-        try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
         let attempt = Result(catching: { try operations.register(kind) })
         let result: Registration =
             switch (attempt, operations.status(kind)) {

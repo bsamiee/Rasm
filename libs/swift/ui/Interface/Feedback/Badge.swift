@@ -18,6 +18,9 @@ public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
     public var miniVerticalScale: CGFloat = 0.5
     public var statusDotCapHeightScale: CGFloat = 0.5
     public var borderWidthMultiplier: CGFloat = 1
+    public var corners: CornerRadii.Tier = .pill
+    public var removalSymbol: String = "xmark"
+    public var glassSurface: SurfaceStyle.Tier? = .control(isInteractive: false)
 
     func resolvedInsets(for controlSize: ControlSize, spacing: SpacingScale) -> (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) {
         let defaults: (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) =
@@ -43,6 +46,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let onRemove: (@MainActor () -> Void)?
     private let leading: Leading
     private let trailing: Trailing
+    @Environment(\.configuredTheme.badge.removalSymbol) private var removalSymbol
 
     public var body: some View {
         let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
@@ -53,9 +57,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
             leading
             title.accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(isSelected ? .isSelected : [])
             trailing
-            onRemove.map { remove in
-                Button(action: remove) { ActionIconLabel(systemImage: "xmark", title: removeLabel).fontWeight(.semibold).imageScale(.small) }.buttonStyle(.borderless).help(removeLabel)
-            }
+            onRemove.map { remove in IconButton(removeLabel, systemImage: removalSymbol, action: remove).fontWeight(.semibold).imageScale(.small) }
         }.accessibilityElement(children: hasAccessories ? .contain : .combine)
     }
 }
@@ -121,8 +123,8 @@ private struct BadgeSurface<Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let shape = Capsule()
         let (colors, fonts, spacing, badgeMetrics) = (theme.colors, theme.typography, theme.spacing, theme.badge)
+        let shape = theme.surfaceShape(badgeMetrics.corners)
         let color = tint ?? colors[tone]
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
         let (symbol, wash, _) = tone.status
@@ -133,7 +135,7 @@ private struct BadgeSurface<Content: View>: View {
             case .subtle: (colors[isSelected ? .selected : wash], nil, preferred, colors.borderSubtle, differentiateWithoutColor)
             case .filled: (color, nil, colors.primary, colors.borderSubtle, false)
             case .outline: (nil, nil, preferred, color, true)
-            case .glass: (nil, .control(isInteractive: false), preferred, colors.borderSubtle, false)
+            case .glass: (nil, badgeMetrics.glassSurface, preferred, colors.borderSubtle, false)
             }
         let (textColor, markColor) = isEnabled ? (style.ink, color) : (colors.disabled, colors.disabled)
         let markInk = colors.foreground(markColor, on: style.fill, requirement: .ui)

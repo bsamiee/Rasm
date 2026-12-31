@@ -52,15 +52,15 @@ static_assert(sizeof(vector_pen_sample) == 48U && alignof(vector_pen_sample) == 
 #ifndef __METAL_VERSION__
 
 typedef struct vector_paths {
-    const vector_path* _Nullable paths;
+    const vector_path* _Nullable COUNTED_BY(path_count) paths;
     size_t path_count;
-    const vector_verb* _Nullable verbs;
+    const vector_verb* _Nullable COUNTED_BY(verb_count) verbs;
     size_t verb_count;
-    const packed_float2* _Nullable points;
+    const packed_float2* _Nullable COUNTED_BY(point_count) points;
     size_t point_count;
-    const float* _Nullable weights MEANING("One for each conic");
+    const float* _Nullable COUNTED_BY(weight_count) weights MEANING("One for each conic");
     size_t weight_count;
-    const vector_pen_sample* _Nullable samples;
+    const vector_pen_sample* _Nullable COUNTED_BY(sample_count) samples;
     size_t sample_count;
 } vector_paths;
 

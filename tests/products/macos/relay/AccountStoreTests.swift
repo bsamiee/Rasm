@@ -27,11 +27,12 @@ private nonisolated struct SignedIn: ProviderLogin {
 }
 
 private actor InMemoryClient: ProviderClient {
-    enum Event { case read, shutdown }
+    enum Event: Sendable { case cancelled, read, write, shutdown }
 
     nonisolated static let provider = Provider.claude
 
     var remembered: SignedIn?
+    let first = Deferred<Event, Never>()
     let stopped = Deferred<Void, Never>()
     private(set) var events: [Event] = []
     private var logins: [LoginStore: SignedIn]
@@ -39,7 +40,7 @@ private actor InMemoryClient: ProviderClient {
     private let refusesWrites: Bool
     private let unreleasable: UUID?
     private let changes = AsyncStream<Void>.makeStream()
-    private var stuck: (entered: Deferred<Void, Never>, release: Deferred<Void, Never>, answer: StoredLogin<SignedIn>?)?
+    private var heldRead: (@Sendable () async -> StoredLogin<SignedIn>?)?
     private let readUsage: @Sendable (UUID) async throws -> AccountUsage
 
     init(
@@ -51,46 +52,47 @@ private actor InMemoryClient: ProviderClient {
 
     func read(_ store: LoginStore) async -> StoredLogin<SignedIn> {
         defer { events.append(.read) }
-        let held = store == .active ? stuck.take() : nil
-        held?.entered.resolve()
-        _ = await held?.release.wait()
-        return held?.answer ?? logins[store].map(StoredLogin.held) ?? .ended(.missing, of: nil)
+        let held = store == .active ? heldRead.take() : nil
+        return await held?() ?? logins[store].map(StoredLogin.held) ?? .ended(.missing, of: nil)
     }
 
     func holdActiveRead(until release: Deferred<Void, Never>, returning answer: StoredLogin<SignedIn>? = nil) -> Deferred<Void, Never> {
         let entered = Deferred<Void, Never>()
-        (events, stuck) = ([], (entered, release, answer))
+        events = []
+        heldRead = { [first] in
+            await withTaskCancellationHandler {
+                entered.resolve()
+                _ = await release.wait()
+            } onCancel: {
+                first.resolve(.cancelled)
+            }
+            first.resolve(.read)
+            return answer
+        }
         return entered
     }
 
     func reportChange() { changes.continuation.yield() }
 
     func write(_ login: SignedIn, to store: LoginStore) throws(AccountError) {
-        switch store {
-        case .active where refusesWrites: throw .keyringStorage
-        case .active, .saved: logins[store] = login
-        }
+        events.append(.write)
+        try AccountError.require(store != .active || !refusesWrites, .keyringStorage)
+        logins[store] = login
     }
 
     func releaseStore(id: UUID) throws(AccountError) {
-        switch id {
-        case unreleasable: throw .keyringStorage
-        default: logins[.saved(id)] = nil
-        }
+        try AccountError.require(id != unreleasable, .keyringStorage)
+        logins[.saved(id)] = nil
     }
 
     func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [changes.stream.mapError { failure -> any Error in failure }] }
 
-    func authenticate(id: UUID, as _: AccountIdentity?) throws(AccountError) {
-        switch signsInAs {
-        case let identity?: logins[.saved(id)] = SignedIn(identity: identity)
-        case nil: throw .keyringStorage
-        }
-    }
+    func authenticate(id: UUID, as _: AccountIdentity?) throws(AccountError) { logins[.saved(id)] = SignedIn(identity: try AccountError.require(signsInAs, or: .keyringStorage), renewed: .testEpoch) }
 
     func endLogin(of _: Account, in store: LoginStore) { logins[store] = nil }
 
     func shutdown() {
+        first.resolve(.shutdown)
         events.append(.shutdown)
         stopped.resolve()
     }
@@ -109,7 +111,7 @@ private actor InMemoryClient: ProviderClient {
 
     static func store(
         _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .testEpoch), signsInAs: String? = nil, refusesWrites: Bool = false, tracer: any Tracer = NoOpTracer(),
-        clock: some Clock<Duration> = SuspendingClock(), shutDownWithin limit: Duration = .seconds(5),
+        clock: some Clock<Duration> = HeldClock.stopped, shutDownWithin limit: Duration = .seconds(5),
         readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }, _ body: (Running) async throws -> Void
     ) async throws {
         let accounts = try emails.map { email in try Account.named(email) }
@@ -129,7 +131,7 @@ private actor InMemoryClient: ProviderClient {
 
     static func run(
         _ store: AccountStore, through clients: [InMemoryClient], conditions: AsyncStream<RefreshSchedule.Conditions> = AsyncStream.makeStream().stream,
-        clock: some Clock<Duration> = SuspendingClock(), shutDownWithin limit: Duration = .seconds(5), _ body: (Task<Void, Never>) async throws -> Void
+        clock: some Clock<Duration> = HeldClock.stopped, shutDownWithin limit: Duration = .seconds(5), _ body: (Task<Void, Never>) async throws -> Void
     ) async throws {
         let run = Task { await store.run(clients: { clients }, conditions: conditions, clock: clock, shutDownWithin: limit) }
         defer {
@@ -143,7 +145,15 @@ private actor InMemoryClient: ProviderClient {
         try JSONEncoder().encode(["records": accounts.map { account in AccountRecord(account: account, usage: usage) }]).write(to: TemporaryFolder.current.url.appending(path: "accounts.json"))
     }
 
-    static func saved() throws -> [String?] { try AccountStore(state: TemporaryFolder.current.url).accounts.map(\.account.identity.email) }
+    static func saved() throws -> [String?] { try AccountStore(state: TemporaryFolder.current.url, now: { .testEpoch }).accounts.map(\.account.identity.email) }
+
+    static func responses(for account: Account, _ actions: NotificationDelivery.Response.Action...) -> AsyncStream<NotificationDelivery.Response> {
+        let info = ["account": account.id.uuidString, "provider": account.provider.rawValue]
+        return AsyncStream { response in
+            actions.forEach { action in response.yield(.init(identifier: "reset", category: "switch", information: info, action: action)) }
+            response.finish()
+        }
+    }
 
     func account(_ email: String) throws -> AccountModel { try #require(store.accounts.first { model in model.account.identity.email == email }) }
 
@@ -170,24 +180,47 @@ private actor InMemoryClient: ProviderClient {
         try await Running.store(["ada", "bo"], active: "ada", refusesWrites: refused) { running in
             let (ada, bo) = try (running.account("ada"), running.account("bo"))
             let switched = await Result { () async throws(AccountError) in try await running.store.switchAccount(to: bo.id) }
-            #expect((switched[case: \.failure]?.cause.is(\.keyringStorage) == true) == refused)
+            expectNoDifference(switched[case: \.failure]?.cause.is(\.keyringStorage), refused ? true : nil)
+            expectNoDifference(switched[case: \.success]?.id, refused ? nil : bo.id)
             expectNoDifference(bo.failure?.operation, refused ? .activate : nil)
             expectNoDifference(running.active, refused ? "ada" : "bo")
             let (active, outgoing) = (await running.client.login(in: .active), await running.client.login(in: .saved(ada.id)))
             expectNoDifference(active?.identity.email, running.active)
             expectNoDifference(outgoing?.renewed, .testEpoch)
-            await #expect(throws: AccountError.self) { try await running.store.switchAccount(to: UUID()) }
+            let missing = await #expect(throws: AccountError.self) { try await running.store.switchAccount(to: UUID()) }
+            #expect(missing?.is(\.accountEntryMissing) == true)
         }
     }
 
     @Test func switchAskedWhileRelayStartsWaitsForItsAccounts() async throws {
         let account = try Account.named("bo")
         try Running.write([account])
-        let store = try AccountStore(state: TemporaryFolder.current.url)
+        let store = try AccountStore(state: TemporaryFolder.current.url, now: { .testEpoch })
+        #expect(store.resetNotices == nil)
+        #expect(store.signInNotices == nil)
         let switched = Task.immediate { try await store.switchAccount(to: account.id).isActive }
         try await Running.run(store, through: [InMemoryClient([.saved(account.id): SignedIn(identity: account.identity)])]) { _ in
             let isActive = try await switched.value
             #expect(isActive)
+        }
+    }
+
+    @Test func bufferedSwitchAndOpenWaitForStartupInOrder() async throws {
+        let account = try Account.named("bo")
+        try Running.write([account])
+        let store = try AccountStore(state: TemporaryFolder.current.url, now: { .testEpoch })
+        let responses = Running.responses(for: account, .chosen("switch"), .opened)
+        let answering = Task.immediate {
+            var opened: [Provider?] = []
+            await MenuBar(store: store).answer(responses) { provider in
+                #expect(store.accounts[id: account.id]?.isActive == true)
+                opened.append(provider)
+            }
+            return opened
+        }
+        try await Running.run(store, through: [InMemoryClient([.saved(account.id): SignedIn(identity: account.identity)])]) { _ in
+            let opened = await answering.value
+            expectNoDifference(opened, [.claude])
         }
     }
 
@@ -198,11 +231,12 @@ private actor InMemoryClient: ProviderClient {
             let bo = try running.account("bo")
             let entered = await running.client.holdActiveRead(until: release)
             let intent = Task { await #expect(throws: AccountError.self) { try await running.intent(for: bo).perform() } }
-            _ = await entered.wait()
-            let next = Task { try await running.store.switchAccount(to: bo.id).isActive }
+            try await entered.value()
+            let next = Task.immediate { try await running.store.switchAccount(to: bo.id).isActive }
             intent.cancel()
             let refusal = await intent.value
             #expect(refusal?.isCancellation == true)
+            #expect(try await running.client.first.value() == .cancelled)
             expectNoDifference(running.active, "ada")
             release.resolve()
             #expect(try await next.value)
@@ -211,11 +245,7 @@ private actor InMemoryClient: ProviderClient {
 
     @Test(arguments: [false, true]) func notificationOpensTheMenuWhenPressedOrWhenItsSwitchIsRefused(refused: Bool) async throws {
         try await Running.store(["ada", "bo"], active: "ada", refusesWrites: refused) { running in
-            let info = ["account": try running.account("bo").id.uuidString, "provider": Provider.claude.rawValue]
-            let (responses, response) = AsyncStream<NotificationDelivery.Response>.makeStream()
-            let actions: [NotificationDelivery.Response.Action] = [.chosen("switch"), .dismissed, .opened]
-            actions.forEach { action in response.yield(.init(identifier: "reset", category: "switch", information: info, action: action)) }
-            response.finish()
+            let responses = try Running.responses(for: running.account("bo").account, .chosen("switch"), .dismissed, .opened)
             var shown: [Provider?] = []
             await MenuBar(store: running.store).answer(responses) { provider in shown.append(provider) }
             expectNoDifference(shown, refused ? [.claude, .claude] : [.claude])
@@ -299,32 +329,34 @@ private actor InMemoryClient: ProviderClient {
                 running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
                 let attempt = try #require(await requests.first { @Sendable _ in true })
                 let pending = try #require(await waits.next())
-                defer { withExtendedLifetime(pending) {} }
+                defer { extendLifetime(pending) }
                 attempt.refuse(AccountError.usageUnavailable(.claude))
                 let rest = try #require(await waits.next())
-                expectNoDifference(rest.input, RefreshSchedule.spacing.active)
+                expectNoDifference(rest.input, .seconds(180))
             }
         }
     }
 
-    @Test func unreadableLoginStopsUsageChecksUnlessItsReadWasCanceled() async throws {
-        let (first, second) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+    @Test(arguments: [false, true]) func unreadableLoginStopsUsageChecksUnlessItsReadWasCanceled(cancelled: Bool) async throws {
+        let release = Deferred<Void, Never>()
         try await Running.store(["ada"], active: "ada") { running in
-            defer { [first, second].forEach { $0.resolve() } }
             let ada = try running.account("ada")
-            let entered = await running.client.holdActiveRead(until: first, returning: .unidentified(.keyringStorage))
-            let canceled = Task { await running.store.checkUsage(of: .claude) }
-            _ = await entered.wait()
-            canceled.cancel()
-            await canceled.value
-            let repeated = await running.client.holdActiveRead(until: second, returning: .unidentified(.keyringStorage))
-            let pull = Task { await running.store.checkUsage(of: .claude) }
-            first.resolve()
-            _ = await repeated.wait()
             #expect(running.store.canCheckUsage(ada))
-            second.resolve()
+            let entered = await running.client.holdActiveRead(until: release, returning: .unidentified(.keyringStorage))
+            let pull = Task { await running.store.checkUsage(of: .claude) }
+            defer {
+                release.resolve()
+                await pull.value
+            }
+            try await entered.value()
+            (cancelled ? pull : nil)?.cancel()
+            let beforeRelease = cancelled ? try await running.client.first.value() : running.client.first.result?.get()
+            expectNoDifference(beforeRelease, cancelled ? .cancelled : nil)
+            release.resolve()
             await pull.value
-            #expect(!running.store.canCheckUsage(ada))
+            #expect(try await running.client.first.value() == (cancelled ? .cancelled : .read))
+            #expect(running.store.phase.is(\.ready))
+            expectNoDifference(running.store.canCheckUsage(ada), cancelled)
         }
     }
 
@@ -332,41 +364,97 @@ private actor InMemoryClient: ProviderClient {
         let (pauses, pause) = Call<Duration, Void>.held()
         try await Running.store(["ada"], active: "ada", clock: HeldClock(pause: pause)) { running in
             running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
-            let rest = await pauses.first { @Sendable _ in true }
-            defer { withExtendedLifetime(rest) {} }
-            expectNoDifference(rest?.input, RefreshSchedule.spacing.inactive)
-            running.store.menuOpened()
-            let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true } }.flatMap(\.self)
-            expectNoDifference(next?.input, RefreshSchedule.spacing.active)
+            var waits = pauses.makeAsyncIterator()
+            let rest = try #require(await waits.next())
+            defer { extendLifetime(rest) }
+            expectNoDifference(rest.input, .seconds(1_800))
+            MenuBar(store: running.store).menuOpened()
+            let next = try #require(await waits.next())
+            defer { extendLifetime(next) }
+            expectNoDifference(next.input, .seconds(180))
+            running.store.menuClosed()
+            let closed = try #require(await waits.next())
+            expectNoDifference(closed.input, .seconds(300))
         }
     }
 
     // --- [SIGN_IN]
 
-    @Test func newSignInAddsOneAccountAndReleasesNoSavedLogin() async throws {
+    @Test(arguments: [false, true]) func newSignInAddsOneAccountAndReleasesNoSavedLogin(menuIsOpen: Bool) async throws {
         try await Running.store(["ada"], active: "ada", signsInAs: "cy") { running in
+            let menuBar = MenuBar(store: running.store)
+            #expect(running.store.signInNotices == nil)
+            (menuIsOpen ? menuBar : nil)?.menuOpened()
             running.store.addAccount(.claude)
             let pending = try #require(running.store.signIn)
-            await Running.until { running.store.signIn?.phase.is(\.connected) == true }
+            await pending.run.task.value
             running.store.dismissSignIn(pending)
-            #expect(running.store.signIn?.phase.is(\.connected) == true)
+            expectNoDifference(running.store.signIn?.phase[case: \.connected], pending.id)
             expectNoDifference(running.store.accounts.map(\.account.identity.email), ["ada", "cy"])
             expectNoDifference(running.active, "ada")
             let cy = try running.account("cy")
+            expectNoDifference(running.store.signInNotices?.map(\.account), menuIsOpen ? [] : [cy.id])
+            (menuIsOpen ? nil : menuBar)?.menuOpened()
+            expectNoDifference(running.store.signInNotices, [])
+            running.store.menuClosed()
+            #expect(running.store.signIn == nil)
             let saved = await running.client.login(in: .saved(cy.id))
             expectNoDifference(saved?.identity.email, "cy")
         }
     }
 
-    @Test func signInWithAnotherAccountIsRefusedAndLeavesTheSavedLogin() async throws {
+    @Test(arguments: [false, true]) func signInWithAnotherAccountIsRefusedAndLeavesTheSavedLogin(menuIsOpen: Bool) async throws {
         try await Running.store(["ada", "bo"], active: "ada", signsInAs: "cy") { running in
             let bo = try running.account("bo")
+            let menuBar = MenuBar(store: running.store)
+            #expect(running.store.signInNotices == nil)
+            (menuIsOpen ? menuBar : nil)?.menuOpened()
             running.store.signIn(bo)
-            await Running.until { running.store.signIn?.phase.is(\.refused) == true }
+            let pending = try #require(running.store.signIn)
+            await pending.run.task.value
             expectNoDifference(running.store.signIn?.phase[case: \.refused]?[case: \.signedInToOtherAccount], "cy")
+            expectNoDifference(running.store.signInNotices?.map(\.account), menuIsOpen ? [] : [bo.id])
+            (menuIsOpen ? nil : menuBar)?.menuOpened()
+            expectNoDifference(running.store.signInNotices, [])
+            #expect(running.store.signIn?.phase.is(\.refused) == true)
+            running.store.menuClosed()
+            #expect(running.store.signIn?.phase.is(\.refused) == true)
+            running.store.dismissSignIn(try #require(running.store.signIn))
+            #expect(running.store.signIn == nil)
             let saved = await running.client.login(in: .saved(bo.id))
             expectNoDifference(saved?.identity.email, "bo")
+            #expect(saved?.renewed == nil)
             expectNoDifference(running.store.accounts.count, 2)
+        }
+    }
+
+    @Test func signingInAgainKeepsTheSelectionAndWaitsForFreshUsage() async throws {
+        let (calls, read) = Call<UUID, AccountUsage>.held()
+        let previous = AccountUsage(observedAt: .testEpoch, signInExpiresAt: .testEpoch + 60)
+        try await Running.store(["ada", "bo"], active: "ada", usage: previous, signsInAs: "bo", readUsage: read) { running in
+            let bo = try running.account("bo")
+            let ids = running.store.accounts.ids
+            bo.switchFailure = FailureRecord(operation: .activate, cause: .keyringStorage, after: nil)
+            bo.lastFailure = FailureRecord(operation: .refresh, cause: .usageUnavailable(.claude), after: nil)
+            running.store.signIn(bo)
+            let pending = try #require(running.store.signIn)
+            await pending.run.task.value
+            let refresh = try #require(bo.refresh)
+            let request = try #require(await calls.first { @Sendable _ in true })
+            expectNoDifference(request.input, bo.id)
+            expectNoDifference(running.store.accounts.ids, ids)
+            expectNoDifference(running.active, "ada")
+            #expect(running.store.signIn == nil)
+            expectNoDifference(running.store.signInNotices, [])
+            #expect(bo.failure == nil)
+            #expect(bo.usage?.signInExpiresAt == nil)
+            #expect(bo.usageIsStale)
+            let saved = await running.client.login(in: .saved(bo.id))
+            expectNoDifference(saved?.renewed, .testEpoch)
+            let current = AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 2))
+            request.answer(current)
+            await refresh.task.value
+            expectNoDifference(bo.currentUsage(at: .testEpoch), current)
         }
     }
 
@@ -381,7 +469,8 @@ private actor InMemoryClient: ProviderClient {
             running.store.checkUsage(bo)
             await running.settled(bo)
             running.store.signIn(bo)
-            await Running.until { running.store.signIn?.phase.is(\.refused) == true }
+            await running.store.signIn?.run.task.value
+            #expect(running.store.signIn?.phase.is(\.refused) == true)
             await running.settled(bo)
             running.store.addAccount(.claude)
             await running.store.signIn?.run.task.value
@@ -390,7 +479,7 @@ private actor InMemoryClient: ProviderClient {
         func failures(_ operation: AccountOperation) -> [Bool] { (spans[operation.rawValue] ?? []).map { span in span.status?.code == .error && !span.errors.isEmpty } }
         expectNoDifference(failures(.activate), [true])
         expectNoDifference(failures(.signIn), [true, true])
-        expectNoDifference(Set(failures(.refresh)), [false])
+        expectNoDifference(failures(.refresh), [false])
     }
 
     // --- [REMOVAL]
@@ -425,7 +514,7 @@ private actor InMemoryClient: ProviderClient {
         let orphans = [kept, UUID(), UUID()]
         let stores = orphans.map { id in folder.appending(components: "Accounts", id.uuidString, directoryHint: .isDirectory) }
         try stores.forEach { store in try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true) }
-        let store = AccountStore(state: folder)
+        let store = AccountStore(state: folder, now: { .testEpoch })
         try await Running.run(store, through: [InMemoryClient([:], unreleasable: kept)]) { _ in await Running.until { store.phase.is(\.ready) } }
         expectNoDifference(stores.map { store in FileManager.default.fileExists(atPath: store.path(percentEncoded: false)) }, [true, false, false])
     }
@@ -437,75 +526,128 @@ private actor InMemoryClient: ProviderClient {
     @Test(arguments: Reader.allCases) private func quittingSavesAccountsAndEndsAHeldReadBeforeItsProvider(reader: Reader) async throws {
         let release = Deferred<Void, Never>()
         try await Running.store(["ada", "bo"], active: "ada", shutDownWithin: .zero) { running in
-            defer { release.resolve() }
             let bo = try running.account("bo")
-            let entered = await running.client.holdActiveRead(until: release)
-            let request = Task {
+            #expect(running.store.canCheckUsage(bo))
+            let entered = await running.client.holdActiveRead(until: release, returning: reader == .pull ? .unidentified(.keyringStorage) : nil)
+            let request: Task<AccountError?, Never> =
                 switch reader {
-                case .activation: _ = try? await running.intent(for: bo).perform()
-                case .pull: await running.store.checkUsage(of: .claude)
-                case .watcher: await running.client.reportChange()
+                case .activation: Task { await AccountError.failure { () async throws(AccountError) in _ = try await running.intent(for: bo).perform() } }
+                case .pull:
+                    Task {
+                        await running.store.checkUsage(of: .claude)
+                        return nil
+                    }
+                case .watcher:
+                    Task {
+                        await running.client.reportChange()
+                        return nil
+                    }
                 }
+            defer {
+                release.resolve()
+                _ = await request.value
             }
-            _ = await entered.wait()
+            try await entered.value()
+            let queued = Task.immediate { await running.store.checkUsage(of: .claude) }
+            let responses = Running.responses(for: bo.account, .chosen("switch"), .opened)
+            let answering = Task.immediate { await MenuBar(store: running.store).answer(responses) { _ in Issue.record("A queued response opened the menu during shutdown") } }
             running.run.cancel()
             await running.run.value
+            #expect(running.store.phase.is(\.stopping))
             #expect(!running.client.stopped.isResolved)
+            let first = reader == .pull ? running.client.first.result?.get() : try await running.client.first.value()
+            expectNoDifference(first, reader == .pull ? nil : .cancelled)
+            await answering.value
             expectNoDifference(try Running.saved(), ["ada", "bo"])
             release.resolve()
-            await request.value
-            _ = await running.client.stopped.wait()
+            let failure = await request.value
+            expectNoDifference(failure?.isCancellation, reader == .activation ? true : nil)
+            await queued.value
+            try await running.client.stopped.value()
             let events = await running.client.events
             expectNoDifference(events, [.read, .shutdown])
             expectNoDifference(running.active, "ada")
+            let active = await running.client.login(in: .active)
+            expectNoDifference(active?.identity.email, "ada")
         }
     }
 
-    @Test func refusedNoticeIsRetriedAndADeliveredOneLeavesWhenTheMenuOpens() async throws {
+    @Test func repeatedOpeningsWithdrawDeliveredNoticesAndLeaveTheFutureResetAlone() async throws {
         let blocked = AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: .testEpoch + 600, observedAt: .testEpoch)], observedAt: .testEpoch)
-        let ((calls, post), (removals, removal)) = (Call<String, Void>.held(), AsyncStream<[String]>.makeStream())
+        let clock = HeldClock.stopped
+        let requests = Recorded<String>()
+        let accepted = Recorded<String>()
+        let (posts, post) = Call<String, Void>.held()
+        let (removals, removal) = AsyncStream<[String]>.makeStream()
+        let withdrawn = Deferred<[String], Never>()
         let center = NotificationDelivery.Center(
-            requestAuthorization: { _ in true }, authorizationStatus: { .authorized }, add: { request in try await post(request.identifier) }, pending: { [] },
-            delivered: { [("accounts.earlier", .testEpoch - 1), ("accounts.later", .distantFuture)] }, removePending: { _ in }, removeDelivered: { identifiers in removal.yield(identifiers) })
-        try await Running.store(["ada"], active: "ada", usage: blocked) { running in
+            requestAuthorization: { _ in true }, authorizationStatus: { .authorized },
+            add: { request in
+                requests.append(request.identifier)
+                try #require(requests.elements.count <= 2, "Unchanged reset was posted again")
+                try await post(request.identifier)
+                accepted.append(request.identifier)
+            }, pending: { accepted.elements }, delivered: { [("reset.earlier", .testEpoch + 60), ("reset.now", .testEpoch + 61), ("reset.later", .testEpoch + 62), ("sign-in.seen", .testEpoch)] },
+            removePending: { identifiers in withdrawn.resolve(identifiers) }, removeDelivered: { identifiers in removal.yield(identifiers) })
+        try await Running.store(["ada"], active: "ada", usage: blocked, clock: clock) { running in
             let menuBar = MenuBar(store: running.store, notifications: NotificationDelivery(center: center, .init(asking: [])))
             let writer = Task { await menuBar.deliverNotices() }
             defer {
                 writer.cancel()
                 await writer.value
             }
-            var posts = calls.makeAsyncIterator()
-            let refused = try #require(await posts.next())
+            var submissions = posts.makeAsyncIterator()
+            let refused = try #require(await submissions.next())
+            #expect(refused.input.hasPrefix("reset."))
             refused.refuse(AccountError.keyringStorage)
+            clock.advance(by: .seconds(60))
             running.store.reschedule()
-            let retried = try #require(await posts.next())
+            let retried = try #require(await submissions.next())
             expectNoDifference(retried.input, refused.input)
+            menuBar.menuOpened()
+            running.store.menuClosed()
+            clock.advance(by: .seconds(1))
+            menuBar.menuOpened()
             retried.answer()
-            running.store.menuOpened()
-            try #require(await posts.next()).answer()
-            let removed = await removals.first { @Sendable _ in true }
-            expectNoDifference(removed, ["accounts.earlier"])
+            let removed = await Array(removals.prefix(4))
+            expectNoDifference(removed.filter { $0.first == "reset.earlier" }, [["reset.earlier"], ["reset.earlier", "reset.now"]])
+            expectNoDifference(removed.filter { $0.first == "sign-in.seen" }, [["sign-in.seen"], ["sign-in.seen"]])
+            #expect(!withdrawn.isResolved)
+            let ada = try running.account("ada")
+            ada.recordUsage(
+                AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 30, resetsAt: .testEpoch + 600, observedAt: .testEpoch + 61)], observedAt: .testEpoch + 61), at: .testEpoch + 61)
+            running.store.reschedule()
+            let pending = try await withdrawn.value()
+            expectNoDifference(pending, [refused.input])
+            expectNoDifference(requests.elements, [refused.input, refused.input])
+            expectNoDifference(accepted.elements, [refused.input])
         }
     }
 
     // --- [PERSISTENCE]
 
     @Test func reorderingOneProviderLeavesTheOthersInPlace() async throws {
-        let accounts = try [Account.named("a"), .named("x", with: .openAI), .named("b")]
+        let accounts = try [Account.named("a"), .named("x", with: .openAI), .named("b"), .named("c")]
         try Running.write(accounts)
-        let store = try AccountStore(state: TemporaryFolder.current.url)
+        let store = try AccountStore(state: TemporaryFolder.current.url, now: { .testEpoch })
         try await Running.run(store, through: []) { _ in
             await Running.until { store.phase.is(\.ready) }
-            store.moveAccounts([accounts[0].id], to: .init(position: .end), in: .claude)
+            store.moveAccounts([accounts[0].id, accounts[1].id], to: .init(position: .end), in: .claude)
+            store.moveAccounts([accounts[0].id], to: .init(position: .before(accounts[1].id)), in: .claude)
+            store.moveAccounts([accounts[0].id], to: .init(position: .before(accounts[0].id)), in: .claude)
+            expectNoDifference(store.accounts.map(\.id), accounts.map(\.id))
+            store.moveAccounts([accounts[3].id, accounts[2].id], to: .init(position: .before(accounts[0].id)), in: .claude)
+            expectNoDifference(store.accounts.map(\.account.identity.email), ["b", "x", "c", "a"])
+            store.moveAccounts([accounts[2].id], to: .init(position: .end), in: .claude)
         }
-        expectNoDifference(try Running.saved(), ["b", "x", "a"])
+        expectNoDifference(try Running.saved(), ["c", "x", "a", "b"])
     }
 
     @Test func unreadableFileStaysAsItIsAndStopsTheStore() async throws {
         let file = try TemporaryFolder.current.url.appending(path: "accounts.json")
         try Data("{".utf8).write(to: file)
-        let store = try AccountStore(state: TemporaryFolder.current.url)
-        await store.run(clients: { () async throws(AccountError) in throw .keyringStorage }, conditions: AsyncStream.makeStream().stream)
+        let store = try AccountStore(state: TemporaryFolder.current.url, now: { .testEpoch })
+        await store.run(clients: { () async throws(AccountError) in throw .keyringStorage }, conditions: AsyncStream.makeStream().stream, clock: HeldClock.stopped)
         let reason = try #require(store.phase[case: \.unavailable])
         #expect(reason[case: \.file]?.is(\.decoding) == true)
         expectNoDifference(try Data(contentsOf: file), Data("{".utf8))

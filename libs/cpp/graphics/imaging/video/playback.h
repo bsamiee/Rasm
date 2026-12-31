@@ -61,7 +61,7 @@ static_assert(sizeof(imaging_video) == 3952U && alignof(imaging_video) == 8U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that send a picture through a camera, wires, tapes and a set, show it on a tube, a panel, an LED wall or through a projector, and look at it") size_t
-imaging_video_plan(const imaging_video* video, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_video_plan(const imaging_video* video, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

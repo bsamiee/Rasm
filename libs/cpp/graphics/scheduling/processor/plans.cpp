@@ -8,7 +8,6 @@
 #include <expected>
 #include <format>
 #include <functional>
-#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -52,10 +51,10 @@ struct View {
 struct Pass_storage {
     emulation::Bindings bindings{};
     std::deque<View> views{};
-    std::deque<std::vector<std::byte>> records{};
+    std::array<std::vector<std::byte>, emulation::Bindings::buffer_slots> records{};
 
     auto bind(const scheduling_argument& argument, std::span<const Held> held) -> bool {
-        const auto resource = argument.resource > 0U ? held[argument.resource - 1U] : Held{};
+        const auto resource = argument.resource == 0U ? Held{} : data::outcomes::at(held, argument.resource - 1U).value_or(Held{});
         const auto viewed = [&](const emulation::Image& whole) -> std::optional<const emulation::Image&> {
             const auto plane = argument.plane > 0U ? std::optional<std::size_t>{argument.plane - 1U} : std::nullopt;
             auto& view = views.emplace_back(emulation::selected_levels(whole, argument.level > 0U ? argument.level - 1U : 0U, argument.level > 0U ? 1U : whole.levels, plane), whole);
@@ -69,21 +68,22 @@ struct Pass_storage {
         switch (argument.kind) {
         case scheduling_argument_kind_texture:
             bindings.textures[argument.slot] = image;
-            return whole || image != nullptr;
+            return argument.resource == 0U || image != nullptr;
         case scheduling_argument_kind_buffer:
-            bindings.buffers[argument.slot] = resource.buffer.empty() ? resource.buffer.data() : resource.buffer.subspan(argument.offset).data();
-            return true;
+            bindings.buffers[argument.slot] = argument.offset < resource.buffer.size() ? resource.buffer.subspan(argument.offset).data() : nullptr;
+            return argument.resource == 0U || bindings.buffers[argument.slot] != nullptr;
         case scheduling_argument_kind_record: {
-            auto& held_record = records.emplace_back(argument.size);
-            std::ranges::copy(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size), held_record.begin());
+            auto& held_record = records[argument.slot];
+            held_record.assign_range(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size));
             bindings.buffers[argument.slot] = held_record.data();
-            return true;
+            return held_record.size() == argument.size;
         }
         case scheduling_argument_kind_handle: {
             const std::array handle{image};
-            const auto target = borrowed(static_cast<std::byte*>(bindings.buffers[argument.slot]), argument.offset + sizeof(handle));
-            std::ranges::copy(std::as_bytes(std::span{handle}), target.subspan(argument.offset).begin());
-            return whole || image != nullptr;
+            const auto target = std::span{records[argument.slot]};
+            const bool fits = argument.offset <= target.size() && sizeof(handle) <= target.size() - argument.offset && (argument.resource == 0U || image != nullptr);
+            fits ? void(std::ranges::copy(std::as_bytes(std::span{handle}), target.subspan(argument.offset).begin())) : void();
+            return fits;
         }
         case scheduling_argument_kind_memory:
             bindings.memory[argument.slot] = argument.size;
@@ -102,23 +102,32 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
         const auto named = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; };
         const auto bind = [&](const scheduling_argument& argument) {
-            return data::outcomes::require(storage.bind(argument, held), [&] { return failure(Cause::failed, std::format("{} names a mip level or plane outside its texture", pass.function)); });
+            const auto slots = argument.kind == scheduling_argument_kind_texture ? bindings.textures.size()
+                               : argument.kind == scheduling_argument_kind_memory ? bindings.memory.size() : bindings.buffers.size();
+            return data::outcomes::require(argument.slot < slots && storage.bind(argument, held), [&] { return failure(Cause::invalid, std::format("{} cannot bind slot {}", pass.function, argument.slot)); });
         };
-        std::ranges::for_each(borrowed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
+        const auto constants = borrowed(pass.constants, pass.constant_count);
+        const auto available = [&](const scheduling_constant& constant) { return constant.index < bindings.constants.size(); };
         bindings.origin = std::to_array(pass.origin);
-        const auto counted = [&] {
-            std::array<std::uint32_t, 3U> grid{};
-            const auto source = held[pass.counted - 1U].buffer.subspan(pass.counted_offset, sizeof(grid));
-            std::ranges::copy(source, std::as_writable_bytes(std::span{grid}).begin());
-            return grid;
-        };
-        return each(std::views::concat(arguments | std::views::filter(std::not_fn(named)), arguments | std::views::filter(named)), bind).and_then([&] {
+        const auto count = pass.counted == 0U ? std::nullopt : data::outcomes::at(held, pass.counted - 1U);
+        const auto dispatch = [&] {
+            std::ranges::for_each(constants, [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
+            auto grid = std::to_array(pass.grid);
+            std::ranges::for_each(count, [&](const Held& counter) {
+                std::ranges::copy(counter.buffer.subspan(pass.counted_offset, sizeof(grid)), std::as_writable_bytes(std::span{grid}).begin());
+            });
             const std::array stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
-            const auto size = dispatch_size(pass.unit, pass.counted > 0U ? counted() : std::to_array(pass.grid), pass.group[0] != 0U ? std::optional{stated} : std::nullopt, executable);
+            const auto size = dispatch_size(pass.unit, grid, pass.group[0] != 0U ? std::optional{stated} : std::nullopt, executable);
             bindings.grid = size.grid;
             bindings.group = size.group;
             return emulation::dispatch(executable, bindings, workers).transform_error([](std::string reason) static { return Failure{.cause = Cause::failed, .message = std::move(reason)}; });
-        });
+        };
+        return valid({{.holds = constants.size() == pass.constant_count && std::ranges::all_of(constants, available), .reason = "the processor cannot bind the stated constants"},
+                         {.holds = arguments.size() == pass.argument_count, .reason = "the pass lacks its arguments"},
+                         {.holds = pass.counted == 0U || (count && pass.counted_offset <= count->buffer.size() && sizeof(pass.grid) <= count->buffer.size() - pass.counted_offset),
+                             .reason = "the indirect grid falls outside its buffer"}})
+            .and_then([&] { return each(std::views::concat(arguments | std::views::filter(std::not_fn(named)), arguments | std::views::filter(named)), bind); })
+            .and_then(dispatch);
     };
     const auto kernel = emulation::kernel_named(pass.function);
     return pass.draw != nullptr                              ? failure(Cause::failed, std::format("{} draws, which needs a GPU", pass.function))
@@ -159,14 +168,14 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
         });
     };
     return data::outcomes::traverse(resources, place).and_then([&](const std::vector<Held>& held) {
-        const auto output = [](const auto& row) static {
-            const auto& [resource, made] = row;
-            return Supplied{.role = resource.role, .image = made.image, .buffer = made.buffer.data()};
+        const auto output = [&](std::size_t index) {
+            return Supplied{.role = resources[index].role, .image = held[index].image, .buffer = held[index].buffer.data()};
         };
-        const auto prepare = [&](std::span<const scheduling_resource> outputs) {
-            const auto places = std::span{held}.subspan(static_cast<std::size_t>(std::ranges::distance(resources.data(), outputs.data())), outputs.size());
-            const auto given = std::views::concat(std::views::zip(outputs, places) | std::views::transform(output), supplied) | std::ranges::to<std::vector>();
-            return each(borrowed(outputs.front().made), [&](const scheduling_plan& nested) { return run(nested, given, workers); });
+        const auto prepare = [&](const Preparation& group) {
+            return required(group.child, "a prepared resource has no child plan", Cause::invalid).and_then([&](const scheduling_plan* child) {
+                const auto given = std::views::concat(group.places | std::views::transform(output), supplied) | std::ranges::to<std::vector>();
+                return run(*child, given, workers);
+            });
         };
         return each(preparations_of(resources), prepare).and_then([&] {
             return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, held, workers); });

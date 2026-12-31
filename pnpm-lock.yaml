@@ -4216,12 +4216,18 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
+      '@rasm/compilation':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/developer/compilation
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../../libs/typescript/graphics/iconography
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/nx-cpp':
+        specifier: workspace:*
+        version: link:../cpp
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
@@ -8131,6 +8137,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.2.0-dev.20261217.1
+      which:
+        specifier: 'catalog:'
+        version: 7.0.0
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -8141,6 +8150,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@types/which':
+        specifier: 'catalog:'
+        version: 3.0.5
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)

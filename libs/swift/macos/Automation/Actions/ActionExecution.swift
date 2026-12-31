@@ -32,17 +32,6 @@ extension ActionStep {
         let position: Position
     }
 
-    struct PreparedStep {
-        var planned: PlannedStep
-        var activation: ApplicationSession.ActivationState?
-        var openedContainer: Int?
-        var landing: WindowLanding?
-        var resolution: StepOutcome.Resolved?
-        var revealed: StepOutcome.Scrolled?
-        var aimed: ElementReference?
-        var held: HeldContact?
-    }
-
     struct Execution<Timing: Clock<Duration>>: Editable, Sendable {
         private(set) var step: ActionStep
         let session: ApplicationSession
@@ -54,6 +43,7 @@ extension ActionStep {
             routes = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
             (self.step, self.session, self.records, self.environment) = (step, session, records, environment)
             try AutomationError.require(step.from != .source && !routes.isEmpty, .undelivered(routes: []))
+            try step.requireTiming(environment.policy.inputTiming)
         }
 
         var policy: ActionPolicy { environment.policy }
@@ -73,33 +63,31 @@ extension ActionStep.Execution {
         try AutomationError.checkCancellation()
         switch step.action {
         case .arrange, .set(.rect), .select, .replace: try requireAccessibility()
-        case .press, .set, .copy, .input: ()
-        }
-        let held: ActionStep.HeldContact? =
-            switch step.action {
-            case .input(let input, let windows): try environment.contact(endedBy: input, on: step.target, in: windows, through: routes)
-            case .arrange, .press, .set, .copy, .select, .replace: nil
+        case .input(let input, let windows):
+            switch try environment.contact(endedBy: input, on: step.target, in: windows, through: routes) {
+            case let held?: return try await lifting(input, ending: held)
+            case nil where step.target == nil: return try await reaching(input.path.compactMap { $0.element })
+            case nil: ()
             }
-        return switch (step.action, step.target, held) {
-        case (.input(let input, _), _, let held?): try await lifting(input, ending: held)
-        case (.press(let name), let target?, _) where target.bound != nil && isAccessible:
+        case .press, .set, .copy: ()
+        }
+        return switch (step.action, step.target) {
+        case (.press(let name), let target?) where target.bound != nil && isAccessible:
             switch await Result(catching: { () async throws(AutomationError) in try await session.invoke(name, on: target) }) {
             case .success(let outcome): outcome.with { $0.route = .accessibility }
             case .failure(.unansweredMayHaveRun): ActionStep.StepOutcome(proof: .unanswered, route: .accessibility, tried: [.accessibility(.unansweredMayHaveRun)])
             case .failure(let failure): throw failure
             }
-        case (.arrange(let arrangement, let motion), let target?, _):
-            try await session.applyArrangement(arrangement, at: target, among: records, motion: motion, policy: policy, clock: environment.clock)
-        case (.set(let value), let target?, _) where target == clipboard: try await copied(.text(value: AutomationError.require(value.text, or: .invalidValue(value))))
-        case (.copy(let content), let target?, _) where target == clipboard: try await copied(content)
-        case (.copy, _, _): throw .refused
-        case (.input(let input, _), nil, nil): try await reaching(input.path.compactMap { point in point.element })
-        case (_, _, _): try await reaching([step.target].compactMap(\.self))
+        case (.arrange(let arrangement, let motion), let target?): try await session.applyArrangement(arrangement, at: target, among: records, motion: motion, policy: policy, clock: environment.clock)
+        case (.set(let value), let target?) where target == clipboard: try await copied(.text(value: AutomationError.require(value.text, or: .invalidValue(value))))
+        case (.copy(let content), let target?) where target == clipboard: try await copied(content)
+        case (.copy, _), (_, nil): throw .refused
+        case (_, let target?): try await reaching([target])
         }
     }
 
     func targeting(
-        _ target: ElementReference, delivering deliver: (ActionStep.PreparedStep, IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome
+        _ target: ElementReference, delivering deliver: (ActionStep.PlannedStep, IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
         try await session.requireReachable(control: target, window: nil)
         let budget = session.policy.limits.walk
@@ -108,17 +96,13 @@ extension ActionStep.Execution {
         case .success(let read):
             switch read.plan {
             case .opening(let action, let remaining): opening = (action, remaining)
-            default: return try await deliver(ActionStep.PreparedStep(planned: read, aimed: target), records)
+            default: return try await deliver(read.with { $0.aimed = target }, records)
             }
         case .failure(.disabled) where await session.isUnopenedMenuItem(target): opening = (nil, budget)
         case .failure(let failure): throw failure
         }
         try requireAccessibility()
-        let keeping =
-            switch step.action {
-            case .press: opening.action != nil
-            case .arrange, .set, .copy, .select, .replace, .input: false
-            }
+        let keeping = opening.action != nil && step.action.is(\.press)
         let ref = try AutomationError.require(await session.number(of: target), or: .notOpen(nearest: nil))
         return try await ActionStep.StepOutcome(
             session.presenting([ref], foreground: policy.foreground, by: opening.action, keeping: keeping, validating: opening.action == nil, clock: environment.clock) {
@@ -126,11 +110,12 @@ extension ActionStep.Execution {
                 let shown = try refreshed()
                 let planned = try await shown.plan(on: target, presented: opening.action != nil, menuBudget: opening.remaining)
                 let opened = keeping ? containers.last?.ref : nil
-                let isStanding = opened != nil && activation == nil
-                return try await deliver(
-                    ActionStep.PreparedStep(
-                        planned: isStanding ? ActionStep.PlannedStep(window: planned.window, plan: .proven(.unchanged, route: nil)) : planned, activation: activation, openedContainer: opened,
-                        aimed: target), shown.records)
+                let ready = opened != nil && activation == nil ? ActionStep.PlannedStep(window: planned.window, plan: .proven(.unchanged, route: nil)) : planned
+                return try await deliver(ready.with { result in
+                    result.activation = activation
+                    result.openedContainer = opened
+                    result.aimed = target
+                }, shown.records)
             })
     }
 
@@ -152,12 +137,13 @@ extension ActionStep.Execution {
                 })
         }
         try AutomationError.checkCancellation()
-        let plan = ActionStep.ExecutionPlan.posting(window: held.window.id, inputs: [input.along(samples)], readBack: ActionStep.ReadBack(of: input, observing: policy.observations))
+        let raised = Input(input.contact, along: samples, modifiers: held.modifiers, pacing: input.pacing)
+        let plan = ActionStep.ExecutionPlan.posting(window: held.window.id, inputs: [raised], readBack: ActionStep.ReadBack(of: input, observing: policy.observations))
         let aimed = step.aimed ?? held.target
         let receiver = await ApplicationSession.ActionTarget(window: held.host, control: aimed, container: session.container(of: aimed), placed: session.placements())
         let changes = session.channels.live.stream()
-        return try await ActionStep.Delivery(execution: self, target: receiver, foreign: held.receiver != session.instance.process).outcome(
-            of: ActionStep.PreparedStep(planned: ActionStep.PlannedStep(window: held.host, plan: plan), aimed: aimed, held: held), scroll: nil, amid: changes)
+        let prepared = ActionStep.PlannedStep(window: held.host, plan: plan, aimed: aimed, held: held)
+        return try await ActionStep.Delivery(execution: self, target: receiver, foreign: held.receiver != session.instance.process, prepared: prepared).outcome(scroll: nil, amid: changes)
     }
 
     private func reaching(_ targets: [ElementReference]) async throws(AutomationError) -> ActionStep.StepOutcome {
@@ -190,31 +176,27 @@ extension ActionStep.Execution {
         let initialContainer = await session.container(of: step.aimed)
         let changes = session.channels.live.stream()
         let scroll = try await scrolling()
-        func deliver(_ ready: ActionStep.PreparedStep, _ records: IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome {
+        func deliver(_ ready: ActionStep.PlannedStep, _ records: IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome {
             var prepared = ready
-            switch prepared.planned.plan {
+            switch prepared.plan {
             case .posting(let window, let inputs, .position(let area)) where step.aimed != nil && isAccessible:
-                prepared.planned.plan = .posting(window: window, inputs: inputs, readBack: .position(try await area.sampled()))
+                prepared.plan = .posting(window: window, inputs: inputs, readBack: .position(try await area.sampled()))
             default: ()
             }
-            let owner: pid_t? = try prepared.planned.window.flatMap { number throws(AutomationError) -> pid_t? in
-                switch records[id: number] {
-                case let listed?: listed.ownerPID
-                case nil: try AutomationError.catching { try session.connection.window(id: number, reading: []) }?.ownerPID
-                }
+            let owner = try AutomationError.catching {
+                try prepared.window.flatMap { number in try records[id: number] ?? session.connection.window(id: number, reading: []) }?.ownerPID
             }
             let foreign = owner.map { $0 != process } == true
             let targetContainer = await session.container(of: prepared.aimed) ?? initialContainer
             let receiver = ApplicationSession.ActionTarget(
-                window: (foreign ? prepared.landing?.host : nil) ?? prepared.planned.window, control: prepared.aimed, container: targetContainer, placed: placed)
-            return try await ActionStep.Delivery(execution: with { execution in execution.records = records }, target: receiver, foreign: foreign).outcome(
-                of: prepared, scroll: scroll?.area, amid: changes)
+                window: (foreign ? prepared.landing?.host : nil) ?? prepared.window, control: prepared.aimed, container: targetContainer, placed: placed)
+            return try await ActionStep.Delivery(execution: with { $0.records = records }, target: receiver, foreign: foreign, prepared: prepared).outcome(scroll: scroll?.area, amid: changes)
         }
         return switch (step.action, step.target, scroll?.plan) {
-        case (_, _, let plan?): try await deliver(ActionStep.PreparedStep(planned: plan, aimed: step.aimed), records)
+        case (_, _, let plan?): try await deliver(plan.with { $0.aimed = step.aimed }, records)
         case (.input(let input, let windows), nil, nil): try await pointing(input, in: windows, after: scroll?.area, delivering: deliver)
-        case (.press, let target?, _), (.set, let target?, _), (.select, let target?, _), (.replace, let target?, _), (.input, let target?, _): try await targeting(target, delivering: deliver)
-        case (.arrange, _, _), (.copy, _, _), (_, nil, _): throw .refused
+        case (_, let target?, _): try await targeting(target, delivering: deliver)
+        case (_, nil, nil): throw .refused
         }
     }
 }
@@ -252,38 +234,28 @@ extension ActionStep.Planner {
     }
 
     func approach(_ goal: Double) async throws(AutomationError) -> ActionStep.PlannedStep {
-        let start = try AutomationError.require(policy.stepLimit > 0 ? shown?.number : nil, or: .readBack(shown))
+        var value = try AutomationError.require(policy.stepLimit > 0 ? shown?.number : nil, or: .readBack(shown))
         let expected = expecting(.number(goal), before: shown)
-        return try await approach(goal, from: start, after: 0, expecting: expected)
-    }
-
-    private func approach(_ goal: Double, from value: Double, after steps: Int, expecting expected: ActionStep.ReadBack) async throws(AutomationError) -> ActionStep.PlannedStep {
-        switch steps {
-        case _ where AttributeScalar.number(value).states(.number(goal), within: increment): return planned(.proven(.value, route: steps == 0 ? nil : .accessibility))
-        case policy.stepLimit...: return planned(.answered(expected))
-        default:
-            let (next, stop) = try await adjust(from: value, toward: goal, isFirst: steps == 0, expecting: expected)
-            return switch stop {
-            case let stop?: stop
-            case nil: try await approach(goal, from: next, after: steps + 1, expecting: expected)
-            }
-        }
-    }
-
-    private func adjust(from value: Double, toward goal: Double, isFirst: Bool, expecting expected: ActionStep.ReadBack) async throws(AutomationError) -> (value: Double, stop: ActionStep.PlannedStep?)
-    {
-        do throws(AccessibilityError) {
+        var count = 0
+        var observing = false
+        func advance() async throws(AccessibilityError) -> Double? {
             try AccessibilityError.checkCancellation()
+            observing = false
             try await element.action(value < goal ? .increment : .decrement)()
-        } catch where error.cause == .unansweredMayHaveRun { return (value, planned(.uncertain(expected))) } catch where isFirst { throw AutomationError(error) } catch where error.cause == .cancelled
-        { return (value, planned(.proven(.unanswered), observationFailure: AutomationError([.readBack(.number(value)), .cancelled]))) } catch {
-            return (value, planned(.answered(expected), [.accessibility(AutomationError(error))]))
+            count += 1
+            observing = true
+            return try await element.attribute(attribute)().scalar?.number
         }
         do throws(AccessibilityError) {
-            let next = try await element.attribute(attribute)().scalar?.number
-            let closer = next.flatMap { abs(goal - $0) < abs(goal - value) ? $0 : nil }
-            return (closer ?? value, closer == nil ? planned(.answered(expected)) : nil)
-        } catch { return (value, planned(.answered(expected), observationFailure: AutomationError(error))) }
+            var matched: Bool { AttributeScalar.number(value).states(.number(goal), within: increment) }
+            while !matched, count < policy.stepLimit, let next = try await advance(), abs(goal - next) < abs(goal - value) { value = next }
+            try AccessibilityError.require(matched || !Task.isCancelled, .cancelled)
+            return planned(matched ? .proven(.value, route: count == 0 ? nil : .accessibility) : .answered(expected))
+        } catch where !observing && error.cause == .unansweredMayHaveRun { return planned(.uncertain(expected)) } catch where count == 0 { throw AutomationError(error) } catch
+            where error.cause == .cancelled
+        { return planned(.proven(.unanswered), observationFailure: AutomationError([.readBack(.number(value)), .cancelled])) } catch {
+            return observing ? planned(.answered(expected), observationFailure: AutomationError(error)) : planned(.answered(expected), [.accessibility(AutomationError(error))])
+        }
     }
 
     // --- [TEXT_SELECTION]

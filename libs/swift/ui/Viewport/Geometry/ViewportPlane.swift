@@ -48,9 +48,9 @@ public struct ViewportPlane: Equatable, Sendable {
         try RenderingError.require(planes.count <= limit, .capacity(planes.count, limit: limit))
         try RenderingError.require(tolerance.isFinite, .parameters)
         var cut = viewport_cut()
-        (cut.count, cut.notched) = (UInt32(planes.count), isNotched ? 1 : 0)
+        cut.notched = isNotched ? 1 : 0
         let records = try planes.map { plane throws(RenderingError) in try plane.record(from: origin) }
-        withUnsafeMutableBytes(of: &cut.planes) { target in records.withUnsafeBytes { bytes in unsafe target.copyMemory(from: bytes) } }
+        cut.count = try unsafe RecordLayout.copying(records.span, into: &cut.planes)
         return viewport_section(camera: view, cut: cut, tolerance: max(0, tolerance))
     }
 }

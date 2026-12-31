@@ -219,7 +219,7 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]] MEANING("Draws from coverage, pressure and lean, and optional stroke places, in the stated medium. Deposits and contacts feed a step of a painting") size_t vector_deposit_plan(
-    const vector_deposit* _Nonnull deposit, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const vector_deposit* _Nonnull deposit, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

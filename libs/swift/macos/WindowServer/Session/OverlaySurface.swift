@@ -1,3 +1,4 @@
+internal import AccessibilityControl
 public import AppKit
 public import CoreGraphics
 public import Desktop
@@ -21,6 +22,7 @@ public import QuartzCore
         frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, tags: WindowTags = [.floating, .ignoreEvents],
         colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
+        try WindowServerError.require(backingScale.isFinite && backingScale > 0, .invalidValue(.number(backingScale)))
         let connection = try ServerTransport.connectionID(connectionID)
         let (create, release) =
             switch (unsafe SLSNewWindow, SLSReleaseWindow) {
@@ -48,6 +50,7 @@ public import QuartzCore
 
     public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, alongside operations: [WindowTransactionOperation] = [], synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
+        try WindowServerError.require(scale.isFinite && scale > 0, .invalidValue(.number(scale)))
         switch (frame.size, layer.contentsScale) {
         case (nextFrame.size, scale) where frame.origin == nextFrame.origin: try commit(operations, synchronous: synchronous)
         case (nextFrame.size, scale) where Self.capabilities.contains(.windowMove):
@@ -92,7 +95,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
             unsafe SLSNewWindow != nil && SLSReleaseWindow != nil && CGSNewRegionWithRect != nil && SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable()
                 && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
-        case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
+        case .glassVariant: hasGlassVariant()
         case .sdfLayer: isSDFLayerAvailable()
         case .backdrop: isBackdropLayerAvailable() && [#selector(getter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.scale)].allSatisfy(CABackdropLayer.instancesRespond(to:))
         case .backdropLuminance:
@@ -139,7 +142,7 @@ extension CATransaction {
 }
 
 extension NSGlassEffectView {
-    private static let variantRange = 0...21
+    package nonisolated static let variantRange = 0...21
 
     public var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
 

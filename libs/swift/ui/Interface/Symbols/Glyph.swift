@@ -6,15 +6,16 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct Glyph: View {
     @Init(.ignore) @Environment(\.font) private var font
     @Init(.ignore) @Environment(\.fontResolutionContext) private var fontContext
-    @Init(.ignore) @Environment(\.theme.glyphSize) private var themeSize
+    @Init(.ignore) @Environment(\.configuredTheme.typography.body) private var bodyFont
+    @Init(.ignore) @Environment(\.configuredTheme.glyphSize) private var themeSize
 
     @Init(.public, label: "_") private let source: SymbolSource
     @Init(.public, default: nil) private let size: CGFloat?
     @Init(.public, default: nil) private let label: Text?
 
     public var body: some View {
-        let size = size ?? themeSize
-        let font = font ?? .body
+        let size = size?.positiveFinite ?? themeSize?.positiveFinite
+        let font = font ?? bodyFont
         let symbolFont = size.map(font.pointSize) ?? font
         let side = size ?? font.resolve(in: fontContext).pointSize
         Group {

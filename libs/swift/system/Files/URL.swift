@@ -81,12 +81,18 @@ extension URL {
         }
         func stage() throws(Errno) -> FilePath? { try staged.status(followingLinks: false, relativeTo: directory)?.identity == identity ? staged : nil }
         do {
-            let owner = OwnedFileDescriptor(file)
-            _ = try file.writeAll(data)
-            _ = try fileCall(retryingInterrupts: true) { fchmod(file.rawValue, permissions.rawValue) }
-            try durability.flushes.file.forEach { flush throws(Errno) in try synchronize(file, flush) }
-            try owner.close()
-            try Errno.require(try Place(of: request) == place && directory.stat().identity == place.folder, .resourceBusy)
+            let temporary = folder.pushing(staged)
+            try FileError.withCleanup { () throws(FileError) in
+                try FileError.catching(at: temporary) {
+                    _ = try file.writeAll(data)
+                    _ = try fileCall(retryingInterrupts: true) { fchmod(file.rawValue, permissions.rawValue) }
+                    try durability.flushes.file.forEach { flush throws(Errno) in try synchronize(file, flush) }
+                }
+            } cleanup: { () throws(FileError) in
+                try FileError.catching(at: temporary) { try OwnedFileDescriptor(file).close() }
+            }
+            let matches = try Place(of: request) == place && directory.stat().identity == place.folder && name.status(followingLinks: false, relativeTo: directory)?.identity == place.occupant
+            try Errno.require(matches, .resourceBusy)
             try rename(Errno.require(stage(), or: .resourceBusy), name, directory, place.occupant == nil ? .exclusive : [])
         } catch {
             let left = FileError.failure { () throws(FileError) in try FileError.catching(at: folder.pushing(staged)) { try stage()?.unlink(relativeTo: directory) } }
@@ -124,7 +130,12 @@ extension URL {
                         refused.append((file, Result { () throws(FileError) -> Stat? in try FileError.ifPresent(file) { () throws(any Error) -> Stat in throw error } }))
                         return true
                     }
-                    return entries?.compactMap { entry in entry as? URL } ?? []
+                    switch entries {
+                    case let contents?: return contents.compactMap { entry in entry as? URL }
+                    case nil:
+                        _ = try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil)
+                        throw FileError.system(.ioError, at: try localPath)
+                    }
                 } ?? []
             case nil: try FileError.ifPresent(self) { try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
             }

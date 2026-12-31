@@ -49,7 +49,7 @@ typedef struct field_type {
     const char* name;
     uint32_t size MEANING("Bytes of its record");
     uint32_t derived MEANING("1 for a field that varies with the fields it reads and with nothing else");
-    const field_member* _Nullable members;
+    const field_member* _Nullable COUNTED_BY(member_count) members;
     size_t member_count;
     uint32_t (*_Nullable constant
         MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. Asked once every field it reads is, with what each of them gives in the order of its "
@@ -70,7 +70,7 @@ typedef struct field_node {
     uint32_t type RECORD(field_kind) MEANING("A field_kind, or field_kind_added and up for the types a library adds");
     uint32_t control_count;
     const void* record;
-    const field_control* _Nullable controls MEANING("Controls of this record that follow fields before it");
+    const field_control* _Nullable COUNTED_BY(control_count) controls MEANING("Controls of this record that follow fields before it");
 } field_node;
 
 typedef struct field_measurement {
@@ -80,15 +80,15 @@ typedef struct field_measurement {
 } field_measurement;
 
 typedef struct field_graph {
-    const field_node* _Nullable fields MEANING("In an order where each reads those before it alone");
+    const field_node* _Nullable COUNTED_BY(field_count) fields MEANING("In an order where each reads those before it alone");
     size_t field_count;
-    const field_control* _Nullable controls MEANING("Controls of the caller's record");
+    const field_control* _Nullable COUNTED_BY(control_count) controls MEANING("Controls of the caller's record");
     size_t control_count;
-    const uint32_t* _Nullable results MEANING("Numbers of the fields a caller reads itself, each once");
+    const uint32_t* _Nullable COUNTED_BY(result_count) results MEANING("Numbers of the fields a caller reads itself, each once");
     size_t result_count;
-    const field_type* _Nullable added MEANING("Types a library adds, in the order its evaluator lists them after the shared ones");
+    const field_type* _Nullable COUNTED_BY(added_count) added MEANING("Types a library adds, in the order its evaluator lists them after the shared ones");
     size_t added_count;
-    const field_measurement* _Nullable measurements MEANING("Distributions of the fields whose controls have knots at a share of the surface");
+    const field_measurement* _Nullable COUNTED_BY(measurement_count) measurements MEANING("Distributions of the fields whose controls have knots at a share of the surface");
     size_t measurement_count;
     packed_float2 extent MEANING("Width and height of the picture an effect lies on, in the lengths of its site, 0 where they are not known");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture");
@@ -152,7 +152,7 @@ static_assert(sizeof(field_made) == 24U && sizeof(field_list) == 24U && sizeof(f
                          "piece. No knots pass the level through") packed_float4
 field_response_at(field_response response, packed_float4 level);
 
-[[gnu::nothrow]] const field_type* field_kind_type(field_kind kind);
+[[gnu::nothrow]] MEANING("Shared layout for a field kind, null for none or a library-defined type") const field_type* _Nullable field_kind_type(field_kind kind);
 
 [[gnu::nothrow]] MEANING("Lays a graph out as one chain and settles the controls that are the same everywhere. A null storage asks whether it fits one and in how many steps, 0 where nothing varies, "
                          "and makes no rows and lays out no bytes. Writes every destination given or, on any refusal, none") field_lowered

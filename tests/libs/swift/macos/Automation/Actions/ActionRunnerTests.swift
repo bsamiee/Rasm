@@ -1,7 +1,6 @@
 internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
-internal import Foundation
 internal import System
 internal import TestSupport
 internal import Testing
@@ -28,7 +27,7 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
     private func performed(
         _ count: Int, batch: ActionPolicy.Batch = .sequential, standing: [CGWindowID] = [], attempting attempt: (Int) async -> ApplicationSession.BatchEntry
     ) async throws -> (outcomes: [Result<ActionStep.StepOutcome, AutomationError>], stepped: [Int], drains: Int) {
-        let steps = try (0..<count).map { ref in try JSONDecoder().decode(ActionStep.self, from: Data(#"{"_tag":"press","at":\#(ref)}"#.utf8)) }
+        let steps = try (0..<count).map { ref in try ActionStep.press(.control(ref)) }
         let (stepped, drained) = (Recorded<Int>(), Recorded<Void>())
         let result = await ApplicationSession.BatchEntry.perform(
             steps, batch: batch, stepping: stepped.append, attempting: { index, _ in await attempt(index) }, closed: { false },

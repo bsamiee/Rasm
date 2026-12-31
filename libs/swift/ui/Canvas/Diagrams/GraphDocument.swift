@@ -13,8 +13,10 @@ internal import SwiftUI
     func attached(to model: Binding<GraphModel<NodeID, PortID, EdgeID, PortKind>>, _ viewport: Binding<CanvasViewport>, limits: CanvasLimits, undoManager next: UndoManager?) -> Self {
         inputs = (model, viewport, limits)
         switch undoManager {
-        case let previous? where previous !== next: previous.removeAllActions(withTarget: self)
-        case .some, nil: ()
+        case let previous where previous !== next:
+            previous?.removeAllActions(withTarget: self)
+            endNudge()
+        default: ()
         }
         undoManager = next
         return self
@@ -22,6 +24,8 @@ internal import SwiftUI
 
     func detach() {
         undoManager?.removeAllActions(withTarget: self)
+        endNudge()
+        undoManager = nil
         inputs = nil
     }
 
@@ -65,7 +69,11 @@ internal import SwiftUI
         }
     }
 
-    func endNudge() { nudged = nil }
+    @discardableResult func endNudge(on key: KeyEquivalent? = nil) -> Bool {
+        let released = nudged.map { key == nil || $0.key == key } == true
+        nudged = released ? nil : nudged
+        return released
+    }
 
     private func replace(with next: GraphModel<NodeID, PortID, EdgeID, PortKind>) -> GraphModel<NodeID, PortID, EdgeID, PortKind>? {
         let previous = inputs?.model.wrappedValue
@@ -76,7 +84,7 @@ internal import SwiftUI
 
 @MainActor final class GraphArrangement<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable> {
     private var routed: (revision: GraphRevision, style: GraphStyle.Edge, requests: GraphRouteRequests<EdgeID>, bounds: CGRect?)?
-    private var mapped: (revision: GraphRevision, highlighted: Set<NodeID>, nodes: [(frame: CGRect, highlighted: Bool)])?
+    private var mapped: (revision: GraphRevision, highlighted: Set<NodeID>, layers: (plain: [CGRect], highlighted: [CGRect]))?
 
     func routes(of model: GraphModel<NodeID, PortID, EdgeID, PortKind>, edgeStyle: GraphStyle.Edge) -> (requests: GraphRouteRequests<EdgeID>, bounds: CGRect?) {
         let held = routed.flatMap { $0.revision === model.revision && $0.style == edgeStyle ? $0 : nil }
@@ -85,14 +93,18 @@ internal import SwiftUI
         return (current.requests, current.bounds)
     }
 
-    func map(of model: GraphModel<NodeID, PortID, EdgeID, PortKind>) -> [(frame: CGRect, highlighted: Bool)] {
+    func map(of model: GraphModel<NodeID, PortID, EdgeID, PortKind>) -> (plain: [CGRect], highlighted: [CGRect]) {
         let highlighted = model.pinnedNodes.union(model.selection)
-        let nodes =
-            mapped.flatMap { $0.revision === model.revision && $0.highlighted == highlighted ? $0.nodes : nil } ?? model.focusableNodes.compactMap { id in
-                model.node(for: id).map { (frame: $0.frame, highlighted: highlighted.contains(id)) }
-            } + model.groups.filter(\.isCollapsed).compactMap { group in model.groupBounds(for: group).map { (frame: $0, highlighted: !group.memberNodeIDs.isDisjoint(with: highlighted)) } }
-        mapped = (model.revision, highlighted, nodes)
-        return nodes
+        switch mapped {
+        case let held? where held.revision === model.revision && held.highlighted == highlighted: return held.layers
+        case .some, nil:
+            let nodes =
+                model.focusableNodes.compactMap { id in model.node(for: id).map { (frame: $0.frame, highlighted: highlighted.contains(id)) } }
+                + model.groups.filter(\.isCollapsed).compactMap { group in model.groupBounds(for: group).map { (frame: $0, highlighted: !group.memberNodeIDs.isDisjoint(with: highlighted)) } }
+            let layers = GraphOverview.layers(of: nodes)
+            mapped = (model.revision, highlighted, layers)
+            return layers
+        }
     }
 }
 

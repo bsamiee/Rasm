@@ -137,8 +137,7 @@ static_assert(sizeof(imaging_picture_repair) == 180U && alignof(imaging_picture_
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_repair_plan(
-    const imaging_picture_repair* _Nonnull repair, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_repair_plan(const imaging_picture_repair* _Nonnull repair, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

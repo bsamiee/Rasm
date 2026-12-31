@@ -50,7 +50,9 @@ struct UserActivityTests {
         status: IOReturn, id: IOPMAssertionID
     ) {
         let declarations = Declarations((status, id))
-        #expect(throws: HostError.self) { _ = try declarations.activity() }
+        let query = HostQuery.sleepAssertion("tests")
+        let expected = status == kIOReturnSuccess ? HostError.absent(query) : .mach(query, MachStatus(status))
+        #expect(throws: expected) { _ = try declarations.activity() }
         expectNoDifference(declarations.released.elements, [])
     }
 

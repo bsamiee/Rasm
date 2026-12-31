@@ -22,14 +22,19 @@ public import SwiftUI
 }
 
 @MainActor private final class WindowStyling {
-    var chrome = WindowChromeConfiguration() { didSet { window?.apply(chrome) } }
+    var chrome: WindowChromeConfiguration? { didSet { apply() } }
     private weak var window: NSWindow?
     private var buttonReplacements: NSKeyValueObservation?
 
     func follow(_ next: NSWindow?) {
         window = next
-        buttonReplacements = next?.observe(\.styleMask, options: .initial) { [weak self] window, _ in
-            MainActor.assumeIsolated { window.apply(self?.chrome ?? WindowChromeConfiguration(managedButtons: [])) }
+        buttonReplacements = next?.observe(\.styleMask, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.apply() } }
+    }
+
+    private func apply() {
+        switch chrome {
+        case let chrome?: window?.apply(chrome)
+        case nil: ()
         }
     }
 }
@@ -46,14 +51,20 @@ private struct WindowChromeModifier: ViewModifier {
 
 extension NSWindow {
     fileprivate func apply(_ chrome: WindowChromeConfiguration) {
-        titlebarAppearsTransparent = chrome.titlebarAppearsTransparent ?? titlebarAppearsTransparent
-        titleVisibility = chrome.titleVisibility ?? titleVisibility
-        isMovableByWindowBackground = chrome.isMovableByWindowBackground ?? isMovableByWindowBackground
-        allowsToolTipsWhenApplicationIsInactive = chrome.allowsToolTipsWhenApplicationIsInactive ?? allowsToolTipsWhenApplicationIsInactive
-        toolbarStyle = chrome.toolbarStyle ?? toolbarStyle
-        hasShadow = chrome.hasShadow ?? hasShadow
-        isOpaque = chrome.isOpaque ?? isOpaque
-        ignoresMouseEvents = chrome.ignoresMouseEvents ?? ignoresMouseEvents
+        func assign<Value: Equatable>(_ key: ReferenceWritableKeyPath<NSWindow, Value>, _ value: Value?) {
+            switch value {
+            case let value? where self[keyPath: key] != value: self[keyPath: key] = value
+            case .some, nil: ()
+            }
+        }
+        assign(\.titlebarAppearsTransparent, chrome.titlebarAppearsTransparent)
+        assign(\.titleVisibility, chrome.titleVisibility)
+        assign(\.isMovableByWindowBackground, chrome.isMovableByWindowBackground)
+        assign(\.allowsToolTipsWhenApplicationIsInactive, chrome.allowsToolTipsWhenApplicationIsInactive)
+        assign(\.toolbarStyle, chrome.toolbarStyle)
+        assign(\.hasShadow, chrome.hasShadow)
+        assign(\.isOpaque, chrome.isOpaque)
+        assign(\.ignoresMouseEvents, chrome.ignoresMouseEvents)
         chrome.managedButtons.union(chrome.hiddenButtons).union(chrome.disabledButtons).forEach { kind in
             let button = standardWindowButton(kind)
             button?.isHidden = chrome.hiddenButtons.contains(kind)

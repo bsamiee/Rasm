@@ -26,7 +26,16 @@ internal import MemberwiseInit
 }
 
 extension BindingLink<KeyChord> { func resolved(on layouts: [KeyboardLayout]) throws(KeyboardError) -> BindingLink<SystemShortcut> { try assigning(command, to: trigger.shortcut(on: layouts)) } }
-extension BindingLink<SystemShortcut> { var requiresWindow: Bool { command.requiresTargetWindow(shiftHeld: trigger.modifiers.contains(.shift)) } }
+extension BindingLink<SystemShortcut> {
+    var requiresWindow: Bool { command.requiresTargetWindow(shiftHeld: trigger.modifiers.contains(.shift)) }
+
+    var openedSlot: Int? {
+        switch command {
+        case .switcher(.open(let slot)) where !trigger.modifiers.isEmpty: slot
+        default: nil
+        }
+    }
+}
 
 public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
     public let bindings: [BindingLink<Trigger>]
@@ -42,10 +51,10 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
 extension BindingStore<SystemShortcut> {
     func link(matching pressed: SystemShortcut) -> BindingLink<SystemShortcut>? { bindings.first { link in link.trigger.matches(pressed) } }
 
-    func switcher(openedBy pressed: SystemShortcut) -> (link: BindingLink<SystemShortcut>, slot: Int)? {
-        let forward = SystemShortcut(keyCode: pressed.keyCode, modifiers: pressed.modifiers.subtracting([.shift]), capsLock: pressed.capsLock)
-        return (link(matching: pressed) ?? (pressed.modifiers.contains(.shift) ? link(matching: forward) : nil)).flatMap { link in
-            link.command.openedSlot.flatMap { slot in link.trigger.modifiers.isEmpty ? nil : (link, slot) }
-        }
+    func switcherMatch(for pressed: SystemShortcut) -> (direct: BindingLink<SystemShortcut>?, opening: (link: BindingLink<SystemShortcut>, slot: Int)?) {
+        let direct = link(matching: pressed)
+        let modifiers = pressed.modifiers
+        let winner = direct ?? (modifiers.contains(.shift) ? link(matching: SystemShortcut(keyCode: pressed.keyCode, modifiers: modifiers.subtracting([.shift]), capsLock: pressed.capsLock)) : nil)
+        return (direct, winner.flatMap { link in link.openedSlot.map { slot in (link, slot) } })
     }
 }

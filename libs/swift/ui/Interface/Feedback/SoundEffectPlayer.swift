@@ -42,16 +42,17 @@ public actor SoundEffectPlayer {
     }
 
     isolated deinit {
-        [configurationChange].compactMap(\.self).forEach { NotificationCenter.default.removeObserver($0) }
-        voices.indices.forEach { voices[$0].stop() }
+        configurationChange.map { NotificationCenter.default.removeObserver($0) }
+        stopAll()
     }
 
     // --- [PLAYBACK]
 
     public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: Motion.Policy = .system, isContent: Bool = false) async throws(InterfaceError) {
-        switch (policy, isContent || playsInterfaceSounds()) {
-        case (.disabled, _), (_, false): ()
-        case (.system, true), (.reduced, true): try await performPlay(source, volume: volume, pan: pan)
+        switch policy {
+        case .disabled: ()
+        case _ where isContent || playsInterfaceSounds(): try await performPlay(source, volume: volume, pan: pan)
+        case .system, .reduced: ()
         }
     }
 
@@ -179,8 +180,9 @@ public actor SoundEffectPlayer {
 
     private func frameCount(of source: SoundSource, frames: Double, at rate: Double) throws(InterfaceError) -> AVAudioFrameCount {
         switch AVAudioFrameCount(exactly: frames) {
-        case let count? where count > 0 && frames <= (maximumDuration / .seconds(1) * rate).rounded(.up): count
-        case .some, nil: throw frames > 0 ? InterfaceError.soundDuration(source, limit: maximumDuration) : .invalidSound(source)
+        case _ where rate.positiveFinite == nil || frames <= 0: throw InterfaceError.invalidSound(source)
+        case let count? where frames <= (maximumDuration / .seconds(1) * rate).rounded(.up): count
+        case .some, nil: throw InterfaceError.soundDuration(source, limit: maximumDuration)
         }
     }
 }

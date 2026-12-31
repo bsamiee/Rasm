@@ -23,10 +23,8 @@ internal import ShadingLayout
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 30)
     public var changes: EffectChanges<Datamosh>? = nil
 
-    public var drivers: EffectDriver {
-        let given: [EffectDriver?] = [older?.drivers, motion?.drivers, drag?.drivers, .clock]
-        return EffectDriver(members.map(\.part.drivers) + given.compactMap(\.self))
-    }
+    public var drivers: EffectDriver { [.clock, older?.drivers ?? [], members.map(\.part).drivers, motions.values.drivers] }
+    public var authoredColors: [EffectColor] { members.map(\.part).authoredColors + motions.values.authoredColors + (older?.authoredColors ?? []) }
 
     private var motions: [imaging_codec_role: PictureMotion] {
         let stated: [imaging_codec_role: PictureMotion?] = [.motion: motion, .drag: drag]

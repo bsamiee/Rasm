@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CustomDump
@@ -44,8 +43,9 @@ private func occupying(_ url: URL, _ body: () async throws -> Void) async throws
     defer { extendLifetime(claim) }
     try #require(try claim.descriptor.tryLock(.exclusive))
     let owner = try await ServerBootstrap(group: group).serverChannelOption(.backlog, value: 1).serverChannelOption(.autoRead, value: false).bind(unixDomainSocketPath: path).get()
+    defer { await withTaskCancellationShield { _ = await Result { try await owner.close() } } }
     let queued = try await ClientBootstrap(group: group).connect(unixDomainSocketPath: path).get()
-    defer { await withTaskCancellationShield { await [queued, owner].async.forEach { channel in _ = await Result { try await channel.close() } } } }
+    defer { await withTaskCancellationShield { _ = await Result { try await queued.close() } } }
     try await body()
 }
 
@@ -156,14 +156,24 @@ private func sorted(_ line: String?) throws -> String? {
     @Test func aPeerRefusedDuringShutdownReadsItsEndWithoutAnotherArrival() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "race.sock")
         let ready = Deferred<Void, Never>()
-        let server = Task { try await Server(on: .socket(url), configuration: .init(maxConnections: 1), onReady: { ready.resolve() }) { (request: SocketRequest) in request.response }.run() }
-        defer { server.cancel() }
+        let dropped = Deferred<JSONRPCError, Never>()
+        let server = Task {
+            try await Server(on: .socket(url), configuration: .init(maxConnections: 1), onReady: { ready.resolve() }, onDrop: { error in dropped.resolve(error) }) { (request: SocketRequest) in
+                request.response
+            }.run()
+        }
+        defer {
+            server.cancel()
+            _ = await server.result
+        }
         try await ready.value()
         try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { admitted in
             try await admitted.send(ping())
             let answer = try await admitted.next()
             expectNoDifference(try sorted(answer), pong())
             try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { refused in
+                let rejection = try await dropped.value()
+                #expect(rejection.is(\.atCapacity))
                 server.cancel()
                 let end = try await refused.next()
                 expectNoDifference(end, nil)

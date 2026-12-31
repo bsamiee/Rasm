@@ -1,5 +1,6 @@
 internal import Containers
 public import Effects
+internal import Encoding
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -23,18 +24,23 @@ internal import simd
             }
         }
 
-        fileprivate var paired: (any MTLTexture)? {
-            switch self {
-            case .positions(_, let depths): depths
-            case .depths: nil
-            }
-        }
-
         func bound<Role: Hashable>(_ positions: Role, _ depths: Role) -> [Role: any MTLTexture] {
             switch self {
             case .positions(let texture, _): [positions: texture]
             case .depths(let texture): [depths: texture]
             }
+        }
+
+        func requireGrid(over target: (any MTLTexture)? = nil) throws(RenderingError) {
+            let (positions, depth): ((any MTLTexture)?, (any MTLTexture)?) =
+                switch self {
+                case .positions(let positions, let depths): (positions, depths)
+                case .depths(let depths): (nil, depths)
+                }
+            try RenderingError.requireMatchingExtent([positions, depth].compactMap(\.self), target ?? texture)
+            try positions?.requireFormat(.rgba16Float, .rgba32Float)
+            try depth?.requireFormat(.r32Float, .depth32Float)
+            try RenderingError.require(texture.allows(.shaderRead) && depth?.allows(.shaderRead) != false, .textureUsage(.shaderRead))
         }
     }
 
@@ -46,13 +52,13 @@ internal import simd
         public var scene: Points? = nil
     }
 
-    public var points: Points
+    public let points: Points
     public var normals: (any MTLTexture)? = nil
     public var identities: (any MTLTexture)? = nil
     public var tint: (any MTLTexture)? = nil
     public var color: (any MTLTexture)? = nil
 
-    public var camera: ViewportCamera
+    public let camera: ViewportCamera
     public var cuts: [ViewportPlane] = []
 }
 
@@ -63,36 +69,38 @@ extension ViewportSurfaces {
 
     var views: (local: shading_camera_view, whole: shading_camera_view) {
         get throws(RenderingError) {
-            try RenderingError.requireMatchingExtent([points.paired].compactMap(\.self), points.texture)
+            try points.requireGrid()
+            try RenderingError.requireMatchingExtent([normals, identities].compactMap(\.self), points.texture)
+            try identities?.requireFormat(.rg32Uint)
+            try normals?.requireFormat(.rgba16Float, .rgba32Float, .rgba8Snorm, .rgba16Snorm)
             return try camera.views(over: points.texture.extent)
         }
     }
 
     public func withDepths(@ListBuilder<Pass> _ draw: @escaping @Sendable (Self, any MTLTexture) throws(RenderingError) -> [Pass]) throws(RenderingError) -> [Pass] {
-        switch points {
+        try points.requireGrid()
+        return switch points {
         case .positions(_, let depths?), .depths(let depths): try draw(self, depths)
         case .positions(let positions, nil):
             [
                 .transient(.plane(.depth32Float, over: positions.extent, usage: [.renderTarget, .shaderRead]), label: "Viewport.Depth") { depths throws(RenderingError) in
-                    try camera.depths(of: positions, into: depths)
-                    try draw(placed(at: .positions(positions, depths: depths)), depths)
+                    let paired = Self(points: .positions(positions, depths: depths), normals: normals, identities: identities, tint: tint, color: color, camera: camera, cuts: cuts)
+                    let children = try draw(paired, depths)
+                    children.isEmpty ? [] : [try camera.depths(of: positions, into: depths)] + children
                 }
             ]
         }
     }
 
-    private func placed(at points: Points) -> Self {
-        var surfaces = self
-        surfaces.points = points
-        return surfaces
-    }
-
     func reading() -> [Pass.Plan.Role: Pass.Plan.Resource?] { reading([viewport_surface_role: (any MTLTexture)?]()) }
 
     func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [Pass.Plan.Role: Pass.Plan.Resource?] {
-        let beside: [viewport_surface_role: (any MTLTexture)?] = [.normals: normals, .identities: identities]
-        let surface = points.bound(viewport_surface_role.positions, .depths).merging(beside.compactMapValues(\.self)) { points, _ in points }
-        return Pass.Plan.Role.numbered(surface).merging(Pass.Plan.Role.numbered(own.compactMapValues(\.self))) { surface, _ in surface }.mapValues { texture in .texture(texture) }
+        var surface = points.bound(viewport_surface_role.positions, .depths)
+        surface[.normals] = normals
+        surface[.identities] = identities
+        return Dictionary(
+            uniqueKeysWithValues: surface.map { role, texture in (Pass.Plan.Role(role), texture) } + own.compactMapValues(\.self).map { role, texture in (Pass.Plan.Role(role), texture) }
+        ).mapValues { texture in .texture(texture) }
     }
 
     func writing<Role: RawRepresentable<UInt32> & Hashable>(_ results: [Role: any MTLTexture]) -> [Pass.Plan.Role: Pass.Plan.Resource] {
@@ -109,7 +117,8 @@ extension ViewportSurfaces {
     }
 
     public func measured(_ reading: Reading, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        try measured(reading, hiding: reading.scene?.bound(.scene, .scene_depths) ?? [:], into: values)
+        try reading.scene?.requireGrid(over: values)
+        return try measured(reading, hiding: reading.scene?.bound(.scene, .scene_depths) ?? [:], into: values)
     }
 
     public func colored(
@@ -126,6 +135,7 @@ extension ViewportSurfaces {
 
     func measured(_ stated: Reading, hiding scenes: [viewport_measure_role: any MTLTexture], into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let measure = stated.measure
+        try RenderingError.require(none: viewport_measure.refusals(of: measure.reading == .light ? Double(stated.lamps.count) : 0, at: \.lamps))
         let shift = stated.lampOrigin.map { origin in origin - camera.origin } ?? .zero
         let lamps = try (measure.reading == .light ? stated.lamps : []).map { lamp throws(RenderingError) in try lamp.moved(by: shift).binding(on: values.device) }
         let start = stated.datum.map(camera.camera.scene) ?? SIMD3<Float>(measure.origin)
@@ -133,8 +143,11 @@ extension ViewportSurfaces {
         let record = try measure.with { record throws(RenderingError) in
             let isAimed = [.angle, .heading, .reflection, .height].contains(measure.reading) || SIMD3<Float>(measure.axis) != .zero
             record.axis = try isAimed ? measure.axis.unit() : measure.axis
-            let (axis, north) = (SIMD3<Float>(record.axis), SIMD3<Float>(measure.north))
-            record.north = try measure.reading == .heading ? packed_float3(north - simd_project(north, axis)).unit() : measure.north
+            let axis = SIMD3<Double>(SIMD3<Float>(measure.axis))
+            let north = SIMD3<Double>(SIMD3<Float>(measure.north))
+            record.north =
+                try measure.reading == .heading
+                ? packed_float3(SIMD3<Float>(RenderingError.require(ViewportPlane(origin: .zero, normal: axis, across: north)?.across, or: .unmet(.parameters)))) : measure.north
             record.origin = packed_float3(start)
             (record.camera, record.lamps) = (try view, UInt32(lamps.count))
         }
@@ -151,6 +164,8 @@ extension ViewportSurfaces {
     public func toned(
         _ tones: viewport_tone_table, by table: (any MTLTexture)? = nil, measuring values: (any MTLTexture)? = nil, colors: [SIMD4<Float>] = [], into picture: any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(none: viewport_identity.refusals(of: Double(colors.count), at: \.material))
+        try RenderingError.require(colors.allSatisfy(\.isFinite), .parameters)
         let record = try tones.with { record throws(RenderingError) in
             (record.camera, record.colors) = (try view, UInt32(colors.count))
             record.light = try SIMD3<Float>(tones.light) == .zero ? tones.light : tones.light.unit()
@@ -162,6 +177,8 @@ extension ViewportSurfaces {
     }
 
     public func lit(by light: any MTLTexture, from earlier: Self, as lighting: viewport_lighting, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.requireMatchingExtent([earlier.points.texture, earlier.identities].compactMap(\.self), light)
+        try earlier.identities?.requireFormat(.rg32Uint)
         let seen = try earlier.camera.measured(from: camera.origin).views(over: light.extent).local
         let record = try lighting.with { record throws(RenderingError) in (record.camera, record.light) = (try view, seen) }
         return try earlier.withDepths { _, depths in
@@ -184,13 +201,18 @@ extension ViewportSurfaces {
     public func occluded(
         _ occlusion: viewport_occlusion = .standard, over scene: (any MTLTexture)? = nil, bouncing light: (any MTLTexture)? = nil, writing results: [viewport_occlusion_role: any MTLTexture]
     ) throws(RenderingError) -> Pass.Plan {
+        let outputs: Set<viewport_occlusion_role> = [.shares, .open, .picture, .bounced]
+        try RenderingError.require(!results.isEmpty && outputs.isSuperset(of: results.keys), .requiredInput)
         let record = try occlusion.held.with { record throws(RenderingError) in (record.camera, record.filter.pixel) = (try view, camera.pixel) }
         let inputs: [viewport_occlusion_role: (any MTLTexture)?] = [.scene: scene, .light: light]
         return Pass.Plan(unsafe viewport_occlusion_plan, record, reading: reading(inputs), writing: writing(results), library: EffectLibrary.planLibrary)
     }
 
     public func shadowed(_ shadow: viewport_shadow = .contact, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        let record = try shadow.held.with { record throws(RenderingError) in (record.camera, record.sun) = (try view, try shadow.sun.unit()) }
+        let record = try shadow.held.with { record throws(RenderingError) in
+            (record.camera, record.sun) = (try view, try shadow.sun.unit())
+            record.up = try SIMD3<Float>(shadow.up) == .zero ? shadow.up : shadow.up.unit()
+        }
         return Pass.Plan(
             unsafe viewport_shadow_plan, record, reading: reading([viewport_shadow_role.scene: scene]), writing: writing([viewport_shadow_role.picture: picture]), library: EffectLibrary.planLibrary)
     }
@@ -211,6 +233,8 @@ extension ViewportSurfaces {
         moved objects: [reconstruction_object_motion] = [], seconds: Float? = nil, into picture: any MTLTexture, following stream: Pass.Plan.Stream
     ) throws(RenderingError) -> [Pass] {
         let (size, tile) = (picture.extent, camera.tile)
+        try RenderingError.requireMatchingExtent([points.texture, light, identifiers].compactMap(\.self), picture)
+        _ = try views
         let motion = try reconstruction_frame_motion(camera.camera, after: previous, over: tile?.whole ?? size, jitter: camera.jitter)
         let seen = tile.map { tile in motion.part(from: shading_kernel_origin(tile.origin), size: size) } ?? motion
         return try withDepths { surface, depths in
@@ -227,4 +251,6 @@ extension ViewportSurfaces {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static var storage: RecordStorage<Self> { measuredStorage } }
+extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let storage = measuredStorage }
+
+extension MTLTexture { func requireFormat(_ formats: MTLPixelFormat...) throws(RenderingError) { try RenderingError.require(formats.contains(pixelFormat), .pixelFormat(pixelFormat)) } }

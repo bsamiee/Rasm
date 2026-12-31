@@ -132,6 +132,7 @@ extension DarwinNotification.State {
     public static func changes() throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let token = try notification.observe { wake.yield() }
-        return wakes.readings { () -> Result<Self, HostError> in Result { () throws(HostError) in try Self(state: token.state()) } }
+        wake.onTermination = { _ in extendLifetime(token) }
+        return wakes.readings { [weak token] in Result { () throws(HostError) in try Self(state: HostError.require(token, or: .cancelled).state()) } }
     }
 }

@@ -148,7 +148,7 @@ public import SwiftUI
     }
 
     private func pieces(of pictures: [any MTLTexture], over extent: SIMD2<Int>, in frame: EffectFrame) throws(RenderingError) -> effect_pieces {
-        let pixel = Double(frame.pixelSize.width)
+        let pixel = Double(frame.pixelSpan)
         let spacing = (frame.points(spacing) / pixel).rounded()
         try RenderingError.require(extent.min() > 0 && extent.max() <= Int(Int32.max) && spacing.isFinite && pixel > 0, .parameters)
         let pixels = SIMD2(Float(extent.x), Float(extent.y))

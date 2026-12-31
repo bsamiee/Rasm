@@ -123,9 +123,7 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
             let (reply, now) = (unnumbered(setterReply(status)), try attempt.readback.get())
             #expect(attempt.stopped == (isAccepted ? nil : .refused(reply)))
             #expect(attempt.writes.map(\.acknowledgment) == [isAccepted ? .success(reply) : .failure(.refused(reply))])
-            let written: [any HIDConnection.Setting] = attempt.writes.flatMap(\.fields)
-            let fields: [Razer.Field] = written.compactMap { field in field as? Razer.Field }
-            #expect(fields == [.horizontalDPI])
+            #expect(attempt.writes.map(\.fields) as? [[Razer.Field]] == [[.horizontalDPI]])
             #expect([now.x, now.y] == [isAccepted ? 800 : 400, 1_200])
         }
         #expect(conversation.budgets == [0, 600, 600, 1_200, 1_200, 1_800, 1_800, 2_400].map { elapsed in .seconds(60) - .microseconds(elapsed) })
@@ -156,12 +154,20 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
         }
     }
 
+    @Test func aControlReplyCannotBeRequestedOnTheInterruptRoute() async throws {
+        try await Conversation(with: deathAdder()).open { connection in
+            let query = unnumbered("00 3F 00 00 00 07 04 85 @88 86 00")
+            let answer = HIDReport.Reply.answer(id: nil, length: 90, offset: 0, bytes: wire("02 3F"), mask: wire("FF FF"))
+            await #expect(throws: DeviceError.unsupportedRoute) { try await connection.exchange(query, matching: [answer], until: deadline) }
+        }
+    }
+
     @Test func anUnansweredSetterBlocksItsRepeatAcrossReopeningUntilItsOwnControlReply() async throws {
         let fixture = DeviceFixture()
         try await Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter.then { _ in fixture.clock.advance(by: .microseconds(100)) }], on: fixture).open { connection in
             let mouse = try connection.razer()
             let prior = try await mouse.dpi(until: deadline)
-            let edit = try await fixture.elapsing(.microseconds(300)) { try await mouse.setDPI(.init(x: 800), expecting: prior, until: fixture.clock.now + .milliseconds(1)) }
+            let edit = try await mouse.setDPI(.init(x: 800), expecting: prior, until: fixture.clock.now + .milliseconds(1))
             let attempt = try #require(edit.attempt)
             #expect(attempt.stopped == .deadline)
             #expect(attempt.writes.map(\.acknowledgment) == [.failure(.deadline)])

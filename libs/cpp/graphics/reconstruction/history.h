@@ -148,14 +148,12 @@ PRESET(reconstruction_frame_history, still) = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RECORD(reconstruction_history_role) size_t reconstruction_history_plan(
-    const reconstruction_frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(reconstruction_history_role) size_t reconstruction_history_plan(const reconstruction_frame_history* _Nonnull history, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]]
 MEANING("Leads a moving view over to a finished picture. While nothing changes, each frame adds its own light at the size of the picture, which takes the place of the cleaned one without a jump and "
         "ends at the true light") RECORD(reconstruction_refinement_role) size_t
-    reconstruction_refinement_plan(
-        const reconstruction_refinement* _Nonnull refinement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    reconstruction_refinement_plan(const reconstruction_refinement* _Nonnull refinement, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

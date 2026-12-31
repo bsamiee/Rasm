@@ -80,25 +80,26 @@ extension EdgeSnap.Candidate {
         policy: EdgeSnap.Policy = EdgeSnap.Policy()
     ) {
         let (bounds, usable) = (display.bounds, display.usableBounds)
-        let depth = { (edge: Direction) -> CGFloat in bounds.facing(edge).maxX - cursor.applying(edge.outward).x }
-        let position = { (edge: Direction) -> CGFloat in min(max((cursor.applying(edge.outward).y - usable.facing(edge).minY) / usable.facing(edge).height, 0), 1) }
+        let point = cursor.clamped(to: usable)
+        let position = { (edge: Direction) in edge.axis == .horizontal ? (point.y - usable.minY) / usable.height : (point.x - usable.minX) / usable.width }
+        let threshold = { (edge: Direction, fraction: CGFloat) in max(policy.snapThreshold, usable.size[keyPath: edge.axis.length] * fraction) }
         let reaches = { (edge: Direction, fraction: CGFloat) -> Bool in
             let reserved = edge == .up ? max(0, usable.minY - bounds.minY) / 2 : 0
-            return policy.edges.contains(edge) && depth(edge) <= max(policy.snapThreshold, usable.facing(edge).width * fraction, reserved)
+            let distance = bounds[keyPath: edge.coordinate] - (edge.axis == .horizontal ? cursor.x : cursor.y)
+            return policy.edges.contains(edge) && abs(distance) <= max(threshold(edge, fraction), reserved)
         }
         let crosses = { (edge: Direction) -> Bool in
             let (origin, point) = (bounds.facing(edge), cursor.applying(edge.outward))
-            let seam = max(policy.snapThreshold, usable.facing(edge).width * policy.seamStripFraction)
-            return depth(edge) <= seam && CGPoint(x: velocity.dx, y: velocity.dy).applying(edge.outward).x >= policy.seamCrossingVelocityThreshold
+            let seam = threshold(edge, policy.seamStripFraction)
+            return origin.maxX - point.x <= seam && CGPoint(x: velocity.dx, y: velocity.dy).applying(edge.outward).x >= policy.seamCrossingVelocityThreshold
                 && displays.contains { other in
                     let neighbor = other.bounds.facing(edge)
-                    return other.id != display.id && other.isUsable && abs(neighbor.minX - origin.maxX) <= seam && max(origin.minY, neighbor.minY) <= point.y
-                        && point.y <= min(origin.maxY, neighbor.maxY)
+                    return other.id != display.id && other.isUsable && abs(neighbor.minX - origin.maxX) <= seam && neighbor.minY <= point.y && point.y <= neighbor.maxY
                 }
         }
         let isEligible =
-            mode != .areas([]) && cursor.isFinite && display.isUsable && usable.isFiniteNonEmpty && Direction.allCases.allSatisfy { edge in depth(edge) >= 0 }
-            && !Direction.allCases.contains(where: crosses)
+            mode != .zones && mode != .areas([]) && cursor.isFinite && display.isUsable && usable.isFiniteNonEmpty && cursor.clamped(to: bounds) == cursor
+            && (displays.isEmpty || !Direction.allCases.contains(where: crosses))
         let snapped = { (edge: Direction, region: CGRect) in Self(displayID: display.id, edge: edge, region: region) }
         let corner = { (edge: Direction) -> Self? in
             switch position(edge) {

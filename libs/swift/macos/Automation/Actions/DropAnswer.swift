@@ -1,24 +1,17 @@
 internal import AppKit
-internal import CasePathsCore
+internal import CasePaths
+internal import ConcurrencyExtras
 internal import Concurrency
 internal import Containers
 internal import Encoding
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum DropAnswer: Equatable, Sendable {
+@CasePathable enum DropAnswer: Equatable, Sendable {
     case silent
     case open
     case refusing
     case settled(accepted: Bool)
-
-    var isSettled: Bool {
-        switch self {
-        case .settled: true
-        case .silent, .open, .refusing: false
-        }
-    }
 
     func hearing(_ notice: DragNotice) -> Self {
         switch (self, notice) {
@@ -67,27 +60,16 @@ extension ActionStep.Delivery {
         switch notices {
         case nil: return try await confirm()
         case let notices?:
-            let heard = Mutex(DropAnswer.silent)
             let listening = Task.immediate {
-                _ = await notices.first { notice in
-                    heard.withLock { answer in
-                        answer = answer.hearing(notice)
-                        return answer.isSettled
-                    }
-                }
+                var events = notices.makeAsyncIterator()
+                var answer = DropAnswer.silent
+                while !answer.is(\.settled), let notice = await events.next() { answer = answer.hearing(notice) }
+                return answer
             }
             let confirmed = await Result(catching: confirm)
-            let settled: Void? = await Task.withDeadline(in: heard.withLock(\.isSettled) ? .zero : environment.policy.inputTiming.settle, clock: environment.clock) { () async -> Void in
-                await withTaskCancellationHandler {
-                    await listening.value
-                } onCancel: {
-                    listening.cancel()
-                }
-            }
-            extendLifetime(settled)
+            _ = await Task.withDeadline(in: environment.policy.inputTiming.settle, clock: environment.clock) { await listening.cancellableValue }
             listening.cancel()
-            await listening.value
-            return try heard.withLock(\.self).deciding(confirmed).get()
+            return try await listening.value.deciding(confirmed).get()
         }
     }
 }

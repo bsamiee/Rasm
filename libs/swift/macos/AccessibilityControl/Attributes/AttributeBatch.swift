@@ -63,11 +63,11 @@ extension AXUIElement {
                 case (.success, let count?) where count > names.count: .malformed
                 default: nil
                 }
-            let slots = entries.map { Array($0) } ?? []
-            let fields = names.enumerated().map { index, name in
+            let slots = entries.map { AnySequence<AnyObject?>($0).makeIterator() }
+            let fields = names.map { name in
                 failure == .malformed
                     ? ElementSnapshot<AXElementHandle>.Field(name: name, observation: .malformed)
-                    : ElementSnapshot<AXElementHandle>.Field(name, answer: answer, raw: slots.indices.contains(index) ? slots[index] : nil, decoding: decoding)
+                    : ElementSnapshot<AXElementHandle>.Field(name, answer: answer, raw: slots?.next() ?? nil, decoding: decoding)
             }
             self.init(answer: answer, fields: fields, failure: failure)
         }
@@ -100,13 +100,12 @@ extension AXUIElement {
 
         package func answered() throws(AccessibilityError) -> Self {
             try failure?.raise()
-            try AccessibilityError.require(answer == .success || isRecovered, AccessibilityError(answer))
+            try AccessibilityError.require(answer == .success || isRecovered, answer.responseError())
             return self
         }
 
         package func isProtected() throws(AccessibilityError) -> Bool { try (ElementSnapshot.protection(in: answered().fields) ?? .failure(.missing)).get() }
 
-        fileprivate func projecting(_ slots: [Int]) -> Self { Self(answer: answer, fields: slots.map { fields[$0] }, failure: failure, isRecovered: isRecovered, isSupplemented: isSupplemented) }
     }
 }
 
@@ -121,12 +120,11 @@ extension AXUIElement {
         _ requested: [NSAccessibility.Attribute], recovery: AttributeRecovery?, required: Set<NSAccessibility.Attribute>, decoding: AttributeDecoding = .init(),
         advertised: [NSAccessibility.Attribute]? = nil
     ) -> Attributes {
-        var unique = OrderedSet<NSAccessibility.Attribute>()
-        let slots = requested.map { unique.append($0).index }
-        let names = unique.elements
+        let names = OrderedSet(requested).elements
         do throws(AccessibilityError) {
             let batch = names.isEmpty ? Attributes(answer: .success, fields: []) : try recovered(names, by: recovery, requiring: required, decoding: decoding, advertised: advertised)
-            return batch.projecting(slots)
+            return names.count == requested.count
+                ? batch : Attributes(answer: batch.answer, fields: requested.compactMap { batch[$0] }, failure: batch.failure, isRecovered: batch.isRecovered, isSupplemented: batch.isSupplemented)
         } catch { return Attributes(unread: requested, failure: error) }
     }
 
@@ -150,7 +148,13 @@ extension AXUIElement {
         let isNarrower = !offered.isEmpty && offered.count < names.count
         let narrowing = isNarrower ? try supplement { () throws(AccessibilityError) in try copyAttributes(offered, decoding: decoding).answered() } : nil
         let received = narrowing?[case: \.success] ?? initial
-        let base = initial.fields.map { field in narrowing?[case: \.failure].flatMap { offered.contains(field.name) ? field.failing(with: $0) : nil } ?? received[field.name] ?? field }
+        let base =
+            discovery == nil
+            ? initial.fields
+            : initial.fields.map { field in
+                let failure = discovery?[case: \.failure] ?? (discovery?[case: \.success]?.contains(field.name) == true ? narrowing?[case: \.failure] : nil)
+                return failure.map { field.failing(with: $0) } ?? received[field.name] ?? field
+            }
         func assembled(_ replies: [ElementSnapshot<AXElementHandle>.Field]) -> Attributes {
             let latest = replies.keyed(by: \.name)
             return Attributes(
@@ -171,6 +175,10 @@ extension AXUIElement {
 
         let isPartial = received.failure == nil && (received.answer == .success || discovery != nil)
         let omissions = isPartial ? base.filter { received.answer != .success || received[$0.name]?.observation.isOmitted ?? true } : []
+        switch discovery {
+        case nil where omissions.isEmpty: return initial
+        default: break
+        }
         let (optional, demanded) = omissions.partitioned { required.contains($0.name) }
         let (details, probes) = demanded.partitioned { recovery?.protecting == true && contentProtectionAttributes.contains($0.name) }
         let retried = optional.filter { recovery?.hasAttempts(for: $0.name) == true }
@@ -198,8 +206,10 @@ extension AXUIElement {
         let keys = names.map(\.rawValue) as CFArray
         let (status, values) = try readOutcome(CFArray?.none) { output in ProcessRequests.copyAttributes(of: self, keys, into: &output) }
         let reply = Attributes(answer: status, names: names, entries: values?.objects, decoding: decoding)
-        let isPartlyUnanswered = status == .success && reply.fields.contains { $0.observation == .unanswered }
-        (isPartlyUnanswered ? [AXError.cannotComplete] : []).forEach { ProcessRequests.replied($0) }
+        switch status {
+        case .success where reply.fields.contains(where: { $0.observation == .unanswered }): ProcessRequests.replied(.cannotComplete)
+        default: break
+        }
         return reply
     }
 }

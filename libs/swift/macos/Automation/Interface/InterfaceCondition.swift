@@ -4,6 +4,7 @@ internal import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import ConcurrencyExtras
 internal import Encoding
 internal import System
 
@@ -19,20 +20,6 @@ public enum InterfaceCondition: Sendable {
         case .focused: [.focusedUIElementChanged]
         case .selected: [.selectedChildrenChanged, .selectedRowsChanged, .selectedCellsChanged, .selectedColumnsChanged]
         case .value: [.valueChanged]
-        }
-    }
-
-    fileprivate var isFocus: Bool {
-        switch self {
-        case .focused: true
-        case .selected, .value: false
-        }
-    }
-
-    fileprivate var isElementScoped: Bool {
-        switch self {
-        case .value: true
-        case .focused, .selected: false
         }
     }
 
@@ -88,9 +75,13 @@ extension ApplicationSession {
         let (client, process, timeout) = (accessibility, instance.process, policy.timing.messaging)
         let element = target.bound(to: client)
         let id = try AutomationError.require(elementReferences.identities[target.element], or: .notOpen(nearest: nil))
-        let cadence = interval ?? max(.milliseconds(10), min(timeout, deadline / 4))
-        let isRemoteFocus = condition.isFocus && target.receiver != process
-        let host = isRemoteFocus ? channels.notices(of: .focusedUIElementChanged) : AsyncStream<Void> { $0.finish() }
+        let cadence = interval ?? policy.timing.conditionPolling ?? min(timeout, deadline / 4)
+        try AutomationError.require(deadline > .zero && cadence > .zero, .unanswered)
+        let host: AsyncStream<Void> =
+            switch condition {
+            case .focused where target.receiver != process: channels.notices(of: .focusedUIElementChanged)
+            default: .finished
+            }
         let stopped = channels.stopping.stream()
         try await InterfaceCondition.wait(
             on: self, until: expires, clock: clock, timeout: timeout, stopped: stopped,
@@ -99,7 +90,11 @@ extension ApplicationSession {
                 _ = try session.scopedElement(reference, matching: (id, element))
             }, reading: { limit async throws(AutomationError) in try await AutomationError.catching { try await target.read(in: process, via: client, timeout: limit, condition.matches) } },
             observing: { limit, check async throws(AutomationError) in
-                let subject = try condition.isElementScoped ? element : AutomationError.catching { try client.application(target.receiver) }
+                let subject =
+                    switch condition {
+                    case .value: element
+                    case .focused, .selected: try AutomationError.catching { try client.application(target.receiver) }
+                    }
                 return try await subject.withMessagingTimeout(limit).withNotifications(condition.notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) {
                     updates async throws(AutomationError) in
                     let polling = AsyncTimerSequence(interval: max(clock.minimumResolution, cadence), clock: clock).map { _ in () }

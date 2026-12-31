@@ -33,12 +33,12 @@ CONSTANT float effect_flame_sheet_spent = 16.0F;
 
 // --- [FUEL]
 
-typedef enum effect_fire_row : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_fire_row : uint32_t {
     effect_fire_row_soot MEANING("Light of a kilogram of soot in a cubic meter at each temperature"),
     effect_fire_row_gathered MEANING("That light summed over every temperature below"),
     effect_fire_row_blackbody,
     effect_fire_row_reaction MEANING("Light of a kilogram of fuel burned in a second, in the first texel"),
-    effect_fire_rows
+    effect_fire_row_count
 } effect_fire_row;
 
 typedef struct SUBJECT(form) effect_fire_band {
@@ -103,8 +103,7 @@ static_assert(sizeof(effect_flame) == 104U && alignof(effect_flame) == 4U && __b
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(
-    const effect_flame_picture* _Nonnull flame, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(const effect_flame_picture* _Nonnull flame, SCHEDULING_OUTPUT);
 
 #endif
 

@@ -28,7 +28,7 @@ public struct ParametricCurve: Equatable, Sendable {
         let position = series.partitioningIndex { row in row.index >= index }
         let (lower, upper) = (series[max(position - 1, 0)], series[min(position, series.count - 1)])
         let fraction = lower.index < upper.index ? (index - lower.index) / (upper.index - lower.index) : 0
-        try self.init(lower.parameters.terms + (upper.parameters.terms - lower.parameters.terms) * fraction)
+        self = try index == upper.index || lower.index == upper.index ? upper.parameters : Self(lower.parameters.terms + (upper.parameters.terms - lower.parameters.terms) * fraction)
     }
 
     init(_ terms: SIMD8<Double>, row: Int? = nil) throws(PointerError) {
@@ -41,13 +41,16 @@ public struct ParametricCurve: Equatable, Sendable {
 
     public subscript(term: Term) -> Double { terms[term.rawValue] }
 
-    public func encoded() throws(PointerError) -> Self {
+    public func encoded() throws(PointerError) -> Self { try Self(SIMD8<Double>(encodedWords()) / Double.fixedPointScale) }
+
+    func encodedWords() throws(PointerError) -> SIMD8<Int32> {
         let words = (terms * Double.fixedPointScale).rounded(.toNearestOrAwayFromZero)
         let collides = self[.knee] != self[.rollOff] && words[Term.knee.rawValue] == words[Term.rollOff.rawValue]
-        let lost = Term.allCases.first { term in self[term].fixedPointWord == nil || term.isTransition && self[term] != 0 && words[term.rawValue] == 0 } ?? (collides ? .rollOff : nil)
+        let lost = Term.allCases.first { term in Int32(exactly: words[term.rawValue]) == nil || term.isTransition && self[term] != 0 && words[term.rawValue] == 0 } ?? (collides ? .rollOff : nil)
         try lost.map { term in PointerError.unrepresentable(self[term]) }?.raise()
-        try PointerError.require(words.lowHalf != .zero, .unrepresentable(self[.linear]))
-        return try Self(words / Double.fixedPointScale)
+        let firstGain = Term.allCases.first { !$0.isTransition && self[$0] != 0 } ?? .linear
+        try PointerError.require(words.lowHalf != .zero, .unrepresentable(self[firstGain]))
+        return SIMD8<Int32>(words, rounding: .towardZero)
     }
 
     func transition(_ term: Term) -> Double? { self[term] > 0 ? self[term] : nil }

@@ -18,7 +18,7 @@ enum listing_measurements : __int128 {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define NUMBER(number) stated((double)(number));
+#define NUMBER(number) printf("%zu\n", (size_t)(number));
 #define FLAGS(type, value) \
     ((type)-1 < (type)1 ? printf("%lld\n", (long long)(type)(value)) : printf("%llu\n", (unsigned long long)(type)(value)));
 #define LANE(type, place, lane) stated(((const type*)&(place))[lane]);

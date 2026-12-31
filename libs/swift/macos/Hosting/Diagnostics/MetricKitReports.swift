@@ -17,7 +17,7 @@ struct MetricKitReports: Service {
 
     func run() async throws(HostingError) {
         let manager = MetricManager()
-        defer { withExtendedLifetime(manager) {} }
+        defer { extendLifetime(manager) }
         await cancelWhenGracefulShutdown {
             async let diagnostics: Void = log(manager.diagnosticReports)
             await log(manager.metricReports)
@@ -105,11 +105,12 @@ extension CallStackTree {
     fileprivate var heaviest: String? {
         let heavier: (CallStackFrame, CallStackFrame) -> Bool = { first, second in (first.sampleCount ?? 0) < (second.sampleCount ?? 0) }
         let thread = callStackThreads.first { thread in thread.threadAttributed == true } ?? callStackThreads.first
-        return thread?.rootFrames.max(by: heavier).map { root in
-            sequence(first: root) { frame in frame.subFrames.max(by: heavier) }.map { frame in
+        return thread?.rootFrames.max(by: heavier).flatMap { root in
+            let frames = sequence(first: root) { frame in frame.subFrames.max(by: heavier) }.compactMap { frame in
                 let image = frame.binaryName(from: self) ?? frame.binaryUUID?.uuidString
-                return frame.offsetIntoBinaryTextSegment.map { offset in StackFrame(image: image, imageOffset: offset).description } ?? image ?? "unnamed binary"
-            }.joined(separator: "\n")
+                return frame.offsetIntoBinaryTextSegment.map { offset in StackFrame(image: image, imageOffset: offset).description } ?? image ?? frame.address.map { "0x\(String($0, radix: 16))" }
+            }
+            return frames.isEmpty ? nil : frames.joined(separator: "\n")
         }
     }
 }

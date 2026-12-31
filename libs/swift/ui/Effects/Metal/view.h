@@ -26,9 +26,11 @@ struct View_layer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto swiftui_pixel_width(const float2 position) -> float {
-    const float area = metal::abs(wedge(metal::dfdx(position), metal::dfdy(position)));
-    return area > 0.0F ? metal::sqrt(area) : 1.0F;
+static inline auto swiftui_pixel_size(const float2 position) -> float2 {
+    const float2 across = metal::dfdx(position);
+    const float2 down = metal::dfdy(position);
+    const float2 pitch = metal::sqrt(metal::fma(across, across, down * down));
+    return metal::select(float2(1.0F), pitch, pitch > 0.0F);
 }
 
 static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> shading_color_encoding {
@@ -49,7 +51,7 @@ static inline auto view_site(const Site site, const half4 color, const thread ef
 
 [[gnu::always_inline]] static inline auto view_site(const Site site, const SwiftUI::Layer layer, const thread effect_placement& placed) -> Layer_site<View_layer> {
     const float4 margin(placed.margin);
-    const float edge = 0.5F * site.pixel();
+    const float2 edge = 0.5F * site.pitch;
     return layered(site, View_layer{layer, site.bounds.xy - margin.xy - edge, site.bounds.xy + site.bounds.zw + margin.zw + edge});
 }
 
@@ -73,7 +75,7 @@ template <typename Effect, bool Varied>
         const Site site{
             bounds,
             position,
-            float2(swiftui_pixel_width(position)),
+            swiftui_pixel_size(position),
             encoding,
             placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{},
             float4(0.0F),
@@ -85,7 +87,7 @@ template <typename Effect, bool Varied>
         };
         return applied<Effect, Varied>(view_site(site, input, placed), record, size, placed, rows.chain(placed.chain), Field_textures{nullptr, bounds.zw}, rows.pictures(image, encoding));
     };
-    return half4(placed_within<Varied>(placement, uint(placement_size), ~0U, original, laid));
+    return half4(palette_count >= probes && size >= int(sizeof(Effect)) ? placed_within<Varied>(placement, placement_size, ~0U, original, laid) : original());
 }
 
 #define INSTANTIATE_NAMED_VIEW(name, ...) \

@@ -84,7 +84,7 @@ static_assert(imaging_hatching_role_grounds + 2U * imaging_hatch_most_layers <= 
 
 typedef struct SUBJECT(pattern) imaging_hatching_work {
     imaging_hatching hatching MEANING("The plan counts its layers");
-    const imaging_hatch_layer* _Nullable layers;
+    const imaging_hatch_layer* _Nullable COUNTED_BY(layer_count) layers;
     uint32_t layer_count;
 } imaging_hatching_work;
 
@@ -157,8 +157,7 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_hatching_plan(
-    const imaging_hatching_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_hatching_plan(const imaging_hatching_work* _Nonnull work, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

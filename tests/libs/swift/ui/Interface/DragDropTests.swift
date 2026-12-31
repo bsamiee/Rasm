@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import AppKit
 internal import CustomDump
 internal import Foundation
 internal import Interface
@@ -15,6 +17,39 @@ private struct Row: Identifiable, Equatable, Sendable { let id: Int }
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragDropTests {
+    @MainActor @Test(.temporaryFolder, arguments: [false, true]) func aFileDropRechecksTheCopyMaskAndDeliversInSourceOrder(multiple: Bool) throws {
+        func target(in view: NSView) -> NSView? { view.registeredDraggedTypes.contains(.fileURL) ? view : view.subviews.firstNonNil { target(in: $0) } }
+        let drag = SuppliedDrag(sequence: 1)
+        drag.files = try ["a.txt", "b.txt"].map { name in try TemporaryFolder.current.url.appending(path: name) }
+        try drag.files.forEach { file in try Data().write(to: file) }
+        var delivered: [[URL]] = []
+        let field = Color.clear.fileDropTarget(policy: .init(allowedContentTypes: [.plainText], allowsMultiple: multiple)) { files in
+            delivered.append(files)
+            return true
+        }
+        let host = Offscreen().host(field, size: CGSize(width: 100, height: 50))
+        defer { withExtendedLifetime(host) {} }
+        let receiver = try #require(target(in: host))
+        drag.numberOfValidItemsForDrop = 9
+        drag.draggingSourceOperationMask = .move
+        let refused = receiver.draggingEntered(drag)
+        expectNoDifference(refused, [])
+        expectNoDifference(drag.numberOfValidItemsForDrop, 9)
+        drag.draggingSourceOperationMask = .copy
+        let updates = [receiver.draggingUpdated(drag), receiver.draggingUpdated(drag)]
+        expectNoDifference(updates, [.copy, .copy])
+        expectNoDifference(drag.numberOfValidItemsForDrop, multiple ? 2 : 1)
+        expectNoDifference(drag.enumerations, 1)
+        #expect(receiver.performDragOperation(drag))
+        expectNoDifference(drag.enumerations, 2)
+        expectNoDifference(delivered, [multiple ? drag.files : [drag.files[0]]])
+    }
+
+    @MainActor @Test(arguments: ["", ".", "..", "path/item.txt", "bad\0name"]) func aFilePromiseRequiresOneUsableFilename(name: String) {
+        let promise = FilePromise(contentType: .plainText, fileName: name) { _ in }
+        #expect(promise == nil)
+    }
+
     @Test(
         arguments: [
             ([], false, [.json, .swiftSource, .png, .applicationBundle]), ([], true, [.json, .swiftSource, .png, .applicationBundle, .folder, .directory]),
@@ -41,7 +76,7 @@ struct DragDropTests {
                 let rest = ids.filter { !sources.contains($0) }
                 let index = rest.firstIndex(of: anchor) ?? rest.endIndex
                 let isMove = !sources.isEmpty && sources.isSubset(of: ids) && !sources.contains(anchor)
-                let moved = ids.map(Row.init).moving(sources.shuffled(), to: ReorderDifference<Int, String>.Destination(position: anchor < count ? .before(anchor) : .end, collectionID: "rows"))
+                let moved = ids.map(Row.init).moving(sources.sorted(by: >), to: ReorderDifference<Int, String>.Destination(position: anchor < count ? .before(anchor) : .end, collectionID: "rows"))
                 expectNoDifference(moved?.map(\.id), isMove ? Array(rest[..<index]) + sources.sorted() + Array(rest[index...]) : nil)
             }, sourceLocation: #Testing::sourceLocation)
     }

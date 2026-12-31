@@ -1,6 +1,7 @@
 internal import AppKit
 public import CoreGraphics
 internal import Desktop
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 internal import Rendering
@@ -26,7 +27,7 @@ extension ImageInteractions {
     }
 }
 
-private struct ImageAnalysisKey: Equatable, Sendable {
+struct ImageAnalysisKey: Equatable, Sendable {
     private static let analyzer = ImageAnalyzer()
 
     let request: ThumbnailRequest
@@ -41,12 +42,29 @@ private struct ImageAnalysisKey: Equatable, Sendable {
 }
 
 final class ImageInteractionView: NSView, ImageAnalysisOverlayViewDelegate {
+    private struct SubjectLayout: Equatable {
+        let analysis: ObjectIdentifier
+        let bounds: CGRect
+        let contents: CGRect
+    }
+
     private static let navigation: Set<NSEvent.EventType> = [.scrollWheel, .magnify, .smartMagnify, .rotate, .swipe]
 
     let overlay = ImageAnalysisOverlayView(frame: .zero)
-    var placement: CGRect? { didSet { needsLayout = needsLayout || placement != oldValue } }
+    var placement: CGRect? {
+        didSet {
+            switch placement {
+            case oldValue: ()
+            default:
+                findSubjects(in: nil)
+                needsLayout = true
+            }
+        }
+    }
     private var subjects: Set<ImageAnalysisOverlayView.Subject> = []
+    private var subjectLayout: SubjectLayout?
     private var search: Task<Void, any Error>?
+    private weak var activeMenu: NSMenu?
 
     init() {
         super.init(frame: .zero)
@@ -66,15 +84,14 @@ final class ImageInteractionView: NSView, ImageAnalysisOverlayViewDelegate {
     override func layout() {
         super.layout()
         overlay.setContentsRectNeedsUpdate()
-        search?.cancel()
-        subjects = []
-        search = overlay.preferredInteractionTypes.isDisjoint(with: [.automatic, .imageSubject]) ? nil : findingSubjects()
+        let eligible = overlay.bounds.isFiniteNonEmpty && !overlay.preferredInteractionTypes.isDisjoint(with: [.automatic, .imageSubject])
+        findSubjects(in: eligible ? overlay.analysis.map { SubjectLayout(analysis: ObjectIdentifier($0), bounds: overlay.bounds, contents: contentsRect(for: overlay)) } : nil)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let navigates = NSApp.currentEvent.map { event in event.window === (unsafe window) && Self.navigation.contains(event.type) } ?? false
         let place = unsafe overlay.convert(point, from: superview)
-        return !navigates && (overlay.hasInteractiveItem(at: place) || overlay.hasActiveTextSelection || holdsSubject(at: place)) ? super.hitTest(point) : nil
+        return !navigates && (overlay.hasInteractiveItem(at: place) || overlay.hasActiveTextSelection || activeMenu != nil || holdsSubject(at: place)) ? super.hitTest(point) : nil
     }
 
     func show(_ analysis: ImageAnalysis, for wanted: ImageInteractions, in direction: LayoutDirection) {
@@ -82,18 +99,27 @@ final class ImageInteractionView: NSView, ImageAnalysisOverlayViewDelegate {
         let (left, right) = direction == .leftToRight ? (insets.leading, insets.trailing) : (insets.trailing, insets.leading)
         overlay.supplementaryInterfaceContentInsets = NSEdgeInsets(top: insets.top, left: left, bottom: insets.bottom, right: right)
         overlay.isSupplementaryInterfaceHidden = !wanted.showsControls
-        switch (overlay.analysis, overlay.preferredInteractionTypes) {
-        case (let shown?, wanted.types) where shown === analysis: ()
-        case (_, _):
+        switch overlay.preferredInteractionTypes {
+        case wanted.types: ()
+        default:
             overlay.preferredInteractionTypes = wanted.types
+            findSubjects(in: wanted.types.isDisjoint(with: [.automatic, .imageSubject]) ? nil : subjectLayout)
+            needsLayout = true
+        }
+        switch overlay.analysis {
+        case let shown? where shown === analysis: ()
+        case .some, nil:
+            findSubjects(in: nil)
             overlay.analysis = analysis
             needsLayout = true
         }
     }
 
     func retire() {
-        search?.cancel()
+        findSubjects(in: nil)
         overlay.delegate = nil
+        activeMenu?.cancelTracking()
+        activeMenu = nil
         overlay.resetSelection()
         overlay.selectableItemsHighlighted = false
         overlay.analysis = nil
@@ -101,22 +127,37 @@ final class ImageInteractionView: NSView, ImageAnalysisOverlayViewDelegate {
 
     private func holdsSubject(at point: CGPoint) -> Bool { subjects.contains { subject in subject.bounds.contains(point) } }
 
-    private func findingSubjects() -> Task<Void, any Error> {
-        overlay.beginSubjectAnalysisIfNecessary()
-        return Task { [weak self, overlay] in
-            let found = await overlay.subjects
-            try Task.checkCancellation()
-            self?.subjects = found
+    private func findSubjects(in layout: SubjectLayout?) {
+        switch layout {
+        case subjectLayout: ()
+        default:
+            search?.cancel()
+            subjects = []
+            subjectLayout = layout
+            search = layout.map { _ in
+                overlay.beginSubjectAnalysisIfNecessary()
+                return Task { [weak self, overlay] in
+                    let found = await overlay.subjects
+                    try Task.checkCancellation()
+                    self?.subjects = found
+                }
+            }
         }
     }
 
     // --- [DELEGATE]
 
+    func overlayView(_: ImageAnalysisOverlayView, willOpen menu: NSMenu) { activeMenu = menu }
+
+    func overlayView(_: ImageAnalysisOverlayView, didClose menu: NSMenu) { activeMenu = activeMenu === menu ? nil : activeMenu }
+
     func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
         let bounds = overlayView.bounds
-        let parts = CGAffineTransform(scaleX: 1 / bounds.width, y: 1 / bounds.height).translatedBy(x: -bounds.minX, y: -bounds.minY)
         let placed = bounds.size.isPositiveFinite ? placement : nil
-        return placed.map { overlayView.convert($0, from: self).applying(parts) } ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        return placed.map { frame in
+            let parts = CGAffineTransform(scaleX: 1 / bounds.width, y: 1 / bounds.height).translatedBy(x: -bounds.minX, y: -bounds.minY)
+            return overlayView.convert(frame, from: self).applying(parts)
+        } ?? CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
     func overlayView(_ overlayView: ImageAnalysisOverlayView, shouldBeginAt point: CGPoint, forAnalysisType type: ImageAnalysisOverlayView.InteractionTypes) -> Bool {
@@ -127,7 +168,17 @@ final class ImageInteractionView: NSView, ImageAnalysisOverlayViewDelegate {
         return selects || detects || lifts || overlayView.hasSupplementaryInterface(at: point)
     }
 
-    func overlayView(_ overlayView: ImageAnalysisOverlayView, shouldHandleKeyDownEvent event: NSEvent) -> Bool { overlayView.hasActiveTextSelection && event.modifierFlags.contains(.command) }
+    func overlayView(_ overlayView: ImageAnalysisOverlayView, shouldHandleKeyDownEvent event: NSEvent) -> Bool {
+        let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        return event.charactersIgnoringModifiers?.first.map { character in
+            switch KeyEquivalent(character) {
+            case .upArrow, .downArrow, .leftArrow, .rightArrow: overlayView.hasActiveTextSelection
+            case .escape: held.isEmpty && (overlayView.hasActiveTextSelection || overlayView.selectableItemsHighlighted)
+            case "a", "c": held == .command && overlayView.hasActiveTextSelection
+            default: false
+            }
+        } ?? false
+    }
 }
 
 private struct ImageInteractionOverlay: NSViewRepresentable {
@@ -149,7 +200,7 @@ private struct ImageInteractionModifier: ViewModifier {
     @Environment(\.canvasRotation) private var rotation
     @Environment(\.isEnabled) private var isEnabled
 
-    @State private var analyzed: (key: ImageAnalysisKey, analysis: ImageAnalysis)?
+    @State private var analyzed = ImageLoad<ImageAnalysisKey, ImageAnalysis, any Error>.idle
 
     let interactions: ImageInteractions?
     let request: ThumbnailRequest?
@@ -164,24 +215,23 @@ private struct ImageInteractionModifier: ViewModifier {
     func body(content: Content) -> some View {
         let wanted = key
         content.overlay {
-            let shown = analyzed.flatMap { held in held.key == wanted && isEnabled && rotation == .zero ? held.analysis : nil }
+            let shown = isEnabled && rotation == .zero ? wanted.flatMap { analyzed.result(for: $0)?.success } : nil
             shown.flatMap { analysis in interactions.map { ImageInteractionOverlay(analysis: analysis, interactions: $0, placement: placement) } }
-        }.task(id: wanted) { await analyze(wanted) }
+        }.task(id: wanted) { await analyze(wanted) }.onDisappear { analyzed = .idle }
     }
 
     private func analyze(_ key: ImageAnalysisKey?) async {
-        analyzed = analyzed.flatMap { held in held.key == key ? held : nil }
         switch key {
-        case let key? where analyzed == nil && !Task.isCancelled:
+        case _ where Task.isCancelled: ()
+        case let key? where analyzed.result(for: key) == nil:
+            let invocation = analyzed.begin(key)
             let outcome = await ImageAnalyzer.isSupported ? Result { () async throws(any Error) in try await key.analysis() } : .failure(CocoaError(.featureUnsupported))
-            switch outcome {
-            case _ where Task.isCancelled: ()
-            case .success(let analysis):
-                analyzed = (key, analysis)
-                onAnalysis(outcome)
-            case .failure: onAnalysis(outcome)
+            switch analyzed.finish(outcome, for: invocation) {
+            case let current?: onAnalysis(current)
+            case nil: ()
             }
-        case .some, nil: ()
+        case .some: ()
+        case nil: analyzed = .idle
         }
     }
 }

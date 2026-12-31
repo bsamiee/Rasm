@@ -140,7 +140,7 @@ struct TraversalTests {
     // --- [ITERATION]
 
     @Test func eachIteratorDefersExpansionUntilTheElementAfterTheRootIsRequested() async throws {
-        let client = AccessibilityClient()
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic(ProcessInstance(pid: .max, started: 1)))
         defer { await client.finish() }
         let root = client.systemWide
         let expansions = Recorded<Element>()
@@ -156,7 +156,8 @@ struct TraversalTests {
         #expect(expansions.elements.isEmpty)
         let end = try await second.next(isolation: #isolation)
         let past = try await second.next(isolation: #isolation)
-        #expect(end == nil && past == nil)
+        #expect(end == nil)
+        #expect(past == nil)
         #expect(expansions.elements == [root])
     }
 
@@ -258,9 +259,14 @@ struct TraversalTests {
         expectNoDifference(try values("//element[@depth='0']/attribute/@state", in: full), ["value", "missing", "value"])
         expectNoDifference(try values("//action", in: full), [title, title])
         #expect(!full.xmlString.contains(privateText))
+        let unprotected = try export(.unprotected)
+        #expect(try values("//reference/@id", in: unprotected).isEmpty)
+        #expect(!unprotected.xmlString.contains("Olivia"))
+        #expect(!unprotected.xmlString.contains(privateText))
         let metadata = try export(.metadata)
         let ids = try values("//element/@id", in: metadata)
-        #expect(ids.count == 2 && ids.first != ids.last)
+        #expect(ids.count == 2)
+        #expect(ids.first != ids.last)
         expectNoDifference(metadata.rootElement()?.attribute(forName: "root")?.stringValue, ids.first)
         expectNoDifference(try values("//relationship/@count", in: metadata), ["4"])
         expectNoDifference(try values("//relationship/@offset", in: metadata), ["1"])

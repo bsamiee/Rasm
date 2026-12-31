@@ -29,8 +29,6 @@ public final class VirtualKeyboard: Sendable {
             inputs = Mutex(OrderedDictionary(uniqueKeysWithValues: layout.neutral.map { report in (report.id, (report: report, isAccepted: true)) }))
         }
 
-        nonisolated var latest: [HIDReport] { inputs.withLock { inputs in inputs.values.map(\.report) } }
-
         nonisolated var unsettled: [HIDReport] {
             inputs.withLock(\.values).reversed().filter { report, isAccepted in !isAccepted || report.payload.contains { byte in byte != 0 } }.map { report, _ in
                 HIDReport(type: report.type, id: report.id, payload: Data(count: report.payload.count))
@@ -53,8 +51,8 @@ public final class VirtualKeyboard: Sendable {
         func set(_ type: HIDReportType, id: HIDReportID?, data: Data) throws(HIDDeviceError) {
             switch (type, id, data.last) {
             case _ where isFinished: throw .notReady
-            case (.output, ledID, let value?) where (data.count == 1 || data.elementsEqual([ledID.rawValue, value])) && value & ~VirtualKeyboardLayout.ledMask == 0:
-                leds = value
+            case (.output, ledID, let value?) where data.count == 1 || data.elementsEqual([ledID.rawValue, value]):
+                leds = value & VirtualKeyboardLayout.ledMask
                 changes.yield(value & VirtualKeyboardLayout.capsLock != 0)
             case (.output, ledID, _): throw .badArgument
             default: throw .unsupported
@@ -87,14 +85,14 @@ public final class VirtualKeyboard: Sendable {
     private struct Host: Sendable {
         let device: any Device
         let delegate: Delegate
-        let release: @Sendable () -> Void
     }
 
     public let standardType: KeyboardReport.StandardType
     public let usages: Set<HIDUsage>
 
     private let layout: VirtualKeyboardLayout
-    private let host: Mutex<(live: Host?, isAccepting: Bool, closing: Task<Result<Void, DeviceError>, Never>?)>
+    private let host: Mutex<(live: Host?, held: Set<HIDUsage>, isAccepting: Bool, closing: Task<Result<Void, DeviceError>, Never>?)>
+    private let release: @Sendable () -> Void
     private let turns = AsyncLock<Never>()
 
     public convenience init?(vendorID: UInt32, standardType: KeyboardReport.StandardType, usages: Set<HIDUsage>) async throws(DeviceError) {
@@ -110,13 +108,14 @@ public final class VirtualKeyboard: Sendable {
         switch create(properties) {
         case nil: return nil
         case let device?:
-            let live = Host(device: device, delegate: Delegate(layout), release: device.exclude())
-            host = Mutex((live, true, nil))
+            release = device.exclude()
+            let live = Host(device: device, delegate: Delegate(layout))
+            host = Mutex((live, [], true, nil))
             await device.activate(delegate: live.delegate)
         }
         do throws(DeviceError) { try DeviceError.checkCancellation() } catch {
-            try await finish()
-            throw error
+            let cleanup = await Result { () async throws(DeviceError) in try await finish() }
+            throw error.adding([cleanup.failure])
         }
     }
 
@@ -124,40 +123,36 @@ public final class VirtualKeyboard: Sendable {
 
     public func send(_ changes: [KeyboardReport.Change], at time: SuspendingClock.Instant) async throws(DeviceError) -> [(id: HIDReportID, result: Result<Void, DeviceError>)] {
         try await turns.withLock { () async throws(DeviceError) in
-            let live = try DeviceError.require(host.withLock { host in host.isAccepting ? host.live : nil }, or: .cancelled)
-            return try await send(layout.reports(applying: changes, after: live.delegate.latest), through: live, on: live.device, at: time)
-        }
-    }
-
-    private func send(
-        _ reports: [HIDReport], through live: Host, on device: isolated any Device, at time: SuspendingClock.Instant
-    ) async throws(DeviceError) -> [(id: HIDReportID, result: Result<Void, DeviceError>)] {
-        var results: [(id: HIDReportID, result: Result<Void, DeviceError>)] = []
-        do throws(DeviceError) { for report in reports { try await attempt(report, through: live, on: device, at: time, into: &results) } } catch {
-            host.withLock { host in host.isAccepting = host.isAccepting && results.isEmpty }
-            try DeviceError.require(!results.isEmpty, error)
-        }
-        return results
-    }
-
-    private func attempt(
-        _ report: HIDReport, through live: Host, on device: isolated any Device, at time: SuspendingClock.Instant, into results: inout [(id: HIDReportID, result: Result<Void, DeviceError>)]
-    ) async throws(DeviceError) {
-        try DeviceError.checkCancellation()
-        let id = try DeviceError.require(host.withLock { host in host.isAccepting } ? report.id : nil, or: .cancelled)
-        let result = await submit(report, through: live, on: device, at: time)
-        results.append((id, result))
-        try result.get()
-    }
-
-    private func submit(_ report: HIDReport, through live: Host, on device: isolated any Device, at time: SuspendingClock.Instant) async -> Result<Void, DeviceError> {
-        do {
-            try await device.dispatchInputReport(data: report.wireBytes, timestamp: time)
-            live.delegate.record(report, isAccepted: true)
-            return .success(())
-        } catch {
-            live.delegate.record(report, isAccepted: false)
-            return .failure(DeviceError(classifying: error))
+            let (active, initial) = host.withLock { host in (host.isAccepting ? host.live : nil, host.held) }
+            let live = try DeviceError.require(active, or: .cancelled)
+            let steps = try changes.map { change throws(DeviceError) in
+                let (key, isDown) =
+                    switch change {
+                    case .pressed(let key): (key.canonical, true)
+                    case .released(let key): (key.canonical, false)
+                    }
+                let page = try DeviceError.require(usages.contains(key) ? layout.pages[key.page] : nil, or: .unsupportedReport)
+                return (page: page, key: key, isDown: isDown)
+            }
+            var results: [(id: HIDReportID, result: Result<Void, DeviceError>)] = []
+            var held = initial
+            do throws(DeviceError) {
+                try await steps.async.forEach { step async throws(DeviceError) in
+                    _ = step.isDown ? held.update(with: step.key) : held.remove(step.key)
+                    let report = step.page.report(holding: held)
+                    try DeviceError.checkCancellation()
+                    try DeviceError.require(host.withLock { $0.isAccepting }, .cancelled)
+                    let result = await live.device.submit(report, recording: live.delegate, at: time)
+                    results.append((step.page.id, result))
+                    try result.get()
+                }
+                try DeviceError.require(results.count == steps.count, .cancelled)
+                host.withLock { $0.held = held }
+            } catch {
+                host.withLock { host in host.isAccepting = host.isAccepting && results.isEmpty }
+                try DeviceError.require(!results.isEmpty, error)
+            }
+            return results
         }
     }
 
@@ -172,26 +167,40 @@ public final class VirtualKeyboard: Sendable {
 
     public func finish() async throws(DeviceError) {
         let closing = host.withLock { host in
-            let live = host.live.take()
             host.isAccepting = false
-            host.closing = host.closing ?? live.map(close)
+            host.closing = host.closing ?? close()
             return host.closing
         }
         try await closing?.value.get()
     }
 
-    private func close(_ live: Host) -> Task<Result<Void, DeviceError>, Never> {
-        Task { await Result { () async throws(DeviceError) in try await turns.withLock { () async throws(DeviceError) in try await release(live) } } }
+    private func close() -> Task<Result<Void, DeviceError>, Never> {
+        Task {
+            defer { release() }
+            return await Result { () async throws(DeviceError) in
+                try await turns.withLock { () async throws(DeviceError) in
+                    let live = try DeviceError.require(host.withLock { $0.live.take() }, or: .closed)
+                    try await neutralize(live)
+                }
+            }
+        }
     }
 
-    private func release(_ live: Host) async throws(DeviceError) {
-        let results = await Array(live.delegate.unsettled.async.map { report in await self.submit(report, through: live, on: live.device, at: .now) })
+    private func neutralize(_ live: Host) async throws(DeviceError) {
+        let results = await Array(live.delegate.unsettled.async.map { report in await live.device.submit(report, recording: live.delegate, at: .now) })
         await live.delegate.finish()
-        live.release()
         _ = try results.mapCollectingErrors { result throws(DeviceError) in try result.get() }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension VirtualKeyboard.Device {
+    fileprivate func submit(_ report: HIDReport, recording delegate: VirtualKeyboard.Delegate, at time: SuspendingClock.Instant) async -> Result<Void, DeviceError> {
+        let result = await Result { try await dispatchInputReport(data: report.wireBytes, timestamp: time) }.mapError(DeviceError.init(classifying:))
+        delegate.record(report, isAccepted: result.failure == nil)
+        return result
+    }
+}
 
 extension HIDVirtualDevice: VirtualKeyboard.Device { nonisolated func exclude() -> @Sendable () -> Void { HIDDiscovery.exclude(deviceReference).cancel } }

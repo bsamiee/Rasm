@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Containers
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 internal import ParametersLayout
 public import Rendering
@@ -18,17 +19,27 @@ public struct VectorPath: Hashable, Sendable {
 
     public init() {}
 
-    public init(_ path: CGPath, transform: CGAffineTransform = .identity) { path.traverse(placedBy: transform) { verb, points in append(verb, points) } }
+    public init(_ path: CGPath, transform: CGAffineTransform = .identity) {
+        path.traverse(placedBy: transform) { verb, point in
+            verbs.append(verb)
+            (0..<verb.pointCount).forEach { index in points.append(point(index)) }
+        }
+    }
 
     public init(_ segments: [VectorSegment]) { self.init(contours: segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }) }
 
     init(contours: some Sequence<some BidirectionalCollection<VectorSegment>>) {
-        let drawn = contours.filter { contour in !contour.isEmpty }
-        verbs = drawn.flatMap { contour -> [vector_verb] in
-            let closing: [vector_verb] = contour.last?.endpoints.end == contour.first?.endpoints.start ? [.close] : []
-            return [.move] + contour.map(\.verb) + closing
+        contours.lazy.filter { contour in !contour.isEmpty }.forEach { contour in
+            contour.first.map { segment in move(to: segment.endpoints.start) }
+            contour.forEach { segment in
+                switch segment {
+                case .line(_, let end): addLine(to: end)
+                case .quadratic(_, let control, let end): addQuadCurve(to: end, control: control)
+                case .cubic(_, let first, let second, let end): addCurve(to: end, control1: first, control2: second)
+                }
+            }
+            verbs += contour.last?.endpoints.end == contour.first?.endpoints.start ? [.close] : []
         }
-        points = drawn.flatMap { contour in contour.prefix(1).map(\.endpoints.start) + contour.flatMap { segment in segment.points.dropFirst() } }
     }
 
     // --- [DRAWING]
@@ -52,13 +63,12 @@ public struct VectorPath: Hashable, Sendable {
 
     // --- [MARKS]
 
-    public func placements(every spacing: Float) -> [vector_mark] { placements(vector_pattern().with { pattern in pattern.spacing = spacing }) }
+    public func placements(every spacing: Float) throws(RenderingError) -> [vector_mark] { try placements(vector_pattern().with { pattern in pattern.spacing = spacing }) }
 
-    public func placements(_ pattern: vector_pattern, stations: [vector_pattern_station] = []) -> [vector_mark] {
-        RecordArena.with { arena in
-            let paths = unsafe Self.lent([self], by: arena)
-            let count = unsafe vector_marks(paths, pattern, stations, stations.count, nil)
-            return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in filled = unsafe vector_marks(paths, pattern, stations, stations.count, buffer.baseAddress) }
+    public func placements(_ pattern: vector_pattern, stations: [vector_pattern_station] = []) throws(RenderingError) -> [vector_mark] {
+        try RecordArena.with { arena throws(RenderingError) in
+            let paths = try unsafe Self.lent([self], by: arena)
+            return try unsafe Array { output in unsafe vector_marks(paths, pattern, stations, stations.count, output) }
         }
     }
 
@@ -70,27 +80,30 @@ public struct VectorPath: Hashable, Sendable {
 
     // --- [ROWS]
 
-    static func paths(
-        _ rows: some Collection<vector_path>, verbs: some RandomAccessCollection<vector_verb>, points: some RandomAccessCollection<SIMD2<Float>>, weights: some RandomAccessCollection<Float>
-    ) -> [Self] {
-        var (verbs, points, weights) = (verbs[...], points[...], weights[...])
-        return rows.map { row in
+    static func paths(_ rows: Span<vector_path>, verbs: Span<vector_verb>, points: Span<SIMD2<Float>>, weights: Span<Float>) throws(RenderingError) -> [Self] {
+        var (verb, point, weight) = (0, 0, 0)
+        let paths = try rows.indices.map { index throws(RenderingError) in
+            let row = rows[index]
             var path = Self()
-            path.verbs = Array(verbs.prefix(Int(row.verb_count)))
-            path.points = Array(points.prefix(path.verbs.reduce(0) { count, verb in count + verb.pointCount }))
-            path.weights = Array(weights.prefix(path.verbs.count { verb in verb == .conic }))
             path.seed = row.seed
-            (verbs, points, weights) = (verbs.dropFirst(path.verbs.count), points.dropFirst(path.points.count), weights.dropFirst(path.weights.count))
+            path.verbs = try verbs.take(Int(row.verb_count), at: &verb)
+            path.points = try points.take(path.verbs.reduce(0) { total, verb in total + verb.pointCount }, at: &point)
+            path.weights = try weights.take(path.verbs.count { verb in verb == .conic }, at: &weight)
+            try RenderingError.require(path.weights.allSatisfy { weight in weight.isFinite && weight > 0 }, .unavailable(.plan))
             return path
         }
+        try RenderingError.require(verb == verbs.count && point == points.count && weight == weights.count, .unavailable(.plan))
+        return paths
     }
 
-    @unsafe static func lent(_ paths: [Self], by arena: RecordArena) -> vector_paths {
-        let rows = paths.map { path in vector_path(verb_count: UInt32(clamping: path.verbs.count), sample_count: 0, seed: path.seed) }
-        let (verbs, points, weights) = (paths.flatMap(\.verbs), paths.flatMap(\.points), paths.flatMap(\.weights))
+    @unsafe static func lent(_ paths: [Self], by arena: RecordArena) throws(RenderingError) -> vector_paths {
+        let rows = try paths.map { path throws(RenderingError) in vector_path(verb_count: try UInt32(rows: path.verbs.count), sample_count: 0, seed: path.seed) }
+        let verbs = try unsafe arena.column(paths, \.verbs)
+        let points = try unsafe arena.column(paths, \.points)
+        let weights = try unsafe arena.column(paths, \.weights)
         return unsafe vector_paths(
-            paths: arena.buffer(rows), path_count: rows.count, verbs: arena.buffer(verbs), verb_count: verbs.count, points: arena.buffer(points), point_count: points.count,
-            weights: arena.buffer(weights), weight_count: weights.count, samples: nil, sample_count: 0)
+            paths: arena.buffer(rows), path_count: rows.count, verbs: verbs.baseAddress, verb_count: verbs.count, points: points.baseAddress, point_count: points.count,
+            weights: weights.baseAddress, weight_count: weights.count, samples: nil, sample_count: 0)
     }
 }
 
@@ -110,7 +123,7 @@ public struct VectorPath: Hashable, Sendable {
         @unsafe fileprivate func record(in arena: RecordArena) -> field_control {
             unsafe field_control(
                 response: response.record(in: arena), field: driver.rawValue, lane: lane, reach: .strand, lanes: target == .left && bothSides ? 2 : 1, offset: target.rawValue, mask: 0,
-                scalar: parameter_scalar_float32, rows: 0, row: draw, least: 0, most: 0)
+                scalar: .float32, rows: 0, row: draw, least: 0, most: 0)
         }
     }
 
@@ -133,12 +146,14 @@ public struct VectorPath: Hashable, Sendable {
 
     fileprivate var tip: vector_tip { vector_tip(offset: offset, nib: nib, taper: taper, bristles: bristles) }
 
-    public func following(_ controls: [Control], along samples: [vector_pen_sample] = []) -> Self {
-        RecordArena.with { arena in
-            let rows = unsafe controls.map { control in unsafe control.record(in: arena) }
-            let count = unsafe vector_controls(tip, samples, samples.count, rows, rows.count, nil)
+    public func following(_ controls: [Control], along samples: [vector_pen_sample] = []) throws(RenderingError) -> Self {
+        try RecordArena.with { arena throws(RenderingError) in
+            let rows = try unsafe controls.map { control throws(RenderingError) in
+                _ = try UInt32(rows: control.response.knots.count)
+                return unsafe control.record(in: arena)
+            }
             var style = self
-            style.stations = unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in filled = unsafe vector_controls(tip, samples, samples.count, rows, rows.count, buffer.baseAddress) }
+            style.stations = try unsafe Array { output in unsafe vector_controls(tip, samples, samples.count, rows, rows.count, output) }
             return style
         }
     }
@@ -162,19 +177,35 @@ extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [Rende
     public var width: Float
     public var style: VectorStrokeStyle = .standard
 
-    public func margin(in viewport: SIMD2<Float>) -> Float { vector_stroke_margin(record(), viewport) }
+    public func margin(in viewport: SIMD2<Float>) throws(RenderingError) -> Float { vector_stroke_margin(try placed(), viewport) }
 
-    static func columns(of strokes: [Self]) -> (records: [vector_stroke], dashes: [Float], stations: [vector_station]) {
-        let firsts = zip(strokes.map(\.style.dashes.count).offsets, strokes.map(\.style.stations.count).offsets)
-        let records = zip(strokes, firsts).map { stroke, first in stroke.record(firstDash: first.0, firstStation: first.1) }
-        return (records, strokes.flatMap(\.style.dashes), strokes.flatMap { stroke in stroke.style.stations.sorted { one, other in one.position < other.position } })
+    static func columns(of strokes: [Self]) throws(RenderingError) -> (records: [vector_stroke], dashes: [Float], stations: [vector_station]) {
+        var dashes: [Float] = []
+        var stations: [vector_station] = []
+        let records = try strokes.enumerated().map { row, stroke throws(RenderingError) in
+            let record = try stroke.placed(firstDash: dashes.count, firstStation: stations.count, row: row)
+            dashes += stroke.style.dashes
+            stations += stroke.style.stations.sorted { one, other in one.position < other.position }
+            return record
+        }
+        return (records, dashes, stations)
     }
 
-    fileprivate func record(firstDash: Int = 0, firstStation: Int = 0) -> vector_stroke {
+    private func placed(firstDash: Int = 0, firstStation: Int = 0, row: Int = 0) throws(RenderingError) -> vector_stroke {
+        let firstDash = try UInt32(rows: firstDash, adding: style.dashes.count)
+        let firstStation = try UInt32(rows: firstStation, adding: style.stations.count)
+        try RenderingError.require(style.dashes.count <= vector_dash_limit, .refused(.init(Double(style.dashes.count), outside: 0...Double(vector_dash_limit), at: "strokes.dash_count[\(row)]", titled: "Dashes", row: row)))
+        let placed = record(firstDash: firstDash, firstStation: firstStation)
+        try RenderingError.require(none: placed.refusals)
+        try RenderingError.require(none: style.stations.refusals)
+        return placed
+    }
+
+    fileprivate func record(firstDash: UInt32 = 0, firstStation: UInt32 = 0) -> vector_stroke {
         unsafe vector_stroke(
             width: width, miter_limit: style.miterLimit, tip: style.tip, start: style.start, end: style.end, dash_phase: style.dashPhase, dash_fade: style.dashFade,
-            first_dash: UInt32(clamping: firstDash), dash_count: UInt32(clamping: style.dashes.count), dash_fit: style.fitsDashes ? 1 : 0, first_station: UInt32(clamping: firstStation),
-            station_count: UInt32(clamping: style.stations.count), join: style.join, unit: style.space, excursion: vector_stroke_excursion(width, style.stations, style.stations.count))
+            first_dash: firstDash, dash_count: UInt32(exactly: style.dashes.count) ?? .max, dash_fit: style.fitsDashes ? 1 : 0, first_station: firstStation,
+            station_count: UInt32(exactly: style.stations.count) ?? .max, join: style.join, unit: style.space, excursion: vector_stroke_excursion(width, style.stations, style.stations.count))
     }
 }
 
@@ -201,14 +232,6 @@ extension VectorSegment {
 
     package var isFinite: Bool { points.allSatisfy(\.isFinite) }
 
-    fileprivate var verb: vector_verb {
-        switch self {
-        case .line: .line
-        case .quadratic: .quadratic
-        case .cubic: .cubic
-        }
-    }
-
     // --- [CURVES]
 
     public static func monotonicQuadratics(from start: SIMD2<Float>, control: SIMD2<Float>, to end: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
@@ -218,7 +241,7 @@ extension VectorSegment {
         func isInside(_ turn: Double) -> Bool { turn > 0 && turn < 1 }
         let inner: [Double] = [turns.x, turns.y].filter(isInside)
         let stops: [Double] = [0] + inner.sorted().uniqued() + [1]
-        func mixed(_ first: SIMD2<Double>, _ last: SIMD2<Double>, _ share: Double) -> SIMD2<Double> { (1 - share) * first + share * last }
+        func mixed(_ first: SIMD2<Double>, _ last: SIMD2<Double>, _ share: Double) -> SIMD2<Double> { simd_mix(first, last, SIMD2(repeating: share)) }
         func blossom(_ u: Double, _ v: Double) -> SIMD2<Float> { SIMD2(mixed(mixed(a, b, u), mixed(b, c, u), v)) }
         return a.isFinite && b.isFinite && c.isFinite ? stops.adjacentPairs().map { first, last in (blossom(first, first), blossom(first, last), blossom(last, last)) } : []
     }
@@ -240,23 +263,36 @@ extension VectorSegment {
 
     package func quadratics(within tolerance: Float, depth: Int = 12) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let error = 432 * Double(tolerance) * Double(tolerance)
-        func pieces(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>, _ d: SIMD2<Double>, depth: Int) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        var arcs: [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] = []
+        func append(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>, _ d: SIMD2<Double>, depth: Int) {
             let thirdDifference: SIMD2<Double> = (d - a) - 3 * (c - b)
-            let control = SIMD2<Float>((3 * (b + c) - (a + d)) / 4)
-            let (ab, bc, cd): (SIMD2<Double>, SIMD2<Double>, SIMD2<Double>) = ((a + b) / 2, (b + c) / 2, (c + d) / 2)
-            let (first, second) = ((ab + bc) / 2, (bc + cd) / 2)
-            let middle = (first + second) / 2
-            return switch (depth <= 0 || simd_length_squared(thirdDifference) <= error, control.isFinite) {
-            case (true, true): [(SIMD2(a), control, SIMD2(d))]
-            case (true, false): [(SIMD2(a), SIMD2((a + 3 * b) / 4), SIMD2(middle)), (SIMD2(middle), SIMD2((3 * c + d) / 4), SIMD2(d))]
-            case (false, _): pieces(a, ab, first, middle, depth: depth - 1) + pieces(middle, second, cd, d, depth: depth - 1)
+            switch depth {
+            case 1... where simd_length_squared(thirdDifference) > error:
+                let (ab, bc, cd): (SIMD2<Double>, SIMD2<Double>, SIMD2<Double>) = ((a + b) / 2, (b + c) / 2, (c + d) / 2)
+                let (first, second) = ((ab + bc) / 2, (bc + cd) / 2)
+                let middle = (first + second) / 2
+                append(a, ab, first, middle, depth: depth - 1)
+                append(middle, second, cd, d, depth: depth - 1)
+            default:
+                let control = SIMD2<Float>((3 * (b + c) - (a + d)) / 4)
+                switch control {
+                case let point where point.isFinite: arcs.append((SIMD2(a), point, SIMD2(d)))
+                default:
+                    let left = (a + 3 * b) / 4
+                    let right = (3 * c + d) / 4
+                    let middle = SIMD2<Float>((left + right) / 2)
+                    arcs.append((SIMD2(a), SIMD2(left), middle))
+                    arcs.append((middle, SIMD2(right), SIMD2(d)))
+                }
             }
         }
-        return switch self {
-        case _ where !isFinite || !tolerance.isFinite || tolerance <= 0: []
-        case .line(let start, let end): [(start, 0.5 * start + 0.5 * end, end)]
-        case .quadratic(let start, let control, let end): [(start, control, end)]
-        case .cubic(let a, let b, let c, let d): pieces(SIMD2(a), SIMD2(b), SIMD2(c), SIMD2(d), depth: depth)
+        switch self {
+        case _ where !isFinite || !tolerance.isFinite || tolerance <= 0: return []
+        case .line(let start, let end): return [(start, 0.5 * start + 0.5 * end, end)]
+        case .quadratic(let start, let control, let end): return [(start, control, end)]
+        case .cubic(let a, let b, let c, let d):
+            append(SIMD2(a), SIMD2(b), SIMD2(c), SIMD2(d), depth: depth)
+            return arcs
         }
     }
 
@@ -269,15 +305,15 @@ extension VectorSegment {
             var drawn: [VectorSegment] = []
             var start = SIMD2<Float>.zero
 
-            mutating func add(_ verb: vector_verb, _ points: [SIMD2<Float>]) {
+            mutating func add(_ verb: vector_verb, _ point: (Int) -> SIMD2<Float>) {
                 let place = drawn.last?.endpoints.end ?? start
                 switch verb {
                 case .move:
                     lift(closing: closesOpenSubpaths)
-                    start = points[0]
-                case .line: drawn.append(.line(place, points[0]))
-                case .quadratic, .conic: drawn.append(.quadratic(place, points[0], points[1]))
-                case .cubic: drawn.append(.cubic(place, points[0], points[1], points[2]))
+                    start = point(0)
+                case .line: drawn.append(.line(place, point(0)))
+                case .quadratic, .conic: drawn.append(.quadratic(place, point(0), point(1)))
+                case .cubic: drawn.append(.cubic(place, point(0), point(1), point(2)))
                 case .close: lift(closing: true)
                 }
             }
@@ -296,44 +332,90 @@ extension VectorSegment {
         return pen.contours
     }
 
-    package static func places(along path: CGPath, every spacing: Float) -> [SIMD2<Float>] {
-        contours(of: path.flattened(threshold: 0.25)).flatMap { contour -> [SIMD2<Float>] in
+    package static func places(along path: CGPath, every spacing: Float, tolerance: CGFloat = 0.25, maximumSteps: Int = 1 << 16) -> [SIMD2<Float>] {
+        let valid = spacing.isFinite && tolerance.isFinite && tolerance > 0
+        return valid ? contours(of: path.flattened(threshold: tolerance)).flatMap { contour -> [SIMD2<Float>] in
             let ends = contour.map(\.endpoints)
-            let lengths = ends.map { ends in simd_distance(ends.start, ends.end) }.offsets
+            let lengths = ends.lazy.map { ends in simd_distance(SIMD2<Double>(ends.start), SIMD2<Double>(ends.end)) }.offsets
             let whole = lengths.last ?? 0
-            let stated: Float = spacing > 0 ? (whole / spacing).rounded() : 1
-            let steps = Int(min(max(1, stated), 0x1p16))
-            let last: Int = ends.first?.start == ends.last?.end ? steps - 1 : steps
-            return (0...last).map { step in
-                let along: Float = whole * Float(step) / Float(steps)
+            let stated = whole.isFinite && spacing > 0 ? (whole / Double(spacing)).rounded() : 1
+            let steps = min(max(1, Int(exactly: stated) ?? maximumSteps), max(1, maximumSteps))
+            let last = ends.first?.start == ends.last?.end ? steps - 1 : steps
+            return whole.isFinite ? (0...last).map { step in
+                let along = whole * Double(step) / Double(steps)
                 let beyond = lengths.partitioningIndex { length in length > along }
                 let piece = min(max(0, beyond - 1), ends.count - 1)
                 let length = lengths[piece + 1] - lengths[piece]
-                let share: Float = length > 0 ? (along - lengths[piece]) / length : 0
-                return simd_mix(ends[piece].start, ends[piece].end, SIMD2(repeating: share))
-            }
-        }
+                let share = length > 0 ? (along - lengths[piece]) / length : 0
+                let segment = ends[piece]
+                return SIMD2<Float>(simd_mix(SIMD2<Double>(segment.start), SIMD2<Double>(segment.end), SIMD2(repeating: share)))
+            } : []
+        } : []
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension FixedWidthInteger where Self: UnsignedInteger {
+    init(rows count: Int, adding extra: Int = 0) throws(RenderingError) {
+        let (end, overflow) = count.addingReportingOverflow(extra)
+        try RenderingError.require(!overflow && count >= 0 && extra >= 0, .parameters)
+        try RenderingError.require(Self(exactly: end) != nil, .capacity(end, limit: Int(clamping: Self.max)))
+        self.init(count)
+    }
+}
+
+extension Array where Element: BitwiseCopyable {
+    @unsafe fileprivate init(writing write: (UnsafeMutablePointer<Element>?) -> Int) throws(RenderingError) {
+        let count = write(nil)
+        _ = try UInt32(rows: count)
+        try RenderingError.require(count >= 0 && count <= Int.max / MemoryLayout<Element>.stride, .parameters)
+        self = unsafe count == 0 ? [] : Array(unsafeUninitializedCapacity: count) { rows, filled in filled = unsafe write(rows.baseAddress) }
+    }
+}
+
+extension Span where Element: Copyable {
+    func take(_ size: Int, at first: inout Int) throws(RenderingError) -> [Element] {
+        try RenderingError.require(size <= count - first, .unavailable(.plan))
+        defer { first += size }
+        return (first..<(first + size)).map { index in self[index] }
+    }
+}
+
+extension RecordArena {
+    @unsafe func column<Source, Row: BitwiseCopyable>(_ sources: [Source], _ key: KeyPath<Source, [Row]>) throws(RenderingError) -> UnsafeBufferPointer<Row> {
+        var count = 0
+        try sources.forEach { source throws(RenderingError) in
+            let (total, overflow) = count.addingReportingOverflow(source[keyPath: key].count)
+            try RenderingError.require(!overflow && total <= Int.max / MemoryLayout<Row>.stride, .parameters)
+            count = total
+        }
+        let start: UnsafeMutablePointer<Row>? = unsafe count == 0 ? nil : rows(count)
+        var output = unsafe UnsafeMutableBufferPointer(start: start, count: count)
+        sources.forEach { source in
+            let written = unsafe output.initialize(fromContentsOf: source[keyPath: key])
+            unsafe output = UnsafeMutableBufferPointer(rebasing: output.dropFirst(written))
+        }
+        return unsafe UnsafeBufferPointer(start: start, count: count)
+    }
+}
+
 extension Sequence where Element: AdditiveArithmetic { var offsets: [Element] { reductions(.zero) { sum, next in sum + next } } }
 
 extension CGPath {
-    fileprivate func traverse(placedBy transform: CGAffineTransform, _ visit: (vector_verb, [SIMD2<Float>]) -> Void) {
+    fileprivate func traverse(placedBy transform: CGAffineTransform, _ visit: (vector_verb, (Int) -> SIMD2<Float>) -> Void) {
         unsafe applyWithBlock { pointer in
             let element = unsafe pointer.pointee
-            func met(_ verb: vector_verb) {
-                let points = (0..<verb.pointCount).map { index in unsafe element.points[index].applying(transform) }
-                visit(verb, points.map { point in SIMD2(Float(point.x), Float(point.y)) })
+            func point(_ index: Int) -> SIMD2<Float> {
+                let placed = unsafe element.points[index].applying(transform)
+                return SIMD2(Float(placed.x), Float(placed.y))
             }
             switch unsafe element.type {
-            case .moveToPoint: met(.move)
-            case .addLineToPoint: met(.line)
-            case .addQuadCurveToPoint: met(.quadratic)
-            case .addCurveToPoint: met(.cubic)
-            case .closeSubpath: met(.close)
+            case .moveToPoint: visit(.move, point)
+            case .addLineToPoint: visit(.line, point)
+            case .addQuadCurveToPoint: visit(.quadratic, point)
+            case .addCurveToPoint: visit(.cubic, point)
+            case .closeSubpath: visit(.close, point)
             @unknown default: break
             }
         }
@@ -341,13 +423,13 @@ extension CGPath {
 }
 
 extension vector_load {
-    public func stroke(at fullLoad: Float, unitsPerMillimeter: Float, along line: VectorPenLine, style: VectorStrokeStyle = .standard) -> VectorStroke {
+    public func stroke(at fullLoad: Float, unitsPerMillimeter: Float, along line: VectorPenLine, style: VectorStrokeStyle = .standard) throws(RenderingError) -> VectorStroke {
         let width = vector_load_width(self, fullLoad)
         let start = fullLoad > 0 ? min(1, range.x / fullLoad) : 1
         let end = fullLoad > 0 ? max(start, min(1, range.y / fullLoad)) : 1
         let least = width > 0 ? hairline / width : 0
         let response = FieldResponse(knots: [.init(0, least), .init(start, least), .init(end, 1)], blend: .linear)
-        return VectorStroke(width: width * unitsPerMillimeter, style: style.following([.width(by: .pressure, response: response)], along: line.samples))
+        return VectorStroke(width: width * unitsPerMillimeter, style: try style.following([.width(by: .pressure, response: response)], along: line.samples))
     }
 }
 

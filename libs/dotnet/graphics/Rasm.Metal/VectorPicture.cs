@@ -30,7 +30,7 @@ namespace Rasm.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
-    private sealed record Trace(NativeResource Picture, VectorView Source, VectorDrawing.Shape[] Shapes, int[] Owners) {
+    private sealed record Trace(NativeResource Picture, VectorView Source, IReadOnlyList<VectorDrawing.Shape> Shapes, IReadOnlyList<int> Owners) {
         public UInt128 Digest { get; init; }
         public required vector_view Whole { get; init; }
         public required vector_view Shown { get; init; }
@@ -115,7 +115,9 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> paints = default) {
         using PinnedMemory pins = new();
         (vector_drawing drawing, vector_view whole, UInt128 digest) = rows.Stated(pins, textures);
-        Fin<Trace> result = _traced.Filter(held => !partly && held.Digest == digest).Map(static held => Fin.Succ(held with { Shown = held.Whole, Pending = None })).IfNone(() =>
+        Fin<Trace> result = _traced.Filter(held => !partly && held.Digest == digest).Map(held =>
+            (Place(held.Shown) == Place(held.Whole) ? Fin.Succ(unit) : Prepared(held.Picture, held.Whole, role))
+                .Map(_ => Current(held.Picture, whole, None))).IfNone(() =>
             from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
             from exchanged in Exchanged(drawing)
             let pending = _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Bind(Unwritten).Map(before => Joined(before, exchanged.Change))
@@ -124,20 +126,22 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                 exchanged.Picture.Dispose();
                 return Published(None).Return(error);
             })
-            select new Trace(exchanged.Picture, rows.Source, [.. rows.Shapes], [.. rows.Owners]) { Digest = digest, Whole = whole, Shown = shown, Pending = pending });
+            select Current(exchanged.Picture, shown, pending));
         GC.KeepAlive(textures);
-        return result.Map(trace => trace with { Paints = paints }).Map(trace => Published(Some(trace)).Return(trace));
+        return result.Map(trace => Published(Some(trace)).Return(trace));
+
+        Trace Current(NativeResource picture, vector_view shown, Option<vector_change> pending)
+            => new(picture, rows.Source, rows.Shapes, rows.Owners) { Digest = digest, Whole = whole, Shown = shown, Pending = pending, Paints = paints };
 
         Option<vector_change> Unwritten(Trace held)
             => _writing.Drawn.Exists(drawn => ReferenceEquals(drawn, held)) && _writing.Ended is { IsCompletedSuccessfully: true, Result.IsSucc: true } ? Some(s_unchanged) : held.Pending;
 
-        static vector_change Joined(vector_change before, vector_change after) {
-            (Vector4 least, Vector4 greatest) = (Vector4.Min(before.bounds, after.bounds), Vector4.Max(before.bounds, after.bounds));
-            return new() {
-                bounds = new Vector4(least.X, least.Y, greatest.Z, greatest.W),
+        static vector_change Joined(vector_change before, vector_change after)
+            => new() {
+                bounds = new Vector4(Vector2.Min(before.bounds.AsVector2(), after.bounds.AsVector2()),
+                    float.Max(before.bounds.Z, after.bounds.Z), float.Max(before.bounds.W, after.bounds.W)),
                 margin = float.Max(before.margin, after.margin), viewport_margin = float.Max(before.viewport_margin, after.viewport_margin),
             };
-        }
     }
 
     private Unit Published(Option<Trace> next) {
@@ -190,18 +194,22 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                 lock (_using)
                     return (from held in IO.lift(Held)
                             let rows = (long)most * held.Shapes.Aggregate(1, static (inks, shape) => int.Max(inks, shape.Inks.Count))
-                            from sized in IO.lift(Fault.Unless(rows > 0 && rows <= int.MaxValue / places.Count, MetalReason.Oversize, (places.Count, rows)))
+                            from sized in IO.lift(Fault.Unless(places.Count <= NativeMethods.vector_item_limit && rows is > 0 and <= NativeMethods.vector_hit_limit
+                                && rows <= int.MaxValue / places.Count, MetalReason.Oversize, (places.Count, rows)))
+                            from nearby in IO.lift(Fault.Unless(reach is >= 0f and <= NativeMethods.vector_reach_limit, MetalReason.Invalid, reach))
                             from points in use(IO.lift(() => renderer.Textures.Leased(places.ToArray())))
                             from found in use(IO.lift(() => renderer.Textures.Leased((nuint)places.Count * (nuint)rows * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
                             from prepared in IO.lift(() => Prepared(held.Picture, held.Whole, Primary(held.Source)))
                             from asked in IO.lift(() => Asked(held.Picture, new vector_query { point_count = (uint)places.Count, hit_count = (uint)rows, reach = reach }, points.Buffer, found.Buffer))
-                            select Named(held, new ReadOnlySpan<vector_hit>((void*)found.Buffer.Contents, places.Count * (int)rows), (int)rows, most)).Bracket().RunSafe(environment);
+                            select Named(held, found.Buffer, places.Count, (int)rows, most)).Bracket().RunSafe(environment);
             });
 
-    private static Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>> Named(Trace trace, ReadOnlySpan<vector_hit> found, int rows, int most)
-        => toSeq(found.ToArray().Chunk(rows)).Map(row => toSeq(row.TakeWhile(static hit => hit.copy != NativeMethods.vector_none)
+    private static Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>> Named(Trace trace, IMTLBuffer found, int count, int rows, int most) {
+        vector_hit* hits = (vector_hit*)found.Contents;
+        return toSeq(Range(0, count)).Map(index => toSeq(Enumerable.Range(0, rows).Select(at => hits[index * rows + at]).TakeWhile(static hit => hit.copy != NativeMethods.vector_none)
             .GroupBy(hit => trace.Owners[(int)hit.node]).Select(static inks => (Place: inks.Key, Hit: inks.MinBy(static hit => hit.distance))).Take(most)
             .Select(hit => (Shape: trace.Shapes[hit.Place - 1], hit.Place, Distance: hit.Hit.distance, Direction: hit.Hit.direction))).Strict()).Strict();
+    }
 
     private static Fin<Unit> Asked(NativeResource picture, vector_query query, IMTLBuffer points, IMTLBuffer hits) {
         vector_query* asked = &query;
@@ -223,16 +231,13 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                    from drawn in Place(held.Shown).Traverse(_ =>
                        from idle in Fault.Unless(_writing.Ended.IsCompleted, MetalReason.Interrupted, nameof(Blend))
                        from prepared in Prepared(held.Picture, held.Shown, vector_picture_role.color)
-                       from written in Submitted(held)
+                       from written in Called(held.Picture, nameof(PassAttachments), Drawn).Map(_ => {
+                           _traced = Some(held with { Pending = None });
+                           _writing = (_traced, commands.EndAsync());
+                           return unit;
+                       })
                        select written).As()
                    select unit;
-
-        Fin<Unit> Submitted(Trace held) {
-            Fin<Unit> drawn = Called(held.Picture, nameof(PassAttachments), Drawn);
-            _traced = Some(held with { Pending = None });
-            _writing = (drawn.IsSucc ? _traced : None, commands.EndAsync());
-            return drawn;
-        }
 
         scheduling_status Drawn(vector_picture* picture, void** error) {
             void* retained = null;

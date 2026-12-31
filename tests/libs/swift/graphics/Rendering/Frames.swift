@@ -64,10 +64,12 @@ final class Frames: Sendable {
         let id = try schedule.begin(
             on: slot, publishing: publishing,
             answer: { [self] id, outcome in
-                switch outcome {
-                case .success: held.withLock { $0.answers.append(Answer(id)) }
-                case .failure(let error): held.withLock { $0.answers.append(Answer(id, error)) }
-                }
+                let failure: RenderingError? =
+                    switch outcome {
+                    case .success: nil
+                    case .failure(let error): error
+                    }
+                held.withLock { $0.answers.append(Answer(id, failure)) }
             },
             signal: { [self] in
                 let id = sent.withLock { $0 }

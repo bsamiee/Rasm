@@ -66,10 +66,14 @@ struct PlacementTests {
         let stale = try #require(state.reduce(.execute(command: halves, target: .instance(id: instance))).flatMap(\.writes).first)
         let record = WindowRecord(id: 7, ownerPID: pid, bounds: standing, ownerConnection: connection, isOrderedIn: true, spaceIDs: [10])
         let identity = WindowIdentity(ownerPID: pid, process: ProcessInstance(pid: pid, started: started), title: nil, role: nil, subrole: nil, tabGroupID: nil, documentURL: nil)
-        let replacement = WindowSnapshot(record, owned: .init(name: "Editor", bundleID: "com.example.Editor", isHidden: false), known: identity, on: DesktopFixtures.primaryDisplay, in: state)
+        let replacement = WindowSnapshot(
+            record, owned: .init(name: "Editor", bundleID: "com.example.Editor", isHidden: false), known: identity, on: DesktopFixtures.primaryDisplay, in: state,
+            prior: state.previousWindow(for: record, known: identity))
         _ = state.reduce(.windowObserved(replacement))
         let current = try #require(state.windows[7])
-        #expect(current.instance != nil && current.instance != instance && current.creationRank != original.creationRank)
+        #expect(current.instance != nil)
+        #expect(current.instance != instance)
+        #expect(current.creationRank != original.creationRank)
         expectNoDifference(current.title, "")
         expectNoDifference(current.tabGroupID, nil)
         expectNoDifference(current.process, identity.process)

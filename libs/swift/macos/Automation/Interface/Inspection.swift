@@ -2,6 +2,7 @@ public import AccessibilityControl
 internal import Algorithms
 public import AppKit
 internal import Applications
+internal import CasePathsCore
 internal import Desktop
 public import Encoding
 internal import MemberwiseInit
@@ -107,7 +108,7 @@ extension InterfaceQuery {
                 case (nil, 0): ([], 0)
                 case (nil, _): ([.children], 0)
                 }
-            let links = OrderedSet(navigation).subtracting(excluded)
+            let links = navigation.filter { !excluded.contains($0) }
             let roles = Set(excludedRoles?.map(NSAccessibility.Role.init(rawValue:)) ?? [])
             let offsets = Dictionary(uniqueKeysWithValues: (arrayOffsets ?? [:]).map { (NSAccessibility.Attribute(rawValue: $0.key), $0.value) })
             let probes = contentProtectionAttributes.elements + (roles.isEmpty ? [] : [.role])
@@ -125,7 +126,7 @@ extension InterfaceQuery {
             case (0..., 1..., 0..., _)
             where max(reserved.count, writable.count) <= maximum && offsets.values.allSatisfy({ $0 >= 0 }) && Set(links).isDisjoint(with: contentProtectionAttributes.elements + [.role]):
                 .init(
-                    element: .init(attributes: selected, details: details, checkingSettable: writable, excludingProtectedContent: true), requiredAttributes: probes, relationships: links.elements,
+                    element: .init(attributes: selected, details: details, checkingSettable: writable, excludingProtectedContent: true), requiredAttributes: probes, relationships: links,
                     excludingAttributes: excluded, excludingRoles: roles, arrayOffsets: offsets,
                     bounds: .init(depth: depth, nodes: min(policy.limits.walk, policy.limits.handles, limit), attributes: maximum - reserved.count, items: page, boundaryReferences: boundary),
                     timeout: policy.timing.messaging)
@@ -139,25 +140,21 @@ private struct ProjectedNode {
     let node: Hierarchy<Element>.Node
     let positions: Set<Int>
     let fields: [InterfaceQuery.Results.Field<Element>]
-    let links: Set<NSAccessibility.Attribute>
-    let content: Hierarchy<Element>.Node?
+    let metadata: ElementMetadata?
     let frame: CGRect?
-    let limits: [TraversalLimit]
 
     init(_ node: Hierarchy<Element>.Node, request: Hierarchy<Element>.Request) {
         let withheld = InterfaceQuery.Results.Observation<Element>(withholding: node.snapshot.isProtected)
-        let links = Set(request.relationships)
-        let names = OrderedSet(request.element.attributes ?? node.fields.map(\.name)).subtracting(links).subtracting(request.excludingAttributes)
-        let required = Set(request.requiredAttributes)
-        let optional = names.subtracting(required)
-        let allowed = required.intersection(names).union(optional.prefix(request.bounds.attributes)).union(links)
-        let admitted = node.fields.indices.filter { allowed.contains(node.fields[$0].name) }
+        let admitted = node.fields.indices.filter { index in
+            let name = node.fields[index].name
+            return !request.excludingAttributes.contains(name) && (!request.requiredAttributes.contains(name) || request.element.attributes?.contains(name) != false)
+        }
         let projected = admitted.map { InterfaceQuery.Results.Field<Element>(node.fields[$0], limit: request.bounds.items, withheld: withheld) }
-        let values: [NSAccessibility.Attribute: AttributeValue<Element>] = projected.keyed(by: \.name) { _, first, _ in first }.compactMapValues { $0.observation.value }
-        (self.node, self.links, positions, fields) = (node, links, Set(admitted), projected)
-        content = withheld == nil ? node : nil
-        frame = values.frame.flatMap { bounds in bounds.isFiniteNonEmpty ? bounds : nil }
-        limits = OrderedSet(node.limits).union(optional.count > request.bounds.attributes ? [.attributes] : []).elements
+        (self.node, positions, fields) = (node, Set(admitted), projected)
+        metadata = withheld == nil ? node.metadata : nil
+        let origin = projected.first { $0.name == .position }?.observation.value?.geometry.point
+        let size = projected.first { $0.name == .size }?.observation.value?.geometry.size
+        frame = origin.flatMap { point in size.map { CGRect(origin: point, size: $0) } }.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
     }
 
     var references: [Element] { fields.compactMap { $0.observation.value }.flatMap(\.references) }
@@ -166,11 +163,11 @@ private struct ProjectedNode {
 
     func bindReferences(_ references: [Element: ElementReference]) -> InterfaceQuery.Inspection.Result.Node? {
         references[node.id].map { reference in
-            let (attributes, edges) = fields.partitioned { links.contains($0.name) }
-            let match = InterfaceQuery.Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }, metadata: content?.metadata)
+            let (attributes, edges) = fields.partitioned { node.relationships.contains($0.name) }
+            let match = InterfaceQuery.Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }, metadata: metadata)
             return .init(
                 reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: match.attributes, edges: edges.map { $0.bind(references) }, actions: match.actions,
-                parameterizedAttributes: match.parameterizedAttributes, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) }, attributeNames: match.attributeNames,
+                parameterizedAttributes: match.parameterizedAttributes, limits: node.limits, error: node.error.map { EncodedError(AutomationError($0)) }, attributeNames: match.attributeNames,
                 writability: match.writability)
         }
     }
@@ -208,11 +205,12 @@ extension ApplicationSession {
         let request = try inspection.hierarchyRequest(for: source, policy: policy)
         let root = try await queryRoot(source)
         try requireOpen()
+        let asked = accessibility.currentInstant()
         let scope = instance.process
         let graph = try await AutomationError.catching {
             try await root.bound(to: accessibility).hierarchy(request, allowing: { SessionElement($0)?.isCurrent(in: scope) == true }, expanding: ProjectedNode.canExpand)
         }
-        try requireOpen()
+        try requireCurrent(source, target: root, since: asked)
         let projected = graph.nodes.map { ProjectedNode($0, request: request) }
         let identities = OrderedSet([graph.root]).union(projected.map(\.node.id)).union(projected.flatMap(\.references))
         let (references, cuts) = bind(identities)
@@ -228,7 +226,7 @@ extension ApplicationSession {
             return output
         }
         let nodes = projected.compactMap { $0.bindReferences(references) }
-        let limits = OrderedSet(graph.limits).union(projected.flatMap(\.limits)).union(cuts)
+        let limits = OrderedSet(graph.limits).union(cuts)
         let result = InterfaceQuery.Inspection.Result(root: reference, nodes: nodes, unbound: identities.count - references.count, xml: xml)
         return .init(matches: [], visited: graph.visited, limits: limits.elements, inspection: result)
     }

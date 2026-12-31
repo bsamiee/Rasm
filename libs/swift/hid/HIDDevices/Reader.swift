@@ -1,35 +1,65 @@
-internal import Synchronization
+internal import Concurrency
+private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class Reader<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
-    struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
-        fileprivate var elements: AsyncStream<Element>.Iterator?
-        fileprivate var refusal: Failure?
-        fileprivate let conclude: @Sendable (_ isExhausted: Bool) -> Result<Void, Failure>?
+    enum Read: Sendable {
+        case ready(Result<Element?, Failure>)
+        case waiting(Deferred<Void, Never>)
+    }
 
-        mutating func next() async throws(Failure) -> Element? { try await next(isolation: #isolation) }
+    fileprivate final class Owner: Sendable {
+        let pending = Mutex(false)
+        let read: @Sendable () -> Read
+        let end: @Sendable (_ cancelled: Bool) -> Void
 
-        mutating func next(isolation actor: isolated (any Actor)?) async throws(Failure) -> Element? {
-            let element = await elements?.next(isolation: actor)
-            let ending = elements == nil ? refusal.take().map(Result.failure) : conclude(element == nil)
-            elements = element == nil || ending != nil ? nil : elements
-            try ending?.get()
-            return ending == nil ? element : nil
+        init(read: @escaping @Sendable () -> Read, end: @escaping @Sendable (Bool) -> Void) { (self.read, self.end) = (read, end) }
+
+        deinit { end(false) }
+
+        func next() async -> Result<Element?, Failure> {
+            switch read() {
+            case .ready(let result): return result
+            case .waiting(let signal):
+                switch await signal.outcome() {
+                case nil: end(true)
+                case .some: ()
+                }
+                return await next()
+            }
         }
     }
 
-    private let unclaimed: Mutex<AsyncStream<Element>?>
-    private let busy: Failure
-    private let conclude: @Sendable (_ isExhausted: Bool) -> Result<Void, Failure>?
+    struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
+        fileprivate var claim: Result<Owner, Failure>?
+        fileprivate let busy: Failure
 
-    init(_ elements: AsyncStream<Element>, busy: Failure, concluding conclude: @escaping @Sendable (_ isExhausted: Bool) -> Result<Void, Failure>?) {
-        unclaimed = Mutex(elements)
-        (self.busy, self.conclude) = (busy, conclude)
+        mutating func next() async throws(Failure) -> Element? { try await next(isolation: #isolation) }
+
+        mutating func next(isolation _: isolated (any Actor)?) async throws(Failure) -> Element? {
+            switch try claim.take()?.get() {
+            case nil: return nil
+            case let current?:
+                try current.pending.withLock { pending -> Result<Void, Failure> in exchange(&pending, with: true) ? .failure(busy) : .success(()) }.get()
+                defer { current.pending.withLock { $0 = false } }
+                let element = try await current.next().get()
+                claim = element == nil ? nil : .success(current)
+                return element
+            }
+        }
+    }
+
+    private let unclaimed: Mutex<Owner?>
+    private let busy: Failure
+
+    init(busy: Failure, read: @escaping @Sendable () -> Read, end: @escaping @Sendable (Bool) -> Void) {
+        unclaimed = Mutex(Owner(read: read, end: end))
+        self.busy = busy
     }
 
     func makeAsyncIterator() -> AsyncIterator {
-        let elements = unclaimed.withLock { $0.take() }
-        return AsyncIterator(elements: elements?.makeAsyncIterator(), refusal: elements == nil ? busy : nil, conclude: conclude)
+        let owner = unclaimed.withLock { $0.take() }
+        return AsyncIterator(claim: owner.map(Result.success) ?? .failure(busy), busy: busy)
     }
 }

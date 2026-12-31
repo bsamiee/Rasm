@@ -67,7 +67,13 @@ extension EffectChain {
     public static func buildEither(second chain: Self) -> Self { chain }
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 
-    func sampled(at time: Double) -> Self { mapping { entry in (entry.effect, entry.recipe) = (entry.effect.sampled(at: time) as? any SurfaceEffect ?? entry.effect, entry.recipe ?? entry.effect) } }
+    func sampled(at time: Double) -> Self {
+        resolvesOverTime
+            ? mapping { entry in
+                let recipe = entry.recipe ?? entry.effect
+                (entry.effect, entry.recipe) = (recipe.sampled(at: time) as? any SurfaceEffect ?? recipe, recipe)
+            } : self
+    }
     func inlinePasses(in frame: EffectFrame) -> [InlinePass] { EffectResolution(self, in: frame).passes.flatMap(\.steps) }
 
     private func mapping(_ change: (inout Entry) -> Void) -> Self {
@@ -82,8 +88,8 @@ extension EffectChain {
 
 extension EffectChain: FiniteSurfaceEffect {
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
-        let shown = entries.lazy.map(\.effect).filter { effect in effect.isEnabled(context: frame.context, budget: frame.budget) }.map { effect in effect.windows(in: frame) }
-        return shown.contains { windows in windows == nil } ? nil : shown.compactMap(\.self).flatMap(\.self)
+        let windows = entries.map { entry in entry.effect.isEnabled(context: frame.context, budget: frame.budget) ? entry.effect.windows(in: frame) : [] }
+        return windows.contains(nil) ? nil : Array(windows.compacted().joined())
     }
 }
 
@@ -149,42 +155,60 @@ struct EffectResolution: Sendable {
     private(set) var demand: EffectDemand
     private var canvas: CGRect
 
-    init(_ chain: EffectChain, in frame: EffectFrame, drivers: EffectDriver = []) {
+    init(_ chain: EffectChain, in frame: EffectFrame, drivers: EffectDriver = []) { self.init(sampled: chain.sampled(at: frame.context.time), in: frame, drivers: drivers) }
+
+    init(sampled chain: EffectChain, in frame: EffectFrame, drivers: EffectDriver) {
         (demand, canvas) = (EffectDemand(drivers: drivers, ticks: drivers.contains(.clock)), frame.canvas ?? frame.bounds)
-        chain.sampled(at: frame.context.time).entries.forEach { entry in add(entry, in: frame) }
-        demand.steps = passes.reduce(0) { count, pass in count + pass.steps.count }
+        chain.entries.forEach { entry in add(entry, in: frame) }
     }
 
     private mutating func add(_ entry: EffectChain.Entry, in frame: EffectFrame) {
         let effects = ((entry.effect as? EffectChain)?.entries.map(\.effect) ?? [entry.effect]).map { effect in effect.settled(in: frame.context) }
         let shown = effects.filter { effect in effect.isEnabled(context: frame.context, budget: frame.budget) }
         let (recipe, time) = (entry.recipe ?? entry.effect, frame.context.time)
-        let windows = shown.isEmpty && !effects.isEmpty ? [] : recipe.windows(in: frame)
+        let windows = shown.isEmpty && !effects.isEmpty ? [] : (recipe as? any KeyframedEffect).map { recipe in recipe.windows(of: entry.effect, in: frame) } ?? recipe.windows(in: frame)
         let isRunning = windows.map { windows in windows.contains { window in window.contains(time) } } ?? true
-        let bounds = (windows ?? []).flatMap { window in [window.lowerBound, window.upperBound] }.filter { bound in bound > time && bound.isFinite }
+        let bounds = (windows ?? []).lazy.flatMap { window in [window.lowerBound, window.upperBound] }.filter { bound in bound > time && bound.isFinite }
         let first = passes.count
         shown.forEach { effect in
             effect.passes(in: frame.over(canvas)).forEach { pass in
                 let lowered = pass.lowered(in: frame.over(canvas))
                 canvas = lowered.canvas
+                demand.steps += lowered.steps.count
                 passes.append(
                     ResolvedEffectPass(
                         id: .init(effect: entry.key, index: passes.count - first), effect: effect, pass: pass, steps: lowered.steps, mask: pass.mask(in: frame.over(canvas)), isRunning: isRunning))
             }
         }
-        demand.drivers.formUnion(shown.isEmpty ? [] : recipe.drivers)
+        demand.drivers.formUnion(EffectDriver(shown.map { effect in effect.drivers }))
+        demand.drivers.formUnion(recipe.resolvesOverTime ? .clock : [])
         demand.ticks = demand.ticks || isRunning && (recipe.resolvesOverTime || passes[first...].contains { pass in pass.pass.ticksHost })
-        demand.boundary = ([demand.boundary].compactMap(\.self) + bounds).min()
+        demand.boundary = bounds.reduce(demand.boundary) { first, bound in min(first ?? bound, bound) }
     }
 }
 
 // --- [TEXTURES]
 
-public struct ImageEffectChain: ComputeEffect, EffectGroup {
-    fileprivate struct Entry: Sendable {
-        var name: String?
-        var effect: any ComputeEffect
+public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
+    fileprivate struct Entry: Equatable, Sendable {
+        private final class Identity: Sendable {}
+
+        let name: String?
+        let effect: any ComputeEffect
         let key: ComputeEffectSession.Identity
+        private let identity: Identity?
+
+        init(name: String?, effect: any ComputeEffect, key: ComputeEffectSession.Identity) {
+            (self.name, self.effect, self.key) = (name, effect, key)
+            identity = effect is any Equatable ? nil : Identity()
+        }
+
+        var isOpaque: Bool { identity != nil }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            func same<Value: Equatable>(_ value: Value) -> Bool { value == rhs.effect as? Value }
+            return lhs.key == rhs.key && lhs.name == rhs.name && ((lhs.effect as? any Equatable).map { value in same(value) } ?? (lhs.identity === rhs.identity))
+        }
     }
 
     private struct Stage: Sendable {
@@ -218,7 +242,9 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
     public var withoutFlashes: Self { Self(entries: entries.map { entry in Entry(name: entry.name, effect: entry.effect.withoutFlashes, key: entry.key) }) }
     public var withoutTransparency: Self { Self(entries: entries.map { entry in Entry(name: entry.name, effect: entry.effect.withoutTransparency, key: entry.key) }) }
 
-    public func sourceTime(at time: Double) -> Double { Self.walk(entries[...], from: time, in: EffectFrame(size: .zero)).time }
+    var isOpaque: Bool { entries.contains(where: \.isOpaque) }
+
+    public func sourceTime(at time: Double) -> Double { Self.sourceTime(entries[...], from: time, in: EffectFrame(size: .zero)) }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         try stages(in: frame).map { stage throws(RenderingError) in try stage.effect.reach(in: frame.at(stage.time)) }.reduce(PictureWindows.Reach.zero, +)
@@ -232,16 +258,17 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
         _ textures: EffectTextures, encodedAs sourceColor: shading_color_pixel, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) { try Self.encode(stages(in: frame)[...], textures, encodedAs: sourceColor, highlights: highlights, in: frame, into: &graph) }
 
-    private func stages(in frame: EffectFrame) -> [Stage] { Self.walk(entries[...], from: frame.context.time, in: frame).stages }
+    private static func sourceTime(_ entries: ArraySlice<Entry>, from time: Double, in frame: EffectFrame) -> Double {
+        entries.reversed().reduce(time) { time, entry in entry.sampled(at: time, in: frame)?.sourceTime(at: time) ?? time }
+    }
 
-    private static func walk(_ entries: ArraySlice<Entry>, from time: Double, in frame: EffectFrame) -> (stages: [Stage], time: Double) {
-        entries.indices.reversed().reduce(into: (stages: [], time: time)) { walk, place in
+    private func stages(in frame: EffectFrame) -> [Stage] {
+        entries.indices.reversed().reductions((time: frame.context.time, stage: Optional<Stage>.none)) { walk, place in
             let entry = entries[place]
-            let effect = (entry.effect.sampled(at: walk.time) as? any ComputeEffect ?? entry.effect).settled(in: frame.context)
-            let isEnabled = effect.isEnabled(context: frame.context, budget: frame.budget)
-            let stage = Stage(effect: effect, key: entry.key, time: walk.time) { [later = entries[(place + 1)...]] time in Self.walk(later, from: time, in: frame).time }
-            walk = isEnabled ? ([stage] + walk.stages, effect.sourceTime(at: walk.time)) : walk
-        }
+            let effect = entry.sampled(at: walk.time, in: frame)
+            let stage = effect.map { effect in Stage(effect: effect, key: entry.key, time: walk.time) { [later = entries[(place + 1)...]] time in Self.sourceTime(later, from: time, in: frame) } }
+            return (effect?.sourceTime(at: walk.time) ?? walk.time, stage)
+        }.reversed().compactMap(\.stage)
     }
 
     private static func encode(
@@ -254,11 +281,9 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
         let isBlocked = !target.allows(.shaderWrite) || StorageIdentity.overlaps(source, target) && !imports && stages.count == 1
         let exports = !stages.isEmpty && (output.encoding != light.encoding || highlights != nil || isBlocked)
         let pictures = try textures.path(from: source, passes: max(1, stages.count + (imports ? 1 : 0) + (exports ? 1 : 0))) { count throws(RenderingError) in
-            let (width, height, format) = (target.width, target.height, target.pixelFormat.working(on: target.device))
-            return try textures.session.resources(of: Self.self, for: .init(width, height, format, count), in: graph) { allocator throws(RenderingError) in
-                try (0..<count).map { index throws(RenderingError) in
-                    try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
-                }
+            let format = target.pixelFormat.working(on: target.device)
+            return try (0..<count).map { index throws(RenderingError) in
+                try graph.effectTexture(like: target, format: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
             }
         }
         let first = imports ? 1 : 0
@@ -269,6 +294,13 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
         }
         let last = pictures[first + stages.count]
         try graph.transferEffect(last, into: target, from: stages.isEmpty ? sourceColor : light, to: stages.isEmpty || exports ? final : light, highlights: highlights)
+    }
+}
+
+extension ImageEffectChain.Entry {
+    fileprivate func sampled(at time: Double, in frame: EffectFrame) -> (any ComputeEffect)? {
+        let shown = (effect.sampled(at: time) as? any ComputeEffect ?? effect).settled(in: frame.context)
+        return shown.isEnabled(context: frame.context, budget: frame.budget) ? shown : nil
     }
 }
 

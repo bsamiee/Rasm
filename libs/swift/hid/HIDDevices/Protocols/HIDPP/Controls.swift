@@ -165,22 +165,23 @@ extension HIDPP.Device {
     public func resetReporting(
         expecting states: [Result<HIDPP.Reporting, DeviceError>], until deadline: ContinuousClock.Instant
     ) async throws(DeviceError) -> HIDConnection.Edit<[Result<HIDPP.Reporting, DeviceError>], [HIDPP.Control]> {
+        let count = try DeviceError.require(UInt8(exactly: states.count), or: .unsupportedReport)
         let known = try states.map { row throws(DeviceError) in try row.get() }
         try DeviceError.require(known.allSatisfy { $0.target == target }, .staleTarget)
         return try await connection.edit(
             known.map(\.control), of: target, until: deadline,
-            reading: { turn async throws(DeviceError) in await turn.rows(count: UInt8(clamping: known.count)) { index async throws(DeviceError) in try await turn.reporting(known[Int(index)].control) }
-            },
+            reading: { turn async throws(DeviceError) in await turn.rows(count: count) { index async throws(DeviceError) in try await turn.reporting(known[Int(index)].control) } },
             planning: { live, turn async throws(DeviceError) in
                 let feature = try await turn.require(0x1B04)
-                let hasReset = feature.revision == 6 ? try await turn.query(feature, 4)[0] & 1 != 0 : false
+                let hasReset = feature.revision >= 6 ? try await turn.query(feature, 4)[0] & 1 != 0 : false
                 try DeviceError.require(hasReset, .unsupportedReport)
                 let controls = try await turn.controls().map { row throws(DeviceError) in try row.get() }
                 let current = try live.map { row throws(DeviceError) in try row.get() }
                 let isComplete = controls.count == known.count && Set(controls.map(\.id)) == Set(known.map(\.control.id))
                 try DeviceError.require(isComplete && zip(current, known).allSatisfy { live, prior in live.matches(prior) }, .conflict)
-                try DeviceError.require(try turn.claiming { claims in !claims.hasClaims(on: target) }, .busy)
-                return [feature.write(5, [0, 0, 0], fields: controls.map { .control($0.id, .diverted) })]
+                try DeviceError.require(try turn.with { !$0.claims.hasClaims(on: target) }, .busy)
+                let fields = controls.flatMap { control in HIDPP.Reporting.Setting.allCases.map { HIDPP.Field.control(control.id, $0) } + [.remap(control.id)] }
+                return [feature.write(5, [0, 0, 0], fields: fields)]
             })
     }
 }

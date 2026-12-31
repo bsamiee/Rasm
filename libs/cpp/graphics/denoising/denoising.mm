@@ -74,12 +74,42 @@ constexpr std::array converted_formats{
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [IMAGES]
+
+struct Copy {
+    id<MTLTexture> from;
+    id<MTLTexture> into;
+
+    static auto between(id<MTLTexture> _Nullable source, id<MTLTexture> _Nullable target) -> std::optional<Copy> {
+        const id<MTLTexture> from = source;
+        const id<MTLTexture> into = target;
+        return from != nil && into != nil && from != into ? std::optional{Copy{.from = from, .into = into}} : std::nullopt;
+    }
+
+    auto exact() const -> bool { return from.pixelFormat == into.pixelFormat; }
+};
+
+struct Plane {
+    id<MTLTexture> _Nullable texture{};
+    oidn::BufferRef buffer{};
+};
+
+struct Layout {
+    std::array<Plane, guide_kinds.size() + 1U> sources{};
+    std::array<Plane, guide_kinds.size() + 1U> cleaned{};
+    std::array<std::optional<Copy>, guide_kinds.size() + 1U> entering{};
+    std::array<std::optional<oidn::FilterRef>, guide_kinds.size() + 1U> passes{};
+    std::uint64_t staged{};
+    bool narrow{};
+};
+
 // --- [QUEUE]
 
 struct Run {
     dispatch_group_t parts{dispatch_group_create()};
     std::mutex lock{};
     std::expected<void, Failure> outcome{};
+    Layout layout{};
 };
 
 }
@@ -146,35 +176,6 @@ __attribute__((objc_subclassing_restricted, visibility("hidden")))
 
 namespace {
 
-// --- [IMAGES]
-
-struct Copy {
-    id<MTLTexture> from;
-    id<MTLTexture> into;
-
-    static auto between(id<MTLTexture> _Nullable source, id<MTLTexture> _Nullable target) -> std::optional<Copy> {
-        const id<MTLTexture> from = source;
-        const id<MTLTexture> into = target;
-        return from != nil && into != nil && from != into ? std::optional{Copy{.from = from, .into = into}} : std::nullopt;
-    }
-
-    auto exact() const -> bool { return from.pixelFormat == into.pixelFormat; }
-};
-
-struct Plane {
-    id<MTLTexture> _Nullable texture{};
-    oidn::BufferRef buffer{};
-};
-
-struct Layout {
-    std::array<Plane, guide_kinds.size() + 1U> sources{};
-    std::array<Plane, guide_kinds.size() + 1U> cleaned{};
-    std::array<std::optional<Copy>, guide_kinds.size() + 1U> entering{};
-    std::array<std::optional<oidn::FilterRef>, guide_kinds.size() + 1U> passes{};
-    std::uint64_t staged{};
-    bool narrow{};
-};
-
 // --- [NETWORKS]
 
 struct Setup {
@@ -195,10 +196,13 @@ struct Network {
 };
 
 struct Progress {
+    oidn::FilterRef& filter;
     const std::uint32_t* _Nullable cancelled;
     double* _Nullable share;
     double done;
     double span;
+
+    ~Progress() { filter.setProgressMonitorFunction(nullptr); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -355,6 +359,20 @@ struct denoising_filter {
                                                  backgroundColor:nullptr
                                                   conversionInfo:nullptr]} {}
 
+    ~denoising_filter() noexcept {
+        std::ignore = contain([&] -> std::expected<void, Failure> {
+            const std::scoped_lock held{lock_};
+            settle();
+            return {};
+        });
+    }
+
+    auto release() noexcept -> void {
+        dispatch_group_notify_f(pending_, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0U), this, [](void* _Nullable held) static {
+            const std::unique_ptr<denoising_filter> owned{static_cast<denoising_filter*>(held)};
+        });
+    }
+
     auto execute(denoising_request request) -> std::expected<void, Failure> {
         request.output = request.output != nil ? request.output : request.image;
         return accepted(request, queue_.queue.device).and_then([&] {
@@ -364,10 +382,13 @@ struct denoising_filter {
             const auto tell = [&](std::shared_ptr<Run> ended) -> std::expected<void, Failure> {
                 const auto finished = request.finished;
                 void* const _Nullable context = request.context;
+                const auto pending = pending_;
+                dispatch_group_enter(pending);
                 dispatch_group_notify(ended->parts, reports_, ^{
                     void* _Nullable error = nullptr;
                     const auto status = reported(&error, [&] { return ended->outcome; });
                     finished(context, status, error);
+                    dispatch_group_leave(pending);
                 });
                 return {};
             };
@@ -402,6 +423,7 @@ private:
     oidn::DeviceRef device_;
     MPSImageConversion* conversion_;
     dispatch_queue_t reports_{dispatch_queue_create("denoising.reports", DISPATCH_QUEUE_SERIAL)};
+    dispatch_group_t pending_{dispatch_group_create()};
     std::mutex lock_{};
     std::array<std::optional<Network>, denoising_kind_normal + 1U> networks_{};
     std::array<Plane, guide_kinds.size() + 1U> stages_{};
@@ -420,8 +442,9 @@ private:
             }).or_else([&](Failure refused) {
                   return refused.cause == Cause::out_of_memory ? narrow() : std::unexpected{std::move(refused)};
               }).and_then([&](Layout layout) {
+                run->layout = std::move(layout);
                 queue_.run = run;
-                return encode(request, layout);
+                return encode(request, run->layout);
             });
         });
         queue_.run = {};
@@ -576,10 +599,9 @@ private:
         const auto perform = [&](const auto& entry) {
             const auto& [index, filter] = entry;
             const auto follow = [&] {
-                Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
+                Progress progress{.filter = filter, .cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
                 filter.setProgressMonitorFunction(advanced, &progress);
                 filter.execute();
-                filter.setProgressMonitorFunction(nullptr, nullptr);
             };
             followed(request) ? follow() : filter.executeAsync();
             return answered(device_);
@@ -636,8 +658,7 @@ auto denoising_filter_reach_read(denoising_filter* filter, denoising_guides guid
 }
 
 auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> void {
-    constexpr auto release = [](void* _Nullable held) static { const std::unique_ptr<denoising_filter> owned{static_cast<denoising_filter*>(held)}; };
-    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0U), filter, release);
+    std::ranges::for_each(filled(filter), &denoising_filter::release);
 }
 
 // --- [INTERFACE]

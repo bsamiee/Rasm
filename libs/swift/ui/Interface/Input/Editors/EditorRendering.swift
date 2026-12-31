@@ -61,9 +61,9 @@ internal import SwiftUI
     }
 
     func reveal(_ ranges: [NSRange]) {
-        let selected = contents.lines.covering(ranges)
+        let selected = look?.mode.marks == .hidden ? contents.lines.covering(ranges) : RangeSet()
         let changed = exchange(&revealed, with: selected).symmetricDifference(selected)
-        relayout(lines: look?.mode.marks == .hidden && !holdsInput ? changed : RangeSet())
+        relayout(lines: changed)
     }
 
     private func install(_ document: EditorDocument, from previous: EditorDocumentVersion?) -> RangeSet<Int> {
@@ -71,7 +71,7 @@ internal import SwiftUI
         var applied: EditorSourceEdit?
         let change: () -> Void = { [storage] in
             switch (edit, storage) {
-            case (let edit?, let storage?) where edit.apply(to: storage) && storage.mutableString.isEqual(to: document.text): applied = edit
+            case (let edit?, let storage?) where edit.apply(to: storage) && storage.string.hasSameBytes(as: document.text): applied = edit
             case (_, let storage): storage?.setAttributedString(NSAttributedString(string: document.text))
             }
         }
@@ -143,10 +143,13 @@ internal import SwiftUI
     }
 
     private func validate(_ fragment: NSTextLayoutFragment) {
-        offsets(of: fragment.rangeInElement).map { visible in
+        switch offsets(of: fragment.rangeInElement) {
+        case nil: ()
+        case let visible? where holdsInput: ink.insert(contentsOf: visible)
+        case let visible?:
             ink.remove(contentsOf: visible)
             layout.setRenderingAttributes([:], for: fragment.rangeInElement)
-            (holdsInput ? [] : inks(in: NSRange(visible))).forEach { range, key, value in
+            inks(in: NSRange(visible)).forEach { range, key, value in
                 let shared = NSIntersectionRange(range, NSRange(visible))
                 let covered = shared.length > 0 ? layout.textRange(shared.lowerBound..<shared.upperBound) : nil
                 covered.map { covered in layout.addRenderingAttribute(key, value: value, for: covered) }
@@ -174,6 +177,7 @@ internal import SwiftUI
 
     func detach() {
         highlighting.detach()
+        look = nil
         layout.renderingAttributesValidator = nil
         content.delegate = nil
         content.textStorage?.delegate = nil

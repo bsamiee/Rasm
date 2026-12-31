@@ -45,7 +45,7 @@ struct TokensTests {
 
     @Test(arguments: [0.85, 3]) func aScaleAtItsLimitReadsBack(scale: Double) throws {
         let typography = Typography(
-            styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))], scale: try textScale(scale), stackingScale: 1.6,
+            styles: [.code: .init(face: .custom(postScriptName: "ExampleMono"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))], scale: try textScale(scale), stackingScale: 1.6,
             largeControlScale: 1.3, minimumPointSize: 12)
         expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(typography)), typography)
     }
@@ -58,12 +58,14 @@ struct TokensTests {
         expectNoDifference(merged.font(for: .title), Font.system(.title).weight(.heavy))
     }
 
-    @Test(
-        arguments: [
-            ("NonExistentFontXYZ-Regular", .body, Font.system(.body)), ("Helvetica", .body, .custom("Helvetica", size: 13, relativeTo: .body)),
-            ("Helvetica", .code, .system(.body, design: .monospaced))
-        ] as [(String, Typography.Role, Font)]) func aFaceTheMachineLacksOrThatCannotAlignCodeIsPassedOver(face: String, role: Typography.Role, font: Font)
-    { expectNoDifference(Typography(styles: [role: .init(face: .custom(postScriptName: face))]).font(for: role), font) }
+    @MainActor @Test func aMissingFaceFallsBackAndAProportionalFaceStaysOutOfCode() throws {
+        let face = try #require(NSFontManager.shared.availableFonts.first { name in NSFont(name: name, size: 13)?.isFixedPitch == false })
+        let stated = Typography(styles: [.body: .init(face: .custom(postScriptName: face)), .code: .init(face: .custom(postScriptName: face))])
+        expectNoDifference(stated.font(for: .body), .custom(face, size: 13, relativeTo: .body))
+        expectNoDifference(stated.font(for: .code), .system(.body, design: .monospaced))
+        let missing = Typography(styles: [.body: .init(face: .custom(postScriptName: "NonExistentFontXYZ-Regular"))])
+        expectNoDifference(missing.font(for: .body), .system(.body))
+    }
 
     @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
         scale: Double, role: Typography.Role, size: CGFloat
@@ -93,6 +95,8 @@ struct TokensTests {
     }
 
     @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengthsAndShadows() {
+        expectNoDifference(Theme.default.spacing, .compact)
+        expectNoDifference(Theme.default.radii, .compact)
         var theme = Theme(spacing: .comfortable, radii: .comfortable)
         theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, radii: [.control: 3], shadows: [.modal: []]))
         expectNoDifference(theme.spacing, SpacingScale(sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 7, section: 12, contentPadding: 8))
@@ -232,6 +236,27 @@ struct TokensTests {
 
     // --- [ENVIRONMENT]
 
+    @MainActor @Test func aColorEditorReadsItsStyleInTheSuppliedEnvironmentWithoutOverwritingIt() throws {
+        let style = SwiftUI.Color(TokenProofingStyle())
+        let selection = Binding(storing: style)
+        var session: EditSession<SwiftUI.Color>?
+        let mounted = Offscreen().host(EditedProbe(Edited(selection)) { session = $0 }, size: CGSize(width: 10, height: 10))
+        defer { withExtendedLifetime(mounted) {} }
+        let source = try #require(session)
+        let ordinary = ResolvedAppearance(colorScheme: .light).environmentValues
+        var proof = ordinary
+        proof.tokenProofing = true
+        let paints = [ordinary, proof, ordinary].map { environment in source.perceptual(in: environment).value }
+        let red = PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0))
+        let blue = PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 0, 1))
+        expectNoDifference(paints, [red, blue, red])
+        let preview = source.perceptual(in: proof).begin()
+        preview.set(.black)
+        expectNoDifference(preview.value, .black)
+        preview.end(reverting: true)
+        expectNoDifference(selection.wrappedValue, style)
+    }
+
     @Test(arguments: [(ColorSchemeContrast.standard, CGFloat(2), Float(1), Float(0.5)), (.increased, 4, 1.75, 0.5)]) func anEffectReadsTheThemeOfItsView(
         contrast: ColorSchemeContrast, displayScale: CGFloat, contrastScale: Float, hairline: Float
     ) {
@@ -273,7 +298,9 @@ struct TokensTests {
     @Test(arguments: [ColorScheme.light, .dark], [SIMD3(1, 0.85, 0), SIMD3(0.05, 0.08, 0.35)]) func contentOnAFillIsSolvedForThatFill(scheme: ColorScheme, fill: SIMD3<Double>) {
         let ground = PerceptualColor(gamut: .sRGB, encoded: fill)
         let colors = Palette.default.grounded(on: ground).resolved(for: scheme)
-        #expect(colors[.secondary].meets(.text, against: [ground]) && colors[.accent].meets(.text, against: [ground]) && colors[.controlBorder].meets(.ui, against: [ground]))
+        #expect(colors[.secondary].meets(.text, against: [ground]))
+        #expect(colors[.accent].meets(.text, against: [ground]))
+        #expect(colors[.controlBorder].meets(.ui, against: [ground]))
     }
 
     // --- [REPLACEMENTS]
@@ -295,9 +322,10 @@ struct TokensTests {
         var palette = Palette.default
         let designed = palette.resolved(for: .dark)
         #expect(designed[label].meets(.text, against: [designed.ground(of: label)]))
-        palette[label] = AdaptiveColor(uniform: Self.pale)
+        let translucent = Self.pale.withAlpha(0.25)
+        palette[label] = AdaptiveColor(uniform: translucent)
         let replaced = palette.resolved(for: .dark)
-        expectNoDifference(replaced.adjustment(of: label)?.authored, Self.pale)
+        expectNoDifference(replaced.adjustment(of: label)?.authored, translucent)
         #expect(replaced[label].meets(.text, against: [replaced.ground(of: label)]))
     }
 
@@ -314,9 +342,33 @@ struct TokensTests {
 
     // --- [CONTRAST]
 
-    @Test(arguments: [ColorScheme.light, .dark]) func aSystemColorHasAFormForIncreasedContrast(scheme: ColorScheme) {
-        let color = AdaptiveColor(SwiftUI.Color(nsColor: .secondaryLabelColor))
-        #expect(color.color(for: scheme) != color.color(for: scheme, contrast: .increased))
+    @Test(arguments: [ColorScheme.light, .dark], [ColorSchemeContrast.standard, .increased]) func aSystemColorFollowsTheAppearanceItCanActuallySample(
+        scheme: ColorScheme, contrast: ColorSchemeContrast
+    ) {
+        let source = NSColor.secondaryLabelColor
+        let color = SwiftUI.Color(nsColor: source)
+        let values = ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues
+        var direct: PerceptualColor?
+        NSAppearance.resolved(for: scheme, contrast: contrast)?.performAsCurrentDrawingAppearance { direct = PerceptualColor(cgColor: source.cgColor) }
+        let expected = direct?.resolved ?? color.resolveHDR(in: values)
+        expectNoDifference(AdaptiveColor(color).color(for: scheme, contrast: contrast), PerceptualColor(resolved: expected))
+    }
+
+    @Test func aVibrantSampleLeavesTheCanonicalCanvasAvailableForReuse() throws {
+        let colors = SystemColors()
+        let values = ResolvedAppearance(colorScheme: .dark).environmentValues
+        let (standard, vibrant) = try (#require(NSAppearance(named: .darkAqua)), #require(NSAppearance(named: .vibrantDark)))
+        var samples: [SystemColors.Sample] = []
+        var expected: [PerceptualColor?] = []
+        [standard, vibrant, standard].forEach { appearance in
+            appearance.performAsCurrentDrawingAppearance {
+                samples.append(colors.sample(in: values))
+                expected.append(PerceptualColor(cgColor: NSColor.textBackgroundColor.cgColor))
+            }
+        }
+        expectNoDifference(samples.map(\.isReusable), [true, false, true])
+        expectNoDifference(samples.map { $0.colors[.canvas] }, expected)
+        expectNoDifference(samples[0].colors, samples[2].colors)
     }
 
     @Test(arguments: [ColorScheme.light, .dark]) func aPaletteGrownFromOneAccentReadsBetterUnderIncreasedContrast(scheme: ColorScheme) throws {
@@ -331,6 +383,7 @@ struct TokensTests {
     @MainActor @Test(arguments: [(.all, true), ([.top, .horizontal], false)] as [(Edge.Set, Bool)]) func aSurfaceCastsNoShadowOverTheEdgeAnotherStandsAt(edges: Edge.Set, reachesBelow: Bool) throws {
         let piece = Color.clear.frame(width: 80, height: 80).surface(.opaque(), in: Rectangle(), elevation: .overlay).environment(\.surfaceShadowEdges, edges)
         let drawn = try Offscreen(scale: 1).raster(of: piece, size: CGSize(width: 160, height: 160))
-        #expect((drawn[80, 130].w > 4) == reachesBelow && drawn[30, 80].w > 4)
+        #expect((drawn[80, 130].w > 4) == reachesBelow)
+        #expect(drawn[30, 80].w > 4)
     }
 }

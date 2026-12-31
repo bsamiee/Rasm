@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import Color
 public import SwiftUI
 
@@ -52,8 +51,10 @@ public struct CellEditor: View {
                 maxWidth: CGFloat(columns) * (side ?? theme.spacing.lg)
             ).contentShape([.interaction, .focusEffect], .rect).onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }.pointerDrag(
                 Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, shouldBegin: { contact in marks.indices.contains(place(at: contact.start)) }, onTransition: drag
-            ).onChange(of: [columns, marks.count], end).onChange(of: isEditable, end).onDisappear(perform: end).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move).onFieldKey(
-                [.space, .return]) { key in key.phase == .repeat || held.map(press) != nil }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
+            ).onDisappear(perform: end).id([columns, marks.count]).onChange(of: isEditable, end).focusable(isEditable, interactions: .edit).focused($isFocused).onRovingMoveCommand(perform: move)
+                .onFieldKey([.space, .return]) { key in key.heldModifiers.isEmpty && (key.phase == .repeat || held.map(press) != nil) }.accessibilityElement(children: .contain).accessibilityLabel(
+                    title
+                ).accessibilityChildren {
                     ForEach(marks.enumerated(), id: \.offset) { cell, mark in
                         Button {
                             press(cell)
@@ -65,7 +66,7 @@ public struct CellEditor: View {
         }
     }
 
-    private var rows: Int { max(1, (marks.count + columns - 1) / columns) }
+    private var rows: Int { max(1, 1 + (marks.count - 1) / columns) }
     private var isEditable: Bool { isEnabled && paint != nil && !marks.isEmpty }
     private var held: Int? { marks.indices.last.map { last in min(cursor, last) } }
 
@@ -75,41 +76,41 @@ public struct CellEditor: View {
 
     private func press(_ cell: Int) {
         end()
-        extend(to: cell)
+        begin(at: cell)
         end()
     }
 
-    private func begin() -> Stroke? {
-        paint.map { paint in
+    private func begin(at cell: Int) {
+        (isEditable && marks.indices.contains(cell) ? paint : nil).map { paint in
+            stroke = Stroke(paint: paint, onEditingChanged: onEditingChanged)
             onEditingChanged(true)
-            return Stroke(paint: paint, onEditingChanged: onEditingChanged)
+            extend(to: cell)
         }
     }
 
     private func extend(to place: Int) {
-        var next = stroke ?? begin()
-        let path = next?.place.map { start in crossed(from: start, to: place) } ?? [place]
-        let (painted, held) = (path.filter(marks.indices.contains), next?.cells ?? [])
-        let cells = (held + painted).chunked(on: \.self).map(\.0)
-        next?.place = place
-        next?.cells = cells
-        (stroke, cursor) = (next, painted.last ?? cursor)
-        switch cells.count {
-        case held.count: ()
-        default: next?.paint(cells)
-        }
+        let path = stroke?.place.map { start in crossed(from: start, to: place) } ?? [place]
+        let last = stroke?.cells.last
+        let painted = path.filter(marks.indices.contains).drop { cell in cell == last }
+        stroke?.place = place
+        stroke?.cells.append(contentsOf: painted)
+        cursor = painted.last ?? cursor
+        (painted.isEmpty ? nil : stroke).map { stroke in stroke.paint(stroke.cells) }
     }
 
     private func end() { stroke.take()?.onEditingChanged(false) }
 
     private func drag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
-        case (.active, let sample?) where stroke != nil || sample.translation == .zero: extend(to: place(at: sample.location))
+        case (.active, let sample?):
+            let cell = place(at: sample.location)
+            (stroke == nil ? sample.startLocation : nil).map { start in begin(at: place(at: start)) }
+            (stroke?.place == cell ? nil : cell).map(extend)
         case (.ended, let sample?) where stroke != nil:
             extend(to: place(at: sample.location))
             end()
         case (.ended, _), (.cancelled, _): end()
-        case (.idle, _), (.pending, _), (.active, _): ()
+        case (.idle, _), (.pending, _), (.active, nil): ()
         }
     }
 
@@ -145,13 +146,19 @@ public struct CellEditor: View {
         let named = Set(marks.compactMap(\.name))
         let texts = Dictionary(
             uniqueKeysWithValues: named.compactMap { name -> (String, GraphicsContext.ResolvedText)? in
-                let text = context.resolve(Text(verbatim: name).font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .primary : .disabled)))
+                let text = context.resolve(Text(verbatim: name).font(theme.typography.caption))
                 let measured = text.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
                 return measured.width <= cell.width && measured.height <= cell.height ? (name, text) : nil
             })
-        marks.indices.forEach { index in
-            let text = marks[index].name.flatMap { name in texts[name] }
-            text.map { text in context.draw(text, at: CGPoint(x: frame(index).midX, y: frame(index).midY)) }
+        let ink: SolvedColorScheme.Role = isEnabled ? .primary : .disabled
+        let filledInk: SolvedColorScheme.Role = isEnabled ? .accentForeground : .canvas
+        marks.enumerated().forEach { index, mark in
+            mark.name.flatMap { name in texts[name] }.map { label in
+                let rect = frame(index)
+                var text = label
+                text.shading = .style(mark.isFilled ? filledInk : ink)
+                context.draw(text, at: CGPoint(x: rect.midX, y: rect.midY))
+            }
         }
         let lines = Path { path in
             (0...columns).forEach { column in path.addLines([CGPoint(x: CGFloat(column) * cell.width, y: 0), CGPoint(x: CGFloat(column) * cell.width, y: size.height)]) }

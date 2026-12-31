@@ -29,7 +29,7 @@ public struct WheelSample: Equatable, Sendable {
     }
 
     init(_ wheel: WheelEvent, axis: Axis, startsSequence: Bool) {
-        let (along, across) = axis == .vertical ? (wheel.delta.dy, wheel.delta.dx) : (wheel.delta.dx, wheel.delta.dy)
+        let (along, across) = axis.oriented(wheel.delta.dx, wheel.delta.dy)
         delta = along
         isPrecise = wheel.unit == .points
         isOnAxis = abs(along) >= abs(across)

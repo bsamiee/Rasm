@@ -70,6 +70,8 @@ internal import UniformTypeIdentifiers
 
     public init(at url: URL) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url)) }
 
+    package static func read(at url: URL) async throws(ApplicationError) -> Self { try await blocking { () throws(ApplicationError) in try Self(at: url) } }
+
     public init?(bundleIdentifier: String) throws(ApplicationError) {
         switch NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
         case let url?: try self.init(at: url)
@@ -79,34 +81,41 @@ internal import UniformTypeIdentifiers
 
     init(resolvedDirectory bundle: URL) throws(ApplicationError) {
         let first = try Self(reading: bundle)
-        self = try first.isCurrent ? first : Self(reading: bundle)
+        func retry() throws(ApplicationError) -> Self {
+            let next = try Self(reading: bundle)
+            try ApplicationError.require(chain(next.selection, next.resources).allSatisfy { !$0.isKnown || $0.isCurrent }, .absent)
+            return next
+        }
+        self = try first.isCurrent ? first : retry()
     }
 
     private init(reading bundle: URL) throws(ApplicationError) {
         let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
         let wrapper = bundle.appending(component: "WrappedBundle", directoryHint: .notDirectory)
-        let wrapped = Evidence(wrapper.appending(component: "Info.plist", directoryHint: .notDirectory))
-        let isWrapped = wrapped.status != nil || !wrapped.isKnown
+        let wrapped = try Evidence(required: wrapper.appending(component: "Info.plist", directoryHint: .notDirectory))
+        let isWrapped = wrapped.status != nil
         let owner = isWrapped ? Self.resolvedDirectory(wrapper) : bundle
-        let selected = isWrapped ? wrapped : Evidence(contents.appending(component: "Info.plist", directoryHint: .notDirectory))
-        selection = [Evidence(bundle), Evidence(wrapper, followingLinks: false), Evidence(owner), wrapped, selected]
+        let selected = try isWrapped ? wrapped : Evidence(required: contents.appending(component: "Info.plist", directoryHint: .notDirectory))
+        selection = try [Evidence(required: bundle), Evidence(required: wrapper, followingLinks: false), wrapped] + (isWrapped ? [Evidence(required: owner)] : [selected])
         let plist = try ApplicationError.require(ApplicationError.catching(selected.file.contents(), as: ApplicationError.file), or: .absent)
-        let declaration = try ApplicationError.catching { try PropertyListDecoder().decode(Declaration.self, from: plist) }
-        let table = Self.resource("InfoPlist", ofType: "strings", in: owner)
-        let strings = table.flatMap { table in (try? table.contents()).flatMap { data in try? PropertyListDecoder().decode([String: String].self, from: data) } }
-        let localized = strings ?? Bundle(url: owner)?.localizedInfoDictionary as? [String: String] ?? [:]
+        let decoder = PropertyListDecoder()
+        let declaration = try ApplicationError.catching { try decoder.decode(Declaration.self, from: plist) }
+        let directory = Evidence(isWrapped ? owner : contents.appending(component: "Resources"))
+        let table = Self.resource("InfoPlist", ofType: "strings", in: owner).map { Evidence($0) }
+        let localized = (try? table?.file.contents()).flatMap { data in try? decoder.decode([String: String].self, from: data) } ?? [:]
         let (displayName, bundleName) = ("CFBundleDisplayName", kCFBundleNameKey as String)
         let folder = isWrapped ? owner : contents.appending(component: "MacOS", directoryHint: .isDirectory)
         let declared = declaration.executableName.map { name in folder.appending(path: name, directoryHint: .notDirectory) }
-        let auxiliary = declaration.executableName.flatMap { name in Bundle(url: owner)?.url(forAuxiliaryExecutable: name)?.absoluteURL }
-        let programs = [declared, auxiliary].compactMap(\.self).map { file in Evidence(file) }
+        let primary = declared.map { Evidence($0) }
+        let alternate = primary?.status?.type == .regular ? nil : declaration.executableName.flatMap { name in Bundle(url: owner)?.url(forAuxiliaryExecutable: name)?.absoluteURL }
+        let programs = [primary, alternate.flatMap { file in file == declared ? nil : Evidence(file) }].compactMap(\.self)
         identifier = try ApplicationError.require(declaration.identifier, or: .absent)
         url = bundle
         let names = [localized[displayName], declaration.displayName, localized[bundleName], declaration.info.bundleName]
         name = names.lazy.compactMap(\.self).first { !$0.isEmpty } ?? bundle.deletingPathExtension().lastPathComponent
         executable = programs.first { program in program.status?.type == .regular }?.file
         architectures = executable.flatMap { file in CFBundleCopyExecutableArchitecturesForURL(file as CFURL) as? [NSNumber] }.map { slices in Set(slices.map(\.int32Value)) }
-        resources = [(isWrapped ? owner : contents.appending(component: "Resources")), table].compactMap(\.self).map { file in Evidence(file) } + programs
+        resources = [directory, table].compactMap(\.self) + programs
         (self.declaration, self.plist, self.owner) = (declaration, plist, owner)
     }
 
@@ -117,12 +126,18 @@ internal import UniformTypeIdentifiers
 
     // --- [BUNDLE]
 
-    var isCurrent: Bool { (selection + resources).allSatisfy(\.isCurrent) }
+    var isCurrent: Bool { chain(selection, resources).allSatisfy(\.isCurrent) }
+
+    func canReuse(after changes: Set<FilePath>) -> Bool {
+        chain(selection, resources).allSatisfy { input in
+            input.isKnown && (changes.isEmpty || FilePath(input.file).map { path in !changes.contains { change in path.starts(with: change) || change.starts(with: path) } } == true)
+        }
+    }
 
     var definitionFiles: [URL] {
-        let declared = declaration.definitionFile.flatMap { name in Self.resource(name, ofType: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil, in: owner) }
-        let named = declaration.executableName.flatMap { name in Self.resource(name, ofType: "sdef", in: owner) }
-        return Array([declared, named].compactMap(\.self).uniqued())
+        let declared = declaration.definitionFile.map { name in URL(filePath: name).pathExtension.isEmpty ? name + ".sdef" : name }
+        let named = declaration.executableName.map { $0 + ".sdef" }
+        return Array([declared, named].compactMap(\.self).uniqued().compactMap { name in Self.resource(name, ofType: nil, in: owner) }.uniqued())
     }
 
     public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
@@ -158,11 +173,13 @@ internal import UniformTypeIdentifiers
 
     public func metadata(includingAppIntents: Bool = true) async throws(ApplicationError) -> Metadata {
         try await blocking { () throws(ApplicationError) in
+            let values = try? url.currentResourceValues(forKeys: [.applicationIsScriptableKey, .quarantinePropertiesKey])
             let metadata = Metadata(
-                installation: self, scriptable: Result { () throws(ApplicationError) in try scriptability }, quarantine: Result { () throws(ApplicationError) in try Quarantine(of: url) },
+                installation: self, scriptable: values.map { .success($0.applicationIsScriptable) } ?? Result { () throws(ApplicationError) in try scriptability },
+                quarantine: values.map { .success($0.quarantineProperties.map(Quarantine.init)) } ?? Result { () throws(ApplicationError) in try Quarantine(of: url) },
                 appIntents: includingAppIntents ? Result { () throws(ApplicationError) in try appIntents } : nil)
             try ApplicationError.checkCancellation()
-            try ApplicationError.require(selection.allSatisfy(\.isCurrent), .absent)
+            try selection.forEach { input throws(ApplicationError) in try ApplicationError.require(Evidence(required: input.file, followingLinks: input.followsLinks) == input, .absent) }
             return metadata
         }
     }
@@ -261,6 +278,11 @@ private struct Evidence: Equatable, Sendable {
     let followsLinks: Bool
     let status: Stat?
     let isKnown: Bool
+
+    init(required file: URL, followingLinks followsLinks: Bool = true) throws(ApplicationError) {
+        let status = try ApplicationError.catching(file.status(followingLinks: followsLinks)?.contentVersion, as: ApplicationError.file)
+        (self.file, self.followsLinks, self.status, isKnown) = (file, followsLinks, status, true)
+    }
 
     init(_ file: URL, followingLinks followsLinks: Bool = true) {
         let read = Result { () throws(FileError) in try file.status(followingLinks: followsLinks)?.contentVersion }

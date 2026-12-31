@@ -12,23 +12,23 @@ public enum FrameMotion: Hashable, Sendable {
 
     public func progress(after elapsed: Duration) -> Double {
         switch self {
-        case .eased(let curve, let duration, _) where elapsed < duration: curve.value(at: max(.zero, elapsed) / duration)
+        case .eased(let curve, let duration, _) where duration > .zero && elapsed < duration: curve.value(at: max(.zero, elapsed) / duration)
         case .instant, .eased: 1
         }
     }
 
     public func steps(clock: some Clock<Duration> = ContinuousClock()) -> any AsyncSequence<Double, Never> & Sendable {
         switch self {
-        case .eased(let curve, let duration, let interval?) where duration > .zero && interval > .zero:
+        case .eased(_, let duration, let interval?) where duration > .zero && interval > .zero:
             let started = clock.now
             return AsyncStream(unfolding: {
                 let next = min(duration, interval * ((started.duration(to: clock.now) / interval).rounded(.down) + 1))
                 let isAwake = (try? await clock.sleep(until: started.advanced(by: next), tolerance: nil)) != nil
-                let progress = started.duration(to: clock.now) / duration
-                return isAwake && progress < 1 ? curve.value(at: progress) : nil
+                let elapsed = started.duration(to: clock.now)
+                return isAwake && elapsed < duration ? progress(after: elapsed) : nil
             })
-        case .eased(let curve, let duration, nil) where duration > .zero:
-            return DisplayRefreshes.elapsed(until: clock.now.advanced(by: duration), clock: clock).map { elapsed in elapsed / duration }.prefix { progress in progress < 1 }.map(curve.value(at:))
+        case .eased(_, let duration, nil) where duration > .zero:
+            return DisplayRefreshes.elapsed(until: clock.now.advanced(by: duration), clock: clock).prefix { elapsed in elapsed < duration }.map { elapsed in progress(after: elapsed) }
         case .instant, .eased: return AsyncStream<Double> { continuation in continuation.finish() }
         }
     }
@@ -50,7 +50,7 @@ public enum FrameMotion: Hashable, Sendable {
         let (elapsed, ticks) = AsyncStream<Duration>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let refreshing = Task { @MainActor in
             defer { ticks.finish() }
-            let screen = NSScreen.screens.max { slow, fast in slow.maximumFramesPerSecond < fast.maximumFramesPerSecond }
+            let screen = Task.isCancelled || clock.now >= deadline ? nil : NSScreen.screens.max { slow, fast in slow.maximumFramesPerSecond < fast.maximumFramesPerSecond }
             try await screen.map { DisplayRefreshes(on: $0, yieldingTo: ticks) }?.run(until: deadline, clock: clock)
         }
         ticks.onTermination = { _ in refreshing.cancel() }

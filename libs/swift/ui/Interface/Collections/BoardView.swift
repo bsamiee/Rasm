@@ -9,9 +9,9 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct BoardMetrics: Codable, Hashable, Sendable {
-    public var columnWidth: CGFloat = 240
-    public var emptyColumnHeight: CGFloat = 56
-    public var markDiameter: CGFloat = 8
+    public var columnWidth: CGFloat = 220
+    public var emptyColumnHeight: CGFloat = 36
+    public var markDiameter: CGFloat = 6
 }
 
 @MemberwiseInit(.public) public struct BoardActions<ColumnID: Hashable & Sendable, Card: Identifiable>: ~Sendable where Card.ID: Sendable {
@@ -40,6 +40,8 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.boardColumnSurface) private var surface
+    @Environment(\.boardSelectionProminence) private var prominence
 
     @FocusState private var focused: Card.ID?
 
@@ -67,13 +69,15 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     // --- [RENDERING]
 
     public var body: some View {
-        let selectAll: (() -> Void)? = selection.map { selection in { selection.commit(Set(cardIDs)) } }
+        let selected = selection?.wrappedValue ?? []
+        let retained = selected.filter { board.location(of: $0) != nil }
+        let selectAll: (() -> Void)? = (isEnabled ? selection : nil).map { selection in { selection.commit(Set(cardIDs)) } }
         let place: Focus? = focused.map { card in Focus(card: card, place: board.location(of: card)) }
-        ScrollView([.horizontal, .vertical]) { arranged }.offersReload().concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(
+        ScrollView([.horizontal, .vertical]) { arranged }.swipeActionsContainer().offersReload().concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(
             .basedOnSize, axes: [.horizontal, .vertical]
         ).onCommand(#selector(NSResponder.selectAll(_:)), perform: selectAll).onChange(of: focused) { _, card in awaited = card == awaited ? nil : awaited }.onChange(
-            of: selection == nil ? [] : cardIDs
-        ) { _, ids in model?.wrappedValue.keep(only: ids) }.onChange(of: place) { previous, current in
+            of: [selected, retained], initial: true
+        ) { selection?.commit(retained) }.onChange(of: place) { previous, current in
             focus(current?.place == nil && previous?.card == current?.card ? previous?.place.flatMap(board.card(nearest:)) : nil)
         }
     }
@@ -117,8 +121,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 column.cards.isEmpty ? Text(.noCards).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).frame(maxWidth: .infinity, minHeight: theme.board.emptyColumnHeight) : nil
             }
             footer(column)
-        }.padding(theme.spacing.contentPadding).frame(width: theme.board.columnWidth, alignment: .topLeading).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.panel)).accessibilityElement(
-            children: .contain)
+        }.padding(theme.spacing.contentPadding).frame(width: theme.board.columnWidth, alignment: .topLeading).surface(surface, in: theme.surfaceShape(.panel)).accessibilityElement(children: .contain)
     }
 
     private func header(_ column: BoardColumn<ColumnID, Card>) -> some View {
@@ -140,22 +143,30 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func row(_ card: Card) -> some View {
         let activates = actions.open != nil || selection != nil
         return content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).selectionCue(
-            selection?.wrappedValue.contains(card.id) == true, in: theme.surfaceShape(.control), prominence: .always
+            selection?.wrappedValue.contains(card.id) == true, in: theme.surfaceShape(.control), prominence: prominence
         ).onPrimaryClick(of: card.id) { modifiers, count in
             focused = card.id
             activate(card.id, modifiers: modifiers, clicks: count)
         }.focusable(isEnabled).focused($focused, equals: card.id).onFieldKey(RovingDelta.keys) { press in navigate(press, from: card.id) }.onFieldKey([.return], phases: .down) { press in
             press.heldModifiers.isEmpty && open(card.id)
         }.reorderItem(card.id).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(activates ? .isButton : []).accessibilityAction { activate(card.id, modifiers: .command) }
-            .onDeleteCommand(perform: actions.onDelete.map { onDelete in { onDelete(Set(board.cards(chosen(with: card.id)).map(\.id))) } }).onAppear {
-                focused = awaited == card.id ? card.id : focused
-            }
+            .onDeleteCommand(
+                perform: (isEnabled ? actions.onDelete : nil).map { onDelete in
+                    {
+                        let live = chosen(with: card.id).filter { board.location(of: $0) != nil }
+                        (live.contains(card.id) ? onDelete : nil)?(live)
+                    }
+                }
+            ).onAppear { focused = awaited == card.id ? card.id : focused }
     }
 
     // --- [SELECTION]
 
     private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.map(\.id) } }
-    private var model: Binding<SelectionModel<Card.ID>>? { selection?.model(in: cardIDs, anchor: $anchor, focus: .constant(focused)) }
+    private func select(_ card: Card.ID, modifiers: EventModifiers, in selection: Binding<Set<Card.ID>>) {
+        let ids = cardIDs
+        selection.model(in: ids, anchor: $anchor, focus: .constant(focused)).wrappedValue.select(card, in: ids, modifiers: modifiers)
+    }
 
     private func chosen(with card: Card.ID) -> Set<Card.ID> {
         let selected = selection?.wrappedValue ?? []
@@ -163,15 +174,19 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     @discardableResult private func open(_ card: Card.ID) -> Bool {
-        let opening = actions.open.flatMap { open in board[card].map { card in { open(card) } } }
-        opening?()
-        return opening != nil
+        switch (actions.open, board[card]) {
+        case (let open?, let card?) where isEnabled:
+            open(card)
+            return true
+        default: return false
+        }
     }
 
     private func activate(_ card: Card.ID, modifiers: EventModifiers, clicks: Int = 1) {
-        switch (model, clicks) {
-        case (let model?, 1): model.wrappedValue.select(card, in: cardIDs, modifiers: modifiers)
-        case (nil, 1), (.some, 2): open(card)
+        switch (isEnabled && board.location(of: card) != nil, selection, clicks) {
+        case (true, let selection?, 1): select(card, modifiers: modifiers, in: selection)
+        case (true, nil, 1): open(card)
+        case (true, let selection?, 2) where selection.wrappedValue.contains(card): open(card)
         default: ()
         }
     }
@@ -179,16 +194,13 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     // --- [KEYS]
 
     private func navigate(_ press: KeyPress, from card: Card.ID) -> Bool {
-        let isWalked = press.heldModifiers.isSubset(of: selection == nil ? [] : .shift)
+        let isWalked = isEnabled && press.heldModifiers.isSubset(of: selection == nil ? [] : .shift)
         let delta = isWalked ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
-        let walk: (() -> Void)? = delta.flatMap { delta in board.stepping(delta, from: card) }.map { next in
-            {
-                focus(next)
-                model?.wrappedValue.select(next, in: cardIDs, modifiers: press.heldModifiers)
-            }
-        }
-        walk?()
-        return walk != nil
+        return delta.flatMap { delta in board.stepping(delta, from: card) }.map { next in
+            focus(next)
+            selection.map { select(next, modifiers: press.heldModifiers, in: $0) }
+            return true
+        } ?? false
     }
 
     private func focus(_ card: Card.ID?) {
@@ -200,17 +212,18 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     // --- [MOVES]
 
     private func move(_ cards: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ColumnID>.Destination) {
-        let affected = Set(cards.compactMap { board.column(of: $0)?.id }).union([destination.collectionID])
-        let order = { affected.map { column in board.columns[id: column]?.cards.map(\.id) } }
-        let (previous, moved) = (order(), board.cards(cards).map(\.id))
-        let place: (() -> Void)? = (isEnabled ? board.moving(cards, to: destination, allows: actions.allows) : nil).map { arranged in
-            { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy, fallback: .cut)) { board = arranged } }
+        let next = isEnabled ? board.moving(cards, to: destination, allows: actions.allows) : nil
+        switch next {
+        case let next? where cards.contains(where: { board.location(of: $0) != next.location(of: $0) }):
+            let affected = Set(cards.compactMap { board.column(of: $0)?.id }).union([destination.collectionID])
+            withAnimation(theme.motion.animation(.snappy, policy: motionPolicy, fallback: .cut)) { board = next }
+            let accepted = affected.allSatisfy { column in board.columns[id: column]?.cards.map(\.id) == next.columns[id: column]?.cards.map(\.id) }
+            let moved = accepted ? board.cards(cards).map(\.id) : []
+            focus(accepted ? focused : nil)
+            moved.first.flatMap(announcement(ofMoved:))?.post()
+            (accepted ? actions.onMove : nil)?(moved, destination)
+        case .some, nil: ()
         }
-        place?()
-        let isMoved = order() != previous
-        focus(isMoved ? focused : nil)
-        (isMoved ? moved.first : nil).flatMap(announcement(ofMoved:))?.post()
-        (isMoved ? actions.onMove : nil)?(moved, destination)
     }
 
     private func announcement(ofMoved card: Card.ID) -> AccessibilityNotification.Announcement? {
@@ -220,4 +233,11 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 LocalizedStringResource("Moved to \(column.title.resolved(in: locale)), \(place.row + 1) of \(column.cards.count)", bundle: .module).resolved(in: locale))
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var boardColumnSurface: SurfaceStyle.Tier? = .opaque(.raisedSurface)
+    @Entry public var boardSelectionProminence: SelectionCueProminence = .always
 }

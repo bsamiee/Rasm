@@ -26,7 +26,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_provenance
     imaging_film_provenance_measured
 } imaging_film_provenance;
 
-typedef struct SUBJECT(tone) imaging_film_spectrum {
+typedef struct SUBJECT(tone) UNUSED_WHEN_ZERO imaging_film_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Wavelength of the first value");
     float interval PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Step between values");
     uint32_t count COUNTS("values");

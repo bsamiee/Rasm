@@ -3,6 +3,7 @@ public import Concurrency
 public import CoreHID
 public import Encoding
 public import Foundation
+private import IOKit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +54,8 @@ public import Foundation
 
     var isUnresolved: Bool {
         switch self {
-        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered, .staleTarget, .excluded, .accessChanged, .inputLost: true
+        case .ioKit(kIOReturnTimeout), .ioKit(kIOReturnAborted), .ioKit(kIOReturnNotResponding), .ioKit(kIOReturnNoDevice), .ioKit(kIOReturnOffline): true
+        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered, .closed, .staleTarget, .excluded, .accessChanged, .inputLost: true
         default: false
         }
     }

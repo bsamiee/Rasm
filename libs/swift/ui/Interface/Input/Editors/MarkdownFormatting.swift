@@ -15,23 +15,21 @@ struct MarkdownFormat {
 
     func toggling(_ selections: [NSRange], contents: [NSRange], in source: NSString) -> (edit: EditorSourceEdit, selections: [NSRange]) {
         let distinct = selections.uniqued { selection in selection.length > 0 ? selection : source.wordRange(around: selection.location) }
-        let pieces = distinct.map { selection in lines(of: selection, in: source) }
-        let targets = merging(pieces.flatMap(\.self), contents: contents, in: source)
-        let isOn = isActive(over: selections, contents: contents, in: source)
+        let pieces = distinct.map { selection in Self.lines(of: selection, in: source) }
+        let lines = pieces.flatMap(\.self)
+        let targets = merging(lines, contents: contents, in: source)
+        let isOn = isActive(over: lines, contents: contents)
         let changes = targets.map { target in isOn ? removal(around: target, contents: contents, in: source) : addition(to: target, contents: contents, in: source) }
-        let shifts = changes.map(\.delta).reductions(0) { shift, delta in shift + delta }
-        let moved = zip(changes, shifts).map { change, shift in NSRange(location: change.selection.location + shift, length: change.selection.length) }
+        let shifts = changes.reductions(0) { shift, change in shift + change.delta }
+        let moved = zip(changes, shifts).map { change, shift in change.selection.shifted(by: shift) }
         let kept = pieces.compactMap { lines -> NSRange? in
             let held = zip(targets, moved).filter { target, _ in lines.contains { line in Self.holds(target, line) } }.map(\.1)
-            return held.first.map { first in held.reduce(first) { whole, range in NSUnionRange(whole, range) } }
+            return held.first.map { first in NSUnionRange(first, held.last ?? first) }
         }
         return (EditorSourceEdit(changes.flatMap(\.replacements)), kept)
     }
 
-    func isActive(over selections: [NSRange], contents: [NSRange], in source: NSString) -> Bool {
-        let pieces = selections.flatMap { selection in lines(of: selection, in: source) }
-        return !pieces.isEmpty && pieces.allSatisfy { piece in enclosing(piece, contents: contents) != nil }
-    }
+    func isActive(over pieces: [NSRange], contents: [NSRange]) -> Bool { !pieces.isEmpty && pieces.allSatisfy { piece in enclosing(piece, contents: contents) != nil } }
 
     private static func holds(_ range: NSRange, _ piece: NSRange) -> Bool { range.location <= piece.location && range.upperBound >= piece.upperBound }
 
@@ -87,7 +85,7 @@ struct MarkdownFormat {
         }
     }
 
-    private func lines(of selection: NSRange, in source: NSString) -> [NSRange] {
+    fileprivate static func lines(of selection: NSRange, in source: NSString) -> [NSRange] {
         let text = source.substring(with: selection)
         let opensLine = source.lineRange(for: NSRange(location: selection.location, length: 0)).location == selection.location
         let pieces = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated().compactMap { index, line -> NSRange? in
@@ -107,8 +105,8 @@ struct MarkdownFormat {
 
     func active(_ commands: [RichTextCommand], in session: EditorSession, configuration: MarkdownEditingConfiguration) -> Set<RichTextCommand> {
         let (source, runs) = (session.document.text as NSString, runs(in: session, configuration: configuration))
-        return Set(
-            commands.filter { command in command.markdown.map { format in format.isActive(over: session.selectedRanges, contents: format.contents(in: runs, of: source), in: source) } ?? false })
+        let pieces = session.selectedRanges.flatMap { selection in MarkdownFormat.lines(of: selection, in: source) }
+        return Set(commands.filter { command in command.markdown.map { format in format.isActive(over: pieces, contents: format.contents(in: runs, of: source)) } ?? false })
     }
 
     func apply(_ command: RichTextCommand, to session: EditorSession, configuration: MarkdownEditingConfiguration) {
@@ -122,9 +120,10 @@ struct MarkdownFormat {
     private func runs(in session: EditorSession, configuration: MarkdownEditingConfiguration) -> [(range: NSRange, intent: InlinePresentationIntent)] {
         let occurrences = scanned.flatMap { scanned in scanned.version == session.document.version ? scanned.occurrences : nil } ?? MarkdownBlock.occurrences(in: session.document.text)
         scanned = (session.document.version, occurrences)
-        let selected = occurrences.filter { offset, block in session.selectedRanges.contains { range in range.location <= offset + block.utf16Length && range.upperBound >= offset } }
+        let ranges = session.selectedRanges
+        let selected = occurrences.filter { offset, block in ranges.contains { range in range.location <= offset + block.utf16Length && range.upperBound >= offset } }
         let known = parsed.flatMap { parsed in parsed.configuration == configuration.id ? parsed.blocks : nil } ?? [:]
-        let blocks = Dictionary(selected.map(\.block).uniqued().map { block in (block, known[block] ?? Self.runs(of: block, configuration: configuration)) }, uniquingKeysWith: { first, _ in first })
+        let blocks = Dictionary(uniqueKeysWithValues: Set(selected.map(\.block)).map { block in (block, known[block] ?? Self.runs(of: block, configuration: configuration)) })
         parsed = (configuration.id, blocks)
         return selected.flatMap { offset, block in (blocks[block] ?? []).map { run in (run.range.shifted(by: offset), run.intent) } }
     }

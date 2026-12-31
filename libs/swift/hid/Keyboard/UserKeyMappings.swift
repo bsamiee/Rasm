@@ -69,14 +69,11 @@ public enum UserKeyMappings: Hashable, Sendable {
     public func destinations(of sources: Set<HIDUsage>) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] { try observedDestinations(of: sources) ?? [:] }
 
     package func observedDestinations(of sources: Set<HIDUsage>) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]? {
-        try property().read().map { entries throws(KeyboardError) in try Self.destinations(of: sources, in: entries) }
+        try withProperty { read, _ throws(KeyboardError) in try read().map { entries throws(KeyboardError) in try Self.destinations(of: sources, in: entries) } }
     }
 
     @discardableResult public func apply(_ changes: [HIDUsage: Change], allowingUnset: Bool = true, beforeWrite: () throws(KeyboardError) -> Void = {}) throws(KeyboardError) -> [HIDUsage: [HIDUsage]]
-    {
-        let property = try property()
-        return try Self.apply(changes, allowingUnset: allowingUnset, read: property.read, beforeWrite: beforeWrite, write: property.write)
-    }
+    { try withProperty { read, write throws(KeyboardError) in try Self.apply(changes, allowingUnset: allowingUnset, read: read, beforeWrite: beforeWrite, write: write) } }
 
     static func apply(
         _ changes: [HIDUsage: Change], allowingUnset: Bool, read: () throws(KeyboardError) -> [NSDictionary]?, beforeWrite: () throws(KeyboardError) -> Void, write: (CFArray) -> Bool
@@ -97,12 +94,12 @@ public enum UserKeyMappings: Hashable, Sendable {
     }
 
     static func destinations(of sources: Set<HIDUsage>, in entries: [NSDictionary]) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
-        let rows = Dictionary(grouping: entries) { entry in entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64 }
+        let rows = Dictionary(grouping: entries, by: \.mappingSource)
         let found = try sources.map { source throws(KeyboardError) in
             try (
                 source,
                 rows[source.mapping, default: []].map { entry throws(KeyboardError) in
-                    try KeyboardError.require((entry[kIOHIDKeyboardModifierMappingDstKey] as? UInt64).flatMap(HIDUsage.init(mapping:)), or: .malformedMapping(source))
+                    try KeyboardError.require(RegistryEntry.integer(entry[kIOHIDKeyboardModifierMappingDstKey]).flatMap(HIDUsage.init(mapping:)), or: .malformedMapping(source))
                 }
             )
         }
@@ -117,7 +114,7 @@ public enum UserKeyMappings: Hashable, Sendable {
         try KeyboardError.require(repeated == nil && refused == nil, .mappingConflict((repeated ?? refused)?.source))
         let edited = ordered.filter { _, source, change in change.replacement.map(\.canonical) != current[source, default: []] }
         let sources = Set(edited.map(\.key))
-        let kept = entries.filter { entry in (entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64).map(sources.contains) != true }
+        let kept = entries.filter { entry in entry.mappingSource.map(sources.contains) != true }
         let replacements = try edited.flatMap { key, _, change in change.replacement.map { destination in (key, destination) } }.map { key, destination throws(KeyboardError) in
             [kIOHIDKeyboardModifierMappingSrcKey: key, kIOHIDKeyboardModifierMappingDstKey: try destination.mapping] as NSDictionary
         }
@@ -125,35 +122,38 @@ public enum UserKeyMappings: Hashable, Sendable {
     }
 
     private static func expect(_ expected: [NSDictionary]?, _ observed: [NSDictionary]?) throws(KeyboardError) {
-        let changed = expected.flatMap { expected in observed.map { observed in observed.difference(from: expected) } }?.firstNonNil { change in
-            switch change {
-            case .insert(_, let entry, _), .remove(_, let entry, _): (entry[kIOHIDKeyboardModifierMappingSrcKey] as? UInt64).flatMap(HIDUsage.init(mapping:))
+        func changedSource() -> HIDUsage? {
+            let changes: CollectionDifference<NSDictionary>? = observed.flatMap { observed in expected.map { expected in observed.difference(from: expected) } }
+            return changes?.firstNonNil { change in
+                switch change {
+                case .insert(_, let entry, _), .remove(_, let entry, _): entry.mappingSource.flatMap(HIDUsage.init(mapping:))
+                }
             }
         }
-        try KeyboardError.require(expected == observed, .mappingConflict(changed))
+        try KeyboardError.require(expected == observed, .mappingConflict(changedSource()))
     }
 
-    private func property() throws(KeyboardError) -> (read: () throws(KeyboardError) -> [NSDictionary]?, write: (CFArray) -> Bool) {
+    private func withProperty<Value>(_ body: (() throws(KeyboardError) -> [NSDictionary]?, (CFArray) -> Bool) throws(KeyboardError) -> Value) throws(KeyboardError) -> Value {
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        defer { extendLifetime(client) }
         let key = kIOHIDUserKeyUsageMapKey as CFString
         func entries(_ value: CFTypeRef?) throws(KeyboardError) -> [NSDictionary]? {
             try value.map { value throws(KeyboardError) in try KeyboardError.require(value as? [NSDictionary], or: .malformedMapping(nil)) }
         }
         switch self {
         case .allKeyboards:
-            return ({ () throws(KeyboardError) in try entries(IOHIDEventSystemClientCopyProperty(client, key)) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
+            return try body({ () throws(KeyboardError) in try entries(IOHIDEventSystemClientCopyProperty(client, key)) }, { entries in IOHIDEventSystemClientSetProperty(client, key, entries) })
         case .keyboard(let id):
             let matches = try Self.services(of: client).filter { entry in entry.id == id }
             let service = try KeyboardError.require(matches.count == 1 ? matches[0].service : nil, or: .keyboard(id))
-            return (
-                { () throws(KeyboardError) in try entries(withExtendedLifetime(client) { IOHIDServiceClientCopyProperty(service, key) }) },
-                { entries in withExtendedLifetime(client) { IOHIDServiceClientSetProperty(service, key, entries) } }
-            )
+            return try body({ () throws(KeyboardError) in try entries(IOHIDServiceClientCopyProperty(service, key)) }, { entries in IOHIDServiceClientSetProperty(service, key, entries) })
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSDictionary { fileprivate var mappingSource: UInt64? { RegistryEntry.integer(self[kIOHIDKeyboardModifierMappingSrcKey]) } }
 
 extension HIDUsage {
     package init?(mapping: UInt64) {

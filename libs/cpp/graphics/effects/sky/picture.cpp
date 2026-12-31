@@ -33,6 +33,7 @@
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/patterns/noise.h"
+#include "graphics/imaging/records.hxx"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -64,6 +65,7 @@ using scheduling::around;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::Control_name;
+using scheduling::counted;
 using scheduling::each_row;
 using scheduling::entry_within_limits;
 using scheduling::every;
@@ -291,16 +293,16 @@ auto following_of(const Seen_sky& sky, std::size_t deck) -> std::optional<effect
 }
 
 auto range_of(const scheduling::Field_view& fields, float stated, std::size_t control) -> std::ranges::minmax_result<float> {
-    const auto chain = fields.bytes;
     const std::ranges::minmax_result<float> fixed{.min = stated, .max = stated};
-    const auto range = [&](std::size_t row) {
-        const auto follower = read_at<field_follower>(chain, row);
-        const auto levels = std::views::indices(std::size_t{follower.knots})
-                            | std::views::transform([&](std::size_t knot) { return read_at<field_knot>(chain, row + follower.first + (knot * sizeof(field_knot))).value.x; });
+    const auto range = [](std::span<const std::byte> row) static {
+        const auto follower = imaging::loaded<field_follower>(row);
+        const auto knots = row | std::views::drop(follower.first);
+        const auto levels = std::views::indices(std::min<std::size_t>(follower.knots, knots.size() / sizeof(field_knot)))
+                            | std::views::transform([knots](std::size_t knot) { return imaging::loaded<field_knot>(knots.subspan(knot * sizeof(field_knot))).value.x; });
         constexpr auto infinity = std::numeric_limits<float>::infinity();
         return levels.empty() ? std::ranges::minmax_result<float>{.min = -infinity, .max = infinity} : std::ranges::minmax(levels);
     };
-    return chain.empty() ? fixed : follower_of(fields, control).transform(range).value_or(fixed);
+    return follower_of(fields, control).transform(range).value_or(fixed);
 }
 
 // --- [NIGHT]
@@ -372,11 +374,16 @@ auto shaped(Seen_sky& sky, const scheduling_request& request, std::uint32_t row)
 auto drawable(Seen_sky& sky, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& clouds = sky.clouds;
     const auto bare = [](const shading_light& lamp, std::uint32_t row) static {
-        return every(within("clouds.lamps.picture", lamp.picture.handle, 0.0, 0.0, row),
+        return every(scheduling::lamp_direction(lamp, row, "clouds.lamps.center"),
+            within("clouds.lamps.picture", lamp.picture.handle, 0.0, 0.0, row),
             within("clouds.lamps.profile", lamp.profile.handle, 0.0, 0.0, row),
-            within("clouds.lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
+            within("clouds.lamps.mask_count", lamp.mask_count, 0U, 0U, row),
+            within("clouds.lamps.masks", lamp.masks, 0U, 0U, row),
+            within("clouds.lamps.emitter", lamp.emitter, 0U, 0U, row));
     };
-    return every(within("clouds.count", clouds.count, 0.0, effect_cloud_most_decks), within("clouds.lamp_count", clouds.lamp_count, 0.0, effect_cloud_most_lamps), within_limits(clouds))
+    return every(counted("clouds.count", clouds.count, clouds.decks != nullptr, effect_cloud_most_decks),
+        counted("clouds.lamp_count", clouds.lamp_count, clouds.lamps != nullptr, effect_cloud_most_lamps),
+        within_limits(clouds))
         .and_then([&] { return each_row(borrowed(clouds.lamps, clouds.lamp_count), bare); })
         .and_then([&] { return each_row(sky.decks(), [&](const effect_cloud_deck&, std::uint32_t row) { return shaped(sky, request, row); }); });
 }
@@ -400,7 +407,9 @@ auto drawable(const effect_sky_scene& scene) -> std::expected<void, scheduling_r
             within("fogs.fields", read, 0U, effect_cloud_most_textures + 1U - std::max(painted.pictures, 1U), row));
     };
     const auto night = [&] { return every(within("night.count", scene.night->count, 0.0, effect_sky_most_stars), within_limits(*scene.night)); };
-    return every(accepted(scene.view), within_limits(scene, air.count, scene.count, scene.town_count, scene.fog_count, scene.samples, scene.exposure, scene.most))
+    return every(accepted(scene.view),
+        within_limits(scene, air.count, scene.count, scene.town_count, scene.samples, scene.exposure, scene.most),
+        counted("fog_count", scene.fog_count, scene.fogs != nullptr, effect_sky_most_fogs))
         .and_then([&] {
             return every(within("air.elevation", air.elevation, 1.0 - double{air.radius}, greatest_finite),
                 within("air.top", air.top, double{air.elevation} + 1.0, greatest_finite),
@@ -1055,11 +1064,10 @@ auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen) ->
 
 SCHEDULING_PLAN(effect_sky, effect_sky_scene, scene)
 
-extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_light* lights, std::size_t capacity) noexcept -> std::uint32_t {
-    const auto lamps = borrowed(lights, capacity);
+extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_light* lights __attribute__((noescape)), std::size_t capacity) noexcept -> std::uint32_t {
     return drawable(*scene)
-        .and_then([&] { return within("count", scene->count, 0U, lamps.size()); })
-        .transform([&] { return sight_of(*scene, medium_of(scene->air), lamps.first(scene->count)).count; })
+        .and_then([&] { return within("count", scene->count, 0U, lights != nullptr ? capacity : 0UZ); })
+        .transform([&] { return sight_of(*scene, medium_of(scene->air), borrowed(lights, scene->count)).count; })
         .value_or(0U);
 }
 

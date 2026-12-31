@@ -16,8 +16,10 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/limits.hxx"
 
 #include "plan.h"
@@ -52,12 +54,29 @@ auto within(Control_name control, auto value, auto least, auto most, std::uint32
     return kept_within({.control = control.text, .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U});
 }
 
+inline auto counted(Control_name control, std::uint32_t count, bool present, double most) -> std::expected<void, scheduling_refusal> { return within(control, count, 0.0, present ? most : 0.0); }
+
 auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... checks) -> std::expected<void, scheduling_refusal> { return data::outcomes::all<scheduling_refusal>(checks...); }
 
 template <std::ranges::input_range Rows, typename Check>
 auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
     return data::outcomes::each(
         std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
+}
+
+inline auto lamp_direction(const shading_light& lamp, std::uint32_t row, Control_name control = "lamps.center") -> std::expected<void, scheduling_refusal> {
+    const auto& way = lamp.center;
+    return lamp.shape == shading_light_shape_distant ? within(control, std::hypot(way.x, way.y, way.z), least_normal, greatest_finite, row) : std::expected<void, scheduling_refusal>{};
+}
+
+template <typename Row, typename Projection = std::identity>
+auto direct_lamps(Control_name control, const Row* _Nullable first, std::uint32_t count, std::uint32_t most, Projection project = {}) -> std::expected<void, scheduling_refusal> {
+    return counted(control, count, first != nullptr, most).and_then([&] {
+        return each_row(data::outcomes::borrowed(first, count) | std::views::transform(project), [](const shading_light& lamp, std::uint32_t row) static {
+            return every(lamp_direction(lamp, row), within("lamps.emitter", lamp.emitter, 0U, 0U, row),
+                within("lamps.mask_count", lamp.mask_count, lamp.masks != 0U ? 1U : 0U, lamp.masks != 0U ? std::uint32_t{shading_light_most_masks} : 0U, row));
+        });
+    });
 }
 
 inline auto finite(Control_name control, std::span<const float> values, std::size_t width) -> std::expected<void, scheduling_refusal> {

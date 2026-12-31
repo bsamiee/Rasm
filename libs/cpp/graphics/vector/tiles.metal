@@ -79,7 +79,7 @@ struct Arrangement {
         const uint each_repeat = metal::max(batch.placement_count, 1U);
         const int2 cell = repeat_of(batch, copy);
         const float shift = float(as_type<uint>(cell.y) & 1U) * batch.row_shift;
-        const float2 moved = float(cell.x) * float2(batch.column) + shift * float2(batch.column) + float(cell.y) * float2(batch.row);
+        const float2 moved = float(cell.x) * float2(batch.column) + float(cell.y) * float2(batch.row) + shift * float2(batch.column);
         const auto stated = [&] { return drawing.placements()[batch.first_placement + copy % each_repeat]; };
         const vector_placement one{{{packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F), packed_float2(0.0F)}}, packed_float4(1.0F)};
         const vector_placement placement = batch.placement_count > 0U ? stated() : one;
@@ -129,9 +129,12 @@ struct Arrangement {
         const float2 low = ahead ? metal::min(metal::min(points[0], points[1]), metal::min(points[2], points[3])) - margin : float2(0.0F);
         const float2 high = ahead ? metal::max(metal::max(points[0], points[1]), metal::max(points[2], points[3])) + margin : limit;
         const bool seen = item.curve_count > 0U && metal::any(matrix[0] != 0.0F) && metal::any(matrix[1] != 0.0F) && metal::all(low < limit) && metal::all(high > 0.0F);
-        const uint2 first = uint2(metal::clamp(low, 0.0F, limit)) / vector_tile_side;
-        const uint2 end = metal::min(uint2(metal::clamp(high, 0.0F, limit)) / vector_tile_side + 1U, window_grid(window));
-        return {first, seen && metal::all(first < end) ? end - first : uint2(0U)};
+        const auto visible = [&] {
+            const uint2 first = uint2(metal::clamp(low, 0.0F, limit)) / vector_tile_side;
+            const uint2 end = metal::min(uint2(metal::clamp(high, 0.0F, limit)) / vector_tile_side + 1U, window_grid(window));
+            return vector_tile_range{first, metal::all(first < end) ? end - first : uint2(0U)};
+        };
+        return seen ? visible() : vector_tile_range{};
     }
 
     auto shown(const Placed_instance own, const Placed_space held_space) const -> vector_tile_range {
@@ -307,10 +310,9 @@ auto exceed(device uint& maximum) -> void { metal::atomic_store_explicit(&counte
 
 MEANING("First of the rows added to a count, or vector_none where that would pass 32 bits, which ends the counting") auto claimed(device uint& total, device uint& maximum, const ulong wanted = 1UL)
     -> uint {
-    const uint first = reserved(counter(total), uint(wanted));
-    const bool passes = first + wanted >= vector_none;
-    passes ? exceed(maximum) : void();
-    return passes ? uint(vector_none) : first;
+    const uint2 range = reserved(counter(total), wanted, vector_none - 1U);
+    range.y != 0U ? exceed(maximum) : void();
+    return range.y != 0U ? uint(vector_none) : range.x;
 }
 
 auto held_in(const uint room, const uint first, const uint count) -> bool { return first <= room && count <= room - first; }
@@ -630,7 +632,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const device vector_arc* const arcs [[buffer(1)]],
     const device vector_strip* const strips [[buffer(2)]],
     device vector_tile* const tiles [[buffer(3)]],
-    const device vector_totals& totals [[buffer(4)]],
+    device vector_totals& totals [[buffer(4)]],
     constant vector_window& window [[buffer(5)]]) {
     const uint index = grid_index().x;
     const auto traced = [&] {
@@ -638,7 +640,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
         const vector_tile_range range = placed[arc.placed].tiles;
         const auto cross = [&](const uint2 tile, const Quadratic_curve, const auto) {
             const uint row = shape_tile(placed, strips, arc.placed, tile).row;
-            row != vector_none ? void(metal::atomic_fetch_add_explicit(&counter(tiles[row].count), 1U, metal::memory_order_relaxed)) : void();
+            row != vector_none && reserve_range(counter(tiles[row].count), 1UL, vector_none - 1U).y != 0U ? exceed(totals.most) : void();
         };
         const auto turn = [&](const int entry, const uint across, const int heading) {
             const uint row = entry >= int(range.first.x) ? shape_tile(placed, strips, arc.placed, uint2(uint(entry), across)).row : uint(vector_none);
@@ -693,13 +695,14 @@ auto transposed(const uint bits, const uint lane) -> uint {
         return Counts{sum.segments + segments, metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments)};
     });
     const uint slot = claimed(totals.found.segments, totals.most, counts.segments);
-    const uint first_dense = claimed(totals.dense, totals.most, counts.dense);
-    const uint first_partitioned = claimed(totals.partitioned, totals.most, counts.partitioned);
     const uint first_area = claimed(totals.found.crowded, totals.most, counts.dense + counts.partitioned);
+    const bool fits = held_in(window.room.crowded, first_area, counts.dense + counts.partitioned);
+    const uint first_dense = claimed(totals.dense, totals.most, fits ? counts.dense : 0U);
+    const uint first_partitioned = claimed(totals.partitioned, totals.most, fits ? counts.partitioned : 0U);
     const bool counted = metal::all(uint4(slot, first_dense, first_partitioned, first_area) != uint(vector_none));
     const auto filled = [&](const int winding, const uint from, const uint to) { return winding_filled(winding, rule) ? columns_between(from, to) : 0U; };
     const Walk start{strip.crossed, strip.winding, low, 0U, slot, first_dense, first_partitioned, first_area};
-    const Walk ended = fold(Steps<vector_strip_tiles>(count), start, [&](const uint tile, const Walk at) {
+    const Walk ended = fold(Steps<vector_strip_tiles>(counted ? count : 0U), start, [&](const uint tile, const Walk at) {
         const uint row = strip.first_tile + tile;
         const uint column = metal::ctz(at.left);
         const vector_tile own = tiles[row];
@@ -707,7 +710,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
         const bool late = own.count > vector_dense_segments;
         const uint place = late ? window.room.crowded - 1U - at.partitioned : at.dense;
         tiles[row] = {at.winding, at.slot + own.count, own.count, listed ? at.area : uint(vector_none)};
-        (counted && listed && place < window.room.crowded) ? void(crowded[place] = {strip.placed, row, (base + column) | ((range.first.y + within.y) << 16U)}) : void();
+        (fits && listed) ? void(crowded[place] = {strip.placed, row, (base + column) | ((range.first.y + within.y) << 16U)}) : void();
         return Walk{
             at.left & (at.left - 1U),
             at.winding + own.backdrop,
@@ -745,7 +748,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
         };
         Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
     };
-    totals.most != vector_none&& index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
+    totals.most != vector_none && index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
 }
 
 [[kernel]] void vector_dense_areas(const device uchar* const drawing [[buffer(0)]],
@@ -908,7 +911,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const auto stored = [&] {
         const uint at = tile_index(window, tile);
         lists[at] = {first, first + (fits ? ended.hidden : 0U), fits ? ended.count : 0U, ended.linear, is_deep ? place : uint(vector_none)};
-        is_deep ? void(deep[place] = at) : void();
+        is_deep && place != vector_none ? void(deep[place] = at) : void();
         metal::atomic_fetch_max_explicit(&counter(totals.steps), uint(metal::min(held_steps, vector_none - 1UL)), metal::memory_order_relaxed);
         held_steps >= vector_none ? exceed(totals.most) : void();
     };
@@ -949,5 +952,5 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const bool complete = found.placed <= room.placed && found.curves <= room.curves && found.pieces <= room.pieces && found.arcs <= room.arcs && found.strips <= room.strips
                           && found.tiles <= room.tiles && found.crowded <= room.crowded && found.row_shapes <= room.row_shapes && found.references <= room.references && found.segments <= room.segments
                           && found.middles <= room.middles;
-    (complete && index < found.arcs) ? traced() : void();
+    (complete && index < found.arcs && metal::atomic_load_explicit(&counter(totals.most), metal::memory_order_relaxed) != vector_none) ? traced() : void();
 }

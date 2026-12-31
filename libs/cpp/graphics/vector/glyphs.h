@@ -98,7 +98,7 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Prepares outlines once for any number of letters, sizes and views, one for each path, and returns the bytes they take. Storage of that size receives the "
                          "vector_glyph_set. Every contour closes, and flatness is the farthest a curve may stray, in the space of the letter") size_t
-vector_glyph_set_write(const vector_paths* outlines, float flatness, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_glyph_set_write(const vector_paths* outlines, float flatness, void* _Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Fits paths as one letter into a tile of an atlas and returns the bytes of the field_tree its distances are read from. Edges count in two of three channels, which change "
                          "at each turn of more than corner radians, so corners stay sharp in a map read larger than it was drawn. frame receives the low corner and the size of the tile in the space "
@@ -108,7 +108,7 @@ vector_outline_tree_write(const vector_paths* letter,
     float flatness,
     float corner,
     packed_float4* _Nullable frame,
-    void* _Nullable storage,
+    void* _Nullable SIZED_BY(size) storage,
     size_t size,
     scheduling_refusal* _Nullable refusal);
 
@@ -266,7 +266,7 @@ struct Glyph_outlines {
             return placed(arc_between(first, last)) + placed({last.point, 0.5F * (last.point + next), next});
         };
         const float count = float(outline.band_count);
-        const float2 rows = count * (float2(low.y, high.y) - outline.bounds.y) / outline.bounds.w;
+        const float2 rows = outline.bounds.w > 0.0F ? count * (float2(low.y, high.y) - outline.bounds.y) / outline.bounds.w : float2(0.0F, count);
         const uint2 span = uint2(metal::clamp(rows, 0.0F, count - 1.0F));
         const vector_glyph_band opening = bands()[outline.first_band + span.x];
         const uint end = bands()[outline.first_band + span.y].end;

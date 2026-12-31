@@ -14,10 +14,10 @@ private final class SupplementalCommandTarget: NSResponder {
         let resolve: @MainActor (Selector, Any?) -> AnyObject?
     }
 
-    private static let windows = NSMapTable<NSWindow, SupplementalCommandTarget>.weakToWeakObjects()
+    private static let windows = WindowRegistry<SupplementalCommandTarget>()
 
     private weak var window: NSWindow?
-    private var registrations: OrderedDictionary<ObjectIdentifier, Registration> = [:]
+    var registrations: OrderedDictionary<ObjectIdentifier, Registration> = [:]
     private var isResolving = false
 
     private init(window: NSWindow) {
@@ -34,11 +34,7 @@ private final class SupplementalCommandTarget: NSResponder {
         unsafe predecessor?.nextResponder = nextResponder
     }
 
-    static func mounted(in window: NSWindow) -> SupplementalCommandTarget { window.registered(in: windows, creating: Self.init(window:)) }
-
-    func register(_ registration: Registration, for view: NSView) { registrations[ObjectIdentifier(view)] = registration }
-
-    func unregister(_ view: NSView) { registrations.removeValue(forKey: ObjectIdentifier(view)) }
+    static func mounted(in window: NSWindow) -> SupplementalCommandTarget { windows.value(for: window, creating: Self.init(window:)) }
 
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? { resolveTarget(for: action, sender: sender) ?? super.supplementalTarget(forAction: action, sender: sender) }
 
@@ -71,10 +67,18 @@ private final class SupplementalCommandTarget: NSResponder {
 @MainActor private final class SupplementalAttachment {
     private var target: SupplementalCommandTarget?
 
+    isolated deinit { target?.registrations[ObjectIdentifier(self)] = nil }
+
     func attach(_ view: NSView, to window: NSWindow?, as registration: SupplementalCommandTarget.Registration) {
-        target?.unregister(view)
-        target = window.map(SupplementalCommandTarget.mounted(in:))
-        target?.register(registration, for: view)
+        let id = ObjectIdentifier(self)
+        switch window.map(SupplementalCommandTarget.mounted(in:)) {
+        case let next?:
+            (next === target ? nil : target)?.registrations[id] = nil
+            next.registrations[id] = registration
+            target = next
+        case nil where target?.registrations[id]?.view === view: target.take()?.registrations[id] = nil
+        case nil: ()
+        }
     }
 }
 

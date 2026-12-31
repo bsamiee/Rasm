@@ -55,18 +55,19 @@ struct EditorsTests {
         expectNoDifference(whole.runs.count, 100)
     }
 
-    @MainActor @Test(.timeLimit(.minutes(1))) func streamedMarkdownShowsWhileTextKeepsArriving() async {
+    @MainActor @Test(.timeLimit(.minutes(1))) func streamedMarkdownPublishesTheLatestTextOfEachBurst() async {
         let rendering = MarkdownRendering()
-        let stream = Task {
-            await (1...).async.prefix { _ in !Task.isCancelled }.forEach { pieces in
-                rendering.show(.init(source: String(repeating: "word ", count: pieces % 2_000), baseURL: nil))
-                await Task.yield()
-            }
+        defer { rendering.detach() }
+        @MainActor func publish(_ title: String) async {
+            let request = MarkdownRendering.Request(source: "# " + title, baseURL: nil)
+            title.indices.forEach { end in rendering.show(.init(source: "# \(title[..<end])", baseURL: nil)) }
+            rendering.show(request)
+            let published = await Observations { rendering.shown?.request }.contains(request)
+            #expect(published)
+            expectNoDifference(rendering.sections?.flatMap(\.nodes).map(\.plainText), [title])
         }
-        let isShown = await Observations { rendering.sections != nil }.contains(true)
-        stream.cancel()
-        await stream.value
-        #expect(isShown)
+        await publish("First")
+        await publish("First draft")
     }
 
     @Test(arguments: ["# a\n\nb [c]\n\n- d\n\n- e\n\n[c]: https://c.example\n\nf", "```\na\n\nb\n```\n\nc\n\n> d\n\n| a | b |\n| - | -: |\n| 1 | 2 |\n"])

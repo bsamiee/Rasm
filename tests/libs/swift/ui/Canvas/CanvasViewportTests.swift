@@ -18,6 +18,28 @@ struct CanvasViewportTests {
 
     // --- [PROJECTION]
 
+    @MainActor @Test func aReplacedProjectionIgnoresTheDepartingSurfacesFrames() throws {
+        let (first, replacement) = (CanvasProjection(), CanvasProjection())
+        let (old, live, drawn) = try (Self.panned(10), Self.panned(25), Self.panned(40))
+        var environment = EnvironmentValues()
+        first.stand(at: old)
+        replacement.stand(at: live)
+        environment.canvasProjection = first
+        expectNoDifference(environment.canvasViewport, old)
+        let leaving = first.frame(of: old)
+        leaving.leads(true)
+        environment.canvasProjection = replacement
+        let arriving = replacement.frame(of: drawn)
+        arriving.leads(true)
+        arriving.present()
+        leaving.present()
+        leaving.leads(false)
+        expectNoDifference(environment.canvasViewport, live)
+        expectNoDifference(environment.canvasProjection?.displayed(live), drawn)
+        arriving.leads(false)
+        expectNoDifference(replacement.displayed(live), live)
+    }
+
     @MainActor @Test func contentStandsWhereASurfaceShowsItOnlyWhileTheSurfaceLeads() throws {
         let (live, drawn, projection) = (CanvasViewport(), try Self.panned(40), CanvasProjection())
         let frame = projection.frame(of: drawn)
@@ -95,8 +117,8 @@ struct CanvasViewportTests {
         let moved = resized.translated(by: CGSize(width: 10.3, height: -4.7))
         #expect(!moved.followsFit)
         let aligned = moved.pixelAlignedOffset
-        expectNoDifference((aligned.x * 2).rounded(), aligned.x * 2)
-        expectNoDifference((aligned.y * 2).rounded(), aligned.y * 2)
+        let pixels = [aligned.x, aligned.y].map { $0 * moved.backingScale }
+        expectNoDifference(pixels.map { $0.rounded() }, pixels)
     }
 
     @Test(arguments: [(9.9, false), (10, true), (.nan, false)] as [(CGFloat, Bool)]) func pixelsAndTheirGridAppearAtTheZoomTheCallerSets(scale: CGFloat, showsUnits: Bool) {
@@ -109,7 +131,8 @@ struct CanvasViewportTests {
         let pans = stride(from: 0, through: 900, by: 45).map { distance in viewport.translated(by: CGSize(width: distance, height: -distance)) }
         expectNoDifference(near.region, viewport.region)
         expectNoDifference(pans.filter { pan in !pan.region.world(margin: 0.001).contains(pan.visibleWorldBounds()) }, [])
-        #expect(Set(pans.map(\.region.world)).count < pans.count)
+        #expect(pans.first?.region.world != pans.last?.region.world)
+        expectNoDifference(pans.first?.region.world, near.region.world)
         #expect(CanvasViewport().region.world.isNull)
     }
 
@@ -120,8 +143,13 @@ struct CanvasViewportTests {
         expectNoDifference(viewport.drawablePixels(changing: world, since: viewport), CGRect(x: 20, y: 20, width: 40, height: 20))
         expectNoDifference(viewport.drawablePixels(changing: .null, since: viewport), .null)
         expectNoDifference(viewport.drawablePixels(changing: nil, since: viewport), whole)
-        expectNoDifference(viewport.drawablePixels(changing: world, since: viewport.translated(by: CGSize(width: 1, height: 0))), whole)
-        expectNoDifference(viewport.drawablePixels(changing: world, since: nil), whole)
+        [viewport.translated(by: CGSize(width: 1, height: 0)), nil].forEach { previous in
+            expectNoDifference(viewport.drawablePixels(changing: world, since: previous), whole)
+        }
+        let denser = viewport.resized(to: viewport.viewportSize, backingScale: 3)
+        expectNoDifference(denser.offset, viewport.offset)
+        expectNoDifference(denser.scale, viewport.scale)
+        expectNoDifference(denser.drawablePixels(changing: world, since: viewport), CGRect(x: 0, y: 0, width: 300, height: 150))
     }
 
     // --- [FLIGHT]
@@ -135,11 +163,10 @@ struct CanvasViewportTests {
         let glides = try targets.map { target in try #require(CanvasGlide(from: start, to: target, spring: .smooth(duration: 0.3))) }
         glides.forEach { glide in
             let world = anchor.applying(glide.start.viewportToWorld)
-            let strays = [0, 0.05, 0.1, 0.2].map { elapsed in
+            [0, 0.05, 0.1, 0.2].forEach { elapsed in
                 let held = world.applying(glide.viewport(at: elapsed).worldToViewport)
-                return hypot(held.x - anchor.x, held.y - anchor.y)
+                #expect(hypot(held.x - anchor.x, held.y - anchor.y) <= 1e-6, "at \(elapsed)")
             }
-            expectNoDifference(strays.filter { stray in stray > 1e-6 }, [])
             expectNoDifference(glide.viewport(at: glide.duration), glide.target)
         }
         let (lower, middle, upper) = (glides[0].viewport(at: 0).scale, glides[0].viewport(at: 0.1).scale, glides[0].target.scale)
@@ -175,8 +202,10 @@ struct CanvasViewportTests {
         let total = curve.displacement(at: curve.duration)
         let horizontal = try #require(curve.arrival(at: total.width / 2, along: .horizontal))
         let vertical = try #require(curve.arrival(at: total.height / 2, along: .vertical))
-        #expect(horizontal.time > 0 && horizontal.time < curve.duration)
-        #expect(vertical.time > 0 && vertical.time < curve.duration)
+        #expect(horizontal.time > 0)
+        #expect(horizontal.time < curve.duration)
+        #expect(vertical.time > 0)
+        #expect(horizontal.time == vertical.time)
         expectNoDifference(curve.arrival(at: total.width, along: .horizontal)?.time, nil)
         expectNoDifference(curve.arrival(at: -10, along: .horizontal)?.time, nil)
         expectNoDifference(curve.arrival(at: 10, along: .vertical)?.time, nil)
@@ -200,10 +229,28 @@ struct CanvasViewportTests {
         expectNoDifference(stale.finishing(.pan(.pointer, CGSize(width: 40, height: 0), .zero, 0.1))?.viewport, written)
     }
 
-    @Test(arguments: [(CGVector.zero, false), (CGVector(dx: 900, dy: 0), true)]) func aPanLetGoAtRestStaysAndOneLetGoInMotionCoasts(velocity: CGVector, coasts: Bool) throws {
-        let released = try #require(Self.dragged().finishing(.pan(.pointer, CGSize(width: 20, height: 0), velocity, 0.1)))
-        expectNoDifference(released.viewport.offset, CGPoint(x: 20, y: 0))
-        #expect((released.motion?.flying != nil) == coasts)
+    @Test(arguments: [(CanvasGesture.Source.pointer, 20.0, 0.0, 0.04, 0), (.pointer, 20, 900, 0.04, 1), (.pointer, 12, -500, 0.04, -1), (.touch, 20, 0, 0.04, 1), (.touch, 20, 0, 0.2, 0)])
+    func aPanCoastsWithTheFinalPointerEstimateOrRecentTouchVelocity(source: CanvasGesture.Source, distance: Double, velocity: Double, lift: Double, direction: Int) throws {
+        let moving = try #require(Self.navigator(Self.panned(0)).beginning(.pan(source, CGSize(width: 20, height: 0), CGVector(dx: 900, dy: 0), 0)))
+        let still = try #require(moving.tracking(.pan(source, CGSize(width: 20, height: 0), .zero, 0.02)))
+        let released = try #require(still.finishing(.pan(source, CGSize(width: distance, height: 0), CGVector(dx: velocity, dy: 0), lift)))
+        expectNoDifference(released.viewport.offset, CGPoint(x: distance, y: 0))
+        let next = released.motion?.flying?.reading(at: lift + 0.01).viewport ?? released.viewport
+        expectNoDifference(next.offset.x < distance ? -1 : next.offset.x > distance ? 1 : 0, direction)
+        #expect((released.motion == nil) == (direction == 0))
+    }
+
+    @Test(arguments: [true, false]) func simultaneousZoomAndRotationKeepTheFirstPivotAndBothChanges(zoomFirst: Bool) throws {
+        let anchor = CGPoint(x: 30, y: 40)
+        let zoom = CanvasGesture.transform(2, nil, zoomFirst ? anchor : .zero)
+        let turn = CanvasGesture.transform(nil, .degrees(90), zoomFirst ? .zero : anchor)
+        let began = try #require(Self.navigator(Self.panned(0)).beginning(zoomFirst ? zoom : turn))
+        let moved = try #require(began.tracking(zoomFirst ? turn : zoom))
+        let ended = try #require(moved.finishing(.transform(nil, nil, nil)))
+        expectNoDifference(ended.viewport, moved.live)
+        let placed = CGPoint(x: 35, y: 41).applying(ended.viewport.worldToViewport)
+        #expect(hypot(placed.x - 28, placed.y - 50) < 1e-6)
+        #expect(ended.motion == nil)
     }
 
     @Test func anImpulseWhileAScrollAwaitsItsMomentumMovesOnFromIt() throws {
@@ -215,52 +262,56 @@ struct CanvasViewportTests {
         let nudged = try #require(waiting.scrolling(impulse, from: impulse, at: .zero))
         expectNoDifference(nudged.viewport.offset, CGPoint(x: 10, y: 5))
         #expect(nudged.motion?.scrolling != nil)
+        let continued = WheelEvent(delta: CGVector(dx: 3, dy: 0), unit: .points, timing: .init(direct: [], timestamp: .milliseconds(1_060), momentum: .changed))
+        let coast = try #require(nudged.scrolling(continued))
+        expectNoDifference(coast.viewport.offset, CGPoint(x: 13, y: 5))
+        let retired = try #require(coast.releasingWheel)
+        expectNoDifference(retired.viewport, coast.viewport)
+        #expect(retired.releasingWheel == nil)
+        #expect(retired.scrolling(continued) == nil)
     }
 
     @Test func anInterruptedHoldRefusesLaterMovesAndFinishesUntilANewGestureBegins() throws {
-        enum State: Equatable {
-            case idle
-            case holding(CGFloat)
-            case interrupted
-        }
-        func state(_ hold: CanvasHold<CGFloat>) -> State {
-            switch hold {
-            case .idle: .idle
-            case .holding(let value): .holding(value)
-            case .interrupted: .interrupted
-            }
-        }
         var drag = Drag(configuration: Drag.Configuration(minimumDistance: 0))
-        let received = [
-            drag.receive(.began(location: CGPoint(x: 10, y: 0), timestamp: 0)), drag.receive(.changed(location: CGPoint(x: 25, y: 0), timestamp: 1)),
-            drag.receive(.ended(location: CGPoint(x: 40, y: 0), timestamp: 2))
-        ]
-        let (began, moved, ended) = try (#require(received[0]), #require(received[1]), #require(received[2]))
-        let start: (Drag.Sample) -> CGFloat? = { sample in sample.location.x }
-        let follow: (CGFloat, Drag.Sample) -> CGFloat? = { _, sample in sample.location.x }
-
-        let started = CanvasHold<CGFloat>.idle.receiving(began, start: start, follow: follow)
-        let afterMove = started.next.cancelled.receiving(moved, start: start, follow: follow)
-        let afterEnd = afterMove.next.receiving(ended, start: start, follow: follow)
-        let restarted = afterEnd.next.receiving(began, start: start, follow: follow)
-        let landed = restarted.next.receiving(ended, start: start, follow: follow)
-        expectNoDifference([state(started.next), state(afterMove.next), state(afterEnd.next), state(restarted.next), state(landed.next)], [.holding(10), .interrupted, .idle, .holding(10), .idle])
+        let began = drag.receive(.began(location: CGPoint(x: 10, y: 0), timestamp: 0))
+        let moved = drag.receive(.changed(location: CGPoint(x: 25, y: 0), timestamp: 1))
+        let ended = drag.receive(.ended(location: CGPoint(x: 40, y: 0), timestamp: 2))
+        func receive(_ transition: Drag.Transition, in hold: CanvasHold<CGFloat>) -> (next: CanvasHold<CGFloat>, landed: CGFloat?) {
+            hold.receiving(transition, start: { $0.location.x }, follow: { _, sample in sample.location.x })
+        }
+        let start = try #require(began)
+        let end = try #require(ended)
+        let started = receive(start, in: .idle)
+        let afterMove = try receive(#require(moved), in: started.next.cancelled)
+        let afterEnd = receive(end, in: afterMove.next)
+        let restarted = receive(start, in: afterEnd.next)
+        let landed = receive(end, in: restarted.next)
+        #expect(started.next.holding == 10)
+        #expect(afterMove.next.is(\.interrupted))
+        #expect(afterEnd.next.is(\.idle))
+        #expect(restarted.next.holding == 10)
+        #expect(landed.next.is(\.idle))
         expectNoDifference([started.landed, afterMove.landed, afterEnd.landed, restarted.landed, landed.landed], [nil, nil, nil, nil, 40])
     }
 
-    @Test func commandZoomsAtThePointerAndMomentumLeavesTheScaleAlone() {
-        let policy = CanvasWheelPolicy()
+    @Test(arguments: [(CanvasWheelPolicy.ZoomDirection.physical, false, 0.5), (.physical, true, 2), (.scrolling, true, 0.5)]) func commandZoomsAtThePointerAndMomentumLeavesTheScaleAlone(
+        direction: CanvasWheelPolicy.ZoomDirection, inverted: Bool, expected: Double
+    ) {
+        let policy = CanvasWheelPolicy(zoomDistance: 4 / log(2.0), zoomDirection: direction)
         let anchor = CGPoint(x: 12, y: 22)
         let viewport = CanvasViewport()
         let delta = CGVector(dx: 1, dy: -4)
         let began = WheelEvent.Timing(direct: .began, timestamp: .seconds(1))
         let momentum = WheelEvent.Timing(direct: [], timestamp: .milliseconds(1_050), momentum: .changed)
         let plain = WheelEvent(delta: delta, unit: .points, timing: began)
-        let command = WheelEvent(delta: delta, unit: .points, timing: began, modifiers: .command)
+        let command = WheelEvent(delta: delta, unit: .points, timing: began, isDirectionInvertedFromDevice: inverted, modifiers: .command)
         expectNoDifference(CanvasWheelMode(plain, at: anchor, policy: policy), .pan)
         let zoom = CanvasWheelMode(command, at: anchor, policy: policy)
         expectNoDifference(zoom, .zoom(anchor: anchor))
-        #expect(zoom.applying(command, to: viewport, policy: policy).scale != viewport.scale)
+        let changed = zoom.applying(command, to: viewport, policy: policy)
+        #expect(abs(changed.scale - expected) < 1e-9)
+        let landed = anchor.applying(changed.worldToViewport)
+        #expect(hypot(landed.x - anchor.x, landed.y - anchor.y) < 1e-6)
         expectNoDifference(zoom.applying(WheelEvent(delta: delta, unit: .points, timing: momentum, modifiers: .command), to: viewport, policy: policy), viewport)
     }
 

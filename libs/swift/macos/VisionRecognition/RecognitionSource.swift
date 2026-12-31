@@ -37,38 +37,37 @@ extension RecognitionSource {
     ) async throws(RecognitionError) -> Value {
         try await RecognitionError.catching {
             try Task.checkCancellation()
-            let selected = try input(orientation: orientation)
-            defer { extendLifetime((self, selected.image)) }
-            try Task.checkCancellation()
-            let value = try await operation(selected.handler, selected.size.oriented(selected.orientation), selected.orientation)
-            try Task.checkCancellation()
-            return value
+            defer { extendLifetime(self) }
+            func run(_ handler: ImageRequestHandler, size: CGSize, applying orientation: CGImagePropertyOrientation) async throws(any Error) -> Value {
+                try Task.checkCancellation()
+                let value = try await operation(handler, size.oriented(orientation), orientation)
+                try Task.checkCancellation()
+                return value
+            }
+            func read(_ selected: (image: CGImage, orientation: CGImagePropertyOrientation)) async throws(any Error) -> Value {
+                let (image, applied) = selected
+                defer { extendLifetime(image) }
+                return try await run(ImageRequestHandler(image, orientation: applied), size: CGSize(width: image.width, height: image.height), applying: applied)
+            }
+            let applied = orientation ?? .up
+            return switch self {
+            case .image(let image): try await read((image, applied))
+            case .pixels(let pixels): try await run(pixels.withUnsafeBuffer { ImageRequestHandler($0, orientation: applied) }, size: CGSize(pixels.size), applying: applied)
+            case .data(let data): try await read(Self.primaryImage(in: CGImageSourceCreateWithData(data as CFData, nil), orientation: orientation))
+            case .file(let file): try await read(Self.primaryImage(in: CGImageSourceCreateWithURL(file as CFURL, nil), orientation: orientation))
+            }
         }
     }
 
     static func primaryImage(in source: CGImageSource?, orientation: CGImagePropertyOrientation?) throws(RecognitionError) -> (image: CGImage, orientation: CGImagePropertyOrientation) {
         let source = try RecognitionError.require(source, or: .decodeFailed(nil))
+        let count = CGImageSourceGetCount(source)
+        try RecognitionError.require(count > 0, .decodeFailed(CGImageSourceGetStatus(source)))
         let index = CGImageSourceGetPrimaryImageIndex(source)
-        try RecognitionError.require((0..<CGImageSourceGetCount(source)).contains(index), .decodeFailed(CGImageSourceGetStatus(source)))
+        try RecognitionError.require((0..<count).contains(index), .decodeFailed(CGImageSourceGetStatus(source)))
         let image = try RecognitionError.require(CGImageSourceCreateImageAtIndex(source, index, nil), or: .decodeFailed(CGImageSourceGetStatusAtIndex(source, index)))
         func embedded() -> UInt32? { (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32 }
         return (image, orientation ?? embedded().flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
-    }
-
-    private func input(
-        orientation stated: CGImagePropertyOrientation?
-    ) throws(RecognitionError) -> (handler: ImageRequestHandler, size: CGSize, orientation: CGImagePropertyOrientation, image: CGImage?) {
-        func still(_ selected: (image: CGImage, orientation: CGImagePropertyOrientation)) -> (handler: ImageRequestHandler, size: CGSize, orientation: CGImagePropertyOrientation, image: CGImage?) {
-            let (image, orientation) = selected
-            return (ImageRequestHandler(image, orientation: orientation), CGSize(width: image.width, height: image.height), orientation, image)
-        }
-        let orientation = stated ?? .up
-        return switch self {
-        case .image(let image): still((image, orientation))
-        case .pixels(let pixels): (pixels.withUnsafeBuffer { ImageRequestHandler($0, orientation: orientation) }, CGSize(pixels.size), orientation, nil)
-        case .data(let data): try still(Self.primaryImage(in: CGImageSourceCreateWithData(data as CFData, nil), orientation: stated))
-        case .file(let file): try still(Self.primaryImage(in: CGImageSourceCreateWithURL(file as CFURL, nil), orientation: stated))
-        }
     }
 }
 
@@ -77,9 +76,9 @@ extension RecognitionSource.Output where Request: TextRecognitionRequest {
 
     func project<Observation, Value>(candidates: Int, detectsData: Bool = false, _ transform: (Observation, TextProjection) throws(any Error) -> Value) throws(RecognitionError) -> [Value]
     where Request.Result == [Observation] {
-        let projection = TextProjection(space: space, candidates: RecognizedTextObservation.candidateCount(candidates), detectsData: detectsData, tokenizer: NLTokenizer(unit: .word))
-        return try RecognitionError.catching {
+        try RecognitionError.catching {
             try Task.checkCancellation()
+            let projection = TextProjection(space: space, candidates: RecognizedTextObservation.candidateCount(candidates), detectsData: detectsData, tokenizer: NLTokenizer(unit: .word))
             let values = try observations.map { try transform($0, projection) }
             try Task.checkCancellation()
             return values

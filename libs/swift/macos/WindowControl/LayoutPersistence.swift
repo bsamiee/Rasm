@@ -90,11 +90,7 @@ extension WorkspaceLayoutSnapshot {
 extension WorkspaceAppSnapshot {
     fileprivate func replacingFiles(with current: (URL) -> URL) -> Self {
         var app = self
-        app.documentURL =
-            switch documentURL {
-            case let url? where url.isFileURL: current(url)
-            default: documentURL
-            }
+        app.documentURL = documentURL.map(current)
         app.launchTarget =
             switch launchTarget {
             case .file(let url): .file(url: current(url))

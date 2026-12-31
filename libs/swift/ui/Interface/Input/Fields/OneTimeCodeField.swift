@@ -49,14 +49,14 @@ public struct OneTimeCodeField: View {
         onComplete: @escaping @MainActor (String) -> Void = { _ in }
     ) { (self.title, _text, self.format, self.presentation, self.onComplete) = (title, text, format, presentation, onComplete) }
 
-    private var spacing: CGFloat { theme.field.codeCellSpacing ?? theme.spacing.xxs }
+    private var spacing: CGFloat { theme.field.codeCellSpacing?.nonnegativeFinite ?? theme.spacing.xxs }
 
     public var body: some View {
         let input = Binding(get: { entry }, set: receive)
         let field = TextField(text: input, selection: $selection) { Text(title) }.textContentType(.oneTimeCode).autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused)
         Group {
             switch presentation {
-            case .inline: field.monospacedDigit()
+            case .inline: field.monospacedDigit().textFieldStyle(.framed)
             case .segmented:
                 field.textFieldStyle(.plain).focusEffectDisabled().font(theme.typography.code).foregroundStyle(.clear).tint(.clear).padding(.vertical, theme.field.codeCellInset).overlay { cells }
                     .modifier(FieldCaption())
@@ -74,6 +74,7 @@ public struct OneTimeCodeField: View {
 
     private var cells: some View {
         let characters = Array(entry)
+        let offsets = offsets
         let start = min(offsets.lowerBound, format.length - 1)
         let highlighted = isEnabled && isFocused ? start..<max(start + 1, offsets.upperBound) : 0..<0
         let shape = theme.surfaceShape(.control)
@@ -88,9 +89,7 @@ public struct OneTimeCodeField: View {
             }
         }.font(theme.typography.code).monospacedDigit().environment(\.layoutDirection, .leftToRight).contentShape(.interaction, .rect).onGeometryChange(for: CGFloat.self, of: \.size.width) {
             measured in width = max(1, measured)
-        }.gesture(DragGesture(minimumDistance: 0).onChanged { select(from: $0.startLocation.x, to: $0.location.x) }).simultaneousGesture(
-            TapGesture(count: 2).onEnded { selection = TextSelection(range: entry.startIndex..<entry.endIndex) }
-        ).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
+        }.onContact(isEnabled: isEnabled, changed: select, ended: { $0.map(select) }).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
     }
 
     private func receive(_ typed: String) {
@@ -117,10 +116,11 @@ public struct OneTimeCodeField: View {
         entry = code
     }
 
-    private func select(from start: CGFloat, to end: CGFloat) {
-        let cell = { (x: CGFloat) in Int(min(max(0, (x + spacing / 2) / (width + spacing) * CGFloat(format.length)), CGFloat(format.length - 1))) }
-        let (first, last) = (cell(min(start, end)), cell(max(start, end)))
-        selection = placed(first..<(first == last ? first : last + 1), in: entry)
+    private func select(_ contact: Contact) {
+        let cell = { (x: CGFloat) in Int(exactly: ((x + spacing / 2) / (width + spacing) * CGFloat(format.length)).rounded(.down)).map { min(max(0, $0), format.length - 1) } ?? 0 }
+        let (start, end) = (cell(contact.start.x), cell(contact.location.x))
+        let cells = min(start, end)..<(start == end ? start : max(start, end) + 1)
+        selection = placed(contact.clickCount == 2 && start == end ? 0..<entry.count : cells, in: entry)
         isFocused = true
     }
 }

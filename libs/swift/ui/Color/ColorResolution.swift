@@ -13,31 +13,23 @@ public import SwiftUI
 
 // --- [RESOLUTION]
 
-extension SwiftUI.Color {
-    public func resolvedHDR(in environment: EnvironmentValues) -> ResolvedHDR {
-        let native = NSColor(self)
-        let appearance = native.type == .catalog && self == Self(nsColor: native) ? NSAppearance.resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast) : nil
-        return appearance.flatMap(native.resolvedPerceptualColor)?.resolved ?? resolveHDR(in: environment)
-    }
-}
-
 extension NSAppearance {
     private static let variants: [(scheme: ColorScheme, contrast: ColorSchemeContrast, names: [Name])] = [
         (.light, .standard, [.aqua, .vibrantLight]), (.dark, .standard, [.darkAqua, .vibrantDark]), (.light, .increased, [.accessibilityHighContrastAqua, .accessibilityHighContrastVibrantLight]),
         (.dark, .increased, [.accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark])
     ]
+    private static let candidates = variants.flatMap(\.names)
+
+    static func matches(_ name: Name?, scheme: ColorScheme, contrast: ColorSchemeContrast) -> Bool { name.map { name in names(for: scheme, contrast: contrast).contains(name) } ?? false }
 
     package func isCanonical(for scheme: ColorScheme, contrast: ColorSchemeContrast) -> Bool { !allowsVibrancy && name == Self.names(for: scheme, contrast: contrast).first }
 
     package static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
-        func matching(_ appearance: NSAppearance) -> NSAppearance? {
-            appearance.bestMatch(from: variants.flatMap(\.names)).flatMap { name in names(for: colorScheme, contrast: contrast).contains(name) ? appearance : nil }
-        }
+        func matching(_ appearance: NSAppearance) -> NSAppearance? { matches(appearance.bestMatch(from: candidates), scheme: colorScheme, contrast: contrast) ? appearance : nil }
         func replacement() -> NSAppearance? {
             let appearances = NSAppearance.self as AnyObject
             return switch (colorScheme, contrast) {
-            case (.light, .standard): NSAppearance(named: .aqua)
-            case (.dark, .standard): NSAppearance(named: .darkAqua)
+            case (_, .standard): names(for: colorScheme, contrast: contrast).first.flatMap(NSAppearance.init(named:))
             case (.light, .increased): appearances.aqua?(accessibility: true)
             case (.dark, .increased): appearances.darkAqua?(accessibility: true)
             @unknown default: nil
@@ -54,6 +46,16 @@ extension NSColor {
         var resolved: PerceptualColor?
         appearance.performAsCurrentDrawingAppearance { resolved = PerceptualColor(cgColor: cgColor) }
         return resolved
+    }
+}
+
+extension Contrast.Preference { public init(_ contrast: ColorSchemeContrast) { self = contrast == .increased ? .increased : .standard } }
+
+extension SwiftUI.Color {
+    public func resolvedHDR(in environment: EnvironmentValues) -> ResolvedHDR {
+        let native = NSColor(self)
+        let appearance = native.type == .catalog && self == Self(nsColor: native) ? NSAppearance.resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast) : nil
+        return appearance.flatMap(native.resolvedPerceptualColor)?.resolved ?? resolveHDR(in: environment)
     }
 }
 
@@ -74,5 +76,3 @@ extension PerceptualColor {
 
     package var nsColor: NSColor { NSColor(cgColor: cgColor) ?? NSColor(swiftUIColor) }
 }
-
-extension Contrast.Preference { public init(_ contrast: ColorSchemeContrast) { self = contrast == .increased ? .increased : .standard } }

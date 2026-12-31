@@ -1,9 +1,25 @@
 internal import AsyncAlgorithms
 internal import Concurrency
+public import Encoding
 internal import HIDDevices
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public struct DeviceRefreshPolicy: Codable, Equatable, Sendable {
+    @Seconds public var delay: Duration
+    private var retryDelays: [Seconds<Duration>]
+
+    public var retries: [Duration] {
+        get { retryDelays.map(\.wrappedValue) }
+        set { retryDelays = newValue.map(Seconds.init(wrappedValue:)) }
+    }
+
+    public init(delay: Duration = .milliseconds(250), retries: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]) {
+        self.delay = delay
+        retryDelays = retries.map(Seconds.init(wrappedValue:))
+    }
+}
 
 final class DeviceWatch: Sendable {
     private struct Progress: Sendable {
@@ -28,13 +44,22 @@ final class DeviceWatch: Sendable {
         let pending = progress.withLock { progress in progress.applied == nil || devices.revision == progress.applied ? nil : progress.advanced }
         switch await pending?.outcome() {
         case .success?: await caughtUp()
-        case nil: return
+        case nil: ()
         }
     }
 
-    func follow(clock: some Clock<Duration>, applying change: @Sendable (HIDDiscovery.Change) async -> Void, refreshing refresh: @escaping @Sendable () async -> Bool) async throws(any Error) {
+    func follow(
+        clock: some Clock<Duration>, policy: @escaping @Sendable () async -> DeviceRefreshPolicy, applying change: @Sendable (HIDDiscovery.Change) async -> Void,
+        refreshing refresh: @escaping @Sendable () async -> Bool
+    ) async throws(any Error) {
         let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        async let _: Void = updates.debounce(for: .milliseconds(250), clock: clock).forEach { _ in await self.settle(clock: clock, refresh) }
+        async let _: Void = updates.map { _ in await policy() }.flatMapLatest { policy in
+            let isCurrent = self.evidence()
+            return ([policy.delay] + policy.retries).async.prefix { pause in
+                do { try await clock.sleep(for: max(.zero, pause)) } catch { return false }
+                return isCurrent() && !Task.isCancelled ? await !refresh() : false
+            }
+        }.forEach { _ in }
         defer {
             signal.finish()
             advance(ending: true)
@@ -43,14 +68,6 @@ final class DeviceWatch: Sendable {
             await change(event)
             advance()
             signal.yield()
-        }
-    }
-
-    private func settle(clock: some Clock<Duration>, _ refresh: @Sendable () async -> Bool) async {
-        let isCurrent = evidence()
-        _ = await [Duration.zero, .seconds(1), .seconds(2), .seconds(4)].async.first { pause in
-            do { try await clock.sleep(for: pause) } catch { return true }
-            return isCurrent() ? await refresh() : true
         }
     }
 

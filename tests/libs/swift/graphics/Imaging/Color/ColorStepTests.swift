@@ -16,7 +16,7 @@ private func matrix(last: Float) -> imaging_affine {
 
 private func curve(end: Int32) -> imaging_channel_curve {
     var curve = imaging_channel_curve()
-    (curve.red.start, curve.blue.end, curve.length) = (-2, end, 16)
+    (curve.red.start, curve.green.start, curve.blue.end, curve.length) = (-2, 1, end, 16)
     return curve
 }
 
@@ -29,6 +29,27 @@ private func kept<Value: Codable>(_ value: Value) throws -> Value { try JSONDeco
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ColorStepTests {
+    @Test func theMatrixAndChannelsUseTheirNamedNativeSlots() {
+        #expect(MemoryLayout<packed_float4x4>.size == 64)
+        #expect(MemoryLayout<packed_float4x4>.alignment == 4)
+        expectNoDifference([0, 16, 32, 48, 60].map(imaging_affine.layout.name(at:)), ["matrix.rows[0]", "matrix.rows[1]", "matrix.rows[2]", "matrix.rows[3]", "matrix.rows[3]"])
+        expectNoDifference([36, 48, 64].map(imaging_channel_curve.layout.name(at:)), ["red.start", "green.start", "blue.end"])
+        expectNoDifference([8, 12, 16, 20].map(imaging_channels.layout.name(at:)), ["red", "green", "blue", "alpha"])
+    }
+
+    @Test(arguments: [(UInt32.zero, 0x8000_0000), (0x7FC0_0123, 0x7FC0_0124)] as [(UInt32, UInt32)])
+    func theLastMatrixLaneKeepsItsSignAndPayload(first: UInt32, second: UInt32) {
+        let value = matrix(last: Float(bitPattern: first))
+        #expect(value == matrix(last: Float(bitPattern: first)))
+        #expect(value != matrix(last: Float(bitPattern: second)))
+    }
+
+    @Test func aChannelCurveWritesBothFlagsInDeclarationOrder() throws {
+        let flags = try JSONDecoder().decode(imaging_channel_curve_flags.self, from: Data(#"["inverted","half_domain"]"#.utf8))
+        #expect(flags.rawValue == 3)
+        expectNoDifference(try JSONDecoder().decode([String].self, from: JSONEncoder().encode(flags)), ["half_domain", "inverted"])
+    }
+
     @Test(
         arguments: [
             (ColorStep(matrix(last: 1)), ColorStep(matrix(last: 2))), (ColorStep(curve(end: 3)), ColorStep(curve(end: 4))),

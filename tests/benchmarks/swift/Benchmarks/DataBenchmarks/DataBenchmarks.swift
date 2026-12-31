@@ -9,26 +9,16 @@ internal import Synchronization
 
 private let newline = UInt8(ascii: "\n")
 
-private struct RecordedValue: DecodableWithConfiguration {
-    let matches: Bool
+private struct RecordedValue: Decodable {
+    let value: JSONValue
 
-    init(from decoder: any Decoder, configuration expected: JSONValue) throws(any Error) {
+    init(from decoder: any Decoder) throws(any Error) {
         let scalar = try decoder.singleValueContainer()
-        switch expected {
-        case .null: matches = scalar.decodeNil()
-        case .bool(let value): matches = try scalar.decode(Bool.self) == value
-        case .integer(let value): matches = try scalar.decode(Int128.self) == value
-        case .unsignedInteger(let value): matches = try scalar.decode(UInt128.self) == value
-        case .number(let value): matches = try scalar.decode(Double.self) == value
-        case .string(let value): matches = try scalar.decode(String.self) == value
-        case .array(let values):
-            var items = try decoder.unkeyedContainer()
-            matches = try values.allSatisfy { value in try items.decode(Self.self, configuration: value).matches } && items.isAtEnd
-        case .object(let values):
-            let fields = try decoder.container(keyedBy: StringCodingKey.self)
-            matches =
-                try fields.allKeys.count == values.count && values.allSatisfy { key, value in try fields.decode(Self.self, forKey: StringCodingKey(stringValue: key), configuration: value).matches }
+        let literal = scalar.decodeNil() ? JSONValue.null : (try? scalar.decode(String.self)).map(JSONValue.string) ?? (try? scalar.decode(Bool.self)).map(JSONValue.bool)
+        func number() -> JSONValue? {
+            (try? scalar.decode(Int128.self)).map(JSONValue.integer) ?? (try? scalar.decode(UInt128.self)).map(JSONValue.unsignedInteger) ?? (try? scalar.decode(Double.self)).map(JSONValue.number)
         }
+        value = try literal ?? number() ?? (try? scalar.decode([Self].self)).map { .array($0.map(\.value)) } ?? .object(scalar.decode([String: Self].self).mapValues(\.value))
     }
 }
 
@@ -75,9 +65,7 @@ private func session() -> [Data] {
 
 private func matches(_ lines: [Data], _ frames: [JSONValue]) throws(any Error) -> Bool {
     let decoder = JSONDecoder()
-    return try lines.elementsEqual(frames) { line, frame in
-        try line.last == newline && !line.dropLast().contains(newline) && decoder.decode(RecordedValue.self, from: line, configuration: frame).matches
-    }
+    return try lines.elementsEqual(frames) { line, frame in try line.last == newline && !line.dropLast().contains(newline) && decoder.decode(RecordedValue.self, from: line).value == frame }
 }
 
 private func catalog(_ count: Int) -> [SearchableCandidate] {
@@ -99,7 +87,7 @@ let benchmarks: @Sendable () -> Void = {
             "encode-lines", "session", recording.count, "frames", moves: [.instructions, .counted, .timed],
             input: { _ in
                 let decoder = JSONDecoder()
-                let frames = try recording.map { line in JSONValue.object(try decoder.decode([String: JSONValue].self, from: line)) }
+                let frames = try recording.map { line in try decoder.decode(RecordedValue.self, from: line).value }
                 return (encoder: JSONEncoder(outputFormatting: .withoutEscapingSlashes), frames: frames)
             }, run: .synchronous { input in try input.frames.map { frame in try input.encoder.encodeLine(frame) } }
         ) { input, lines in try matches(lines, input.frames) }.register(measuring: measurement)
@@ -109,12 +97,17 @@ let benchmarks: @Sendable () -> Void = {
         ) { input, frames in try matches(input.lines, frames) }.register(measuring: measurement)
 
         let index = { @Sendable (entries: [SearchableCandidate]) in SearchIndex(entries, locale: Locale(identifier: "en_US_POSIX"), candidate: Optional.some) }
-        [(regime: "prefix", query: "window sol", found: "Window Solver"), (regime: "fuzzy", query: "shd cat", found: "Shader Catalog")].forEach { regime, query, found in
+        [("prefix", "window sol", 8, "Window Solver"), ("fuzzy", "shd cat", 25, "Shader Catalog")].forEach { regime, query, first, title in
             [(suffix: "", limit: 25, count: 1_000), ("", 25, 100_000), ("-first-5", 5, 100_000), ("-first-100", 100, 100_000)].forEach { suffix, limit, count in
                 BenchmarkCase(
                     "rank-commands", regime + suffix, count, "candidates", moves: [.instructions, .timed], input: { count in index(catalog(count)) },
                     run: .synchronous { index in index.ranked(query, limit: limit) }
-                ) { _, ranked in ranked.elementsEqual(catalog(count).lazy.filter { entry in entry.title.hasPrefix(found) }.prefix(limit)) }.register(measuring: measurement)
+                ) { _, ranked in
+                    let keywords = title.lowercased().components(separatedBy: " ")
+                    return ranked.elementsEqual(stride(from: first, to: count, by: 64).prefix(limit)) { entry, suffix in
+                        entry == SearchableCandidate(title: "\(title) \(suffix)", keywords: keywords, subtitle: keywords.joined(separator: "."))
+                    }
+                }.register(measuring: measurement)
             }
         }
         BenchmarkCase("index-commands", "cold", 1_000, "candidates", moves: [.instructions, .timed], input: catalog, run: .synchronous(index)) { entries, index in

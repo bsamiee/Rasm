@@ -52,7 +52,7 @@ public struct RasterRevision: Hashable, Sendable {
         }
     }
 
-    public init(_ picture: ImageTexture, layout: BitmapLayout? = nil) throws(RenderingError) { try self.init(picture.image(), layout: layout) }
+    public init(_ picture: ImageTexture, layout: BitmapLayout? = nil) throws(RenderingError) { try self.init(picture.image(), layout: layout ?? picture.layout, colorSpace: picture.colorSpace) }
 
     public var metadata: CGImageMetadata? { tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) } }
 
@@ -125,7 +125,7 @@ public struct RasterRevision: Hashable, Sendable {
         let isGray = space.model == .monochrome
         let model = "A \(layout.isGray ? "gray" : "color") layout stores no pixels of this color space"
         try RenderingError.require(isGray || space.model == .rgb, .unsupported, at: "colorSpace", stating: model)
-        try RenderingError.require(stated == nil || layout.isGray || !isGray, .unfit, at: "colorSpace", stating: model)
+        try RenderingError.require(stated == nil || layout.isGray == isGray, .unfit, at: "colorSpace", stating: model)
         try RenderingError.require(
             !layout.isOpaque || self.layout.isOpaque || background != nil, .unfit, at: "layout", stating: "An opaque layout drops the transparency of this picture without a background under it")
         layout.isGray = isGray

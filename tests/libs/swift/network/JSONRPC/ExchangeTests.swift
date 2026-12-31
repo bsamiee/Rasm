@@ -44,7 +44,7 @@ private enum Request: Decodable, Sendable {
 private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ holding: AsyncStream<Void>) async throws -> Value) async throws -> Value {
     let (client, server) = (LineTransport(), LineTransport())
     let (holding, handler) = AsyncStream<Void>.makeStream()
-    let connection = Connection(to: .messages(server.written, write: client.write), options: .init(timeout: .seconds(5)))
+    let connection = Connection(to: .messages(server.written, write: client.write), options: .init(clock: HeldClock.stopped))
     let service = Server(on: .messages(client.written, write: server.write)) { (request: Request) async throws -> Server.Response in
         switch request {
         case .echo(let date): return .value(date)
@@ -94,6 +94,10 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
         try await exchanging { connection, holding in
             var handler = holding.makeAsyncIterator()
             let request = Task { await Result { () async throws(JSONRPCError) in try await connection.request(RemoteMethod<Never, Int>("fallback")) } }
+            defer {
+                request.cancel()
+                _ = await request.value
+            }
             try #require(await handler.next() != nil)
             try await connection.request(RemoteMethod<Date, Date>("echo"), fixed)
             request.cancel()

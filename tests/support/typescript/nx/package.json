@@ -22,12 +22,14 @@
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*",
-        "@typescript/native": "catalog:"
+        "@typescript/native": "catalog:",
+        "which": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
+        "@types/which": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
         "typescript": "catalog:",

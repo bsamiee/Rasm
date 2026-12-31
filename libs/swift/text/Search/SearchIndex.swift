@@ -27,16 +27,15 @@ public struct SearchIndex<Entry> {
                 return (field, LetterSet(field.text))
             }
         }
-        let indexed = entries.compactMap { entry in
+        var masks: [LetterSet] = []
+        rows = entries.compactMap { entry in
             candidate(entry).map { source in
                 let (title, keywords, subtitle) = (prepared(source.title), source.keywords.map(prepared), source.subtitle.map(prepared))
-                let folded = FoldedCandidate(source: source.title, title: title.field, keywords: keywords.map(\.field), subtitle: subtitle?.field, titleLetters: title.letters)
-                let auxiliary = keywords + [subtitle].compactMap(\.self)
-                let mask = auxiliary.reduce(title.letters) { mask, field in mask.union(field.letters) }
-                return (row: (entry: entry, candidate: folded), mask: mask)
+                masks.append(keywords.reduce(title.letters.union(subtitle?.letters ?? [])) { mask, field in mask.union(field.letters) })
+                return (entry, FoldedCandidate(source: source.title, title: title.field, keywords: keywords.map(\.field), subtitle: subtitle?.field, titleLetters: title.letters))
             }
         }
-        (rows, masks, self.folding) = (indexed.map(\.row), indexed.map(\.mask), folding)
+        (self.masks, self.folding) = (masks, folding)
     }
 
     public func ranked(_ query: some StringProtocol, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, where isIncluded: (Entry) -> Bool = { _ in true }) -> [Entry] {
@@ -49,14 +48,19 @@ public struct SearchIndex<Entry> {
 
     func ranked(_ matcher: SearchMatcher, over indices: some Sequence<Int>, limit: Int?, where isIncluded: (Entry) -> Bool, meaning: ((Int) -> Double?)?) -> [Entry] {
         var remaining = limit ?? .max
-        return matcher.ordered(indices, limit: limit) { row -> Double? in
-            let canSpell = matcher.admits(masks[row])
-            let isEligible = (canSpell || meaning != nil) && isIncluded(rows[row].entry)
-            let spelled = isEligible && canSpell ? matcher.hit(in: rows[row].candidate)?.distance : nil
-            remaining -= spelled == nil ? 0 : 1
-            let separation = isEligible && spelled == nil && remaining > 0 ? meaning?(row) : nil
-            return spelled ?? separation.map { Double(SearchMatcher.Tier.meaning.rawValue) + $0 }
-        }.map { rows[$0].entry }
+        return switch remaining {
+        case ...0: []
+        case _ where matcher.isEmpty: withoutActuallyEscaping(isIncluded) { includes in Array(indices.lazy.map { rows[$0].entry }.filter(includes).prefix(remaining)) }
+        default:
+            SearchMatcher.select(indices, limit: limit) { row -> Double? in
+                let canSpell = matcher.admits(masks[row])
+                let canCompare = remaining > 0 && meaning != nil
+                let isEligible = (canSpell || canCompare) && isIncluded(rows[row].entry)
+                let spelled = isEligible && canSpell ? matcher.hit(in: rows[row].candidate)?.distance : nil
+                remaining -= spelled == nil ? 0 : 1
+                return spelled ?? (isEligible && canCompare ? (meaning?(row)).map { Double(SearchMatcher.Tier.meaning.rawValue) + $0 } : nil)
+            }.entries.map { rows[$0].entry }
+        }
     }
 }
 
@@ -78,9 +82,9 @@ public actor SearchMeaning<Entry: Sendable> {
                 titles.value(forKey: UTF8Key(row.candidate.source)) { model.embedding.lockedVector(for: row.candidate.source).flatMap { Self.direction($0, dimension: model.dimension) } }
             }
         }
-        switch (model, directions, Task.isCancelled) {
-        case (let model?, let directions?, false): (embedding, dimension, self.index, self.directions) = (model.embedding, model.dimension, index, directions)
-        case (_, _, _): return nil
+        switch (model, directions) {
+        case (let model?, let directions?) where !Task.isCancelled: (embedding, dimension, self.index, self.directions) = (model.embedding, model.dimension, index, directions)
+        default: return nil
         }
     }
 
@@ -99,9 +103,9 @@ public actor SearchMeaning<Entry: Sendable> {
 
     static func direction(_ vector: [Double], dimension: Int) -> [Double]? {
         let magnitude = vector.count == dimension ? vector.lazy.map(\.magnitude).max() ?? 0 : 0
-        let scaled = vector.map { $0 / magnitude }
-        let length = scaled.reduce(0.0) { sum, part in sum + part * part }.squareRoot()
-        return length.isFinite && length > 0 ? scaled.map { $0 / length } : nil
+        let scaled = vector.lazy.map { $0 / magnitude }
+        let length = magnitude.isFinite && magnitude > 0 ? scaled.reduce(0.0) { sum, part in sum + part * part }.squareRoot() : .nan
+        return length.isFinite ? scaled.map { $0 / length } : nil
     }
 
     static func separation(of stated: [Double], from wanted: [Double], within distance: Double) -> Double? {

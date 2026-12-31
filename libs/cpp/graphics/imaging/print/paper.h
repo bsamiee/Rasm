@@ -18,7 +18,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_paper_limit {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paper_limit : uint32_t {
     imaging_paper_limit_folds = 64U,
     imaging_paper_limit_curls = 8U,
     imaging_paper_limit_rips = 16U,

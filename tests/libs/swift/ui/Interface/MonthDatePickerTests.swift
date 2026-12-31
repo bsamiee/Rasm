@@ -119,8 +119,8 @@ struct MonthDatePickerTests {
             }
         ).environment(\.calendar, zoned())
         _ = Offscreen(timeZone: zone).host(picker)
-        let shown = try #require(zoned(in: zone.identifier).month(containing: date(1, 15)))
-        expectNoDifference(asked, Set(shown.weeks.joined()))
+        let monday = try date(12, 30, year: 2024, in: zone.identifier)
+        expectNoDifference(asked, Set((0..<35).map { monday.addingTimeInterval(Double($0) * 86_400) }))
     }
 
     @Test func contentUnderADayAndTheTimeEachMakeThePickerTaller() throws {
@@ -143,6 +143,7 @@ struct MonthDatePickerTests {
             return EmptyView()
         }.environment(\.calendar, zoned())
         _ = Offscreen().host(picker)
-        expectNoDifference(asked, try Set(#require(zoned().month(containing: date(3, 10))).weeks.joined()))
+        let monday = try date(2, 24)
+        expectNoDifference(asked, Set((0..<42).map { monday.addingTimeInterval(Double($0) * 86_400) }))
     }
 }

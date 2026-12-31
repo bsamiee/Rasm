@@ -1,5 +1,4 @@
 internal import Containers
-internal import CustomDump
 internal import Fixtures
 internal import Imaging
 internal import ImagingLayout
@@ -19,6 +18,6 @@ internal import Testing
         let brush = imaging_kuwahara.anisotropic.with { brush in (brush.radius, brush.uniformity) = (24 / Float(side), 2 / Float(side)) }
         _ = try await Renderer.shared(for: device).run([.plan(brush.plan(of: source, into: output))])
         let expected = try source.raster(.rgba32)
-        expectNoDifference(try output.raster(.rgba32).snapped(to: expected, within: 0.02), expected)
+        try output.raster(.rgba32).expect(matches: expected, within: 0.02)
     }
 }

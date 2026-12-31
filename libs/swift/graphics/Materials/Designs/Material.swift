@@ -175,28 +175,32 @@ final class MaterialStatement {
     let design: MaterialDesign
     private lazy var taken = Set((design.steps + design.fields).compactMap(\.name))
     private var opened: DesignParts?
-    private var linked: [String: FieldPicture] = [:]
     private var laid: [ObjectIdentifier: Stage] = [:]
     private var latest: [UInt32: ObjectIdentifier] = [:]
     private var edits: [MaterialDesign.Edit] = []
     private var named: [MaterialDesign.Edit] = []
-    private var standing: (count: Int, design: MaterialDesign)?
+    private var standing: MaterialDesign?
+    private var selection: (variant: String, design: MaterialDesign)?
 
     init(on design: MaterialDesign) { self.design = design }
 
     var parts: DesignParts {
-        let parts = opened ?? DesignParts(relativeTo: design.directory, within: design.content, holding: design.held)
-        opened = parts
-        return parts
+        get throws(RenderingError) {
+            switch opened {
+            case let parts?: return parts
+            case nil:
+                let parts = try DesignParts(relativeTo: design.directory, within: design.content, holding: design.held)
+                opened = parts
+                return parts
+            }
+        }
     }
 
     // --- [REFERENCES]
 
     func link(_ picture: FieldPicture) throws(RenderingError) -> String {
         switch try parts.stated(picture)["path"] {
-        case .string(let path)?:
-            linked.merge(picture.fileURL == nil ? [:] : [path: picture]) { _, latest in latest }
-            return path
+        case .string(let path)?: path
         default: throw .refused(.init(.unfit, stating: "A material design shows files, images and textures"))
         }
     }
@@ -210,21 +214,24 @@ final class MaterialStatement {
 
     // --- [EDITS]
 
-    func add(_ more: [MaterialDesign.Edit]) { edits += more }
+    func add(_ more: [MaterialDesign.Edit]) {
+        (standing, selection) = (nil, nil)
+        edits += more
+    }
 
     func settled() throws(RenderingError) -> (edits: [MaterialDesign.Edit], pictures: [String: FieldPicture]) {
         let added = (opened?.added[Field.section] ?? [:]).sorted { one, other in one.key < other.key }
         let fields = try added.map { name, field throws(RenderingError) in MaterialDesign.Edit.write("fields.\(name)", try resolved(field, at: "fields.\(name)")) }
-        return (edits + fields + named, (opened?.held ?? design.held).merging(linked) { _, linked in linked })
+        return (edits + fields + named, opened?.held ?? design.held)
     }
 
     func made() throws(RenderingError) -> MaterialDesign {
         switch standing {
-        case (let count, let design)? where count == edits.count: return design
-        default:
+        case let held?: return held
+        case nil:
             let (edits, pictures) = try settled()
             let made = try edits.isEmpty ? design : design.made(by: edits, holding: pictures)
-            standing = (self.edits.count, made)
+            standing = made
             return made
         }
     }
@@ -232,13 +239,15 @@ final class MaterialStatement {
     // --- [VARIANTS]
 
     func merged(_ keys: [String: JSONValue], at place: String) throws(RenderingError) -> MaterialDesign.Edit {
-        switch scope(of: place) {
+        switch MaterialDesign.scope(of: place) {
         case nil: return .write(place, JSONValue.object(keys))
         case (let variant, let path)?:
-            let (made, shown) = (try made(), try shown(at: place).design)
-            let own = made.content["variants"]?[variant]?["edits"]?.entries?.first { key, _ in shown.canonical(key) == shown.canonical(path) }
+            let made = try made()
+            let shown = try showing(variant, on: made)
+            let edits = try made.content["variants"]?[variant]?["edits"]?.entries ?? [:]
+            let own = shown.addresses(of: path).lazy.compactMap { key in edits[key].map { value in (key: key, value: value) } }.first
             let held: [String: JSONValue] =
-                switch (own?.value, shown.control(at: path)?.parameter.kind) {
+                switch (own?.value, shown.members(at: path).last?.parameter.kind) {
                 case (nil, _): [:]
                 case (.object(let held)?, _): held
                 case (let path?, .picture?): ["path": path]
@@ -251,16 +260,21 @@ final class MaterialStatement {
         }
     }
 
-    private func scope(of place: String) -> (variant: String, path: String)? {
-        let parts = place.split(separator: ".", maxSplits: 2).map(String.init)
-        return parts.count == 3 && parts[0] == "variants" ? (parts[1], parts[2]) : nil
-    }
-
     private func shown(at place: String) throws(RenderingError) -> (design: MaterialDesign, path: String) {
         let made = try made()
-        return switch scope(of: place) {
-        case (let name, let path)?: (try made.variants.contains { variant in variant.name == name } ? made.showing(variant: name) : made, path)
+        return switch MaterialDesign.scope(of: place) {
+        case (let name, let path)?: (try showing(name, on: made), path)
         case nil: (made, place)
+        }
+    }
+
+    private func showing(_ name: String, on root: MaterialDesign) throws(RenderingError) -> MaterialDesign {
+        switch selection {
+        case let held? where held.variant == name: return held.design
+        default:
+            let shown = try root.variants.contains { variant in variant.name == name } ? root.showing(variant: name) : root
+            selection = (name, shown)
+            return shown
         }
     }
 
@@ -268,20 +282,29 @@ final class MaterialStatement {
 
     func lanes(at place: String) throws(RenderingError) -> Int {
         let own = laid.values.filter { stage in place.hasPrefix("\(stage.place).") }.max { one, other in one.place.count < other.place.count }
+        func current() throws(RenderingError) -> (parameter: MaterialLibrary.Parameter, indices: [Int])? {
+            let (design, path) = try shown(at: place)
+            return design.members(at: path).last
+        }
         let member =
             switch own {
             case let stage?: design.library.storage.members(along: place.dropFirst(stage.place.count + 1), of: stage.type)?.last
-            case nil: try shown(at: place).design.members(at: shown(at: place).path).last
+            case nil: try current()
             }
         return member.map { parameter, indices in indices.count > (parameter.count > 0 ? 1 : 0) ? 1 : max(1, parameter.lanes) } ?? 1
     }
 
     func holdsFollower(at place: String) throws(RenderingError) -> Bool {
         let (shown, path) = try shown(at: place)
-        let (whole, start) = (shown.control(at: path), path.lastIndex(of: "[") ?? path.endIndex)
-        let lane = Int(path[start...].dropFirst().dropLast()) ?? 0
-        let lanes = whole.map { control in 0..<max(1, control.parameter.lanes) } ?? lane..<(lane + 1)
-        return (whole ?? shown.control(at: String(path[..<start])))?.following.first { following in following.lanes == lanes }?.isHeld == true
+        switch shown.control(at: path) {
+        case let whole?: return whole.following.contains { source in source.isHeld && source.lanes == 0..<max(1, whole.parameter.lanes) }
+        case nil:
+            return path.lastIndex(of: "[").flatMap { start in
+                Int(path[start...].dropFirst().dropLast()).flatMap { lane in
+                    shown.control(at: String(path[..<start]))?.following.contains { source in source.isHeld && source.lanes.count == 1 && source.lanes.lowerBound == lane }
+                }
+            } ?? false
+        }
     }
 
     // --- [STAGES]

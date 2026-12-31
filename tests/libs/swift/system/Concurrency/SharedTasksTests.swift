@@ -11,6 +11,27 @@ internal import Testing
     private let tasks = SharedTasks<String, Int, Refusal>()
     private let gate = Deferred<Int, Refusal>()
 
+    @Test func aCreatorCanAskForAnotherKeyBeforeReturning() async {
+        let result = await Task(executorPreference: InlineExecutor()) { await tasks.outcome(for: "image") { [tasks] () async throws(Refusal) in try await tasks.value(for: "icon") { 7 } } }.value
+        #expect(result == .success(7))
+    }
+
+    @Test func aCancelledCreatorLeavesItsKeyUnclaimed() async {
+        let executor = ManualExecutor()
+        let starts = Recorded<Int>()
+        let creator = Task(executorPreference: executor) {
+            await tasks.outcome(for: "image") {
+                starts.append(1)
+                return 1
+            }
+        }
+        creator.cancel()
+        executor.release()
+        #expect(await creator.value == nil)
+        #expect(await tasks.outcome(for: "image") { 2 } == .success(2))
+        #expect(starts.elements.isEmpty)
+    }
+
     @Test func callersWaitingTogetherShareARunAndALaterOneStartsItsOwn() async {
         let starts = Atomic(0)
         let work = { @Sendable [gate] () async throws(Refusal) in

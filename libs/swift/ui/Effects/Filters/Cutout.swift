@@ -14,7 +14,8 @@ internal import ShadingLayout
     public var scene: FieldPicture? = nil
     public var motion: PictureMotion? = nil
 
-    public var drivers: EffectDriver { Varying(1, follows: matte).drivers.union(scene?.drivers ?? []).union(motion?.drivers ?? []).union(look.half_life > 0 ? .clock : []) }
+    public var drivers: EffectDriver { [matte.field.drivers, scene?.drivers ?? [], motion?.drivers ?? [], look.half_life > 0 ? .clock : []] }
+    public var authoredColors: [EffectColor] { matte.authoredColors + (scene?.authoredColors ?? []) + (motion?.authoredColors ?? []) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { look.refusals }
 

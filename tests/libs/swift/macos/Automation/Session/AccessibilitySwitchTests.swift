@@ -1,7 +1,6 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
-internal import Clocks
 internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
@@ -62,12 +61,12 @@ private final class Assistance: Sendable {
 }
 
 private actor Borrower: AccessibilityAssistance {
-    let assistanceClock = TestClock<Duration>()
+    let assistanceClock = HeldClock()
     let webContentDelay = Duration.milliseconds(500)
     let launched = true
     let closed = false
     let assisting: ApplicationAssistance
-    var webContentCompletes: TestClock<Duration>.Instant?
+    var webContentCompletes: ContinuousClock.Instant?
     private(set) var tracking = ApplicationSession.ObservationMode.active
     var switches: [AccessibilitySwitch.Kind: AccessibilitySwitch] = [.manualAccessibility: .init(), .enhancedUserInterface: .init()]
     private(set) var batches: [[AccessibilitySwitch.Kind]] = []
@@ -151,7 +150,8 @@ private actor Borrower: AccessibilityAssistance {
 
     // --- [SHARED_SWITCH]
 
-    @Test func aBorrowerRepairsWhatAPlacementCouldNotRestoreAndOwesNothingForIt() async throws {
+    @Test(arguments: [ApplicationSession.ObservationMode.active, .passive]) func aBorrowerRepairsWhatAPlacementCouldNotRestoreAndOwesNothingForIt(mode: ApplicationSession.ObservationMode) async throws
+    {
         let (worker, assistance) = (ProcessRequests(pid: .max), Assistance(enhanced: true))
         assistance.state.withLock { $0.refusesEnabling = true }
         let assisting = ApplicationAssistance(worker)
@@ -179,14 +179,19 @@ private actor Borrower: AccessibilityAssistance {
         expectNoDifference(batches, [[.manualAccessibility], [.manualAccessibility]])
 
         assistance.state.withLock { $0.refusesEnabling = false }
-        await borrower.completeWebContent(of: [area])
+        await borrower.observe(mode)
+        switch mode {
+        case .passive: await borrower.relinquish()
+        case .active: await borrower.completeWebContent(of: [area])
+        }
         let bypasses = await borrower.bypasses
         expectNoDifference(bypasses, [true, true, true])
         expectNoDifference(assisting.restorationPending, false)
-        let waiting = Task { await borrower.webContentCompleted() }
-        await borrower.assistanceClock.advance(by: .milliseconds(500))
-        let completed = await [waiting.value, borrower.webContentCompleted()]
-        expectNoDifference(completed, [true, false])
+        let clock = borrower.assistanceClock
+        let started = clock.now
+        let completed = await [borrower.webContentCompleted(), borrower.webContentCompleted()]
+        expectNoDifference(completed, [mode == .active, false])
+        expectNoDifference(started.duration(to: clock.now), mode == .active ? .milliseconds(500) : .zero)
 
         await borrower.observe(.passive)
         await borrower.relinquish()

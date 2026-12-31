@@ -129,7 +129,8 @@ public import Rendering
         try RenderingError.require(match.search === self, .parameters)
         let directory: URL? =
             switch match.origin {
-            case .entry(let index): directories.dropFirst(index).first.flatMap(\.self)
+            case .entry(let index) where directories.indices.contains(index): directories[index]
+            case .entry: throw .unmet(.parameters)
             case .look, .chain: nil
             }
         return try match.design.map { text throws(RenderingError) in try MaterialDesign(text, in: library, relativeTo: directory) }

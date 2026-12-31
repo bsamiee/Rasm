@@ -105,7 +105,7 @@ internal import simd
         case .distant(let toward, let radius): lamp = shading_light_facing(shading_light_shape.distant, packed_float3(Self.upright(toward)), Float(radius.radians), light.shone(by: gain))
         case .near(let shape, let position, let height, let facing, let turn):
             let (place, axis) = (position.point(in: frame.bounds.size, following: frame.context.decorativeInteraction), Self.upright(facing))
-            let distance = max(Float(frame.points(height)), Float(frame.pixelSize.width))
+            let distance = max(Float(frame.points(height)), Float(frame.pixelSpan))
             let (form, half, covered) = shape.extent(in: frame, seenFrom: distance)
             let hint: SIMD3<Float> = abs(axis.x) < 0.99 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
             let level = simd_normalize(hint - simd_dot(hint, axis) * axis)
@@ -192,7 +192,7 @@ extension LayerLamp: SharedPart {
 
     func records(in frame: EffectFrame, over stage: CGSize? = nil, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
-        let lit = lamps.filter { lamp in lamp.intensity > 0 }.map { lamp in lamp.record(in: scene) }
+        let lit: [shading_light] = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps) + 1).map { lamp in lamp.record(in: scene) }
         let light = effect_layer_light(
             room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
             lamps: 0)
@@ -204,7 +204,7 @@ extension LayerLamp: SharedPart {
     }
 
     fileprivate func lamp(nearest point: CGPoint, within reach: CGFloat, in size: CGSize) -> Int? {
-        let away = lamps.enumerated().compactMap { index, lamp -> (index: Int, distance: CGFloat)? in
+        let away = lamps.enumerated().lazy.compactMap { index, lamp -> (index: Int, distance: CGFloat)? in
             lamp.position.map { position in position.point(in: size, following: .idle) }.map { place in (index, hypot(place.x - point.x, place.y - point.y)) }
         }
         return away.filter { lamp in lamp.distance <= reach }.min { left, right in left.distance < right.distance }?.index
@@ -246,26 +246,23 @@ private struct SurfaceLighting: ViewModifier {
     @State private var size = CGSize.zero
     @State private var grab: Grab?
 
-    @GestureState private var isHeld = false
-
     func body(content: Content) -> some View {
-        let placed = lighting.placed(in: size, following: reducesHighlights ? .idle : interaction)
+        let scene = lighting
+        let placed = scene.placed(in: size, following: reducesHighlights ? .idle : interaction)
+        func nearest(_ point: CGPoint) -> Int? { reach.flatMap { distance in placed.lamp(nearest: point, within: distance, in: size) } }
         return content.onGeometryChange(for: CGSize.self, of: \.size) { next in size = next }.coordinateSpace(.named(space)).environment(
             \.sceneLighting, SceneLighting(lighting: placed, size: size, space: space)
-        ).simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($isHeld) { _, isHeld, _ in isHeld = true }.onChanged(follow), isEnabled: reach != nil).onChange(
-            of: isHeld
-        ) { _, isHeld in grab = isHeld ? grab : nil }
-    }
-
-    private func follow(_ drag: DragGesture.Value) {
-        let started = grab ?? Grab(lamp: lighting.lamp(nearest: drag.startLocation, within: reach ?? 0, in: size).map { index in (index, lighting.lamps[index]) })
-        let place = LayerPosition.fixed(UnitPoint(x: drag.location.x / max(size.width, 1), y: drag.location.y / max(size.height, 1)))
-        let next = started.lamp.flatMap { index, last in lighting.lamps.indices.contains(index) && lighting.lamps[index] == last ? (index: index, last: last.moved(to: place)) : nil }
-        grab = Grab(lamp: next)
-        switch next {
-        case (let index, let lamp)?: lighting.lamps[index] = lamp
-        case nil: break
-        }
+        ).pointerDrag(
+            .init(minimumDistance: 0, allowsSimultaneousRecognition: true), isEnabled: reach != nil && size.width > 0 && size.height > 0, shouldBegin: { nearest($0.start) != nil },
+            onTransition: { transition in
+                let next = transition.sample.flatMap { drag in
+                    let started = grab ?? Grab(lamp: nearest(drag.startLocation).map { index in (index, scene.lamps[index]) })
+                    let place = LayerPosition.fixed(UnitPoint(x: drag.location.x / size.width, y: drag.location.y / size.height))
+                    return started.lamp.flatMap { index, last in lighting.lamps.indices.contains(index) && lighting.lamps[index] == last ? (index: index, last: last.moved(to: place)) : nil }
+                }
+                grab = transition.phase == .active ? Grab(lamp: next) : nil
+                next.map { index, lamp in lighting.lamps[index] = lamp }
+            })
     }
 }
 

@@ -71,8 +71,8 @@ private func timeline(_ contact: InputContact, along path: [SIMD2<Double>] = [],
     let source = try #require(CGEventSource(stateID: .privateState))
     let input = Input(contact, along: path.map { point in ActionStep.Sample(at: point) }, pacing: pacing)
     var generator = SeededGenerator(seed: 1)
-    let events = try input.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source).events
-    return InputTimeline(owed: PendingReleases(source: source), events: events, partials: [], dwellAfterLastEvent: .zero)
+    let plan = try input.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
+    return InputTimeline(owed: PendingReleases(source: source), events: plan.events, partials: plan.partial.map { [$0] } ?? [], dwellAfterLastEvent: .zero)
 }
 
 private func posts(_ types: [CGEventType]) -> [Desktop.Post] { types.map { type in .init(type: type, pid: owner.pid, window: Int64(shown.id), version: 99) } }
@@ -81,7 +81,7 @@ private func posts(_ types: [CGEventType]) -> [Desktop.Post] { types.map { type 
 
 struct InputRouteTests {
     private let desktop = Desktop()
-    private let environment = ActionStep.InputEnvironment(policy: ActionPolicy(), clock: ContinuousClock())
+    private let environment = ActionStep.InputEnvironment(policy: ActionPolicy(), clock: HeldClock())
 
     // --- [POSTING]
 
@@ -167,7 +167,7 @@ struct InputRouteTests {
 
     private func lift(_ contact: InputContact, pressure: Double? = nil, ending held: ActionStep.HeldContact) async throws -> Int {
         let input = Input(contact, along: [ActionStep.Sample(at: SIMD2(120, 220), pressure: pressure)], pacing: .init(edge: .up))
-        let host = await ActionStep.InputEnvironment<ContinuousClock>.Host(reading: nil, displays: false)
+        let host = ActionStep.InputEnvironment<HeldClock>.Host(displays: [], doubleClick: .milliseconds(500), keyRepeat: nil, keyboard: nil)
         var generator = SeededGenerator(seed: 1)
         let raised = try environment.assemble([input], clickState: held.clickState, releasing: held, on: host, using: &generator) { () throws(AutomationError) in throw .refused }
         let ended = try await held.route.post(raised, for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (held.window, held.receiver), ending: held.release, matching: { _ in true })

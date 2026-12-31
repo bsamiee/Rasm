@@ -13,6 +13,8 @@ public import SwiftUI
     public var spacing: CGFloat? = nil
     public var editorMinWidth: CGFloat = 260
     public var searchableOptionCount: Int = 7
+    public var arrowEdge: Edge? = nil
+    public var relativePeriod: DatePeriod = .trailing(7, .day)
 }
 
 public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
@@ -41,7 +43,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
         let spacing = theme.filterBar.spacing ?? theme.spacing.xs
         VStack(alignment: .leading, spacing: spacing) {
             HStack(spacing: spacing) {
-                isSearchable ? SearchField(prompt, text: $query.searchText, recents: recents).environment(\.fieldChrome, .inset) : nil
+                isSearchable ? SearchField(prompt, text: $query.searchText, recents: recents).environment(\.fieldChrome, theme.field.compactChrome) : nil
                 fields.isEmpty ? nil : addMenu
                 query.criteria.count > 1
                     ? Picker(selection: $query.conjunction) {
@@ -70,7 +72,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                     Label {
                         Text(field.title)
                     } icon: {
-                        field.systemImage.map { Image(systemName: $0) }
+                        field.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
                     }
                 }
             }
@@ -97,7 +99,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                     IconButton(Text("Remove \(summary)", bundle: .module), systemImage: "xmark") { query.criteria.remove(id: value.id) }
                 }
             }.imageScale(.small).foregroundStyle(.theme(.muted))
-        }.popover(isPresented: $editing[equals: value.id], arrowEdge: .bottom) {
+        }.popover(isPresented: $editing[equals: value.id], arrowEdge: theme.filterBar.arrowEdge) {
             field.map { field in
                 VStack(alignment: .leading, spacing: theme.spacing.sm) {
                     Toggle(isOn: criterion.isEnabled) { Text(field.title).textRole(.headline).frame(maxWidth: .infinity, alignment: .leading) }.toggleStyle(.switch).disabled(value.isLocked)
@@ -126,8 +128,9 @@ public struct FilterEditor: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.sm) { controls }.environment(\.fieldChrome, .inset).environment(\.calendar, calendar).accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(title))
+        VStack(alignment: .leading, spacing: theme.spacing.sm) { controls }.environment(\.fieldChrome, theme.field.compactChrome).environment(\.calendar, calendar).accessibilityElement(
+            children: .contain
+        ).accessibilityLabel(Text(title))
     }
 
     @ContentBuilder private var controls: some View {
@@ -151,7 +154,7 @@ public struct FilterEditor: View {
 
     private func relate(isRelative: Bool) {
         let isDated = condition.date != nil || condition.period != nil
-        $condition.commit(!isDated ? condition : isRelative ? .period(.trailing(7, .day)) : kind.condition(on: today ?? .now))
+        $condition.commit(!isDated ? condition : isRelative ? .period(theme.filterBar.relativePeriod) : kind.condition(on: today ?? .now))
     }
 
     private func relation<Relation: Hashable>(_ selection: Binding<Relation>, among relations: [Relation], label: @escaping (Relation) -> LocalizedStringResource) -> some View {
@@ -188,14 +191,15 @@ public struct FilterEditor: View {
         let period = condition.wrappedValue
         Picker(selection: condition) {
             ForEach(fixed, id: \.self) { Text($0.label) }
-            Text(.theLast).tag(DatePeriod.trailing(period.count, period.unit))
+            let fallback = theme.filterBar.relativePeriod
+            Text(.theLast).tag(DatePeriod.trailing(period.trailing?.count ?? fallback.count, period.trailing?.unit ?? fallback.unit))
         } label: {
             Text(title)
         }.labelsHidden()
         period.trailing == nil
             ? nil
             : HStack {
-                TextField(LocalizedStringResource.value, value: condition.count, format: .number).textFieldStyle(.framed)
+                NumberField(LocalizedStringResource.value, value: condition.count.real, scale: NumericScale(in: 1 ... .infinity, step: 1))
                 Picker(selection: condition.unit) {
                     ForEach(DatePeriod.Unit.allCases, id: \.self) { Text($0.label(count: period.count)) }
                 } label: {

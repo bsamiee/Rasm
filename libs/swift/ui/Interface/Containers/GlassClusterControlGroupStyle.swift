@@ -9,18 +9,18 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
     let outline: DirectionalShape
     let isInteractive: Bool?
 
-    @Environment(\.theme) private var theme
+    @Environment(\.buttonMetrics) private var metrics
 
     @Namespace private var cluster
 
     public func makeBody(configuration: Configuration) -> some View {
-        let gap = spacing ?? theme.spacing.xs + theme.spacing.xxs
+        let gap = spacing ?? metrics.padding.height
         let layout = AnyLayout(along: axis, spacing: gap)
 
         GlassEffectContainer(spacing: gap) {
             layout {
                 ForEach(subviews: configuration.content) { subview in
-                    subview.buttonStyle(.plain).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.control(isInteractive: isInteractive), in: outline)
+                    subview.buttonStyle(.plain).padding(.horizontal, metrics.padding.width).padding(.vertical, metrics.padding.height).surface(.control(isInteractive: isInteractive), in: outline)
                         .glassEffectUnion(id: cluster, namespace: cluster)
                 }
             }

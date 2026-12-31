@@ -4,7 +4,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, DateTime, Effect, Equal, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
 import { references } from '#/references';
 import { ShownImages } from '#/shown-images';
@@ -14,6 +14,7 @@ import { TargetState } from '#/target-state';
 
 type Application = { readonly name: string | undefined; readonly url: URL | undefined; readonly unresponsive: Option.Option<InstanceEvent['at']> };
 type NoticeState = { readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] };
+
 const { change: Change } = InstanceEvent.fields;
 const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 
@@ -33,13 +34,14 @@ const notices = Layer.effectDiscard(
                 const { instance, change } = received.event;
                 const listed =
                     change._tag === 'exited'
-                        ? Effect.succeed(client.listed(instance))
+                        ? Effect.succeed(Option.flatMap(client.instances.latest, (rows) => rows.get(instance)))
                         : Effect.map(
                               Effect.option(client.instances.get),
                               Option.flatMap((rows) => rows.get(instance)),
                           );
                 return Effect.map(listed, (row) => ({ ...received, live: Option.getOrUndefined(row) }));
             }),
+            Stream.filter((received) => client.isLive(received)),
         );
         const observe = (before: NoticeState, { live, ...received }: Stream.Success<typeof events>) => {
             const { instance, at, change } = received.event;
@@ -95,7 +97,7 @@ const notices = Layer.effectDiscard(
             const target = Context.get(state, TargetState.Current);
             const isTarget = HashSet.has(target.leased, instance);
             const current = Context.get(state, ApplicationInterface.Current);
-            const outline = Option.filter(current, (each) => target.isTarget(instance) && each.instance === instance && Equal.equals(watch, Option.fromUndefinedOr(each.watch)));
+            const outline = Option.filter(current, (each) => target.isTarget(instance) && each.instance === instance && Option.isSome(watch) && each.watch === watch.value && each.connection === received.connection && each.referenceScope === received.referenceScope);
             const isRead = (container: number) => Option.exists(outline, (each) => each.hasRead(container, sequence));
             const notify = ({ otherAgent = false, state: next = state, ...options }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) => {
                 const selected = Context.get(next, TargetState.Current);
@@ -104,7 +106,7 @@ const notices = Layer.effectDiscard(
                         Option.flatMap(outline, (each) => each.locator(ref)),
                         (locator) => ({ _tag: 'element' as const, locator }),
                     );
-                const shown = references(change, Option.some(instance)).map(([, ref]) => ref);
+                const shown = references.change(change);
                 return Option.some({ state: shown.length === 0 ? next : Context.add(next, TargetState.Current, selected.issue(instance, shown, { watch, originOf })), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...options } });
             };
             const whenUnresponsive = () => (wasUnresponsive ? notify() : Option.none());
@@ -130,14 +132,14 @@ const notices = Layer.effectDiscard(
                         const isPending = termination.reportPending === true;
                         const isQuitting = target.hasLease('quitting', instance);
                         const isExpected = isQuitting && termination._tag === 'status' && termination.status === 0 && !isPending && termination.report === undefined;
-                        const { images } = Context.get(state, ShownImages.Current);
+                        const { images, next: position } = Context.get(state, ShownImages.Current);
                         const next = state.pipe(
                             Context.add(TargetState.Current, target.removeInstances([instance])),
                             Context.add(
                                 ApplicationInterface.Current,
                                 Option.filter(current, (each) => each.instance !== instance),
                             ),
-                            Context.add(ShownImages.Current, new ShownImages({ images: images.filter((each) => each.instance !== instance) })),
+                            Context.add(ShownImages.Current, new ShownImages({ next: position, images: images.filter((each) => each.instance !== instance) })),
                         );
                         return isExpected ? Option.some({ state: next }) : notify({ state: next, ...(!isPending && { key: instance }), otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });
                     },

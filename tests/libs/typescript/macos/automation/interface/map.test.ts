@@ -7,7 +7,7 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import type { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import type { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { Array, DateTime, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, DateTime, Formatter, HashMap, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { SampleApplication } from '#/interface/sample-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -17,7 +17,6 @@ const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(cont
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { BUILDS, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, NEW_ITEM, OWNER, RECENT, RECENT_ITEM, START, UNITS, UNIT_CHOICE, WIDTH, locate, newDocument, observation } = SampleApplication;
-const TOGGLE = '["AXCheckBox","Facing Pages"]';
 const [CLOSE, CLOSE_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } });
 const [CLOSE_ALL, CLOSE_ALL_ITEM] = locate({ ...CLOSE_ITEM, label: { text: 'Close All' }, alternate: CLOSE });
 const MENU_PATH = ['AXMenuBarItem', 'Window', 'AXMenu'] as const;
@@ -25,11 +24,21 @@ const MENU = Formatter.formatJson(MENU_PATH);
 const SUBMENU = Formatter.formatJson([...MENU_PATH, RECENT_ITEM.role, RECENT_ITEM.label.text, 'AXMenu']);
 const POSITIONAL = { ...BUTTON_SHAPE, positional: true } as const;
 const SHOWN = { controls: { [BUTTON]: BUTTON_SHAPE } };
+const TOGGLE = '["AXCheckBox","Facing Pages"]';
 const TOOLBAR: typeof InterfaceDescription.LocatorPath.Type = [['toolbar', 'tool']];
-const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
-const observedMap = (reads: readonly InterfaceSnapshot[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
+const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
+
 const customPointer = (tool: string, digest: string): typeof InterfaceTree.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
+
+const failedRoutes = (map: InterfaceMap) =>
+    Record.get(map.containers, DIALOG).pipe(
+        Option.flatMap(({ controls }) => Record.get(controls, UNITS)),
+        Option.flatMap(({ routes }) => HashMap.get(routes, map.build)),
+        Option.match({ onNone: (): readonly string[] => [], onSome: (route) => route.failed }),
+    );
+
+const observedMap = (reads: readonly InterfaceSnapshot[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
 
 const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }, { readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }]) =>
     InterfaceDescription.make({
@@ -51,12 +60,6 @@ const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ reado
             },
         ],
     });
-const failedRoutes = (map: InterfaceMap) =>
-    Record.get(map.containers, DIALOG).pipe(
-        Option.flatMap(({ controls }) => Record.get(controls, UNITS)),
-        Option.flatMap(({ route }) => route),
-        Option.match({ onNone: (): readonly string[] => [], onSome: (route) => route.failed }),
-    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -292,11 +295,15 @@ describe('InterfaceMap.observe', () => {
     it('stores no path, URL or file name of any open document, whichever of them a label spells', () => {
         const documents = ['/tmp/work/draft.canvas', 'file:///tmp/work/draft.canvas', '/tmp/work/Blue Harbor.CANVAS', 'file:///tmp/work/Blue%20Harbor.CANVAS', 'https://example.com/Review.PDF'];
         const stored = { 'Open draft': 'Open <private>', 'Blue Harbor in file:///tmp/work/Blue%20Harbor.CANVAS': '<private> in <private>', 'drafts on canvas': 'drafts on canvas', ...Record.fromIterableWith([...documents, 'Review.PDF'], (text) => [text, '<private>']) };
-        const { containers } = observedMap([observation({ documents, controls: Record.map(stored, (_, text) => ({ ...BUTTON_SHAPE, label: { text } })) })]);
+        const controls = Record.fromIterableWith(Record.keys(stored).entries(), ([index, text]) => [String(index), { ...BUTTON_SHAPE, label: { text } }]);
+        const entry = observedMap([observation({ documents, controls })]).containers[DOCUMENT];
+        assertDefined(entry);
+        const encoded = Schema.encodeSync(InterfaceMap.Entry)(entry);
         assert.deepStrictEqual(
-            Record.map(containers, ({ controls }) => Record.map(controls, ({ label }) => Option.map(label, Struct.get('text')))),
-            { [DOCUMENT]: Record.map(stored, Option.some) },
+            Record.values(encoded.controls).map(({ label }) => label?.text),
+            Record.values(stored),
         );
+        assert.notMatch(Formatter.formatJson(encoded), /draft(?!s)|Blue(?:%20| )Harbor|Review\.PDF|\/tmp\/work|example\.com/v);
     });
 
     it('stores text as it is where an account states no name and a document is the root folder', () => {
@@ -318,12 +325,11 @@ describe('InterfaceMap.observe', () => {
         assert.strictEqual(next.containers[MENU]?.container.stats.seen, 1);
     });
 
-    it('counts each opening once when reads alternate between two documents', () => {
-        const [layout] = newDocument;
-        const read = [0, 1, 0, 1].reduce((map, opening, minute) => map.observe(Struct.assign(layout, { container: DOCUMENT, opened: DateTime.add(layout.at, { minutes: opening }), at: DateTime.add(layout.at, { minutes: minute }) }), OWNER)[1], InterfaceMap.empty);
+    it('counts each opening once across interleaved document reports', () => {
+        const read = observedMap([observation({ controls: { [NEW]: NEW_ITEM, [BUTTON]: BUTTON_SHAPE } }), observation({ opened: 1 / 60, at: 1 / 60, controls: { [NEW]: NEW_ITEM } }), observation({ opened: 0, at: 3 / 60, controls: { [NEW]: NEW_ITEM } })]);
         const entry = read.containers[DOCUMENT];
         assertDefined(entry);
-        assert.deepStrictEqual({ container: entry.container.stats.seen, control: entry.controls[NEW]?.stats.seen }, { container: 2, control: 2 });
+        assert.deepStrictEqual({ container: entry.container.stats.seen, control: entry.controls[NEW]?.stats.seen, missed: entry.controls[BUTTON]?.stats.absent.openings }, { container: 2, control: 2, missed: 1 });
     });
 
     it('leaves a container as its newest reading had it when an older one arrives late, and takes two of one instant as they arrive', () => {
@@ -391,7 +397,11 @@ describe(InterfaceMap, () => {
             [layout, dialog].map((read) => later(read, 5, Option.none())),
             versioned,
         );
-        const restored = observedMap([later(dialog, 9, Option.some(BUILDS[0]))], unversioned);
+        const learned = unversioned.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: { _tag: 'accessibility' }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'dropRefused' }, 'drop') }] })) });
+        const restored = observedMap([later(dialog, 9, Option.some(BUILDS[0]))], learned);
+        assert.deepStrictEqual(learned.route(address), Option.some('accessibility'));
+        assert.deepStrictEqual(failedRoutes(learned), ['window']);
+        assert.deepStrictEqual(failedRoutes(restored), []);
         const shown = (map: InterfaceMap) => ({
             coverage: Struct.omit(map.coverage, ['unopened']),
             labels: Option.map(map.cachedContainers, Struct.get('labels')),
@@ -531,14 +541,6 @@ describe(InterfaceMap, () => {
         assert.deepStrictEqual({ coverage: InterfaceMap.empty.coverage, unopened: InterfaceMap.empty.unopened }, { coverage: { containers: {}, earlier: 0, unopened: 0 }, unopened: [] });
     });
 
-    const [legacy, legacyItem] = locate({ ...RECENT_ITEM, label: { text: 'Legacy' } });
-    const [layout] = newDocument;
-    const menu = observation({ container: MENU, kind: 'menu', at: 2, opener: { container: LAYOUT, control: NEW }, controls: { [RECENT]: RECENT_ITEM, [CLOSE]: CLOSE_ITEM, [CLOSE_ALL]: { ...RECENT_ITEM, label: { text: 'C1ose A11', source: 'recognized' } }, [legacy]: legacyItem } });
-    const rebuiltMenu = Struct.assign(menu, { build: Option.some(BUILDS[1]), opened: DateTime.add(menu.at, { minutes: 1 }), at: DateTime.add(menu.at, { minutes: 1 }), controls: Record.remove(menu.controls, legacy) });
-    const read = observedMap([layout, menu]);
-    const [, rebuilt] = read.observe(rebuiltMenu, OWNER);
-    const [, replaced] = read.observe(Struct.assign(layout, { build: Option.some(BUILDS[1]), opened: DateTime.add(layout.at, { minutes: 9 }), at: DateTime.add(layout.at, { minutes: 9 }) }), OWNER);
-
     it('serves the menu an item opened last, whichever this build first saw under it and whatever another item opened since', () => {
         const opening = (container: string, control: string, at: number, build: string = BUILDS[1]) => observation({ container, kind: 'menu', build, at, opener: { container: LAYOUT, control } });
         const map = observedMap([opening('earlier build', NEW, 9, BUILDS[0]), opening('for text', NEW, 1), opening('for shapes', NEW, 3), opening('for text', RECENT, 5)]);
@@ -547,6 +549,14 @@ describe(InterfaceMap, () => {
             [Option.some('for shapes'), Option.some('for text')],
         );
     });
+
+    const [layout] = newDocument;
+    const [legacy, legacyItem] = locate({ ...RECENT_ITEM, label: { text: 'Legacy' } });
+    const menu = observation({ container: MENU, kind: 'menu', at: 2, opener: { container: LAYOUT, control: NEW }, controls: { [RECENT]: RECENT_ITEM, [CLOSE]: CLOSE_ITEM, [CLOSE_ALL]: { ...RECENT_ITEM, label: { text: 'C1ose A11', source: 'recognized' } }, [legacy]: legacyItem } });
+    const rebuiltMenu = Struct.assign(menu, { build: Option.some(BUILDS[1]), opened: DateTime.add(menu.at, { minutes: 1 }), at: DateTime.add(menu.at, { minutes: 1 }), controls: Record.remove(menu.controls, legacy) });
+    const read = observedMap([layout, menu]);
+    const [, rebuilt] = read.observe(rebuiltMenu, OWNER);
+    const [, replaced] = read.observe(Struct.assign(layout, { build: Option.some(BUILDS[1]), opened: DateTime.add(layout.at, { minutes: 9 }), at: DateTime.add(layout.at, { minutes: 9 }) }), OWNER);
 
     it('serves the menu an item opened until a newer build is read', () => {
         assert.deepStrictEqual(Option.map(read.menu(NEW), Struct.get('locator')), Option.some(MENU));

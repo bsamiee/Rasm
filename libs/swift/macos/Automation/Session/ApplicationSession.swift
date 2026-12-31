@@ -1,6 +1,6 @@
 internal import AccessibilityControl
 internal import Algorithms
-internal import AppKit
+public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 public import Applications
 internal import CasePaths
@@ -55,6 +55,7 @@ let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWind
     @MemberwiseInit(.public) public struct Timing: Sendable {
         public var geometryDebounce: Duration = .milliseconds(50)
         public var messaging: Duration = .seconds(1)
+        public var conditionPolling: Duration? = nil
         public var recording: Duration = .seconds(2)
         public var foregroundHold: Duration = .seconds(30)
         public var observationRest = 4.0
@@ -65,7 +66,9 @@ let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWind
     public var accessibility: AccessibilityScope = .attachedApplications
     public var limits: Limits = Limits()
     public var timing: Timing = Timing()
+    public var pasteboard: Pasteboard.Policy = Pasteboard.Policy()
     public var windowFrameMatchTolerance: CGFloat = 2
+    public var filePanelButtonIdentifiers: [NSAccessibility.Attribute: String] = [.defaultButton: "OKButton", .cancelButton: "CancelButton"]
     public var foregroundRecovery: (executable: FilePath, arguments: [String])?
     public var recognition: Recognition.Policy = .standard
     public var stateDirectory: URL?
@@ -145,68 +148,51 @@ public actor ApplicationSession {
     struct Subscriptions: Sendable {
         let process: ProcessInstance
         let observer: AXObserverSession
-        let ended = Deferred<Void, Never>()
-        private(set) var replies: OrderedDictionary<NSAccessibility.Notification, Result<AXError, AccessibilityError>> = [:]
+        private var replies: OrderedDictionary<NSAccessibility.Notification, Result<AXError, AccessibilityError>> = [:]
 
         init(
-            _ worker: ProcessRequests, of process: ProcessInstance, on element: AXUIElement? = nil, startingAt start: ContinuousClock.Instant, ending: @escaping @Sendable () -> Void = {},
+            _ client: AccessibilityClient, of process: ProcessInstance, on element: AXUIElement? = nil, startingAt start: ContinuousClock.Instant, ending: @escaping @Sendable () -> Void = {},
             receiving: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void
         ) async throws(AccessibilityError) {
             self.process = process
-            observer = try await worker.observe(
+            observer = try await client.worker(for: process).observe(
                 on: element, startingAt: start,
-                ending: { [ended] failure in
-                    ended.resolve()
-                    switch failure {
-                    case .some: ending()
-                    case nil: ()
-                    }
-                }, handler: receiving)
+                ending: { failure in (failure == nil ? nil : ending)?() }, handler: receiving)
         }
-
-        func receives(_ name: NSAccessibility.Notification) -> Bool { !ended.isResolved && observer.receives(name) }
 
         mutating func update(_ names: [NSAccessibility.Notification], retryUnsupported: Bool, startingAt start: ContinuousClock.Instant? = nil) async -> [AccessibilityError] {
             let wanted = Set(names)
-            let missing = names.filter { name in !receives(name) && (retryUnsupported || !isUnsupported(name)) }
+            let missing = names.filter { name in !observer.receives(name) && (retryUnsupported || !isUnsupported(name)) }
             let retiring: [NSAccessibility.Notification] = replies.keys.filter { name in !wanted.contains(name) }
-            let answers = await observer.changeNotifications(adding: missing, removing: retiring, startingAt: start)
-            let changes: [(name: NSAccessibility.Notification, answer: Result<AXError, AccessibilityError>)] = OrderedSet(retiring).union(missing).compactMap { name in
-                answers[name].map { answer in (name: name, answer: answer) }
+            let answers = missing.isEmpty && retiring.isEmpty ? [:] : await observer.changeNotifications(adding: missing, removing: retiring, startingAt: start)
+            let refused = chain(retiring, missing).compactMap { name -> AccessibilityError? in
+                let adding = wanted.contains(name)
+                let reply = answers[name]
+                let failure = reply.flatMap { refusal($0, adding: adding) }
+                replies[name] = adding || failure != nil ? reply : nil
+                return failure
             }
-            changes.forEach { name, answer in replies[name] = wanted.contains(name) || unconfirmed(answer) != nil ? answer : nil }
-            let refused: [AccessibilityError] = changes.compactMap { name, answer -> AccessibilityError? in wanted.contains(name) ? rejected(answer) : unconfirmed(answer) }
-            switch refused.first(where: { failure in failure == .accessibility(AccessibilityStatus(.invalidUIElementObserver)) }) {
-            case .some: observer.invalidate()
-            case nil: ()
-            }
+            _ = refused.contains(.accessibility(AccessibilityStatus(.invalidUIElementObserver))) && observer.invalidate()
             return refused
         }
 
-        func failure(of name: NSAccessibility.Notification) -> AccessibilityError? { replies[name].map { answer in rejected(answer) } ?? .missing }
+        func failure(of name: NSAccessibility.Notification) -> AccessibilityError { replies[name].flatMap { refusal($0, adding: true) } ?? .missing }
 
         func isUnsupported(_ name: NSAccessibility.Notification) -> Bool { replies[name] == .success(.notificationUnsupported) }
 
         static func retire(_ sessions: [Self]) async -> [AutomationError] {
             sessions.forEach { $0.observer.invalidate() }
             return await withTaskCancellationShield {
-                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.unconfirmed(answer).map { AutomationError($0) } } }.flatMap(\.self)
+                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.refusal(answer, adding: false).map { AutomationError($0) } } }.flatMap(\.self)
             }
         }
 
-        private func rejected(_ answer: Result<AXError, AccessibilityError>) -> AccessibilityError? {
+        private func refusal(_ answer: Result<AXError, AccessibilityError>, adding: Bool) -> AccessibilityError? {
             switch answer {
-            case .success(let status) where status.isRegistrationAccepted || status == .notificationUnsupported: nil
-            case .success(let status): AccessibilityError(status, process: process, call: .action)
-            case .failure(let failure): failure
-            }
-        }
-
-        private func unconfirmed(_ answer: Result<AXError, AccessibilityError>) -> AccessibilityError? {
-            switch answer {
-            case .success(let status) where status.confirmsNotificationRemoval: nil
-            case .success(let status): AccessibilityError(status, process: process, call: .action)
-            case .failure(let failure): failure.cause == .noSuchProcess ? nil : failure
+            case .success(let status):
+                let accepted = adding ? status.isRegistrationAccepted || status == .notificationUnsupported : status.confirmsNotificationRemoval
+                return accepted ? nil : AccessibilityError(status, process: process, call: .action)
+            case .failure(let failure): return !adding && failure.cause == .noSuchProcess ? nil : failure
             }
         }
     }
@@ -252,11 +238,12 @@ public actor ApplicationSession {
             live.stream(initial: state.map { [.state($0)] + exits } ?? replay())
         }
 
-        mutating func admit(_ samples: some Sequence<ElementSnapshot<ElementID>>, asked: ContinuousClock.Instant) -> [ElementID: ElementSnapshot<ElementID>] {
+        mutating func admit(_ samples: some Sequence<ElementSnapshot<ElementID>>, asked: ContinuousClock.Instant, requiringAll: Bool = false) -> [ElementID: ElementSnapshot<ElementID>] {
             let strongest = samples.keyed(by: \.id) { _, held, next in held.withholding >= next.withholding ? held : next }
-            let fresh = strongest.filter { id, sample in disclosures[id].map { $0.superseded(by: Disclosure(asked: asked, isProtected: sample.isProtected)) } ?? true }
-            disclosures.merge(fresh.mapValues { sample in Disclosure(asked: asked, isProtected: sample.isProtected) }) { _, later in later }
-            return fresh
+            let fresh = strongest.filter { id, sample in disclosures[id]?.superseded(by: Disclosure(asked: asked, isProtected: sample.isProtected)) != false }
+            let admitted = requiringAll && fresh.count != strongest.count ? [:] : fresh
+            disclosures.merge(admitted.mapValues { sample in Disclosure(asked: asked, isProtected: sample.isProtected) }) { _, later in later }
+            return admitted
         }
 
         mutating func windowChanged(_ change: WindowServerEvent.Change, isContained: Bool) -> [Channels.Wake] {
@@ -320,38 +307,46 @@ public actor ApplicationSession {
 
     public internal(set) var language: Locale.Language
     public internal(set) var state: InstanceState
-    var observer: Result<Subscriptions, AutomationError>?
-    var retired: [Subscriptions] = []
-    var windowNotifications: ServerConnection.Notifications?
+    struct Observation {
+        var subscriptions: Result<Subscriptions, AutomationError>?
+        var retired: [Subscriptions] = []
+        var windows: ServerConnection.Notifications?
+        var mode: ObservationMode = .passive
+        var registrationReady = false
+        var receiptSupport: Result<Bool, AccessibilityError>?
+    }
+
+    struct Publication {
+        var secured: [Int: InstanceEvent.Answer] = [:]
+        var sent: [Int: (kind: Container.Kind, opened: Date, snapshot: InterfaceSnapshot?)] = [:]
+        var openCommandDocuments: OrderedSet<URL> = []
+    }
+
+    var observation = Observation()
+    var publication = Publication()
     var closed = false
     var readyForInteraction: Bool
     var quitSent = false
     var reconciliation = ReconciliationState()
     var arrangement = ArrangementState()
     var elementReferences: ElementReferenceStore
-    var mode: ObservationMode = .passive
     var switches = Dictionary(uniqueKeysWithValues: AccessibilitySwitch.Kind.allCases.map { ($0, AccessibilitySwitch()) })
     var webContentCompletes: ContinuousClock.Instant?
-    var registrationReady = false
-    var receiptSupport: Result<Bool, AccessibilityError>?
     var steps = 0
     var reconciling = 0
     var open: OrderedDictionary<Int, Container> = [:]
-    var secured: [Int: InstanceEvent.Answer] = [:]
-    var sent: [Int: (kind: Container.Kind, opened: Date, snapshot: InterfaceSnapshot?)] = [:]
     var openedBy: [Int: (control: Control, container: Int)] = [:]
     var bars: OrderedDictionary<Int, Container> = [:]
     var focused: ElementID?
     var activation: (active: Bool, hidden: Bool)
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     var sequence = 0
-    var openCommandDocuments: OrderedSet<URL> = []
 
     init(_ instance: RunningApplication, installation: Installation?, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant) throws(AccessibilityError) {
         (self.instance, self.connection, self.policy, self.foregroundGrant) = (instance, connection, policy, foregroundGrant)
-        let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
-        let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }
-        let localization: String? = bundle.flatMap { bundle in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization }
+        let available = instance.bundleURL.flatMap { url in CFBundleCopyLocalizationsForURL(url as CFURL) as? [String] }
+        let preferred = instance.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }
+        let localization = available.flatMap { Bundle.preferredLocalizations(from: $0, forPreferences: preferred).first }
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = installation?.build
         applicationRoot = try connection.accessibility.application(instance.process)
@@ -371,11 +366,10 @@ public actor ApplicationSession {
     var isPrompting: Bool { state.running?.prompting == true || open.values.contains(where: \.prompting) }
 
     private var replay: [Message] {
-        let replayed: [Message?] = [
-            .state(state), .event(stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundleURL))), observer?.failure.map(Message.failure)
-        ]
+        let started = stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundleURL))
+        let replayed: [Message?] = [.state(state), .event(started), observation.subscriptions?.failure.map(Message.failure)]
         let prompting: [Message] = open.values.filter(\.prompting).map { container in
-            .event(stamped(InstanceEvent.Change(opened: container, active: instance.isActive, secure: secured[container.ref])))
+            .event(stamped(InstanceEvent.Change(opened: container, active: instance.isActive, secure: publication.secured[container.ref])))
         }
         return replayed.compactMap(\.self) + prompting
     }

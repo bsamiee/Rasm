@@ -73,9 +73,9 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_neural_role : uin
 } imaging_neural_role;
 
 typedef struct imaging_neural_network {
-    const imaging_neural_layer* _Nonnull layers;
+    const imaging_neural_layer* _Nonnull COUNTED_BY(layer_count) layers;
     size_t layer_count;
-    const float* _Nonnull weights MEANING("Weights of the layers one after another, each as many as imaging_neural_weight_count states");
+    const float* _Nonnull COUNTED_BY(weight_count) weights MEANING("Weights of the layers one after another, each as many as imaging_neural_weight_count states");
     size_t weight_count;
     const imaging_neural_grade* _Nullable grade
         MEANING("Grid of gains and offsets the last layer writes, half of its targets for each slice of light, by which the picture is graded. Null where its targets are the answer");
@@ -106,8 +106,7 @@ MEANING("Weights a layer takes: the rows of its products side by side, then a bi
     return (imaging_neural_columns(pass) + pass.layer.hidden + 1U) * pass.layer.width;
 }
 
-[[gnu::nothrow]] MEANING("Passes that evaluate a small network at every pixel, layer by layer, or over a coarse grid that grades a picture") size_t imaging_neural_plan(
-    const imaging_neural_network* _Nonnull network, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that evaluate a small network at every pixel, layer by layer, or over a coarse grid that grades a picture") size_t imaging_neural_plan(const imaging_neural_network* _Nonnull network, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

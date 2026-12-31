@@ -21,6 +21,13 @@ public struct RadialMenuAppearance: Hashable, Sendable {
     public var minimumHubDiameter: CGFloat?
     public var hubRadiusMultiplier: Double
     public var slotRingFraction: Double
+    public var surface: SurfaceStyle.Tier? = .panel
+    public var itemCorners: CornerRadii.Tier = .pill
+    public var hubCorners: CornerRadii.Tier = .pill
+    public var hubSurface: SurfaceStyle.Tier? = .opaque()
+    public var hubSymbol: String? = "circle.circle"
+    public var pointsPerStep: CGFloat?
+    public var acceptsOnClick = false
 
     public init(highlightScale: CGFloat? = nil, minimumHubDiameter: CGFloat? = nil, hubRadiusMultiplier: Double? = nil, slotRingFraction: Double? = nil) {
         self.highlightScale = highlightScale.flatMap(\.positiveFinite) ?? 1.08
@@ -50,43 +57,48 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             resolve = { id in adjustment(id).map { Placement(target: AnyHashable($0.target), value: $0.value, axis: $0.axis) } }
         }
 
-        @discardableResult public func end(reverting: Bool) -> Bool {
-            let ended = opening.take()
-            let isAccepted =
-                !reverting
-                && ended?.targets.allSatisfy { id, target in resolve(id).map { placed in placed.target == target && ended?.holds[target]?.isCurrent(for: placed.value) == true } == true } == true
-            ended?.holds.values.forEach { $0.end(reverting: !isAccepted) }
-            return ended != nil
+        @discardableResult public func end(reverting: Bool) -> Bool { settle(reverting: reverting) != nil }
+
+        fileprivate func settle(reverting: Bool, onEnd: @MainActor () -> Void = {}) -> Bool? {
+            opening.take().map { ended in
+                let accepted =
+                    !reverting && ended.targets.allSatisfy { id, target in resolve(id).map { placed in placed.target == target && ended.holds[target]?.isCurrent(for: placed.value) == true } == true }
+                ended.holds.values.forEach { $0.end(reverting: !accepted) }
+                onEnd()
+                return accepted
+            }
         }
 
         func placement(of id: ID) -> Placement? { opening.flatMap { _ in resolve(id) } }
 
-        func adjust(_ id: ID, to next: (Double, AdjustableAxis) -> Double?) -> Bool {
-            let placed = placement(of: id)
-            switch placed.flatMap({ placed in next(placed.value.value, placed.axis).map { (placed, $0) } }) {
-            case (let placed, let next)? where next != placed.value.value:
-                switch hold(on: placed, for: id) {
-                case let hold?:
+        func adjust(_ id: ID, onCancel: @MainActor () -> Void = {}, to next: (Double, AdjustableAxis) -> Double?) -> Bool {
+            let target = opening?.targets[id]
+            switch placement(of: id) {
+            case let placed? where (target == nil || target == placed.target) && opening?.holds[placed.target]?.isCurrent(for: placed.value) != false:
+                let value = placed.value.value
+                switch next(value, placed.axis) {
+                case let proposed? where proposed != value:
+                    let hold = opening?.holds[placed.target] ?? placed.value.claim()
                     opening?.targets[id] = placed.target
                     opening?.holds[placed.target] = hold
-                    hold.set(next)
-                    return true
-                case nil:
-                    end(reverting: true)
-                    return false
+                    switch (hold, placement(of: id)) {
+                    case (let hold?, let current?) where current.target == placed.target && hold.isCurrent(for: current.value):
+                        hold.set(proposed)
+                        return true
+                    default: (opening == nil ? hold : nil)?.end(reverting: true)
+                    }
+                case .some, nil: return false
                 }
-            case .some, nil: return false
+            case nil where target == nil: return false
+            default: ()
             }
-        }
-
-        private func hold(on placed: Placement, for id: ID) -> EditSession<Double>? {
-            let target = opening?.targets[id] ?? placed.target
-            let hold = opening?.holds[target] ?? placed.value.begin()
-            return target == placed.target && hold.isCurrent(for: placed.value) ? hold : nil
+            _ = settle(reverting: true, onEnd: onCancel)
+            return false
         }
     }
 
     private struct Targets: Equatable {
+        let invocation: ObjectIdentifier?
         let slots: [ID?]
         let center: ID?
         let enabledSlots: [Int]
@@ -139,7 +151,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     @State private var drag: Tracking?
     @State private var chosen: ID?
     @State private var chosenRing = 0
-    @State private var scrolled: ID?
+    @State private var wheel: (id: ID, steps: PixelStepAccumulator)?
 
     @FocusState private var isFocused: Bool
 
@@ -188,16 +200,15 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let activeSlot = slot.flatMap { index in item(at: index).map { _ in index } }
         let focused = slots(activeSlot: activeSlot).focusable(isEnabled, interactions: .edit).focused($isFocused).defaultFocus($isFocused, true).focusEffectDisabled()
         let moves: ((MoveCommandDirection) -> Void)? = drag == nil ? { direction in step(direction) } : nil
-        let steered = focused.onMoveCommand(perform: moves).onKeyPress(keys: [.pageUp, .pageDown], phases: [.down, .repeat], action: turnRing)
-        let keyed = steered.onKeyPress(keys: [.return, .space], phases: .down, action: commitKey).onKeyPress(.escape, action: dismissKey)
+        let steered = focused.onMoveCommand(perform: moves).onFieldKey([.pageUp, .pageDown]) { press in isEnabled && press.heldModifiers.isEmpty && stepRing(press.key == .pageUp ? 1 : -1) }
+        let keyed = steered.onFieldKey([.return, .space, .escape], phases: .down) { press in
+            isEnabled && press.heldModifiers.isEmpty && (press.key == .escape ? dismiss() : drag == nil && commit(item(at: slot), ring: ring))
+        }
         let routed = keyed.onRoutedWheel { delivery in scroll(delivery, over: activeSlot) }.escapeAction(isFocused && isEnabled ? dismiss : nil)
         return routed.onChange(of: spoken) { _, id in highlightSpoken(id) }.onChange(of: enabledIDs) { previous, current in keepHighlight(in: current, after: previous) }.accessibilityElement(
-            children: .contain)
+            children: .contain
+        ).id(invocation.map(ObjectIdentifier.init))
     }
-
-    private func turnRing(_ press: KeyPress) -> KeyPress.Result { stepRing(press.key == .pageUp ? 1 : -1) ? .handled : .ignored }
-    private func commitKey(_: KeyPress) -> KeyPress.Result { commit(drag == nil ? item(at: slot) : nil, ring: ring) ? .handled : .ignored }
-    private func dismissKey() -> KeyPress.Result { dismiss() ? .handled : .ignored }
 
     private func highlightSpoken(_ id: ID?) {
         let isCenter = id != nil && id == centerItem?.id
@@ -217,9 +228,9 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let positioned = items.enumerated().compactMap { index, item in item.map { (slot: index, item: $0) } }
         let displayed = outline.path(in: frame).applying(outline.layoutDirectionBehavior.transform(in: frame, for: layoutDirection))
         let targets = Targets(
-            slots: items.map { $0?.id }, center: centerItem?.id, enabledSlots: enabledSlots, centerEnabled: enabledCenter != nil, isEnabled: isEnabled, rings: ringCount, metrics: metrics,
-            direction: layoutDirection, appearance: appearance, outline: displayed)
-        let backdrop = outline.fill(.clear).surface(.panel, in: outline).contentShape(outline).pointerDrag(
+            invocation: invocation.map(ObjectIdentifier.init), slots: items.map { $0?.id }, center: centerItem?.id, enabledSlots: enabledSlots, centerEnabled: enabledCenter != nil,
+            isEnabled: isEnabled, rings: ringCount, metrics: metrics, direction: layoutDirection, appearance: appearance, outline: displayed)
+        let backdrop = outline.fill(.clear).surface(appearance.surface, in: outline).contentShape(outline).pointerDrag(
             Drag.Configuration(minimumDistance: 0), isEnabled: isEnabled && (targets.centerEnabled || !targets.enabledSlots.isEmpty), shouldBegin: { contact in displayed.contains(contact.start) }
         ) { transition in receive(transition, over: targets) }.onChange(of: targets) { _, targets in drag = drag?.retargeted(to: targets) }
         return ZStack {
@@ -234,16 +245,17 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let ink = isEnabled && item.isEnabled ? theme.colors.primary : theme.colors.disabled
         let foreground = isHighlighted ? SwiftUI.Color(theme.colors.foreground(ink, on: activeFill)) : ink.swiftUIColor
         let placed = slot.flatMap { _ in invocation?.placement(of: item.id) }
+        let shape = theme.surfaceShape(appearance.itemCorners)
         let position = ringCount > 1 && slot != nil ? Text("Ring \(ring + 1) of \(ringCount)", bundle: .module) : Text(verbatim: "")
         let control = Button(role: item.role) {
-            commit(exchange(&scrolled, with: nil) == item.id ? nil : self.item(at: slot), ring: slot == nil ? 0 : ring)
+            commit(self.item(at: slot), ring: slot == nil ? 0 : ring)
         } label: {
             VStack(spacing: theme.spacing.xxs) {
                 item.systemImage.map { SystemSymbol($0).resolved.image.font(theme.typography.headline).accessibilityHidden(true) }
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
-            }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(isHighlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
-                .contentShape(.interaction, Capsule())
-        }.buttonStyle(.plain).disabled(!item.isEnabled).focusable(false).accessibilityFocused($spoken, equals: item.id).focusVisibleRing(isFocused: isFocused && isHighlighted, in: Capsule())
+            }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(isHighlighted ? activeFill.swiftUIColor : .clear, in: shape)
+                .contentShape(.interaction, shape)
+        }.buttonStyle(.plain).disabled(!item.isEnabled).focusable(false).accessibilityFocused($spoken, equals: item.id).focusVisibleRing(isFocused: isFocused && isHighlighted, in: shape)
             .accessibilityAddTraits(isHighlighted ? .isSelected : []).accessibilityValue(placed.map { $0.axis.describe($0.value.value, locale) } ?? position).scaleEffect(
                 isHighlighted && motionPolicy.permitsMotion ? appearance.highlightScale : 1
             ).motionAnimation(.micro, value: isHighlighted)
@@ -256,7 +268,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     private func centerHub(_ highlighted: RadialMenuItem<ID>?) -> some View {
         let hub = max(appearance.minimumHubDiameter ?? theme.spacing.xl, metrics.innerRadius * appearance.hubRadiusMultiplier)
         return ZStack {
-            Circle().fill(theme.colors.surface).hairlineBorder(theme.colors.border, in: Circle()).allowsHitTesting(false)
+            SwiftUI.Color.clear.surface(appearance.hubSurface, in: theme.surfaceShape(appearance.hubCorners)).allowsHitTesting(false)
 
             switch (centerItem, highlighted) {
             case (let center?, _): button(center, slot: nil, ring: 0, isHighlighted: isFocused && center.isEnabled && drag == nil && slot == nil).id(center.id)
@@ -265,7 +277,8 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                     Text(item.title).font(theme.typography.caption2).foregroundStyle(theme.colors.primary).lineLimit(1)
                     (ringCount > 1 ? Text("Ring \(ring + 1)", bundle: .module) : nil).map { badge in badge.font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).monospacedDigit() }
                 }.padding(.horizontal, theme.spacing.xxs).allowsHitTesting(false).accessibilityHidden(true)
-            case (nil, nil): Image(systemName: "circle.circle").font(theme.typography.caption).foregroundStyle(theme.colors.muted).allowsHitTesting(false).accessibilityHidden(true)
+            case (nil, nil):
+                appearance.hubSymbol.map { SystemSymbol($0).resolved.image.font(theme.typography.caption).foregroundStyle(theme.colors.muted).allowsHitTesting(false).accessibilityHidden(true) }
             }
         }.frame(width: hub, height: hub)
     }
@@ -304,30 +317,35 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     // --- [ADJUSTMENTS]
 
-    @discardableResult private func advance(_ id: ID, by steps: Double) -> Bool { invocation?.adjust(id) { value, axis in axis.admitted.neighbor(of: value, by: steps) } == true }
+    @discardableResult private func advance(_ id: ID, by steps: Double) -> Bool { invocation?.adjust(id, onCancel: cancelled) { value, axis in axis.admitted.neighbor(of: value, by: steps) } == true }
 
     private func scroll(_ delivery: WheelDelivery, over slot: Int?) -> Bool {
-        let travel: CGVector =
-            switch delivery {
-            case .packet(let event, _, _, _):
-                switch event.timing.stage {
-                case .gesture(.began), .gesture(.changed), .gesture(.ended): event.delta
-                case .momentum, .impulse, .preview, .ignored, .gesture(.cancelled): .zero
-                }
-            case .interrupted: .zero
+        switch (delivery, slot.flatMap { items[$0]?.id }) {
+        case (.packet(let event, _, _, let onset), let id?) where drag == nil && isEnabled && invocation?.placement(of: id) != nil:
+            let horizontal = layoutDirection == .rightToLeft ? -event.delta.dx : event.delta.dx
+            let dominant = abs(horizontal) >= abs(event.delta.dy) ? horizontal : event.delta.dy
+            switch event.timing.stage {
+            case .impulse: return event.hasMotion && advance(id, by: dominant.sign == .minus ? -1 : 1)
+            case .gesture(.began), .gesture(.changed), .gesture(.ended):
+                let size = event.unit == .points ? appearance.pointsPerStep?.positiveFinite : nil
+                let resumes = onset == nil && wheel?.id == id && wheel?.steps.stepSize == size
+                wheel = resumes ? wheel : size.flatMap(PixelStepAccumulator.init(stepSize:)).map { (id, $0) }
+                let steps = wheel?.steps.accumulate(dominant) ?? (event.hasMotion ? dominant.sign == .minus ? -1 : 1 : 0)
+                return steps == 0 ? wheel != nil : advance(id, by: Double(steps))
+            default:
+                wheel = nil
+                return false
             }
-        let horizontal = layoutDirection == .rightToLeft ? -travel.dx : travel.dx
-        let dominant = abs(horizontal) >= abs(travel.dy) ? horizontal : travel.dy
-        let target = drag == nil && isEnabled && dominant != 0 ? slot.flatMap { items[$0]?.id } : nil
-        let changed = target.flatMap { advance($0, by: dominant > 0 ? 1 : -1) ? $0 : nil }
-        scrolled = changed ?? scrolled
-        return changed != nil
+        default:
+            wheel = nil
+            return false
+        }
     }
 
     private func adjusted(_ id: ID, from fraction: Double, by travel: CGFloat, modifiers: EventModifiers, over targets: Targets) -> Tracking {
         let signed = Double((layoutDirection == .rightToLeft ? -travel : travel) / (metrics.outerRadius * 2))
         let reached = min(1, max(0, fraction + signed * theme.adjustment.factor(for: modifiers)))
-        _ = invocation?.adjust(id) { _, axis in axis.admitted.snap(axis.admitted.value(at: reached), bypassingAttraction: theme.adjustment.bypassesAttraction(for: modifiers)) }
+        _ = invocation?.adjust(id, onCancel: cancelled) { _, axis in axis.admitted.snap(axis.admitted.value(at: reached), bypassingAttraction: theme.adjustment.bypassesAttraction(for: modifiers)) }
         return invocation?.placement(of: id).map { _ in .adjusting(id, fraction: reached, over: targets) } ?? .invalidated
     }
 
@@ -361,12 +379,14 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         case .adjusting: drag = nil
         case .invalidated: cancel()
         case .choosing(let state, _):
-            let reached = state.cancelled ? nil : item(at: state.currentSlot)
-            switch reached {
-            case let item?:
-                clear()
-                commit(item, ring: min(max(0, state.ringIndex), ringCount - 1))
-            case nil: cancel()
+            let reached = state.currentSlot.flatMap { item(at: $0) }
+            let ring = min(max(0, state.ringIndex), ringCount - 1)
+            switch (reached, state.release(acceptingOnClick: appearance.acceptsOnClick)) {
+            case (let item, .latched):
+                drag = nil
+                move(to: item?.id, ring: ring)
+            case (let item?, .slot): commit(item, ring: ring)
+            case (nil, .slot), (_, .cancelled): cancel()
             }
         }
     }
@@ -376,9 +396,14 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     @discardableResult private func commit(_ item: RadialMenuItem<ID>?, ring: Int) -> Bool {
         switch item {
         case let item?:
-            invocation?.end(reverting: false)
-            onSelect(item, ring)
-            return true
+            let accepted = invocation.map { $0.settle(reverting: false) } ?? true
+            clear()
+            switch accepted {
+            case true?: onSelect(item, ring)
+            case false?: onCancel()
+            case nil: ()
+            }
+            return accepted != nil
         case nil: return false
         }
     }
@@ -393,14 +418,17 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func cancel() {
+        (invocation?.end(reverting: true) == false ? clear : cancelled)()
+    }
+
+    private func cancelled() {
         clear()
-        invocation?.end(reverting: true)
         onCancel()
     }
 
     private func clear() {
         highlighted.commit(nil)
-        (drag, chosenRing, scrolled) = (nil, 0, nil)
+        (drag, chosenRing, wheel) = (nil, 0, nil)
     }
 }
 

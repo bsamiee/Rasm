@@ -93,7 +93,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant bool fields_are_sparse [[function_constant(40)]];
+constant bool fields_are_sparse [[function_constant(field_sparse_constant)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -24,7 +24,10 @@ public struct NumericScale: Hashable, Sendable {
 
         var end: Int { start + (1 << lower.nonzeroBitCount) }
 
-        func member(at index: Int) -> UInt32 { lower.setBits.enumerated().reduce(highest) { value, bit in value | (UInt32(truncatingIfNeeded: (index - start) >> bit.offset) & 1) << bit.element } }
+        func member(at index: Int) -> UInt32 {
+            let local = UInt32(index - start)
+            return lower.setBits.enumerated().reduce(highest) { value, bit in value | (local >> bit.offset & 1) << bit.element }
+        }
 
         static func groups(of mask: UInt32, precision: Int) -> [Self] {
             mask.setBits.reductions(Self(start: 0, highest: 0, lower: 0)) { previous, bit in
@@ -50,6 +53,11 @@ public struct NumericScale: Hashable, Sendable {
             case .values(let values): values[index]
             case .subsets(let groups): Double(groups[groups.partitioningIndex { $0.end > index }].member(at: index))
             }
+        }
+
+        func neighbors(of value: Double) -> [Double] {
+            let above = indices.partitioningIndex { self[$0] >= value }
+            return [above - 1, above].filter(indices.contains).map { self[$0] }
         }
     }
 
@@ -107,7 +115,14 @@ public struct NumericScale: Hashable, Sendable {
 
     // --- [LIMITS]
 
-    public var neutral: Double? { reference.flatMap { range ~= $0 ? $0 : nil } }
+    package static func empty(at value: Double) -> Self {
+        let point = value.isFinite ? value : 0
+        var scale = Self(in: point...point)
+        scale.isEmpty = true
+        return scale
+    }
+
+    public var neutral: Double? { reference.flatMap { range.contains($0) && (!isRequired || isStop($0)) ? $0 : nil } }
     public var isBounded: Bool { hasMinimum && hasMaximum }
     package var canMove: Bool { !isEmpty && advance(range.lowerBound, by: -.infinity) != advance(range.upperBound, by: .infinity) }
     var requiresProjection: Bool { position == .logarithmic || isRequired || reach > 0 || neutral != nil && neutralReach > 0 }
@@ -186,24 +201,30 @@ public struct NumericScale: Hashable, Sendable {
 
     package func snap(_ value: Double, bypassingAttraction isBypassed: Bool) -> Double {
         let value = clamp(value)
-        let place = fraction(of: value, in: domain)
-        let near = attractions.filter { abs(fraction(of: $0, in: domain) - place) <= reach } + [neutral].compacted().filter { abs(value - $0) <= neutralReach }
-        let candidate = isBypassed ? value : closest(near, to: value) ?? value
-        return isRequired || snaps && !isBypassed && candidate == value ? nearestStop(to: candidate) : candidate
+        let attracted = isBypassed || isEmpty ? nil : attraction(to: value)
+        return isRequired ? nearestStop(to: attracted ?? value) : attracted ?? (snaps && !isBypassed ? nearestStop(to: value) : value)
+    }
+
+    private func attraction(to value: Double) -> Double? {
+        let reference = neutral.flatMap { abs(value - $0) <= neutralReach ? $0 : nil }
+        let nearby = attractions.isEmpty ? [] : Choices.values(attractions).neighbors(of: value)
+        let place = nearby.isEmpty ? 0 : fraction(of: value, in: domain)
+        return closest(nearby.filter { abs(fraction(of: $0, in: domain) - place) <= reach } + [reference].compacted(), to: value)
     }
 
     func isEndOrNeutral(_ value: Double) -> Bool { !isEmpty && [advance(value, by: -.infinity), advance(value, by: .infinity), neutral].contains(value) }
-    func isStop(_ value: Double) -> Bool { !isEmpty && range.contains(value) && (candidates(near: value) + (isRequired ? [] : attractions)).contains(value) }
+    func isStop(_ value: Double) -> Bool {
+        !isEmpty && range.contains(value) && (candidates(near: value).contains(value) || !isRequired && Choices.values(attractions).neighbors(of: value).contains(value))
+    }
 
     private func closest(_ candidates: [Double], to value: Double) -> Double? {
         candidates.filter(range.contains).map { (distance(from: min($0, value), to: max($0, value)), -abs($0), $0) }.min { first, second in first < second }?.2
     }
 
     private func candidates(near value: Double) -> [Double] {
-        let grid = gridStops(near: value, rounded: .down)
-        let above = choices.map { choices in choices.indices.partitioningIndex { choices[$0] >= value } } ?? 0
-        return choices.map { choices in [above - 1, above].filter(choices.indices.contains).map { choices[$0] } } ?? step.map { _ in
-            [grid(0), grid(1), domain.upperBound] + [isRequired ? nil : neutral].compacted()
+        choices?.neighbors(of: value) ?? step.map { _ in
+            let grid = gridStops(near: value, rounded: .down)
+            return [grid(0), grid(1), domain.upperBound] + [isRequired ? nil : neutral].compacted()
         } ?? []
     }
 
@@ -223,7 +244,10 @@ public struct NumericScale: Hashable, Sendable {
             let above = min(choices.indices.partitioningIndex { choices[$0] >= value }, choices.indices.upperBound - 1)
             let below = max(above - 1, 0)
             return Double(below) + fraction(of: value, in: choices[below]...choices[above])
-        case (nil, let last?) where index > last.start: return last.start + (value > last.extent.upperBound ? 1 + (value - last.extent.upperBound) / increment : fraction(of: value, in: last.extent))
+        case (nil, let last?) where value > last.extent.upperBound:
+            let next = gridStop(at: last.start + 1)
+            return value >= next ? index + 1 : last.start + 1 + fraction(of: value, in: last.extent.upperBound...next)
+        case (nil, let last?) where index > last.start: return last.start + fraction(of: value, in: last.extent)
         case (nil, _): return step == nil && position == .logarithmic ? fraction(of: value, in: domain) * divisions : index
         }
     }
@@ -247,7 +271,9 @@ public struct NumericScale: Hashable, Sendable {
         case (let choices?, _):
             let below = Int(min(max(index, 0), Double(choices.indices.upperBound - 1)))
             return value(at: index - Double(below), in: choices[below]...choices[min(below + 1, choices.indices.upperBound - 1)])
-        case (nil, let last?) where index > last.start: return index > last.start + 1 ? last.extent.upperBound + (index - last.start - 1) * increment : value(at: index - last.start, in: last.extent)
+        case (nil, let last?) where index >= last.start + 2: return gridStop(at: index - 1)
+        case (nil, let last?) where index > last.start + 1: return value(at: index - last.start - 1, in: last.extent.upperBound...gridStop(at: last.start + 1))
+        case (nil, let last?) where index > last.start: return value(at: index - last.start, in: last.extent)
         case (nil, _): return step == nil && position == .logarithmic ? value(at: index / divisions, in: domain) : gridStop(at: index)
         }
     }
@@ -257,9 +283,13 @@ public struct NumericScale: Hashable, Sendable {
     public func advance(_ value: Double, by steps: Double) -> Double {
         let value = clamp(value)
         let isWhole = steps == steps.rounded() && snaps && (step != nil || choices != nil)
-        let next = isWhole && steps.isFinite && steps != 0 ? stop(steps, from: value) : travelling(from: value, by: steps)
-        let legal = isWhole || isRequired ? nearestStop(to: next) : next
-        return isEmpty || steps.isNaN || steps == 0 ? value : steps > 0 ? max(value, legal) : min(value, legal)
+        return switch steps {
+        case _ where isEmpty || steps.isNaN || steps == 0: value
+        case _ where steps.isInfinite: isWhole ? nearestStop(to: steps) : clamp(steps)
+        case _ where isWhole: nearestStop(to: stop(steps, from: value))
+        case _ where isRequired: nearestStop(to: travelling(from: value, by: steps))
+        default: travelling(from: value, by: steps)
+        }
     }
 
     package func neighbor(of value: Double, by steps: Double) -> Double? {
@@ -270,7 +300,7 @@ public struct NumericScale: Hashable, Sendable {
     func travelling(from value: Double, by steps: Double) -> Double {
         let value = clamp(value)
         let place = coordinate(of: value)
-        let target = place.isFinite && (step != nil || choices != nil || position == .logarithmic) ? self.value(atIndex: place + steps) : value.addingProduct(steps, increment)
+        let target = place.isFinite && !steps.isNaN && (step != nil || choices != nil || position == .logarithmic) ? self.value(atIndex: place + steps) : value.addingProduct(steps, increment)
         return isEmpty || steps.isNaN ? value : clamp(steps.isFinite ? shortened(target, to: steps * increment, beside: value) : steps)
     }
 
@@ -286,12 +316,16 @@ public struct NumericScale: Hashable, Sendable {
 
     private func stop(_ steps: Double, from value: Double) -> Double {
         let isForward = steps > 0
-        let next = gridStops(near: value, rounded: isForward ? .down : .up)(steps)
-        let between = [domain.upperBound, isRequired ? nil : neutral].compacted().filter { isForward ? value < $0 && $0 < next : next < $0 && $0 < value }
-        return choices.map { choices in
+        switch choices {
+        case let choices?:
             let index = choices.indices.partitioningIndex { isForward ? choices[$0] > value : choices[$0] >= value }
             return choices[Int(min(max(Double(index) + steps - (isForward ? 1 : 0), 0), Double(choices.indices.upperBound - 1)))]
-        } ?? (abs(steps) == 1 ? isForward ? between.min() : between.max() : nil) ?? next
+        case nil:
+            let rule: FloatingPointRoundingRule = isForward ? .down : .up
+            let index = coordinate(of: value).rounded(rule)
+            let next = index.isFinite ? self.value(atIndex: index + steps) : gridStops(near: value, rounded: rule)(steps)
+            return neutral.flatMap { mark in abs(steps) == 1 && (isForward ? value < mark && mark < next : next < mark && mark < value) ? mark : nil } ?? next
+        }
     }
 
     // --- [MARKS]
@@ -320,17 +354,22 @@ public struct NumericScale: Hashable, Sendable {
     }
 
     func marks(around value: Double, along length: CGFloat, every spacing: CGFloat) -> [(index: Double, value: Double)] {
-        let (center, room) = (coordinate(of: value).rounded(), room(along: length, every: spacing))
+        let (center, room) = (coordinate(of: value), room(along: length, every: spacing))
         let radius = (room / 2).rounded(.down) + 1
-        let window = indexBounds.map { bounds in bounds.upperBound - bounds.lowerBound <= room ? bounds : bounds.clamped(to: (center - radius)...(center + radius)) }
-        let span = window.flatMap { Int(exactly: $0.upperBound - $0.lowerBound) } ?? 0
-        let marks = window.map { window in
-            (0...span).map { offset in
-                let index = window.lowerBound + Double(offset)
-                return (index: index, value: self.value(atIndex: index))
-            }
+        let window = indexBounds.flatMap { bounds in
+            center.isFinite ? bounds.upperBound - bounds.lowerBound <= room ? bounds : bounds.clamped(to: (center.rounded() - radius)...(center.rounded() + radius)) : nil
         }
-        return (marks ?? []).filter { mark in range.contains(mark.value) }.uniqued(on: \.value)
+        let span = window.flatMap { Int(exactly: $0.upperBound - $0.lowerBound) }
+        switch (window, span) {
+        case (let window?, let span?):
+            let marks = (0...span).compactMap { offset -> (index: Double, value: Double)? in
+                let index = window.lowerBound + Double(offset)
+                let mark = self.value(atIndex: index)
+                return range.contains(mark) ? (index, mark) : nil
+            }
+            return marks.chunked(on: \.value).compactMap { _, group in group.min { first, second in abs(first.index - center) < abs(second.index - center) } }
+        default: return []
+        }
     }
 
     private func room(along length: CGFloat, every spacing: CGFloat) -> Double { Double(((length.nonnegativeFinite ?? 0) / (spacing.positiveFinite ?? 1)).rounded(.down)) }
@@ -359,7 +398,15 @@ public struct NumericScale: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension UInt32 { fileprivate var setBits: [Int] { (0..<bitWidth).filter { self >> $0 & 1 == 1 } } }
+extension UInt32 {
+    fileprivate var setBits: some Sequence<Int> {
+        sequence(state: self) { bits in
+            let index = bits.trailingZeroBitCount
+            bits &= bits &- 1
+            return index < UInt32.bitWidth ? index : nil
+        }
+    }
+}
 
 extension ClosedRange<Double> {
     fileprivate var finite: Self {

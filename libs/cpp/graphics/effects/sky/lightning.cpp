@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -91,12 +92,6 @@ auto mixed(const packed_float3& first, float one, const packed_float3& second, f
 }
 
 auto greatest(const packed_float3& color) -> float { return std::max({color.x, color.y, color.z}); }
-
-template <typename Item>
-auto written(const std::vector<Item>& items, std::span<Item> room) -> std::size_t {
-    std::ranges::copy(std::span{items}.first(items.size() <= room.size() ? items.size() : 0UZ), room.begin());
-    return items.size();
-}
 
 // --- [GROWTH]
 
@@ -244,7 +239,7 @@ auto block_of(const effect_lightning& lightning) -> Record {
 
 // --- [LAMPS]
 
-auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::vector<shading_light> {
+auto lamps_of(const effect_lightning& lightning, std::span<shading_light> lamps) -> std::size_t {
     const auto bolt = bolt_of(lightning);
     const std::span rows{bolt.rows};
     const auto cores = light_of(lightning, lightning.gas.core, bolt);
@@ -269,7 +264,7 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
     std::vector<std::size_t> tubes(paths.size());
     const auto places = std::views::indices(paths.size());
     const auto owed = [&](std::size_t path) { return tubes[path] <= paths[path].last - paths[path].first ? sent(paths[path]) / static_cast<float>(tubes[path] + 1U) : 0.0F; };
-    std::ranges::for_each(std::views::indices(paths.empty() ? 0UZ : capacity), [&](std::size_t) {
+    std::ranges::for_each(std::views::indices(paths.empty() ? 0UZ : std::min(rows.size(), lamps.size())), [&](std::size_t) {
         const auto next = *std::ranges::max_element(places, {}, owed);
         tubes[next] += owed(next) > 0.0F ? 1U : 0U;
     });
@@ -288,28 +283,28 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
             .radiance = mixed(radiance(piece), piece.length / reach, {}, 0.0F)
         };
     };
-    std::vector<shading_light> lamps;
-    std::ranges::for_each(places, [&](std::size_t path) {
-        const auto& piece = paths[path];
-        const auto boundary = [&](std::size_t tube) { return piece.first + ((piece.last + 1U - piece.first) * tube / tubes[path]); };
-        lamps.append_range(
-            std::views::indices(tubes[path]) | std::views::transform([&](std::size_t tube) { return lamp(tubes[path] == 1U ? piece : measured(boundary(tube), boundary(tube + 1U) - 1U)); }));
-    });
-    return lamps;
+    const auto pieces = [&](std::size_t path) {
+        return std::views::indices(tubes[path]) | std::views::transform([&, path](std::size_t tube) {
+            const auto& piece = paths[path];
+            const auto boundary = [&](std::size_t index) { return piece.first + ((piece.last + 1U - piece.first) * index / tubes[path]); };
+            return tubes[path] == 1U ? piece : measured(boundary(tube), boundary(tube + 1U) - 1U);
+        });
+    };
+    return static_cast<std::size_t>(std::ranges::transform(places | std::views::transform(pieces) | std::views::join, lamps.begin(), lamp).out - lamps.begin());
 }
 
 // --- [PASSES]
 
 auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduling_refusal> {
-    const auto count = data::outcomes::borrowed(lightning.way, lightning.way_count).size();
-    const auto pieces = std::bit_width(std::size_t{field_tree_leaf_limit} / (4U * std::max(count, 1UZ)));
-    return every(within("way_count", static_cast<double>(count), 2.0, static_cast<double>(field_tree_leaf_limit) / 4.0),
-        within("channel.bends.depth", lightning.channel.bends.depth, 0.0, static_cast<double>(pieces - 1)),
-        within_limits(lightning));
+    constexpr auto most = field_tree_leaf_limit / 4U;
+    const auto count = lightning.way != nullptr ? lightning.way_count : 0UZ;
+    return within("way_count", count, 2U, most).and_then([&] {
+        return every(within("channel.bends.depth", lightning.channel.bends.depth, 0U, std::bit_width(most / count) - 1), within_limits(lightning));
+    });
 }
 
 auto planned(const effect_lightning& lightning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return drawable(lightning).transform([&] {
+    return every(scheduling::sized(request), drawable(lightning)).transform([&] {
         auto seen = lightning;
         seen.view = shading_camera_part(lightning.view, {}, request.width, request.height);
         Plan plan{request, effect_lightning_role_picture};
@@ -325,12 +320,19 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
 
 // --- [INTERFACE]
 
-extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block, std::size_t size) noexcept -> std::size_t {
-    return drawable(*lightning) ? written(block_of(*lightning).bytes, data::outcomes::borrowed(static_cast<std::byte*>(block), size)) : 0UZ;
+extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block __attribute__((noescape)), std::size_t size) noexcept -> std::size_t try {
+    const auto bytes = drawable(*lightning) ? block_of(*lightning).bytes : std::vector<std::byte>{};
+    const auto room = data::outcomes::borrowed(static_cast<std::byte*>(block), size);
+    std::ranges::copy(std::span{bytes}.first(bytes.size() <= room.size() ? bytes.size() : 0UZ), room.begin());
+    return bytes.size();
+} catch (const std::exception&) {
+    return 0UZ;
 }
 
-extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, shading_light* lamps, std::size_t capacity) noexcept -> std::size_t {
-    return drawable(*lightning) ? written(lamps_of(*lightning, capacity), data::outcomes::borrowed(lamps, capacity)) : 0UZ;
+extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, shading_light* lamps __attribute__((noescape)), std::size_t capacity) noexcept -> std::size_t try {
+    return lamps != nullptr && capacity != 0UZ && drawable(*lightning) ? lamps_of(*lightning, data::outcomes::borrowed(lamps, capacity)) : 0UZ;
+} catch (const std::exception&) {
+    return 0UZ;
 }
 
 SCHEDULING_PLAN(effect_lightning, effect_lightning, lightning)

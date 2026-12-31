@@ -1,4 +1,4 @@
-internal import Algorithms
+internal import Clocks
 public import Color
 public import CoreFoundation
 public import Foundation
@@ -8,7 +8,10 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct CalendarMetrics: Equatable, Sendable {
-    public var surface: SurfaceStyle.Tier = .panel
+    public var surface: SurfaceStyle.Tier? = .panel
+    public var corners: CornerRadii.Tier = .card
+    public var dayCorners: CornerRadii.Tier = .control
+    public var rangeCorners: CornerRadii.Tier? = nil
     public var padding: CGFloat? = nil
     public var spacing: CGFloat? = nil
     public var columnSpacing: CGFloat? = nil
@@ -30,11 +33,11 @@ public struct MonthDatePickerStyle<Day: View>: DatePickerStyle {
         let earliest = configuration.minimumDate ?? .distantPast
         let bounds = earliest...max(earliest, configuration.maximumDate ?? .distantFuture)
         let time = configuration.displayedComponents.subtracting(.date)
-        let field = DatePicker(selection: configuration.$selection, in: bounds, displayedComponents: time) { configuration.label }.datePickerStyle(.stepperField)
+        let field = time.isEmpty ? nil : DatePicker(selection: configuration.$selection, in: bounds, displayedComponents: time) { configuration.label }.datePickerStyle(.stepperField)
         if configuration.displayedComponents.contains(.date) {
             MonthCalendar(
                 label: configuration.label, selected: calendar.days(in: configuration.selection...configuration.selection), bounds: calendar.days(in: bounds), content: day,
-                footer: time.isEmpty ? nil : field.labelsHidden()
+                footer: field?.labelsHidden()
             ) { day in configuration.selection = calendar.date(on: day, atTimeOf: configuration.selection)[within: bounds] }
         } else {
             field
@@ -64,7 +67,7 @@ public struct DateRangePicker<Day: View>: View {
             let isOpening = opened != selection
             selection = chosen
             opened = isOpening && selection == chosen ? chosen : nil
-        }
+        }.onChange(of: selection) { _, next in opened = opened == next ? opened : nil }.onChange(of: bounds) { opened = nil }.onChange(of: calendar) { opened = nil }
     }
 }
 
@@ -79,6 +82,7 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.displayedCalendar) private var calendar
     @Environment(\.today) private var today
+    @Environment(\.continuousClock) private var clock
     @Environment(\.isEnabled) private var isEnabled
 
     @State private var now = Date.now
@@ -93,13 +97,14 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
     var body: some View {
         let metrics = theme.calendar
         let current = calendar.startOfDay(for: cursor ?? selected.lowerBound)[within: bounds]
+        let midnight = today == nil ? calendar.dateInterval(of: .day, for: now)?.end : nil
         calendar.month(containing: current).map { month in
             LabeledContent {
                 VStack(alignment: .leading, spacing: metrics.spacing ?? theme.spacing.sm) {
                     header(month.days, current: current)
                     grid(month.weeks, of: month.days, current: current)
                     footer
-                }.padding(metrics.padding ?? theme.spacing.sm).surface(metrics.surface, in: theme.surfaceShape(.card)).motionAnimation(.micro, value: month.days).accessibilityElement(
+                }.padding(metrics.padding ?? theme.spacing.sm).surface(metrics.surface, in: theme.surfaceShape(metrics.corners)).motionAnimation(.micro, value: month.days).accessibilityElement(
                     children: .contain
                 ).accessibilityLabel { _ in label }
             } label: {
@@ -107,12 +112,18 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
             }
         }.onChange(of: current) { _, day in spoken = isFocused ? day : spoken }.onChange(of: selected) { _, days in
             cursor = cursor.flatMap { day in day == days.lowerBound || day == days.upperBound ? day : nil }
-        }.task(id: [AnyHashable(today ?? now), AnyHashable(calendar), AnyHashable(today == nil)]) {
-            let midnight = today == nil ? calendar.dateInterval(of: .day, for: now)?.end : nil
-            let clock = midnight.map { _ in NotificationCenter.default.addObserver(of: Date.self, for: .systemClockDidChange) { _ in now = .now } }
-            defer { clock.map { token in NotificationCenter.default.removeObserver(token) } }
-            let isRested = (try? await Task.sleep(for: .seconds(max(0, midnight?.timeIntervalSinceNow ?? 0)), clock: .continuous)) != nil
-            now = isRested && midnight != nil ? .now : now
+        }.task(id: midnight.map { [now, $0] }) {
+            switch midnight {
+            case let midnight?:
+                let observer = NotificationCenter.default.addObserver(of: Date.self, for: .systemClockDidChange) { _ in now = .now }
+                defer { NotificationCenter.default.removeObserver(observer) }
+                do {
+                    try await clock.sleep(for: .seconds(max(0, midnight.timeIntervalSinceNow)))
+                    try Task.checkCancellation()
+                    now = .now
+                } catch { return }
+            case nil: break
+            }
         }
     }
 
@@ -128,27 +139,26 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
 
     private func grid(_ weeks: [[Date]], of month: Range<Date>, current: Date) -> some View {
         let metrics = theme.calendar
+        let weekdays = calendar.weekdays
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
         return Grid(horizontalSpacing: metrics.columnSpacing ?? theme.spacing.xxs, verticalSpacing: metrics.rowSpacing ?? theme.spacing.xxs) {
             GridRow {
-                ForEach(calendar.weekdays, id: \.self) { weekday in
-                    Text(verbatim: calendar.veryShortStandaloneWeekdaySymbols[weekday - 1]).textRole(.caption2).foregroundStyle(.theme(.secondary)).frame(
-                        maxWidth: .infinity, minHeight: metrics.weekdayHeight
-                    ).accessibilityHidden(true)
+                ForEach(weekdays, id: \.self) { weekday in
+                    Text(verbatim: symbols[weekday - 1]).textRole(.caption2).foregroundStyle(.theme(.secondary)).frame(maxWidth: .infinity, minHeight: metrics.weekdayHeight).accessibilityHidden(true)
                 }
             }
             ForEach(weeks, id: \.self) { week in
                 let days = Dictionary(week.map { (calendar.component(.weekday, from: $0), $0) }) { first, _ in first }
                 GridRow {
-                    ForEach(calendar.weekdays, id: \.self) { weekday in
-                        if let day = days[weekday] {
-                            cell(day, in: month, isCurrent: day == current).id(day)
-                        } else {
-                            Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]).accessibilityHidden(true)
+                    ForEach(weekdays, id: \.self) { weekday in
+                        switch days[weekday] {
+                        case let day?: cell(day, in: month, isCurrent: day == current).id(day)
+                        case nil: Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]).accessibilityHidden(true)
                         }
                     }
                 }
             }
-        }.fixedSize(horizontal: false, vertical: true).focusable(isEnabled).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
+        }.fixedSize(horizontal: false, vertical: true).focusable(isEnabled, interactions: .activate).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
             cursor = delta.day(from: current, in: calendar) ?? current
             return true
         }.onFieldKey([.return, .space], phases: .down) { press in
@@ -160,7 +170,7 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
 
     private func cell(_ day: Date, in month: Range<Date>, isCurrent: Bool) -> some View {
         let metrics = theme.calendar
-        let shape = theme.surfaceShape(.control)
+        let shape = theme.surfaceShape(metrics.dayCorners)
         let (isEnd, isToday) = (day == selected.lowerBound || day == selected.upperBound, calendar.isDate(day, inSameDayAs: today ?? now))
         let ink: SolvedColorScheme.Role = !isEnabled || !bounds.contains(day) ? .disabled : isEnd || month.contains(day) ? .primary : .muted
         return Button {
@@ -171,9 +181,18 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
                 content(day).textRole(.caption2)
             }.frame(minWidth: metrics.daySize.width, maxWidth: .infinity, maxHeight: .infinity, alignment: .top).foregroundStyle(.theme(ink)).grounded(
                 on: isEnd ? theme.colors[metrics.selectedColor] : nil
-            ).background { if isEnd { shape.fill(.theme(metrics.selectedColor)) } else if selected.contains(day) { Rectangle().fill(.theme(metrics.rangeColor)) } }.focusVisibleRing(
-                isFocused: isFocused && isCurrent, in: shape
-            ).hairlineBorder(.theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0).contentShape(.rect)
+            ).background {
+                switch (isEnd, selected.contains(day)) {
+                case (true, _): shape.fill(.theme(metrics.selectedColor))
+                case (false, true):
+                    switch metrics.rangeCorners {
+                    case let tier?: theme.surfaceShape(tier).fill(.theme(metrics.rangeColor))
+                    case nil: Rectangle().fill(.theme(metrics.rangeColor))
+                    }
+                case (false, false): EmptyView()
+                }
+            }.focusVisibleRing(isFocused: isFocused && isCurrent, in: shape).hairlineBorder(.theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0)
+                .contentShape(.rect)
         }.buttonStyle(.plain).focusable(false).disabled(!bounds.contains(day)).accessibilityFocused($spoken, equals: day).accessibilityLabel { existing in
             Text(day, format: format.weekday(.wide).month(.wide).day().year())
             existing
@@ -199,8 +218,6 @@ extension ClosedRange<Date> {
 }
 
 extension Calendar {
-    var weekdays: [Int] { Array(chain(firstWeekday...weekdaySymbols.count, 1..<firstWeekday)) }
-
     func days(in range: ClosedRange<Date>) -> ClosedRange<Date> { startOfDay(for: range.lowerBound)...startOfDay(for: range.upperBound) }
 
     func month(containing date: Date) -> (days: Range<Date>, weeks: [[Date]])? {

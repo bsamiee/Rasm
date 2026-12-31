@@ -223,11 +223,15 @@ static inline float shading_luminance(const packed_float3 rgb) {
     return shading_color_gamut_rec709.to_xyz.c0.y * rgb.x + shading_color_gamut_rec709.to_xyz.c1.y * rgb.y + shading_color_gamut_rec709.to_xyz.c2.y * rgb.z;
 }
 
-MEANING("Code of sRGB for the light of one channel, straight on below 0") static inline float shading_srgb_encoded(const float light) {
-    return light > 0.0031308F ? 1.055F * __builtin_powf(light, 1.0F / 2.4F) - 0.055F : 12.92F * light;
+MEANING("Extended sRGB code for the light of one channel") static inline float shading_srgb_encoded(const float light) {
+    const float magnitude = SCALAR(fabs)(light);
+    return magnitude > 0.0031308F ? SCALAR(copysign)(SCALAR(fma)(1.055F, PRECISE(pow)(magnitude, 1.0F / 2.4F), -0.055F), light) : 12.92F * light;
 }
 
-static inline float shading_srgb_decoded(const float code) { return code > 0.04045F ? __builtin_powf((code + 0.055F) / 1.055F, 2.4F) : code / 12.92F; }
+static inline float shading_srgb_decoded(const float code) {
+    const float magnitude = SCALAR(fabs)(code);
+    return magnitude > 0.04045F ? SCALAR(copysign)(PRECISE(pow)((magnitude + 0.055F) / 1.055F, 2.4F), code) : code / 12.92F;
+}
 
 #else
 
@@ -444,24 +448,6 @@ static inline auto gamut_mapped(
     return metal::clamp(metal::all(held >= -rounding && held <= peak + rounding) ? held : desaturated(), 0.0F, peak);
 }
 
-static inline auto oklch_mix(const float4 from, const float4 to, const float amount) -> float4 {
-    const auto mixed = [&] {
-        const float3 start = rgb_to_oklab(from.rgb);
-        const float3 end = rgb_to_oklab(to.rgb);
-        const float2 chroma(metal::length(start.yz), metal::length(end.yz));
-        const float reach = metal::mix(chroma.x, chroma.y, amount);
-        const float2 first = safe_div(start.yz, float2(chroma.x));
-        const float2 last = safe_div(end.yz, float2(chroma.y));
-        const auto hue = [&] {
-            const float sweep = metal::precise::atan2(metal::fma(first.x, last.y, -first.y * last.x), metal::dot(first, last));
-            return rotation(sweep * safe_div(amount * chroma.y, reach)) * first;
-        };
-        const float2 axis = chroma.x == 0.0F ? last : chroma.y == 0.0F ? first : hue();
-        return float4(oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis)), metal::mix(from.a, to.a, amount));
-    };
-    return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
-}
-
 MEANING("Linear light in the space its colors mix in") static inline auto mixing_entered(const float3 light, const shading_color_mixing mixing) -> float3 {
     switch (mixing) {
     case shading_color_mixing_oklab:
@@ -487,13 +473,29 @@ static inline auto mixing_left(const float3 mixed, const shading_color_mixing mi
 }
 
 MEANING("Straight color a share of the way between two") static inline auto color_mixed(const float4 from, const float4 to, const float amount, const shading_color_mixing mixing) -> float4 {
-    const auto straight = [&] {
-        const float opacity = metal::mix(from.a, to.a, amount);
-        const float3 mixed = metal::mix(from.a * mixing_entered(from.rgb, mixing), to.a * mixing_entered(to.rgb, mixing), amount) / metal::max(opacity, FLT_MIN);
+    const auto blended = [&] {
+        const float2 ratio(1.0F - amount, amount);
+        const float2 coverage = ratio * float2(from.a, to.a);
+        const float opacity = from.a == to.a ? from.a : coverage.x + coverage.y;
+        const float2 weights = from.a != to.a && opacity > 0.0F ? coverage / opacity : ratio;
+        const float3 start = mixing_entered(from.rgb, mixing);
+        const float3 end = mixing_entered(to.rgb, mixing);
+        const auto polar = [&] {
+            const float2 radius(metal::length(start.yz), metal::length(end.yz));
+            const float2 chroma = metal::select(float2(0.0F), radius, radius > 1e-5F);
+            const float2 first = safe_div(start.yz, float2(chroma.x));
+            const float2 last = safe_div(end.yz, float2(chroma.y));
+            const auto turned = [&] { return rotation(amount * metal::precise::atan2(wedge(first, last), metal::dot(first, last))) * first; };
+            const float2 axis = chroma.x == 0.0F ? last : chroma.y == 0.0F ? first : turned();
+            return float3(metal::dot(float2(start.x, end.x), weights), metal::dot(chroma, weights) * axis);
+        };
+        const float3 mixed = mixing == shading_color_mixing_oklch ? polar() : weights.x * start + weights.y * end;
         return float4(mixing_left(mixed, mixing), opacity);
     };
-    return mixing == shading_color_mixing_oklch ? oklch_mix(from, to, amount) : straight();
+    return amount == 0.0F ? from : amount == 1.0F ? to : blended();
 }
+
+static inline auto oklch_mix(const float4 from, const float4 to, const float amount) -> float4 { return color_mixed(from, to, amount, shading_color_mixing_oklch); }
 
 // --- [QUANTIZATION]
 

@@ -1,6 +1,6 @@
+internal import CasePathsCore
 internal import Concurrency
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Processes
 internal import TestSupport
@@ -10,10 +10,10 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let process = ProcessInstance(rawValue: "640@1700000000")
+private let process = ProcessInstance(pid: 640, started: 1_700_000_000)
 
 private let launches: [(prohibited: Bool, running: Bool, creating: Bool, configured: Bool, outcome: Result<Bool, ApplicationError>)] = [
-    (true, true, true, false, .failure(process.map(ApplicationError.multipleInstancesProhibited) ?? .absent)), (true, false, true, false, .success(false)), (true, true, false, false, .success(true)),
+    (true, true, true, false, .failure(.multipleInstancesProhibited(running: process))), (true, false, true, false, .success(false)), (true, true, false, false, .success(true)),
     (false, true, true, true, .success(false)), (false, true, false, true, .failure(.alreadyRunning))
 ]
 
@@ -31,25 +31,25 @@ struct InstallationLaunchTests {
     }
 
     @Test func aCancelledLaunchReturnsBeforeItsAnswer() async throws {
-        let submitted = Deferred<@Sendable (Int?, (any Error)?) -> Void, Never>()
+        let submitted = Deferred<@Sendable (ProcessInstance?, (any Error)?) -> Void, Never>()
         let launch = Task { try await Installation.opened { answer in submitted.resolve(answer) } }
         let answer = try await submitted.value()
         launch.cancel()
         await #expect(throws: ApplicationError.cancelled) { try await launch.value }
-        answer(1, nil)
+        answer(process, nil)
     }
 
     @Test func anExpiredLaunchSubmitsNothingAndOneThatExpiresLaterIgnoresItsAnswers() async throws {
         let clock = HeldClock()
         _ = await confirmation(expectedCount: 0) { submitted in
-            await #expect(throws: ApplicationError.deadlineExpired) { let _: Int = try await Installation.opened(until: clock.now, clock: clock) { _ in submitted() } }
+            await #expect(throws: ApplicationError.deadlineExpired) { let _: ProcessInstance = try await Installation.opened(until: clock.now, clock: clock) { _ in submitted() } }
         }
-        let submitted = Deferred<@Sendable (Int?, (any Error)?) -> Void, Never>()
+        let submitted = Deferred<@Sendable (ProcessInstance?, (any Error)?) -> Void, Never>()
         await #expect(throws: ApplicationError.launchTimedOut) {
-            let _: Int = try await Installation.opened(until: clock.now.advanced(by: .seconds(1)), clock: clock) { answer in submitted.resolve(answer) }
+            let _: ProcessInstance = try await Installation.opened(until: clock.now.advanced(by: .seconds(1)), clock: clock) { answer in submitted.resolve(answer) }
         }
         let answer = try await submitted.value()
-        answer(1, nil)
+        answer(process, nil)
         answer(nil, nil)
     }
 
@@ -58,18 +58,24 @@ struct InstallationLaunchTests {
         try Data().write(to: file)
         let web = try #require(URL(string: "https://example.invalid/draft.txt"))
         try Installation.requireReachable([file, file, web])
-        #expect(throws: ApplicationError.self) { try Installation.requireReachable([file, web, file.appendingPathExtension("missing")]) }
-        #expect(throws: ApplicationError.deadlineExpired) { try Installation.requireReachable([file], by: ContinuousClock().systemEpoch) }
+        let missing = file.appendingPathExtension("missing")
+        let native = try #require(throws: CocoaError.self) { try missing.checkResourceIsReachable() }
+        let refusal = try #require(throws: ApplicationError.self) { try Installation.requireReachable([file, web, file, missing]) }
+        let failure = try #require(refusal[case: \.foundation])
+        expectNoDifference(failure.domain, NSCocoaErrorDomain)
+        expectNoDifference(failure.code, native.code.rawValue)
+        let clock = HeldClock.stopped
+        let deadline = clock.now.advanced(by: .seconds(1))
+        try Installation.requireReachable([file], by: deadline, clock: clock)
+        clock.advance(by: .seconds(1))
+        #expect(throws: ApplicationError.deadlineExpired) { try Installation.requireReachable([file], by: deadline, clock: clock) }
     }
 
     @Test(.temporaryFolder, arguments: launches) func startsNoSecondInstanceOfAnApplicationThatProhibitsIt(
         prohibited: Bool, running: Bool, creating: Bool, configured: Bool, outcome: Result<Bool, ApplicationError>
     ) throws {
-        let bundle = try TemporaryFolder.current.url.appending(component: "Single.app", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: bundle.appending(component: "Contents"), withIntermediateDirectories: true)
-        let information: [String: JSONValue] = ["CFBundleIdentifier": .string("com.example.single"), "LSMultipleInstancesProhibited": .bool(prohibited)]
-        try PropertyListEncoder().encode(information).write(to: bundle.appending(components: "Contents", "Info.plist"))
-        let instances = try running ? [#require(process)] : []
+        let bundle = try application("Single", ["LSMultipleInstancesProhibited": prohibited], in: TemporaryFolder.current.url)
+        let instances = running ? [process] : []
         let reused = Result { () throws(ApplicationError) in try Installation(at: bundle).reusesInstance(of: instances, creating: creating, configured: configured) }
         #expect(reused == outcome)
     }

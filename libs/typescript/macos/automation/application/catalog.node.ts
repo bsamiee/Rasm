@@ -26,6 +26,7 @@ type Identified = Omit<typeof Application.Type, 'drivenBy'>;
 
 const decodeLocation = Schema.decodeOption(Location);
 const decodeInstance = Schema.decodeOption(Instance.fields.instance);
+
 const isBackground = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
 const hrefOf = (application: Pick<Installation, 'url'>) => application.url.href;
 const stemOf = ({ url }: Pick<Installation, 'url'>) => parse(fileURLToPath(url)).name;
@@ -33,18 +34,22 @@ const rankByName = SearchMatcher.default.rank({ fields: { name: { value: ({ name
 const rankInstances = SearchMatcher.default.rank({ fields: { name: { value: (each: Pick<Instance, 'url' | 'identifier' | 'name'>) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)], initials: false, typos: false } } });
 const sameBundle = Equivalence.mapInput(Equivalence.String, hrefOf);
 const sameProduct = Equivalence.mapInput(Equivalence.String, ({ product }: typeof Application.Type) => product);
+
 const claimant = (installations: readonly Pick<Installation, 'claim'>[]) => {
     const claims = Array.getSomes(installations.map(Struct.get('claim')));
     return (identifier: Installation['identifier']) => Array.findFirst(claims, ({ prefixes }) => prefixes.some((prefix) => identifier.startsWith(prefix)));
 };
+
 const withClaims = (applications: readonly Identified[], claimants: readonly Pick<Installation, 'claim'>[]) => {
     const claimedBy = claimant(claimants);
     return applications.map((application) => ({ ...application, drivenBy: claimedBy(application.identifier) }));
 };
+
 const toListing = (source: typeof Installation.Listing.Type, listed: readonly Identified[], unlisted: readonly Identified[]) => {
     const entries = withClaims(Array.unionWith(listed, unlisted, sameBundle), [...source.installations, ...unlisted]);
     return { source, listed, unlisted, entries, byBundle: Record.fromIterableBy(entries, hrefOf) };
 };
+
 const lookup = Effect.fnUntraced(function* <E, R>({
     applications,
     query,
@@ -89,6 +94,7 @@ const lookup = Effect.fnUntraced(function* <E, R>({
               },
           });
 });
+
 const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
     identify = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() }))),
 }: { readonly identify?: ((offered: readonly Installation[]) => Effect.Effect<readonly Identified[], E, R>) | undefined } = {}) {
@@ -182,9 +188,9 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class ApplicationCatalog extends Context.Service<ApplicationCatalog>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog', { make }) {
-    static readonly layer = <E extends Error = never, R = never>(...args: Parameters<typeof make<E, R>>) => Layer.effect(ApplicationCatalog, make(...args));
     static readonly Location = Location;
     static readonly Application = Application;
+    static readonly layer = <E extends Error = never, R = never>(...args: Parameters<typeof make<E, R>>) => Layer.effect(ApplicationCatalog, make(...args));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

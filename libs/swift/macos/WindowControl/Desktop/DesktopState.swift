@@ -198,11 +198,11 @@ struct DesktopState: Equatable, Sendable {
 
     // --- [DISPLAYS]
 
-    var activeDisplay: Display? { activeDisplayID.flatMap(display(id:)) ?? displays.first(where: \.isMain) ?? displays.first }
+    var activeDisplay: Display? { activeDisplayID.flatMap(display(id:)) ?? displays.first { $0.isMain && $0.isUsable } ?? displays.first(where: \.isUsable) }
     var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } }
 
-    func display(id: Display.ID) -> Display? { displays[id: id] }
-    func display(uuid: UUID) -> Display? { displays[uuid: uuid] }
+    func display(id: Display.ID) -> Display? { displays.first { $0.id == id && $0.isUsable } }
+    func display(uuid: UUID) -> Display? { displays.first { $0.uuid == uuid && $0.isUsable } }
     func display(containing point: CGPoint) -> Display? { displays.display(at: point) ?? activeDisplay }
     func display(for window: WindowSnapshot) -> Display? { display(id: window.displayID) ?? displays.display(holding: window.frame) ?? activeDisplay }
     func surfaceKey(for display: Display) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
@@ -251,7 +251,9 @@ struct DesktopState: Equatable, Sendable {
         }
     }
 
-    private func firstWindow(where predicate: (WindowSnapshot) -> Bool) -> WindowSnapshot? { projectedWindows(where: predicate).min { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder } }
+    private func firstWindow(where predicate: (WindowSnapshot) -> Bool) -> WindowSnapshot? {
+        projectedWindows(where: predicate).min { lhs, rhs in (lhs.stackingOrder, lhs.mruRank, lhs.id) < (rhs.stackingOrder, rhs.mruRank, rhs.id) }
+    }
 
     // --- [SUBSCRIPTIONS]
 
@@ -273,9 +275,14 @@ struct DesktopState: Equatable, Sendable {
     // --- [EVENTS]
 
     mutating func reduce(_ event: DesktopEvent) -> [DesktopEffect] {
+        let previous = workspacePlacementRevision
+        let effects = begin(event)
+        return effects + (previous == workspacePlacementRevision ? [] : pendingWorkspacePlacement.map { plan in placeWorkspaceLayout(plan.layout) } ?? [])
+    }
+
+    mutating func begin(_ event: DesktopEvent) -> [DesktopEffect] {
         let effects = perform(event)
         interactionMode = event.changesSwitcherInventory ? refreshedSwitcher : interactionMode
-        layoutWorkspaces.merge(layoutWorkspaces.filter { key, workspace in workspace.stripMotion != nil && !isWorkspaceVisible(key) }.mapValues(\.settled)) { _, settled in settled }
         return effects
     }
 
@@ -314,10 +321,10 @@ struct DesktopState: Equatable, Sendable {
     }
 
     private mutating func reconfigure(_ next: WindowSettings) -> [DesktopEffect] {
-        let previous = exchange(&settings, with: next)
+        let previous = settings
         let (prior, policy) = (previous.policy, next.policy)
         func changed<Value: Equatable>(_ choice: KeyPath<DesktopPolicy, Value>) -> Bool { prior[keyPath: choice] != policy[keyPath: choice] }
-        let relayouts = changed(\.maximumTileStack) || changed(\.stripLayout) || changed(\.defaultLayoutMode) || changed(\.padding) || previous.zones != zones
+        let relayouts = changed(\.maximumTileStack) || changed(\.stripLayout) || changed(\.defaultLayoutMode) || changed(\.padding) || changed(\.minimumWindowSize) || previous.zones != next.zones
         let redraws =
             changed(\.radialSlotCount) || changed(\.radialMetrics) || changed(\.radialSlotCommands) || changed(\.radialCenterCommand) || changed(\.lockRadialMenuToCenter)
             || changed(\.radialPlacements) || changed(\.radialCommit) || previous.overlays.radial != next.overlays.radial
@@ -326,9 +333,12 @@ struct DesktopState: Equatable, Sendable {
             switch interactionMode {
             case .radial where redraws: cancelRadial()
             case .swiping where relayouts || regestures || changed(\.stripDynamics): cancelStripSwipe()
-            case .dragging(let session) where relayouts || previous.input.eventTap.drag != next.input.eventTap.drag: cancelDrag(session)
+            case .dragging(let session) where relayouts || changed(\.cooperativeResizeTolerance) || changed(\.trackingFrameWrite) || previous.input.eventTap.drag != next.input.eventTap.drag:
+                cancelDrag(session)
             default: []
             }
+        settings = next
+        layoutWorkspaces = changed(\.stripDynamics) && !relayouts ? layoutWorkspaces.mapValues(\.settled) : layoutWorkspaces
         activeGesture = regestures ? nil : activeGesture
         hover = changed(\.hoverFocus) ? HoveredWindow() : hover
         let affected = relayouts ? Array(layoutWorkspaces.keys) : []
@@ -386,9 +396,9 @@ struct DesktopState: Equatable, Sendable {
     private mutating func steer(_ gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         switch (gesture.phase, activeGesture) {
         case (.began, nil): begin(gesture)
-        case (.changed, let start?) where start.session.matches(gesture.session), (.ended, let start?) where start.session.matches(gesture.session),
-            (.cancelled, let start?) where start.session.matches(gesture.session):
-            proceed(with: gesture, from: start)
+        case (.changed, let start?), (.ended, let start?), (.cancelled, let start?):
+            start.deviceID == gesture.deviceID && start.session.matches(gesture.session) && start.session.inputRevision == gesture.session.inputRevision
+                && start.session.recognitionRevision == gesture.session.recognitionRevision ? proceed(with: gesture, from: start) : []
         default: []
         }
     }
@@ -414,10 +424,15 @@ struct DesktopState: Equatable, Sendable {
         return switch (interactionMode, gesture.phase, start.session.decision) {
         case (.radial(let session), _, _): steerRadial(session, with: gesture)
         case (.swiping(let swipe), _, _): steerStrip(swipe, with: gesture)
-        case (.idle, .ended, .binding(_, .execute(let command), let origin)), (.idle, .ended, .binding(_, .stripViewport(let command?), let origin)):
-            execute(command, on: origin.target.flatMap(current), shiftHeld: origin.shiftHeld, sequenceOrigin: origin.sequenceOrigin)
+        case (.idle, .ended, .binding(_, .execute(let command), let origin)), (.idle, .ended, .binding(_, .stripViewport(let command?), let origin)): commit(command, from: origin)
         default: []
         }
+    }
+
+    private mutating func commit(_ command: WindowCommand, from origin: TrackpadGestureEvent.Origin) -> [DesktopEffect] {
+        let retained = origin.display.map { display in self.display(id: display.id) == display && !display.isRetired && surfaceKey(for: display) == origin.surface } ?? true
+        let recipient = origin.target.flatMap { target in current(target).flatMap { live in (live.displayID, live.spaceID) == (target.displayID, target.spaceID) ? live : nil } }
+        return retained ? execute(command, on: recipient, shiftHeld: origin.shiftHeld, sequenceOrigin: origin.sequenceOrigin) : []
     }
 
     mutating func interruptInput() -> [DesktopEffect] {

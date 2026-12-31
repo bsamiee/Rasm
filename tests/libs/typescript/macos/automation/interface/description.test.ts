@@ -6,27 +6,31 @@ import { Array, Cause, Effect, HashMap, Order, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeLocator = Schema.encodeSync(InterfaceDescription.LocatorPath);
 const decodeTree = Schema.decodeUnknownSync(InterfaceTree);
+const encodeLocator = Schema.encodeSync(InterfaceDescription.LocatorPath);
 const encodeTree = Schema.encodeSync(InterfaceTree);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TOOLBAR = [['toolbar', 'tool']] as const;
-const CHOICE = Array.append(TOOLBAR, ['choice', 'tool'] as const);
-const SELECT = Array.append(TOOLBAR, ['tool', 'select'] as const);
-const PEN = Array.append(TOOLBAR, ['tool', 'pen'] as const);
-const HAND = Array.append(TOOLBAR, ['tool', 'hand'] as const);
-const CANVAS = Array.append(TOOLBAR, ['region', 'canvas'] as const);
-const PANEL = [['panel', 'options']] as const;
+const HOLDING = ['rectangle-2'];
 const MENU = [['menu', 'document']] as const;
 const FILE = Array.append(MENU, ['action', 'new'] as const);
-const HOLDING = ['rectangle-2'];
+const PANEL = [['panel', 'options']] as const;
+const TOOLBAR = [['toolbar', 'tool']] as const;
+const CANVAS = Array.append(TOOLBAR, ['region', 'canvas'] as const);
+const CHOICE = Array.append(TOOLBAR, ['choice', 'tool'] as const);
+const HAND = Array.append(TOOLBAR, ['tool', 'hand'] as const);
+const PEN = Array.append(TOOLBAR, ['tool', 'pen'] as const);
+const SELECT = Array.append(TOOLBAR, ['tool', 'select'] as const);
+
 const interning = (refs: HashMap.HashMap<string, number>) => (locators: readonly string[]) => Effect.succeed(HashMap.filter(refs, (_, locator) => locators.includes(locator)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('InterfaceDescription schema', () => {
+    const choice = { locator: CHOICE, kind: 'choice' } as const;
+    const root = { locator: TOOLBAR, kind: 'toolbar', controls: [] } as const;
+
     it('writes a locator as the role and identifier of each segment, outermost first', () => {
         const json = [
             { key: { identifier: { value: 'tool' } }, role: 'toolbar' },
@@ -35,9 +39,6 @@ describe('InterfaceDescription schema', () => {
         assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(encodeLocator(PEN)), json);
         assert.deepStrictEqual(Schema.decodeSync(InterfaceDescription.LocatorPath)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(json)), PEN);
     });
-
-    const root = { locator: TOOLBAR, kind: 'toolbar', controls: [] } as const;
-    const choice = { locator: CHOICE, kind: 'choice' } as const;
 
     it.each([
         { name: 'a repeated container locator', containers: [root, { locator: structuredClone(TOOLBAR), kind: 'panel', controls: [] }], expected: 'one locator per container, control, and option' },
@@ -91,7 +92,6 @@ describe('InterfaceDescription.compose', () => {
             });
             const refs = HashMap.make([encodeLocator(TOOLBAR), 4_294_967_391], [encodeLocator(CHOICE), 4_294_967_406], [encodeLocator(PEN), 4_294_967_427], [encodeLocator(PANEL), 4_294_967_453]);
             const { model, sourcePaths } = yield* InterfaceDescription.compose(accessible, description, interning(refs));
-
             assert.deepStrictEqual(encodeTree(model), {
                 sequence: 13,
                 elements: [

@@ -1,3 +1,5 @@
+internal import AsyncAlgorithms
+internal import Concurrency
 internal import CustomDump
 internal import Dispatch
 internal import Synchronization
@@ -9,54 +11,121 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class PressureSource: Sendable {
-    let level = Mutex(MemoryPressure.normal)
+    let level = Mutex<MemoryPressure?>(.normal)
+    let readings = Recorded<MemoryPressure?>()
+    let reports = Recorded<@Sendable (DispatchSource.MemoryPressureEvent) -> Void>()
     let ended = Atomic(0)
-    private let reports = Recorded<@Sendable (DispatchSource.MemoryPressureEvent) -> Void>()
+    let installed = Deferred<Void, Never>()
 
     var levels: some AsyncSequence<MemoryPressure, Never> & Sendable {
         MemoryPressure.levels(
             observing: { [self] report in
                 reports.append(report)
-                report([])
+                installed.resolve()
                 return Registration { [self] in _ = ended.add(1, ordering: .relaxed) }
-            }, { [self] in level.withLock(\.self) })
+            },
+            { [weak self] in
+                let sample = self?.level.withLock(\.self)
+                self?.readings.append(sample)
+                return sample
+            })
     }
-
-    func report(_ event: DispatchSource.MemoryPressureEvent) { reports.elements.forEach { report in report(event) } }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct MemoryPressureTests {
-    @Test func aSlowReaderGetsEveryReportInOrder() async {
-        let source = PressureSource()
-        var levels = source.levels.makeAsyncIterator()
-        let opening = await levels.next(isolation: #isolation)
-        source.report(.critical)
-        source.report(.normal)
-        let reported = [await levels.next(isolation: #isolation), await levels.next(isolation: #isolation)]
-        expectNoDifference([opening] + reported, [.normal, .critical, .normal])
+    private let source = PressureSource()
+
+    @Test func readersShareOneSourceAndOneSettlementButOpenIndependently() async throws {
+        let levels = source.levels
+        #expect(source.reports.elements.isEmpty)
+        do {
+            var first = levels.makeAsyncIterator()
+            let report = try #require(source.reports.elements.first)
+            #expect(source.readings.elements.isEmpty)
+            report([])
+            source.level.withLock { level in level = .warning }
+            var second = levels.makeAsyncIterator()
+            #expect(source.reports.elements.count == 1)
+            report(.critical)
+            report(.normal)
+            report([.normal, .warning])
+            let openings = [await first.next(isolation: #isolation), await second.next(isolation: #isolation)]
+            expectNoDifference(openings, [.normal, .warning])
+            let expected: [MemoryPressure] = [.critical, .normal, .normal, .warning, .warning]
+            await expected.async.forEach { level in
+                #expect(await first.next(isolation: #isolation) == level)
+                #expect(await second.next(isolation: #isolation) == level)
+            }
+            expectNoDifference(source.readings.elements, [.normal, .warning, .warning])
+        }
+        #expect(source.ended.load(ordering: .relaxed) == 1)
+        extendLifetime(levels)
     }
 
-    @Test func levelsReportedTogetherEndWithTheOneInForce() async {
-        let source = PressureSource()
-        var levels = source.levels.makeAsyncIterator()
-        _ = await levels.next(isolation: #isolation)
-        source.level.withLock { level in level = .warning }
-        source.report([.normal, .critical])
-        let reported = [await levels.next(isolation: #isolation), await levels.next(isolation: #isolation), await levels.next(isolation: #isolation)]
-        expectNoDifference(reported, [.normal, .critical, .warning])
+    @Test func aStalledReaderKeepsTheFirstOccurrenceOfEachLevelAndTheReturn() async throws {
+        let levels = source.levels
+        var survivor = levels.makeAsyncIterator()
+        let opened = Deferred<Void, Never>()
+        async let first = levels.first { level in
+            opened.resolve()
+            return level == .critical
+        }
+        let report = try #require(source.reports.elements.first)
+        report([])
+        #expect(await survivor.next(isolation: #isolation) == .normal)
+        try await opened.value()
+        report(.critical)
+        let settled = await first
+        #expect(settled == .critical)
+        #expect(source.ended.load(ordering: .relaxed) == 0)
+        (0..<100).forEach { _ in report(.critical) }
+        report(.normal)
+        report(.warning)
+        report(.normal)
+        await [MemoryPressure.critical, .normal, .warning, .normal].async.forEach { level in #expect(await survivor.next(isolation: #isolation) == level) }
     }
 
-    @Test func aReaderThatLeavesEndsItsOwnSourceAlone() async {
-        let source = PressureSource()
+    @Test(arguments: [[], [DispatchSource.MemoryPressureEvent()]]) func cancellationRetiresTheLastSourceAndRejectsItsLateReports(opening: [DispatchSource.MemoryPressureEvent]) async throws {
+        let levels = source.levels
+        let reading = Task { await levels.first { $0 == .critical } }
+        defer {
+            reading.cancel()
+            _ = await reading.value
+        }
+        try await source.installed.value()
+        let stale = try #require(source.reports.elements.first)
+        opening.forEach(stale)
+        reading.cancel()
+        #expect(await reading.value == nil)
+        #expect(source.ended.load(ordering: .relaxed) == 1)
+        source.level.withLock { level in level = nil }
+        var current = levels.makeAsyncIterator()
+        #expect(source.reports.elements.count == 2)
+        let report = try #require(source.reports.elements.last)
+        stale([])
+        stale([.warning, .critical])
+        report(.normal)
+        report([])
+        #expect(await current.next(isolation: #isolation) == .normal)
+        expectNoDifference(source.readings.elements, opening.isEmpty ? [nil] : [.normal, nil])
+    }
+
+    @Test func separateSequencesOwnSeparateRegistrations() async throws {
         var staying = source.levels.makeAsyncIterator()
-        var leaving = Optional(source.levels.makeAsyncIterator())
-        let openings = [await staying.next(isolation: #isolation), await leaving?.next(isolation: #isolation)]
-        leaving = nil
-        let ended = source.ended.load(ordering: .relaxed)
-        source.report(.critical)
-        let next = await staying.next(isolation: #isolation)
-        #expect((openings, ended, next) == ([.normal, .normal], 1, .critical))
+        do {
+            var leaving = source.levels.makeAsyncIterator()
+            let reports = source.reports.elements
+            try #require(reports.count == 2)
+            reports.forEach { report in report([]) }
+            #expect(await leaving.next(isolation: #isolation) == .normal)
+            #expect(await staying.next(isolation: #isolation) == .normal)
+            reports[1](.warning)
+            reports[0](.critical)
+            #expect(await leaving.next(isolation: #isolation) == .warning)
+        }
+        #expect(source.ended.load(ordering: .relaxed) == 1)
+        #expect(await staying.next(isolation: #isolation) == .critical)
     }
 }

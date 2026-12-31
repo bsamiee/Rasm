@@ -46,13 +46,14 @@ extension ParticleSystem {
     }
 
     public var drivers: EffectDriver {
-        let parts: [[EffectDriver]] = [sources.map(\.drivers), forces.map(\.drivers), looks.map(\.drivers), [pictures.drivers, pointer?.drivers ?? []]]
-        let asked = EffectDriver(parts.joined())
+        let asked: EffectDriver = [sources.drivers, forces.drivers, looks.drivers, pictures.drivers, pointer?.drivers ?? []]
         let touched: EffectDriver = pointer == nil ? [] : [.hover, .drag]
         return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
     }
 
-    public var authoredColors: [EffectColor] { Array(looks.compactMap(\.colors).joined().joined()) }
+    public var authoredColors: [EffectColor] {
+        sources.authoredColors + forces.authoredColors + looks.authoredColors + pictures.authoredColors + (pointer?.authoredColors ?? [])
+    }
 
     private var hasGrid: Bool { sources.contains { source in source.type == simulation_particle_grid_source.number } }
 

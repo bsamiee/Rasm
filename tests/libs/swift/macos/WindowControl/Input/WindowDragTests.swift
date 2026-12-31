@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Clocks
 internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
@@ -41,11 +42,7 @@ internal import WindowServer
     }
 
     private func hovers(_ double: TapDouble? = nil, during work: () throws -> Void) async rethrows -> [DragHoverEvent] {
-        let events = (double ?? self.double).events
-        let stream = events.stream()
-        try work()
-        events.finish()
-        return await Array(stream).compactMap { event in event[case: \.dragHover] }
+        try await (double ?? self.double).events.delivered(during: work).compactMap { event in event[case: \.dragHover] }
     }
 
     // --- [ROUTING]
@@ -94,10 +91,12 @@ internal import WindowServer
     @Test func speedIsThatOfTheHandAndEndsWithItsMovement() async throws {
         let stream = double.events.stream()
         _ = try drag(from: CGPoint(x: 300, y: 110), through: CGPoint(x: 310, y: 110))
-        try double.deliver(.mouse(.leftMouseDragged, at: CGPoint(x: 420, y: 110)), after: .milliseconds(30))
+        let movement = double.now + .milliseconds(30)
+        try double.deliver(.mouse(.leftMouseDragged, at: CGPoint(x: 420, y: 110)), after: .milliseconds(60), stamped: movement)
         double.wakes.resolve()
         let hovers = await Array(stream.compactMap { event in event[case: \.dragHover] }.prefix(4))
-        expectNoDifference(hovers.map { hover in hover.velocity.dx > 0 }, [false, false, true, false])
+        expectNoDifference(hovers.map(\.velocity.dy), [0, 0, 0, 0])
+        expectNoDifference(hovers.map { hover in hover.velocity.dx.rounded() }, [0, 0, 3_871, 0])
         expectNoDifference(hovers.last?.cursor, CGPoint(x: 420, y: 110))
     }
 
@@ -116,7 +115,7 @@ internal import WindowServer
 
     @Test(arguments: [true, false]) func aDragNearTheTopOfAWindowCountsOnceTheWindowFollows(follows: Bool) {
         var (confirmation, reads) = (DragConfirmation(), 0)
-        let start = ContinuousClock.now
+        let start = AnyClock(HeldClock()).now
         let steps: [(phase: GesturePhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
         let admitted = steps.flatMap { phase, milliseconds in
             let hover = DragHoverEvent(grip: DragGrip(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 500, y: 110), phase: phase)

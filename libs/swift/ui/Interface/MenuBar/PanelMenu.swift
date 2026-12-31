@@ -8,7 +8,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct MenuMetrics: Equatable, Sendable {
-    public var rowInsets: EdgeInsets = .init(top: 2, leading: 14, bottom: 2, trailing: 14)
+    public var rowInsets: EdgeInsets = .init(top: 2, leading: 10, bottom: 2, trailing: 10)
     public var rowHeight: CGFloat = 22
     public var highlightInset: CGFloat = 6
     public var sectionSpacing: CGFloat = 4
@@ -24,6 +24,7 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dismissPanel) private var dismissPanel
+    @Environment(\.panelPresentation) private var presentation
     @Environment(\.panelPin) private var pin
     @Environment(MenuTracking.self) private var menu: MenuTracking?
 
@@ -40,9 +41,11 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
         } label: {
             configuration.label
         }.buttonStyle(MenuRowSurface(highlight: flash == nil ? highlight : nil, row: row, tracking: tracking)).preference(key: MenuRowsKey.self, value: isEnabled ? [row] : []).id(row)
-            .accessibilityFocused($isSpoken).onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(of: isEnabled && tracking.chosen == row) { _, isChosen in
-                isChosen ? run(configuration, in: tracking) : withdraw(from: tracking)
-            }.onDisappear { withdraw(from: tracking) }
+            .accessibilityFocused($isSpoken).onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(
+                of: isEnabled && presentation?.wrappedValue != false && tracking.chosen == row
+            ) { _, isChosen in isChosen ? run(configuration, in: tracking) : withdraw(from: tracking) }.onChange(of: dismissPanel?.presentationID) { withdraw(from: tracking) }.onDisappear {
+                withdraw(from: tracking)
+            }
         switch menu {
         case nil: button
         case .some: button.focusable(false)
@@ -54,8 +57,9 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
         withAnimation(theme.motion.animation(.custom(theme.menu.flash), policy: motionPolicy, fallback: .cut)) {
             flash = choice
         } completion: {
-            switch tracking.chosen {
-            case row? where flash == choice: perform(configuration, in: tracking)
+            switch flash {
+            case choice? where tracking.chosen == row && presentation?.wrappedValue != false: perform(configuration, in: tracking)
+            case choice?: withdraw(from: tracking)
             case .some, nil: ()
             }
         }
@@ -83,56 +87,55 @@ public struct MenuFormStyle: FormStyle {
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.panelAvailableSize) private var available
     @Environment(\.panelPresentation) private var presentation
+    @Environment(\.dismissPanel) private var dismissPanel
 
     @State private var tracking = MenuTracking()
+    @State private var position = ScrollPosition(idType: UUID.self)
 
     @FocusState private var isFocused: Bool
 
     public func makeBody(configuration: Configuration) -> some View {
         let (menu, insets) = (theme.menu, theme.menu.rowInsets)
         let outsets = EdgeInsets(top: -insets.top, leading: -insets.leading, bottom: -insets.bottom, trailing: -insets.trailing)
-        ScrollViewReader { viewport in
-            ScrollView {
-                Group(sections: configuration.content.environment(tracking).environment(\.menuRowOutsets, outsets)) { sections in
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(sections) { section in
-                            section.id == sections.first?.id
-                                ? nil
-                                : Rectangle().fill(theme.colors.borderSubtle).frame(height: hairline).padding(insets.replacing([.top: menu.sectionSpacing, .bottom: menu.sectionSpacing]))
-                                    .accessibilityHidden(true)
-                            section.header.isEmpty
-                                ? nil
-                                : HStack { section.header }.textRole(.body).fontWeight(.semibold).foregroundStyle(.theme(.secondary)).accessibilityElement(children: .combine).accessibilityAddTraits(
-                                    .isHeader
-                                ).modifier(MenuRowFrame(insets: insets))
-                            ForEach(section.content) { row in row.modifier(MenuRowFrame(insets: insets.replacing(row.containerValues.rowInsets))) }
-                            section.footer.isEmpty ? nil : HStack { section.footer }.textRole(.footnote).foregroundStyle(.theme(.secondary)).modifier(MenuRowFrame(insets: insets))
-                        }
-                    }.padding(.vertical, menu.edgeSpacing)
-                }
-            }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(trigger: presentation?.wrappedValue).fittedScrollHeight(maxHeight: available?.height).onChange(of: tracking.reached) { _, row in
-                switch row {
-                case let id?: viewport.scrollTo(id)
-                case nil: ()
-                }
+        ScrollView {
+            Group(sections: configuration.content.environment(tracking).environment(\.menuRowOutsets, outsets)) { sections in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections) { section in
+                        section.id == sections.first?.id
+                            ? nil
+                            : Rectangle().fill(theme.colors.borderSubtle).frame(height: hairline).padding(insets.replacing([.top: menu.sectionSpacing, .bottom: menu.sectionSpacing]))
+                                .accessibilityHidden(true)
+                        section.header.isEmpty
+                            ? nil
+                            : HStack { section.header }.textRole(.body).fontWeight(.semibold).foregroundStyle(.theme(.secondary)).accessibilityElement(children: .combine).accessibilityAddTraits(
+                                .isHeader
+                            ).modifier(MenuRowFrame(insets: insets))
+                        ForEach(section.content) { row in row.modifier(MenuRowFrame(insets: insets.replacing(row.containerValues.rowInsets))) }
+                        section.footer.isEmpty ? nil : HStack { section.footer }.textRole(.footnote).foregroundStyle(.theme(.secondary)).modifier(MenuRowFrame(insets: insets))
+                    }
+                }.scrollTargetLayout().padding(.vertical, menu.edgeSpacing)
             }
-        }.background {
-            SwiftUI.Color.clear.focusable().focused($isFocused).focusEffectDisabled().onRovingMoveCommand(axes: .vertical) { delta in tracking.step(delta, boundary: boundary) }.onKeyPress(
-                keys: [.return, .space], phases: .down
-            ) { press in press.heldModifiers.isEmpty && tracking.choose(tracking.highlighted) ? .handled : .ignored }.accessibilityHidden(true)
-        }.defaultFocus($isFocused, true).onPreferenceChange(MenuRowsKey.self) { rows in tracking.show(rows) }.onChange(of: presentation?.wrappedValue) { tracking.reset() }
+        }.scrollPosition($position).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(trigger: presentation?.wrappedValue).fittedScrollHeight(maxHeight: available?.height).onChange(
+            of: tracking.reached
+        ) { _, row in $position.commit(row.map { ScrollPosition(id: $0) } ?? position) }.background {
+            SwiftUI.Color.clear.focusable(interactions: .edit).focused($isFocused).focusEffectDisabled().onRovingMoveCommand(axes: .vertical) { delta in tracking.step(delta, boundary: boundary) }
+                .onKeyPress(keys: [.return, .space], phases: .down) { press in press.heldModifiers.isEmpty && tracking.choose(tracking.highlighted) ? .handled : .ignored }.accessibilityHidden(true)
+        }.defaultFocus($isFocused, true).onPreferenceChange(MenuRowsKey.self) { rows in tracking.show(rows) }.onChange(of: presentation?.wrappedValue) { tracking.reset() }.onChange(
+            of: dismissPanel?.presentationID
+        ) { tracking.reset() }
     }
 }
 
 @MainActor @Observable final class MenuTracking {
-    private(set) var rows: [UUID] = []
+    private var commands: [UUID]?
+    var rows: [UUID] { commands ?? [] }
     private(set) var highlighted: UUID?
     private(set) var reached: UUID?
     private(set) var chosen: UUID?
 
     func show(_ rows: [UUID]) {
         func retained(_ row: UUID?) -> UUID? { row.flatMap { rows.contains($0) ? $0 : nil } }
-        self.rows = rows
+        commands = rows
         (highlighted, reached, chosen) = (retained(highlighted), retained(reached), retained(chosen))
     }
 
@@ -159,12 +162,12 @@ public struct MenuFormStyle: FormStyle {
     }
 
     @discardableResult func choose(_ row: UUID?) -> Bool {
-        chosen = chosen ?? row
-        return row != nil
+        let eligible = row.flatMap { row in commands?.contains(row) == false ? nil : row }
+        chosen = chosen ?? eligible
+        return eligible != nil
     }
 
-    func finish() { chosen = nil }
-    func finish(_ row: UUID) { chosen = chosen == row ? nil : chosen }
+    func finish(_ row: UUID? = nil) { chosen = row == nil || chosen == row ? nil : chosen }
     func reset() { (highlighted, reached, chosen) = (nil, nil, nil) }
 }
 

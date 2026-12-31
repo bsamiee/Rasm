@@ -35,7 +35,7 @@ extension ChartChannel {
 extension ChartChannel {
     func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> SIMD4<Float>? {
         let (number, answer) = (try await column.reader(using: pointer.ring), scale?.answer(in: pointer.context))
-        return { row in number(row).flatMap { value in answer.map { answer in answer(Float(value)) } ?? SIMD4(repeating: Float(value)) } }
+        return { row in number(row, 0).flatMap { value in answer.map { answer in answer(Float(value)) } ?? SIMD4(repeating: Float(value)) } }
     }
 }
 
@@ -64,8 +64,9 @@ extension ChartRows {
     func joined(by others: ChartColumn...) -> Self {
         let read: [ChartColumn] = columns + channels.map(\.column) + others
         let first: Int = read.map(\.firstRow).max() ?? 0
-        let ends: [Int] = read.compactMap { column in column.count.map { count in column.firstRow + count } } + [count].compacted().map { count in first + count }
-        return sliced(to: first..<max(first, ends.min() ?? first + 1))
+        let end = read.compactMap { column in column.count.map { count in column.firstRow + count } }.min()
+        let length = min(count ?? (end == nil ? 1 : Int.max), (end ?? Int.max) - first)
+        return sliced(to: first..<(first + max(0, length)))
     }
 
     func sliced(to rows: Range<Int>) -> Self {
@@ -75,22 +76,27 @@ extension ChartRows {
     }
 
     func spans(since earlier: Self?) -> [(current: Self, earlier: Self)] {
-        let (current, prior) = (joined(), earlier?.joined() ?? joined())
-        let ends = [current.range, prior.range].flatMap { rows in [rows.lowerBound, rows.upperBound] }.sorted()
-        return ends.adjacentPairs().map { first, end in first..<end }.compactMap { rows in
-            let (now, before) = (current.range.clamped(to: rows), prior.range.clamped(to: rows))
-            return now.isEmpty && before.isEmpty ? nil : (current.sliced(to: now), prior.sliced(to: before))
+        let current = joined()
+        let prior = earlier?.joined() ?? current
+        switch current.range {
+        case prior.range: return current.range.isEmpty ? [] : [(current, prior)]
+        default:
+            let ends = [current.range, prior.range].flatMap { rows in [rows.lowerBound, rows.upperBound] }.sorted()
+            return ends.adjacentPairs().compactMap { first, end in
+                let (now, before) = (current.range.clamped(to: first..<end), prior.range.clamped(to: first..<end))
+                return now.isEmpty && before.isEmpty ? nil : (current.sliced(to: now), prior.sliced(to: before))
+            }
         }
     }
 }
 
 extension ChartRows {
-    func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
-        let (ring, origin) = (pointer.ring, pointer.frame.origin)
-        let (left, bottom) = (try await across.reader(using: ring, from: origin.x), try await up.reader(using: ring, from: origin.y))
-        let (right, top) = (try await acrossEnd?.reader(using: ring, from: origin.x) ?? left, try await upEnd?.reader(using: ring, from: origin.y) ?? bottom)
-        return { row in
-            switch (left(row), bottom(row), right(row), top(row)) {
+    func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int, SIMD2<Double>) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
+        let ring = pointer.ring
+        let (left, bottom) = (try await across.reader(using: ring), try await up.reader(using: ring))
+        let (right, top) = (try await acrossEnd?.reader(using: ring) ?? left, try await upEnd?.reader(using: ring) ?? bottom)
+        return { row, origin in
+            switch (left(row, origin.x), bottom(row, origin.y), right(row, origin.x), top(row, origin.y)) {
             case (let x?, let y?, let right?, let top?): (SIMD2(x, y), SIMD2(right, top))
             default: nil
             }
@@ -112,6 +118,7 @@ struct ChartTable {
 
 extension ChartFrame {
     func table(of states: [ChartRows] = [], beside others: [ChartChannel] = [], in context: EffectContext) throws(RenderingError) -> ChartTable {
+        try RenderingError.require(states.allSatisfy { state in UInt32(exactly: state.count ?? 0) != nil }, .parameters)
         let groups = states.map(\.channels)
         let stated = others + groups.joined()
         try RenderingError.require(stated.compactMap(\.scale).allSatisfy { colors in colors.isDrawable && colors.scale.transfer != .ranked }, .parameters)
@@ -128,7 +135,7 @@ extension ChartFrame {
             chart_rows(
                 across: state.across.measured(from: across), up: state.up.measured(from: up), across_end: (state.acrossEnd ?? state.across).measured(from: across),
                 up_end: (state.upEnd ?? state.up).measured(from: up), shape: state.shape.measured(), radius: channels[first], turn: channels[first + 1], color: channels[first + 2],
-                opacity: channels[first + 3], count: UInt32(clamping: state.count ?? 0), anchored: 0)
+                opacity: channels[first + 3], count: UInt32(state.count ?? 0), anchored: 0)
         }
         let (all, places, answers): ([field_knot], [any MTLBuffer], [any MTLBuffer]) = (knots.flatMap(\.self), states.flatMap(\.columns).flatMap(\.buffers), stated.flatMap(\.column.buffers))
         return ChartTable(rows: rows, channels: Array(channels.prefix(others.count)), knots: .array(all.isEmpty ? [field_knot()] : all, accesses: []), buffers: places + answers)

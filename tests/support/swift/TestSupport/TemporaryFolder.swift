@@ -12,8 +12,22 @@ public struct TemporaryFolder: CaseResource {
 
     public static func provide(_ parent: URL, to body: @Sendable (Self) async throws -> Void) async throws {
         let folder = parent.appending(component: String(UInt64.random(in: .min ... .max), radix: 36), directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        try await Result { try await body(Self(url: folder)) }.get { try folder.remove() }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
+        try await Result { try await body(Self(url: folder)) }.get {
+            do throws(FileError) { try folder.remove() } catch .cocoa(CocoaError.fileWriteNoPermission), .cocoa(CocoaError.fileReadNoPermission), .system(.permissionDenied, at: _) {
+                try restoreAccess(to: folder)
+                try folder.remove()
+            }
+        }
+    }
+
+    private static func restoreAccess(to url: URL) throws {
+        switch try url.status(followingLinks: false)?.type {
+        case .directory:
+            try url.localPath.setPermissions(.ownerReadWriteExecute)
+            try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil).forEach(restoreAccess)
+        default: ()
+        }
     }
 
     package static func waitForFile(at url: URL) async throws {
@@ -24,7 +38,7 @@ public struct TemporaryFolder: CaseResource {
     }
 
     static func waitForFile(at url: URL, changes: sending some AsyncSequence) async throws {
-        let found = try await changes.first { _ in try url.contents() != nil }
+        let found = try await changes.first { _ in try url.status() != nil }
         try Task.checkCancellation()
         switch found {
         case .some: ()

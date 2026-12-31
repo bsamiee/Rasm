@@ -1,6 +1,8 @@
+internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
+internal import Synchronization
 internal import TestSupport
 internal import Testing
 
@@ -40,11 +42,8 @@ private struct Activity: ~Copyable, Sendable {
 }
 
 private func script(_ readings: [Result<LoginSession, DesktopError>]) -> @Sendable () async throws(DesktopError) -> LoginSession {
-    let read = Recorded<Void>()
-    return { () async throws(DesktopError) in
-        read.append(())
-        return try readings[min(read.elements.count, readings.count) - 1].get()
-    }
+    let remaining = Mutex(readings[...])
+    return { () async throws(DesktopError) in try remaining.withLock { $0.popFirst() ?? .failure(.cancelled) }.get() }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -70,24 +69,16 @@ struct LoginSessionTests {
     // --- [OBSERVATION]
 
     @Test func aScreenSaverEndsWithItsOwnNewsOrWithAnUnlock() async {
-        let news = AsyncStream<String> { continuation in
-            ["screensaver.didstart", "screensaver.didstart", "screenIsUnlocked", "screensaver.didstop", "screensaver.didstart"].forEach { name in continuation.yield(name) }
-            continuation.finish()
-        }.map { name in Notification.Name("com.apple.\(name)") }
-        let states = await LoginSession.screenSaverChanges(on: news).reduce(into: []) { states, isActive in states.append(isActive) }
+        let news = ["screensaver.didstart", "screensaver.didstart", "screenIsUnlocked", "screensaver.didstop", "screensaver.didstart"]
+        let states = await Array(LoginSession.screenSaverChanges(on: news.map { Notification.Name("com.apple.\($0)") }.async))
         expectNoDifference(states, [true, false, true])
     }
 
     @Test func onlyAnEqualReadingIsLeftOutOfTheChanges() async {
         let secured = LoginSession(onConsole: true, locked: true, asleep: false, secureInput: .init())
         let readings: [Result<LoginSession, DesktopError>] = [.success(awake), .success(locked), .success(locked), .success(secured), .failure(unreadable), .failure(unreadable), .success(secured)]
-        let events = AsyncStream<Void> { continuation in
-            readings.dropFirst().forEach { _ in continuation.yield() }
-            continuation.finish()
-        }
-        let changes = LoginSession.changes(on: events, read: script(readings))
-        let states = await changes.reduce(into: [Result<LoginSession, DesktopError>]()) { states, session in states.append(session) }
-        expectNoDifference(states, [readings[0], readings[1], readings[3], readings[4], readings[5], readings[6]])
+        let states = await Array(LoginSession.changes(on: readings.dropFirst().map { _ in () }.async, read: script(readings)))
+        expectNoDifference(states, [.success(awake), .success(locked), .success(secured), .failure(unreadable), .failure(unreadable), .success(secured)])
     }
 
     // --- [WAKE]
@@ -101,10 +92,7 @@ struct LoginSessionTests {
                 waking: limit, clock: HeldClock.stopped, read: script(readings),
                 observe: {
                     seen.append("observed")
-                    return AsyncStream<Void> { continuation in
-                        readings.forEach { _ in continuation.yield() }
-                        continuation.finish()
-                    }
+                    return readings.map { _ in () }.async
                 }, activate: { Activity(recordedIn: seen) })
         }
         expectNoDifference(settled, outcome)

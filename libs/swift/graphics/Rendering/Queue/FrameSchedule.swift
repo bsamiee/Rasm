@@ -113,12 +113,13 @@ package final class FrameSchedule: Sendable {
 
         mutating func watch() -> Duration? { exchange(&isWatched, with: true) ? nil : deadline.limit }
 
-        mutating func ready() -> [(frame: Frame, outcome: Result<Feedback, RenderingError>)] {
-            let ready = frames.prefix(retiring == 0 ? frames.count : 0).prefix { frame in frame.isPublished && frame.feedback != nil }
-            completed = ready.last?.id ?? completed
+        mutating func ready(after retired: Int) -> [(frame: Frame, outcome: Result<Feedback, RenderingError>)] {
+            retiring -= retired
+            let ready = frames.prefix { frame in retiring == 0 && frame.isPublished && frame.feedback != nil }.map { frame in (frame, frame.outcome(after: fault)) }
+            completed = ready.last?.0.id ?? completed
             retiring += ready.count
-            defer { frames.removeFirst(ready.count) }
-            return ready.map { frame in (frame, frame.outcome(after: fault)) }
+            frames.removeFirst(ready.count)
+            return ready
         }
     }
 
@@ -174,12 +175,11 @@ package final class FrameSchedule: Sendable {
     ) throws(RenderingError) -> GPUCommitMetrics.ID {
         let begun = Result { () throws(RenderingError) in
             try access.check()
-            let now = access.scheduler.elapsed()
             return try state.withLock { held throws(RenderingError) in
                 try held.check()
                 held.last += 1
                 let id = held.last
-                held.deadline.added(id, at: now)
+                held.deadline.added(id, at: access.scheduler.elapsed())
                 let settle: @Sendable (Result<Feedback, RenderingError>) -> Void = { outcome in
                     answer(id, outcome)
                     signal()
@@ -201,12 +201,13 @@ package final class FrameSchedule: Sendable {
         retireReady()
     }
 
-    func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
-        let fault = feedback.error.map { error in Fault(first: id, failure: .submissionFailed(id, error), reason: GPUFault(error)) }
-        let now = access.scheduler.elapsed()
+    func complete(_ id: GPUCommitMetrics.ID, with response: @autoclosure () -> Feedback) {
         state.withLock { held in
             held.frames.firstIndex { frame in frame.id == id && frame.feedback == nil }.map { index -> @Sendable () -> Void in
+                let now = access.scheduler.elapsed()
                 let lost = expire(&held, at: now)
+                let feedback = response()
+                let fault = feedback.error.map { error in Fault(first: id, failure: .submissionFailed(id, error), reason: GPUFault(error)) }
                 let known = held.fault?.reason
                 held.deadline.completed(id, at: now)
                 held.fault = held.fault.map { earlier in fault.map(earlier.joined(by:)) ?? earlier } ?? fault
@@ -239,8 +240,8 @@ package final class FrameSchedule: Sendable {
     }
 
     private func checkDeadline() {
-        let now = access.scheduler.elapsed()
         let (remaining, lost) = state.withLock { held -> (Duration?, (@Sendable () -> Void)?) in
+            let now = access.scheduler.elapsed()
             let lost = expire(&held, at: now)
             switch (held.overdue, held.deadline.verdict(at: now)) {
             case (nil, .waiting(let remaining)): return (remaining, lost)
@@ -256,26 +257,24 @@ package final class FrameSchedule: Sendable {
     // --- [RETIREMENT]
 
     private func retireReady() {
-        let count = settleReady()
-        let joined = state.withLock { held in
-            held.retiring -= count
-            return [held.isIdle || held.fault?.isRecoverable == false ? held.draining.take() : nil, held.isIdle ? held.retirement.take() : nil]
+        var retired = 0
+        var drain: Deferred<Void, RenderingError>?
+        var retirement: Deferred<Void, RenderingError>?
+        while case let ready = state.withLock({ held in
+            let batch = held.ready(after: retired)
+            drain = batch.isEmpty && (held.isIdle || held.fault?.isRecoverable == false) ? held.draining.take() : nil
+            retirement = held.isIdle ? held.retirement.take() : nil
+            return batch
+        }), !ready.isEmpty {
+            retired = ready.count
+            ready.forEach { frame, outcome in
+                frame.answer?(outcome)
+                frame.retire()
+                release(frame.slot)
+            }
         }
-        joined.forEach { interval in interval?.resolve() }
-        switch count {
-        case 0: ()
-        default: retireReady()
-        }
-    }
-
-    private func settleReady() -> Int {
-        let ready = state.withLock { held in held.ready() }
-        ready.forEach { frame, outcome in
-            frame.answer?(outcome)
-            frame.retire()
-            release(frame.slot)
-        }
-        return ready.count
+        drain?.resolve()
+        retirement?.resolve()
     }
 
     func waitForRetirement() async throws(RenderingError) {
@@ -329,7 +328,7 @@ package final class FrameSchedule: Sendable {
     }
 
     func drained() async throws(RenderingError) {
-        let (overdue, draining) = state.withLock { held in (held.overdue, held.join(\.draining)) }
+        let (overdue, draining) = state.withLock { held in (held.overdue, held.overdue == nil && held.fault?.isRecoverable != false ? held.join(\.draining) : nil) }
         try overdue?.raise()
         try await draining?.value()
     }

@@ -21,7 +21,8 @@ public struct PointerTransfer: Equatable, Sendable {
     public func displacement(for counts: SIMD2<Double>, elapsed: Duration?) throws(PointerError) -> SIMD2<Double> {
         let seconds = try elapsed?.forward.secondCount
         let magnitude = try hypot(counts.x, counts.y).finite.rounded(.down)
-        return try counts == .zero ? .zero : counts * pointsPerCount(for: magnitude, correction: correction(over: seconds)).finite
+        let moved = try counts == .zero ? SIMD2<Double>.zero : counts * pointsPerCount(for: magnitude, correction: correction(over: seconds))
+        return try SIMD2(moved.x.finite, moved.y.finite)
     }
 
     func correction(over seconds: Double?) throws(PointerError) -> Double {
@@ -44,6 +45,10 @@ public struct PointerTransfer: Equatable, Sendable {
         let counts = max(1, counts)
         let whole = counts.rounded(.down)
         let fraction = counts - whole
-        return [(whole, (1 - fraction) * whole / counts), (whole + 1, fraction * (whole + 1) / counts)].filter { report in report.1 > 0 }
+        return switch fraction {
+        case 0: [(whole, 1)]
+        case 0..<1: [(whole, (1 - fraction) * whole / counts), (whole + 1, fraction * (whole + 1) / counts)]
+        default: []
+        }
     }
 }

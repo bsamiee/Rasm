@@ -27,19 +27,20 @@ extension ListedRecord {
     }
 
     private static func lane<Value>(_ member: KeyPath<Self, Value>) -> RecordLayout.Field? {
-        let lanes = RecordLayout(measuring: Value.self).isRecord ? [] : layout.lanes(at: member)
-        return Set(lanes.map { lane in lane.parameter?.name }).count == 1 ? lanes.first : nil
+        let lanes = layout.lanes(at: member)
+        let first = lanes.first
+        return lanes.dropFirst().allSatisfy { lane in lane.parameter?.name == first?.parameter?.name } ? first : nil
     }
 }
 
 @MemberwiseInit(.package) public struct RecordParameter: Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
 
-    @MemberwiseInit(.package) public struct Case: Decodable, Equatable, Sendable {
+    @MemberwiseInit(.package) public struct Case: Equatable, Sendable {
         public let name: String
         public let title: String
         public let meaning: String?
-        public let value: Int64
+        public let value: Int128
     }
 
     public let name: String
@@ -54,7 +55,22 @@ extension ListedRecord {
     public let limits: ClosedRange<Double>
     public let usual: ClosedRange<Double>
     public let cases: [Case]
-    @Init(default: false) public let isCombined: Bool
+    @Init(default: nil) package let mask: Int128?
+    @Init(default: nil) package let integerLimits: ClosedRange<Int128>?
+
+    public var isCombined: Bool { mask != nil }
+}
+
+extension RecordParameter.Case: Decodable {
+    private enum Key: String, CodingKey { case name, title, meaning, value }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let row = try decoder.container(keyedBy: Key.self)
+        let stated = try row.decode(JSONValue.self, forKey: .value)
+        try self.init(
+            name: row.decode(forKey: .name), title: row.decode(forKey: .title), meaning: row.decodeIfPresent(String.self, forKey: .meaning),
+            value: DecodingError.require(stated.whole, or: .dataCorruptedError(forKey: .value, in: row, debugDescription: "\(stated.text) is not an integer")))
+    }
 }
 
 extension RecordParameter: Decodable {
@@ -66,20 +82,56 @@ extension RecordParameter: Decodable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let row = try decoder.container(keyedBy: Key.self)
-        func limits(_ least: Key, _ most: Key, within outer: ClosedRange<Double>) throws(any Error) -> ClosedRange<Double> {
-            let ends = try [(least, outer.lowerBound), (most, outer.upperBound)].map { key, missing throws(any Error) in try row.decodeIfPresent(JSONValue.self, forKey: key)?.stated ?? missing }
-            return switch (ends[0], ends[1]) {
-            case (let low, let high) where low <= high: low...high
-            default: throw DecodingError.dataCorruptedError(forKey: most, in: row, debugDescription: "The limits \(ends[0]) and \(ends[1]) are out of order")
+        func endpoint(_ key: Key, default missing: Double) throws(any Error) -> (value: Double, whole: Int128?) {
+            let stated = try row.decodeIfPresent(JSONValue.self, forKey: key) ?? .number(missing)
+            let value = try DecodingError.require(
+                stated.stated.flatMap { value in value.isNaN ? nil : value }, or: .dataCorruptedError(forKey: key, in: row, debugDescription: "\(stated.text) is not a limit"))
+            return (value, stated.whole)
+        }
+        func range<Number: Comparable>(_ low: Number, _ high: Number, at key: Key) throws(any Error) -> ClosedRange<Number> {
+            try DecodingError.require(low <= high, .dataCorruptedError(forKey: key, in: row, debugDescription: "The limits \(low) and \(high) are out of order"))
+            return low...high
+        }
+        let low = try endpoint(.least, default: -.infinity)
+        let high = try endpoint(.most, default: .infinity)
+        let scalar: String = try row.decode(forKey: .scalar, default: "")
+        let whole = scalar.hasPrefix("int") || scalar.hasPrefix("uint")
+        let cases = try row.decode(forKey: .cases, default: [Case]())
+        let mask = try row.decode(forKey: .flags, default: false) ? cases.mask : nil
+        func bounds() throws(any Error) -> ClosedRange<Int128>? {
+            switch (whole, mask) {
+            case (false, nil): return nil
+            default: break
+            }
+            let first = low.whole ?? Int128(exactly: low.value.rounded(.up)) ?? (low.value < 0 ? .min : .max)
+            let last = high.whole ?? Int128(exactly: high.value.rounded(.down)) ?? (high.value < 0 ? .min : .max)
+            switch mask {
+            case nil: return try range(first, last, at: .most)
+            case let mask?:
+                let allowed = try range(max(first, 0), min(last, mask), at: .most)
+                func below(_ limit: Int128) -> Int128 {
+                    let width = Int128.bitWidth - (limit & ~mask).leadingZeroBitCount
+                    return width == 0 ? limit : mask & (limit | ((1 << (width - 1)) - 1))
+                }
+                return try range(mask - below(mask - allowed.lowerBound), below(allowed.upperBound), at: .most)
             }
         }
-        let hard = try limits(.least, .most, within: -.infinity ... .infinity)
-        let scalar: String = try row.decode(forKey: .scalar, default: "")
+        let integers = try bounds()
+        let hard = switch (mask, integers) {
+        case (.some, let bounds?): Double(bounds.lowerBound)...Double(bounds.upperBound)
+        default: try range(low.value, high.value, at: .most)
+        }
+        let usual = try range(endpoint(.usualLeast, default: hard.lowerBound).value, endpoint(.usualMost, default: hard.upperBound).value, at: .usualMost)
+        let code = try row.decode(forKey: .unit, default: parameter_unit.one.rawValue)
+        let unit: parameter_unit =
+            switch parameter_unit(rawValue: code) {
+            case let unit?: unit
+            case nil: throw DecodingError.dataCorruptedError(forKey: .unit, in: row, debugDescription: "Unknown parameter unit \(code)")
+            }
         try self.init(
             name: row.decode(forKey: .path), title: row.decode(forKey: .title), meaning: row.decode(forKey: .meaning, default: ""), subject: row.decodeIfPresent(String.self, forKey: .subject),
-            kind: row.decode(forKey: .kind), unit: parameter_unit(rawValue: row.decode(forKey: .unit, default: parameter_unit_one.rawValue)), code: row.decode(forKey: .code, default: "1"),
-            isWhole: scalar.hasPrefix("int") || scalar.hasPrefix("uint"), isSeed: row.contains(.seed), limits: hard, usual: limits(.usualLeast, .usualMost, within: hard),
-            cases: row.decode(forKey: .cases, default: []), isCombined: row.decode(forKey: .flags, default: false))
+            kind: row.decode(forKey: .kind), unit: unit, code: row.decode(forKey: .code, default: "1"), isWhole: whole, isSeed: row.contains(.seed),
+            limits: hard, usual: usual, cases: cases, mask: mask, integerLimits: integers)
     }
 }
 
@@ -89,14 +141,15 @@ extension RecordParameter {
 
     public var displayUnit: Dimension? {
         switch unit {
-        case parameter_unit_meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
-        case parameter_unit_radian: UnitAngle.degrees
-        case parameter_unit_kelvin: UnitTemperature.celsius
+        case .meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
+        case .radian: UnitAngle.degrees
+        case .kelvin: UnitTemperature.celsius
         default: unit.dimension
         }
     }
 
     public var symbol: String { displayUnit?.symbol ?? (code == "1" ? "" : code) }
+    package var shownStep: Double? { isWhole ? abs(shown(1) - shown(0)) : nil }
 
     public func shown(_ number: Double) -> Double { displayUnit.flatMap { unit in number.isFinite ? measurement(number)?.converted(to: unit).value : nil } ?? number }
     public func shown(_ range: ClosedRange<Double>) -> ClosedRange<Double> { shown(range.lowerBound)...shown(range.upperBound) }
@@ -108,13 +161,16 @@ extension RecordParameter {
 
     public func refusal(of number: Double) -> RenderingError.Refusal? { refusal(of: .number(number), at: name) }
 
-    func refusal(of value: JSONValue, at place: String) -> RenderingError.Refusal? {
+    func refusal(of value: JSONValue, at place: String, row: Int? = nil) -> RenderingError.Refusal? {
         let number = value.double ?? .nan
-        return switch (number.isNaN, isWhole && value.whole == nil, limits.contains(number)) {
-        case (true, _, _): .init(.invalid, at: place, stating: "\(title) is not a number")
-        case (_, true, _): .init(.invalid, at: place, value: number, stating: "\(title) is \(number), and takes a whole number")
-        case (_, _, true): nil
-        default: .init(value, outside: limits, at: place, titled: title)
+        return switch (number.isNaN, value.whole, mask) {
+        case (true, _, _): .init(.invalid, at: place, row: row, stating: "\(title) is not a number")
+        case (_, nil, _) where isWhole || isCombined: .init(.invalid, at: place, row: row, value: number, stating: "\(title) is \(number), and takes a whole number")
+        case (_, let word?, let mask?) where word & ~mask != 0:
+            .init(.unknown, at: place, row: row, value: Double(exactly: word), stating: "\(title) has unknown bits in \(word)")
+        case (_, let word?, _) where integerLimits?.contains(word) == true: nil
+        case _ where integerLimits == nil && limits.contains(number): nil
+        default: .init(value, outside: limits, at: place, titled: title, row: row, integers: integerLimits)
         }
     }
 }

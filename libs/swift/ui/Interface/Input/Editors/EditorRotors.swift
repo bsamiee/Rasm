@@ -1,7 +1,6 @@
 private import Algorithms
 internal import AppKit
 internal import Foundation
-private import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +18,7 @@ private import OrderedCollections
     func rotor(_ rotor: NSAccessibilityCustomRotor, resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
         let kind = rotors.first { entry in entry.rotor === rotor }?.kind
         let (textView, current) = (controller?.textView, parameters.currentItem)
-        let found = kind.flatMap { kind in controller?.landmarks(kind) }.map { landmarks in Array(landmarks) }?.next(
+        let found = kind.flatMap { kind in controller?.landmarks(kind) }?.next(
             after: current?.targetRange.location, length: current?.targetRange.length, label: current?.customLabel, forward: parameters.searchDirection == .next, naming: parameters.filterString
         ) { landmark in landmark.label ?? textView?.accessibilityString(for: landmark.range) ?? "" }
         return found.flatMap { landmark in
@@ -62,14 +61,16 @@ struct EditorLandmark: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [EditorLandmark] {
+extension BidirectionalCollection where Element == EditorLandmark {
     func next(after location: Int?, length: Int? = nil, label: String? = nil, forward: Bool, naming filter: String, text: (Element) -> String) -> Element? {
-        let stops = OrderedSet(self)
         let offset = location ?? NSNotFound
-        let current = length.flatMap { stops.firstIndex(of: Element(range: NSRange(location: offset, length: $0), label: label)) }
-        func matches(_ stop: Element) -> Bool { filter.isEmpty || text(stop).localizedStandardContains(filter) }
-        let place = stops.partitioningIndex { stop in forward ? offset == NSNotFound || stop.range.location > offset : stop.range.location >= offset }
-        let boundary = current.map { index in forward ? index + 1 : index } ?? place
-        return forward ? stops[boundary...].first(where: matches) : stops[..<boundary].last(where: matches)
+        let current = length.map { length in EditorLandmark(range: NSRange(location: offset, length: length), label: label) }
+        func search(_ stops: some Sequence<EditorLandmark>) -> EditorLandmark? {
+            stops.lazy.uniqued().drop { stop in offset != NSNotFound && stop != current && (forward ? stop.range.location <= offset : stop.range.location >= offset) }.first { stop in
+                stop != current && (filter.isEmpty || text(stop).localizedStandardContains(filter))
+            }
+        }
+        return forward ? search(self) : search(reversed())
+
     }
 }

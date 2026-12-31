@@ -9,7 +9,7 @@ internal import TestSupport
 internal import Testing
 internal import UserNotifications
 
-@testable import Relay
+@testable internal import Relay
 @testable internal import RelayWidget
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -104,6 +104,22 @@ struct UsageTests {
         #expect(try notices(100, reset: 61.75, at: 0).first?.name != waiting.first?.name)
     }
 
+    @MainActor @Test func eachExhaustedWindowKeepsItsOwnResetEvenWhenOnlyOneMeterIsShown() throws {
+        let short = try RateLimitWindow(kind: .init(minutes: 300), percent: 100, resetsAt: .testEpoch + 90, observedAt: .testEpoch)
+        let usage = AccountUsage(windows: [try window(100, resetsIn: 600), short], observedAt: .testEpoch)
+        let model = AccountModel(.init(account: try .named("ada"), usage: usage))
+        let notices = AccountNotice.resets(of: [model], at: .testEpoch)
+        expectNoDifference(usage.displayedWindows(at: .testEpoch), [try window(100, resetsIn: 600)])
+        expectNoDifference(notices.map(\.deliversAt), [.testEpoch + 600, .testEpoch + 90])
+        expectNoDifference(notices.map(\.request.content.categoryIdentifier), ["switch", "switch"])
+        model.isActive = true
+        let after = AccountNotice.resets(of: [model], at: .testEpoch + 90)
+        expectNoDifference(after.map(\.name), [try #require(notices.first).name])
+        expectNoDifference(after.map(\.request.content.categoryIdentifier), [""])
+        model.confirmUsage(false)
+        expectNoDifference(AccountNotice.resets(of: [model], at: .testEpoch), [])
+    }
+
     // --- [WIDGET]
 
     @MainActor @Test(arguments: [false, true]) func widgetPromisesAResetForCurrentReadingsAlone(stale: Bool) throws {
@@ -116,6 +132,7 @@ struct UsageTests {
         let resets: [Date] = stale ? [] : [Date.testEpoch.addingTimeInterval(60)]
         expectNoDifference(entries.map(\.date), [Date.testEpoch] + resets)
         let meter = try #require(entries.first?.accounts.first?.meters.first)
+        expectNoDifference(meter.resetsAt, resets.first)
         expectNoDifference([meter.state(at: .testEpoch), meter.state(at: .testEpoch + 60)], stale ? [.previous, .previous] : [.current, .reset])
         expectNoDifference(entries.current(at: .testEpoch).highest?.meter.fraction, stale ? nil : 0.62)
         expectNoDifference(entries.current(at: .testEpoch + 60).highest?.meter.fraction, nil)
@@ -123,24 +140,55 @@ struct UsageTests {
         expectNoDifference(entries.timeline(at: now).map(\.date), [now] + resets)
     }
 
+    @MainActor @Test func retainedMeterShowsItsPreviousValueAfterItsOldReset() throws {
+        let previous = try window(62.9, resetsIn: 60)
+        let earlier = AccountUsage(windows: [previous], observedAt: .testEpoch)
+        let current = AccountUsage(observedAt: .testEpoch + 30).retainingWindows(from: earlier)
+        let model = AccountModel(.init(account: try .named("ada"), usage: current))
+        model.isActive = true
+        let entries = UsageEntry.changes(of: [model])
+        let meter = try #require(entries.first?.accounts.first?.meters.first)
+        expectNoDifference(entries.map(\.date), [.testEpoch + 30])
+        #expect(meter.resetsAt == nil)
+        expectNoDifference(meter.state(at: .testEpoch + 60), .previous)
+        expectNoDifference(meter.fraction.formattedUse(in: .testPOSIX), "62%")
+        expectNoDifference(previous.reading(at: nil, in: .testPOSIX, timeZone: .gmt), "62%")
+    }
+
     @Test(.temporaryFolder) func widgetReadsAFileOfAnEarlierReleaseAndNothingBeforeTheFirst() throws {
         let url = try TemporaryFolder.current.url.appending(path: "usage.json")
         expectNoDifference(try UsageFile(url).entries(), [])
         let stored = #"""
             [{"date":100,"accounts":[{"id":"6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10","service":"Claude","needsSignIn":false,
-              "meters":[{"id":"w","name":"Weekly","fraction":0.5,"isCurrent":true}]}]}]
+              "meters":[{"id":"w","name":"Weekly","fraction":0.5,"isCurrent":true},{"id":"p","name":"Prior","fraction":0.99,"resetsAt":110,"isCurrent":false}]},
+              {"id":"58A9B554-895D-4BC1-98D4-38947779137B","service":"Other","needsSignIn":true,
+              "meters":[{"id":"s","name":"Signed out","fraction":1,"isCurrent":true}]}]},
+             {"date":110,"accounts":[{"id":"6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10","service":"Claude","needsSignIn":false,
+              "meters":[{"id":"w","name":"Weekly","fraction":0.004,"isCurrent":true}]}]},
+             {"date":120,"accounts":[{"id":"6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10","service":"Claude","needsSignIn":false,
+              "meters":[{"id":"w","name":"Weekly","fraction":0,"isCurrent":true}]}]}]
             """#
         try Data(stored.utf8).write(to: url)
         let entries = try UsageFile(url).entries()
-        expectNoDifference(entries.current(at: Date(timeIntervalSinceReferenceDate: 100)).highest?.meter.name, "Weekly")
-        expectNoDifference(entries.current(at: Date(timeIntervalSinceReferenceDate: 99)).accounts, [])
+        let start = Date(timeIntervalSinceReferenceDate: 100)
+        let prior = try #require(entries.first?.accounts.first?.meters.last)
+        expectNoDifference([prior.state(at: start + 9), prior.state(at: start + 10)], [.previous, .reset])
+        expectNoDifference(entries.current(at: start - 1).accounts, [])
+        expectNoDifference(entries.current(at: start).highest?.meter.name, "Weekly")
+        expectNoDifference(entries.timeline(at: start + 9).map(\.date), [start + 9, start + 10, start + 20])
+        let after = entries.timeline(at: start + 10)
+        expectNoDifference(after.map(\.date), [start + 10, start + 20])
+        expectNoDifference(after.map { $0.highest?.meter.fraction.formattedUse(in: .testPOSIX) }, ["<1%", "0%"])
     }
 
     // --- [LIMITS]
 
-    @Test(arguments: [(-0.1, false), (0, true), (100, true), (100.1, false)]) func percentageStaysWithinItsScale(percent: Double, isAccepted: Bool) throws {
-        let refusal = Result { () throws(AccountError) in try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: nil, observedAt: .testEpoch) }[case: \.failure]
-        expectNoDifference(refusal?[case: \.outOfRange]?.percent, isAccepted ? nil : percent)
+    @Test(arguments: [(Double.zero.nextDown, false), (0, true), (100, true), (Double(100).nextUp, false), (.infinity, false), (-.infinity, false), (.nan, false)]) func percentageStaysWithinItsScale(
+        percent: Double, isAccepted: Bool
+    ) {
+        let result = Result { () throws(AccountError) in try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: nil, observedAt: .testEpoch) }
+        expectNoDifference(result[case: \.success]?.percent, isAccepted ? percent : nil)
+        expectNoDifference(result[case: \.failure]?[case: \.outOfRange]?.percent.bitPattern, isAccepted ? nil : percent.bitPattern)
     }
 
     @Test func oneKindReportedTwiceKeepsItsTighterWindow() throws {
@@ -154,7 +202,9 @@ struct UsageTests {
     }
 
     @Test(arguments: [(0.0, "0%"), (0.4, "<1%"), (62.9, "62%"), (100, "100%")]) func percentageRoundsTowardWhatIsLeft(percent: Double, text: String) throws {
-        expectNoDifference(try window(percent, resetsIn: nil).reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), text)
+        let fresh = try window(percent, resetsIn: nil)
+        expectNoDifference(fresh.fraction.formattedUse(in: .testPOSIX), text)
+        expectNoDifference(fresh.reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), text)
         expectNoDifference(try window(percent, resetsIn: -5).reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), "Reset")
     }
 

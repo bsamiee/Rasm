@@ -226,10 +226,12 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         columns[id: column.id] == nil ? rearranging(activating: column.id) { columns in columns.insert(column, at: min(max(index ?? viewport.activeColumnIndex + 1, 0), columns.count)) } : self
     }
 
+    package func destinationIndex(offsetBy offset: Int) -> Int { columns.clampedIndex(viewport.activeColumnIndex + min(max(-columns.count, offset), columns.count)) }
+
     public func movingActiveColumn(by offset: Int) -> Self {
         let source = viewport.activeColumnIndex
-        let destination = columns.clampedIndex(source + min(max(-columns.count, offset), columns.count))
-        return columns.isEmpty ? self : rearranging { columns in columns.insert(columns.remove(at: source), at: destination) }
+        let destination = destinationIndex(offsetBy: offset)
+        return source == destination ? self : rearranging { columns in columns.insert(columns.remove(at: source), at: destination) }
     }
 
     // --- [MEMBERS]

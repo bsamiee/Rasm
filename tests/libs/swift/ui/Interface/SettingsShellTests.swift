@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
-internal import Concurrency
 internal import Foundation
 internal import Interface
 internal import Observation
@@ -63,8 +62,7 @@ private struct Shell: View {
                 window.setContentSize(size)
                 window.layoutIfNeeded()
                 let rendered = Observations { catalog.width == size.width && catalog.showsSelection }
-                let ready = await Task.withDeadline(in: .seconds(5)) { await rendered.contains(true) }
-                try #require(ready == true, "\(mutation) mounted \(catalog.mounted.values) at \(String(describing: catalog.width))")
+                try #require(await rendered.contains(true), "\(mutation) mounted \(catalog.mounted.values) at \(String(describing: catalog.width))")
                 window.layoutIfNeeded()
                 let sidebar = table(in: host)
                 let rows = sidebar?.numberOfRows ?? 0

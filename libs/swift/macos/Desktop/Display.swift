@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 public import CasePaths
 internal import ColorSync
@@ -122,12 +123,13 @@ public import Tagged
         }
 
         fileprivate init(measuring id: ID, attachment: UUID?) {
-            let (raw, bounds, pixels) = (id.rawValue, id.bounds, id.pixelSize)
+            let (raw, bounds, mode) = (id.rawValue, id.bounds, id.mode)
+            let pixels = mode?.pixelSize ?? id.pixelSize
             let (vendor, serial, source) = (CGDisplayVendorNumber(raw), CGDisplaySerialNumber(raw), CGDisplayMirrorsDisplay(raw))
             self.init(
                 id: id, bounds: bounds, uuid: id.registration, scale: pixels.scale(across: bounds.width), pixelSize: pixels, rotation: CGDisplayRotation(raw), isMain: CGDisplayIsMain(raw) != 0,
                 isBuiltIn: CGDisplayIsBuiltin(raw) != 0, isAsleep: id.isAsleep, isOnline: CGDisplayIsOnline(raw) != 0, mirroredID: source == kCGNullDirectDisplay ? nil : ID(rawValue: source),
-                model: vendor == .max ? nil : Model(vendor: vendor, product: CGDisplayModelNumber(raw), serialNumber: [0, .max].contains(serial) ? nil : serial), mode: id.mode,
+                model: vendor == .max ? nil : Model(vendor: vendor, product: CGDisplayModelNumber(raw), serialNumber: [0, .max].contains(serial) ? nil : serial), mode: mode,
                 reportedSizeMillimeters: CGDisplayScreenSize(raw), isActive: CGDisplayIsActive(raw) != 0)
             self.attachment = attachment
         }
@@ -185,17 +187,22 @@ public import Tagged
     }
 
     static func listed(_ call: DesktopError.Call, retries: Int, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError) throws(DesktopError) -> [ID] {
-        var count: UInt32 = 0
-        let capacity = try unsafe query(0, nil, &count).checked(call) { UInt32(clamping: Int(count) + 1) }
-        let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
-            var matched: UInt32 = 0
-            written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { matched })
-        }
-        return switch ids.count {
-        case ..<Int(capacity): ids.map(ID.init(rawValue:))
-        case _ where retries > 0: try unsafe listed(call, retries: retries - 1, query)
-        default: throw .size(call, expected: Int(count), read: ids.count)
-        }
+        try (0...max(0, retries)).firstNonNil { attempt -> Result<[ID], DesktopError>? in
+            let reading = Result { () throws(DesktopError) -> [ID] in
+                var count: UInt32 = 0
+                let capacity = try unsafe query(0, nil, &count).checked(call) { UInt32(clamping: Int(count) + 1) }
+                let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
+                    var matched: UInt32 = 0
+                    written = try unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { Int(min(capacity, matched)) }
+                }
+                try DesktopError.require(ids.count < Int(capacity), .size(call, expected: Int(count), read: ids.count))
+                return ids.map(ID.init(rawValue:))
+            }
+            return switch reading {
+            case .failure(.size) where attempt < retries: nil
+            default: reading
+            }
+        }?.get() ?? []
     }
 
     // --- [CONFIGURATION]

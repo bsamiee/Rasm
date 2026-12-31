@@ -70,6 +70,7 @@ public struct PointerFilter: Equatable, Sendable {
     @CasePathable @dynamicMemberLookup public enum Value: Equatable, Sendable {
         case boolean(Bool)
         case integer(Int64)
+        case unsigned(UInt64)
         case real(Double)
         case string(String)
         case data(Data)
@@ -80,6 +81,7 @@ public struct PointerFilter: Equatable, Sendable {
             switch self {
             case .boolean(let flag): flag
             case .integer(let word): word
+            case .unsigned(let word): word
             case .real(let number): number
             case .string(let text): text
             case .data(let bytes): bytes
@@ -88,25 +90,14 @@ public struct PointerFilter: Equatable, Sendable {
             }
         }
 
-        fileprivate var flag: Bool? {
-            switch self {
-            case .boolean(let flag): flag
-            case .integer(let word): word != 0
-            default: nil
-            }
-        }
-
-        fileprivate var fixed: Double? {
-            switch self {
-            case .integer(let word): Double(word) / Double.fixedPointScale
-            default: nil
-            }
-        }
+        fileprivate var flag: Bool? { self[case: \.boolean] ?? self[case: \.integer].map { $0 != 0 } }
+        fileprivate var fixed: Double? { self[case: \.integer].map { Double($0) / Double.fixedPointScale } }
 
         fileprivate static func decoded(_ property: Any) -> Self? {
             switch property {
             case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): return .boolean(number.boolValue)
-            case let number as NSNumber: return CFNumberIsFloatType(number) ? .real(number.doubleValue) : .integer(number.int64Value)
+            case let number as NSNumber where CFNumberIsFloatType(number): return .real(number.doubleValue)
+            case let number as NSNumber: return RegistryEntry.integer(number).map(Self.integer) ?? RegistryEntry.integer(number).map(Self.unsigned)
             case let text as String: return .string(text)
             case let bytes as Data: return .data(bytes)
             case let items as [Any]:
@@ -141,6 +132,18 @@ public struct PointerFilter: Equatable, Sendable {
             case vertical
         }
 
+        public struct Diagnostic: Equatable, Sendable {
+            public let submitted: [String: Value]?
+            public let selectedIndex: Double?
+            public let accelerator: String?
+            public let resolution: Double?
+            public let rate: Double?
+            public let multiplier: Double?
+            public let algorithm: String?
+            public let index: Double?
+            public let terms: [ParametricCurve.Term: Double]
+        }
+
         public let serviceID: UInt64
         public let subject: Subject
         let observations: [Address: Observation]
@@ -149,9 +152,29 @@ public struct PointerFilter: Equatable, Sendable {
         public var registryCurves: Observation { self[.registry(subject.keys.userCurves)] }
         public var diagnostic: Observation { self[.service(kIOHIDServiceFilterDebugKey)] }
         public var destination: String? { service(subject.keys.type)?.string }
-        public var index: Double? { [destination, subject.keys.destinations[.mouse], subject.keys.destinations[.shared]].firstNonNil { name in name.flatMap(service)?.fixed } }
+        public var index: Double? {
+            let keys = subject.keys
+            return [service(keys.type)?.string, keys.destinations[.mouse], keys.destinations[.shared]].firstNonNil { name in name.flatMap(service)?.fixed }
+        }
 
         public subscript(address: Address) -> Observation { observations[address] ?? .unavailable(nil) }
+
+        public func diagnostic(along axis: Axis) -> Diagnostic? {
+            diagnostic.value?.dictionary.flatMap { fields in
+                let pointer = subject == .tracking
+                let scroll = axis == .horizontal ? "Scroll Accelerator ( axis: X)" : "Scroll Accelerator ( axis: Y)"
+                let accelerator = fields[pointer ? "Pointer Accelerator" : scroll]?.dictionary
+                let algorithm = accelerator?["Accelerator"]?.dictionary
+                let keys: [ParametricCurve.Term: String] = [
+                    .linear: "GainLinear", .parabolic: "GainParabolic", .cubic: "GainCubic", .quartic: "GainQuartic", .knee: "TangentSpeedLinear", .rollOff: "TangentSpeedParabolicRoot"
+                ]
+                return fields["Class"]?.string == "IOHIDPointerScrollFilter"
+                    ? Diagnostic(
+                        submitted: fields["Property"]?.dictionary, selectedIndex: fields[pointer ? "PointerAccelerationValue" : "ScrollAccelerationValue"]?.fixed,
+                        accelerator: accelerator?["Class"]?.string, resolution: accelerator?["Resolution"]?.fixed, rate: accelerator?["Rate"]?.fixed, multiplier: accelerator?["Multiplier"]?.fixed,
+                        algorithm: algorithm?["Class"]?.string, index: algorithm?["AccelIndex"]?.fixed, terms: keys.compactMapValues { algorithm?[$0]?.fixed }) : nil
+            }
+        }
 
         public func pointerTransfer() throws(PointerError) -> PointerTransfer? {
             let keys = subject.keys
@@ -159,7 +182,7 @@ public struct PointerFilter: Equatable, Sendable {
             let isLinear = destination == keys.destinations[.mouse] && service(kIOHIDUseLinearScalingMouseAccelerationKey)?.flag == true
             let rate = service(keys.reportRate)?.integer.flatMap { rate in rate > 0 && !isLinear ? Double(rate) : nil }
             let multiplier = service(kIOHIDPointerAccelerationMultiplierKey)?.fixed.flatMap { multiplier in multiplier != 0 && !isLinear ? multiplier : nil }
-            let gain = isLinear ? index.flatMap { index in index == 0 ? service(kIOHIDPointerAccelerationMinimumKey)?.fixed : index } : nil
+            let gain = isLinear ? index.flatMap { index in index == 0 ? service(kIOHIDPointerAccelerationMinimumKey)?.fixed : index }.flatMap { $0 > 0 ? $0 : nil } : nil
             return try resolution.flatMap { resolution throws(PointerError) in
                 let scaling = try gain.map { gain throws(PointerError) in AccelerationCurve.parametric(try ParametricCurve(linear: gain * resolution / PointerTransfer.pointRate)) }
                 let curve = try isLinear ? scaling : curve(tables: [keys.table])
@@ -183,19 +206,30 @@ public struct PointerFilter: Equatable, Sendable {
 
         private func curve(tables: [String]) throws(PointerError) -> AccelerationCurve? {
             let algorithm = service(subject.keys.algorithm)?.integer ?? Int64(kIOHIDAccelerationAlgorithmTypeDefault)
-            return try index.flatMap { index in index >= 0 ? index : nil }.flatMap { index throws(PointerError) in
-                switch (algorithm, Result { () throws(PointerError) in try parameters(at: index) }) {
-                case (Int64(kIOHIDAccelerationAlgorithmTypeParametric), let curve): try curve.get()
-                case (Int64(kIOHIDAccelerationAlgorithmTypeDefault), .success(let curve?)): curve
-                case (Int64(kIOHIDAccelerationAlgorithmTypeDefault), _), (Int64(kIOHIDAccelerationAlgorithmTypeTable), _):
-                    try tables.firstNonNil { key in service(key)?.data }.map { bytes throws(PointerError) in try AccelerationCurve.table(AccelerationTable(parsing: bytes.bytes), index: index) }
-                default: nil
+            func table(at index: Double) throws(PointerError) -> AccelerationCurve? {
+                try tables.firstNonNil { key in service(key)?.data }.map { bytes throws(PointerError) in try AccelerationCurve.table(AccelerationTable(parsing: bytes.bytes), index: index) }
+            }
+            return switch (index, algorithm) {
+            case (let index?, _) where index < 0: nil
+            case (let index?, Int64(kIOHIDAccelerationAlgorithmTypeParametric)): try parameters(at: index)
+            case (let index?, Int64(kIOHIDAccelerationAlgorithmTypeTable)): try table(at: index)
+            case (let index?, Int64(kIOHIDAccelerationAlgorithmTypeDefault)):
+                switch try? parameters(at: index) {
+                case let curve?: curve
+                case nil: try table(at: index)
                 }
+            default: nil
             }
         }
 
         private func parameters(at index: Double) throws(PointerError) -> AccelerationCurve? {
-            let rows = [userCurves.value, registryCurves.value, service(subject.keys.driverCurves)].firstNonNil { value in value?.array.flatMap { rows in rows.isEmpty ? nil : rows } }
+            let user = [userCurves, registryCurves].first { reading in reading.is(\.malformed) || reading.is(\.value) }
+            let rows: [Value]? =
+                switch user {
+                case .value(.array(let rows))? where !rows.isEmpty: rows
+                case .value(.array)?, nil: service(subject.keys.driverCurves)?.array
+                default: throw .malformedCurve(row: nil, nil)
+                }
             return try rows.map { rows throws(PointerError) in
                 let series = try rows.indexed().map { position, row throws(PointerError) in try ParametricCurve.row(row, at: position) }
                 return AccelerationCurve.parametric(try ParametricCurve(interpolating: series, at: index))
@@ -207,7 +241,7 @@ public struct PointerFilter: Equatable, Sendable {
         fileprivate func writes(for change: Change) throws(PointerError) -> (writes: [(address: Address, value: Value)], context: [Address]) {
             let keys = subject.keys
             let requested = change.destination.flatMap { destination in keys.destinations[destination] }
-            let selected = requested ?? keys.destinations.values.first { name in name == destination }
+            let selected = requested ?? destination.flatMap { name in keys.destinations.values.contains(name) ? name : nil }
             let rows = try change.curves.map { curves throws(PointerError) -> (address: Address, value: Value) in
                 let words = try curves.map { curve throws(PointerError) in try PointerError.require(curve.index.fixedPointWord, or: .unrepresentable(curve.index)) }
                 let misplaced = words.indices.dropFirst().first { row in words[row] <= words[row - 1] }
@@ -220,7 +254,7 @@ public struct PointerFilter: Equatable, Sendable {
             }
             let type = requested.map { name in (address: Address.service(keys.type), value: Value.string(name)) }
             let writes = [rows, index, type].compactMap(\.self)
-            return (writes, writes.map { write in write.address } + [keys.type, selected].compactMap(\.self).map(Address.service))
+            return (writes, Array((writes.map { write in write.address } + [keys.type, selected].compactMap(\.self).map(Address.service)).uniqued()))
         }
     }
 
@@ -253,6 +287,7 @@ public struct PointerFilter: Equatable, Sendable {
         public let serviceID: UInt64
         public let subject: Subject
         public let fields: [Field]
+        fileprivate let selector: Observation
     }
 
     struct Port {
@@ -297,19 +332,23 @@ public struct PointerFilter: Equatable, Sendable {
         try Self.withCandidates { candidates throws(PointerError) in try body(Self.unique(serviceID, in: candidates)) }
     }
 
-    private func withRegistryEntry<Result>(_ body: (io_registry_entry_t) -> Result) -> Result? {
+    private func withRegistryEntry<Result>(_ body: (RegistryEntry) -> Result) -> Result? {
         let entry = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(serviceID))
-        defer { _ = IOObjectRelease(entry) }
-        return entry == IO_OBJECT_NULL ? nil : body(entry)
+        return (entry == IO_OBJECT_NULL ? nil : RegistryEntry(entry)).flatMap { entry in
+            defer { _ = IOObjectRelease(entry.object) }
+            return entry.id == serviceID ? body(entry) : nil
+        }
     }
 
     // --- [READING]
 
     public func read(_ subject: Subject) throws(PointerError) -> Snapshot {
         try withService { service throws(PointerError) in
-            let selected = Self.observation(of: subject.keys.type, on: service).value?.string
-            let addresses = Set(subject.addresses + [selected].compactMap(\.self).map(Address.service))
-            return Snapshot(serviceID: serviceID, subject: subject, observations: Dictionary(uniqueKeysWithValues: addresses.map { address in (address, observation(at: address, on: service)) }))
+            let key = subject.keys.type
+            let selected = Self.observation(of: key, on: service)
+            let addresses = Set(subject.addresses + [selected.value?.string].compactMap(\.self).map(Address.service))
+            let readings = addresses.map { address in (address, address == .service(key) ? selected : observation(at: address, on: service)) }
+            return Snapshot(serviceID: serviceID, subject: subject, observations: Dictionary(uniqueKeysWithValues: readings))
         }
     }
 
@@ -324,9 +363,11 @@ public struct PointerFilter: Equatable, Sendable {
         IOHIDServiceClientCopyProperty(service, key as CFString).map(Observation.init) ?? .unavailable(nil)
     }
 
-    private static func observation(of key: String, in entry: io_registry_entry_t) -> Observation {
+    private static func observation(of key: String, in entry: RegistryEntry) -> Observation { entry.property(key).map(Observation.init) ?? properties(of: entry, for: key) }
+
+    private static func properties(of entry: RegistryEntry, for key: String) -> Observation {
         var copied: Unmanaged<CFMutableDictionary>?
-        let status = unsafe IORegistryEntryCreateCFProperties(entry, &copied, kCFAllocatorDefault, 0)
+        let status = unsafe IORegistryEntryCreateCFProperties(entry.object, &copied, kCFAllocatorDefault, 0)
         let properties = unsafe copied?.takeRetainedValue() as? [String: Any]
         return status == KERN_SUCCESS ? properties.map { properties in properties[key].map(Observation.init) ?? .absent } ?? .malformed : .unavailable(.registry(status))
     }
@@ -334,70 +375,81 @@ public struct PointerFilter: Equatable, Sendable {
     // --- [APPLICATION]
 
     public func apply(_ change: Change, replacing snapshot: Snapshot) throws(PointerError) -> Update {
-        try withService { service throws(PointerError) in try apply(change, replacing: snapshot, through: port(to: service)) }
+        try withService { service throws(PointerError) in try apply(change, replacing: snapshot, through: port(to: service, for: snapshot.subject)) }
     }
 
     func apply(_ change: Change, replacing snapshot: Snapshot, through port: Port) throws(PointerError) -> Update {
         try PointerError.require(snapshot.serviceID == serviceID, .staleSnapshot)
         let (writes, context) = try snapshot.writes(for: change)
-        let submission = writes.reduce(into: (attempts: [Update.Attempt](), installed: [Address: Value](), failure: PointerError?.none)) { submission, write in
-            let installed = submission.installed
-            func conflict() -> Address? {
-                context.first { address in
-                    switch (installed[address], port.read(address)) {
-                    case (_?, .unavailable): false
-                    case (let value, let fresh): fresh != value.map(Observation.value) ?? snapshot[address]
-                    }
-                }
-            }
-            let obstacle = submission.failure ?? (port.isCancelled() ? .cancelled : conflict().map(PointerError.conflict))
-            let attempt = obstacle.map(Update.Attempt.skipped) ?? (snapshot[write.address] == .value(write.value) ? .unchanged : port.write(write.address, write.value))
-            submission.attempts.append(attempt)
-            submission.installed[write.address] = attempt.isAccepted ? write.value : installed[write.address]
-            submission.failure = attempt.failure(at: write.address)
+        var installed: [Address: Observation] = [:]
+        var failure: PointerError?
+        let fields = writes.map { address, value in
+            let original = snapshot[address]
+            let obstacle = failure ?? (port.isCancelled() ? .cancelled : context.first { key in port.read(key) != (installed[key] ?? snapshot[key]) }.map(PointerError.conflict))
+            let attempt = obstacle.map(Update.Attempt.skipped) ?? (original == .value(value) ? .unchanged : port.write(address, value))
+            installed[address] = attempt.isAccepted ? .value(value) : nil
+            failure = attempt.failure(at: address)
+            return (address: address, original: original, encoded: Optional(value), attempt: attempt)
         }
-        try submission.attempts.first { attempt in attempt != .unchanged }?.skipped?.raise()
-        return update(snapshot.subject, zip(writes, submission.attempts).map { write, attempt in (write.address, snapshot[write.address], write.value, attempt) }, observe: port.observe)
+        try fields.first { field in field.attempt != .unchanged }?.attempt.skipped?.raise()
+        let selector = Address.service(snapshot.subject.keys.type)
+        return update(snapshot.subject, selector: installed[selector] ?? snapshot[selector], fields, observe: port.observe)
     }
 
-    private func port(to service: IOHIDServiceClient) -> Port {
-        Port(
+    private func port(to service: IOHIDServiceClient, for subject: Subject) -> Port {
+        var readback: Result<Snapshot, PointerError>?
+        return Port(
             read: { address in observation(at: address, on: service) },
             write: { address, value in
                 switch address {
                 case .service(let key): .service(IOHIDServiceClientSetProperty(service, key as CFString, value.propertyList as AnyObject))
                 case .registry(let key):
-                    withRegistryEntry { entry in .registry(IORegistryEntrySetCFProperties(entry, [key: value.propertyList] as CFDictionary)) } ?? .skipped(.service(serviceID, matches: 0))
+                    withRegistryEntry { entry in .registry(IORegistryEntrySetCFProperties(entry.object, [key: value.propertyList] as CFDictionary)) } ?? .skipped(.service(serviceID, matches: 0))
                 }
-            }, observe: { address in do throws(PointerError) { return try withService { service in observation(at: address, on: service) } } catch { return .unavailable(error) } })
+            },
+            observe: { address in
+                let result = readback ?? Result { () throws(PointerError) in try read(subject) }
+                readback = result
+                return result.success?[address] ?? .unavailable(result.failure)
+            })
     }
 
-    private func update(_ subject: Subject, _ fields: [(address: Address, original: Observation, encoded: Value?, attempt: Update.Attempt)], observe: (Address) -> Observation) -> Update {
+    private func update(
+        _ subject: Subject, selector: Observation, _ fields: [(address: Address, original: Observation, encoded: Value?, attempt: Update.Attempt)], observe: (Address) -> Observation
+    ) -> Update {
         Update(
             serviceID: serviceID, subject: subject,
-            fields: fields.map { address, original, encoded, attempt in Update.Field(address: address, original: original, encoded: encoded, attempt: attempt, observed: observe(address)) })
+            fields: fields.map { address, original, encoded, attempt in Update.Field(address: address, original: original, encoded: encoded, attempt: attempt, observed: observe(address)) },
+            selector: selector)
     }
 
     // --- [RESTORATION]
 
-    public func restore(_ update: Update) throws(PointerError) -> Update { try withService { service throws(PointerError) in try restore(update, through: port(to: service)) } }
+    public func restore(_ update: Update) throws(PointerError) -> Update { try withService { service throws(PointerError) in try restore(update, through: port(to: service, for: update.subject)) } }
 
     func restore(_ update: Update, through port: Port) throws(PointerError) -> Update {
         try PointerError.require(update.serviceID == serviceID, .staleSnapshot)
         try PointerError.require(!port.isCancelled(), .cancelled)
+        let selector = Address.service(update.subject.keys.type)
+        var expected = update.selector
+        var failure: PointerError?
         let fields = update.fields.reversed().map { field in
             let isInstalled = field.observed.value == field.encoded
             let attempt: Update.Attempt =
-                switch (field.attempt.isAccepted, field.observed, field.original) {
-                case (false, _, _): .unchanged
-                case (true, .unavailable, _): .skipped(.unconfirmed(field.address))
-                case (true, let observed, .value(let original)) where isInstalled:
-                    port.isCancelled() ? .skipped(.cancelled) : port.read(field.address) == observed ? port.write(field.address, original) : .skipped(.conflict(field.address))
-                case (true, _, _): .skipped(isInstalled ? .unrestorable(field.address) : .conflict(field.address))
+                switch (field.attempt.isAccepted, failure, field.observed, field.original) {
+                case (false, _, _, _): .unchanged
+                case (true, let error?, _, _): .skipped(error)
+                case (true, _, _, _) where port.isCancelled(): .skipped(.cancelled)
+                case (true, _, .unavailable, _): .skipped(.unconfirmed(field.address))
+                case (true, _, _, _) where field.address != selector && port.read(selector) != expected: .skipped(.conflict(selector))
+                case (true, _, let observed, .value(let original)) where isInstalled: port.read(field.address) == observed ? port.write(field.address, original) : .skipped(.conflict(field.address))
+                case (true, _, _, _): .skipped(isInstalled ? .unrestorable(field.address) : .conflict(field.address))
                 }
+            failure = failure ?? attempt.failure(at: field.address)
+            expected = attempt.isAccepted && field.address == selector ? field.original : expected
             return (address: field.address, original: field.observed, encoded: field.original.value, attempt: attempt)
         }
-        return self.update(update.subject, fields, observe: port.observe)
+        return self.update(update.subject, selector: expected, fields, observe: port.observe)
     }
 }
 
@@ -417,7 +469,7 @@ extension ParametricCurve {
     }
 
     fileprivate func row(at index: Int32) throws(PointerError) -> PointerFilter.Value {
-        let words = try encoded().terms * Double.fixedPointScale
+        let words = try encodedWords()
         let terms = Term.allCases.map { term in (term.key, PointerFilter.Value.integer(Int64(words[term.rawValue]))) }
         return .dictionary(Dictionary(uniqueKeysWithValues: terms + [(kHIDAccelIndexKey, .integer(Int64(index)))]))
     }

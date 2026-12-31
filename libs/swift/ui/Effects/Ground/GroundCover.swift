@@ -39,15 +39,13 @@ internal import simd
         let comparison: scheduling_comparison = camera.order == .forward ? .less_equal : .greater_equal
         let stated: [effect_ground_cover_role: FieldPicture?] = [.depth: .texture(depth), .terrain: terrain, .density: density, .sunlight: sunlight]
         let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try open(stated.holding(.data), picture.device) }
-        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: fields.mapValues(Optional.some), writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)) {
-            [plants, cover, snow, light] request, storage, bytes, refusal in
-            plants.withUnsafeBufferPointer { plants in
-                var scene = unsafe effect_ground_cover_scene()
-                unsafe (scene.storm, scene.time, scene.cover, scene.snow, scene.light) = (weather, time, cover, snow, light)
-                unsafe (scene.plants, scene.plant_count) = (plants.baseAddress, UInt32(plants.count))
-                unsafe (scene.clip, scene.eye, scene.comparison) = (clip, eye, comparison)
-                return withUnsafePointer(to: scene) { scene in unsafe effect_ground_cover_plan(scene, request, storage, bytes, refusal) }
-            }
+        return unsafe Pass.Plan(effect_ground_cover_plan, reading: fields.mapValues(Optional.some), writing: [.picture: .texture(picture)], library: EffectLibrary.planLibrary) {
+            [plants, cover, snow, light] arena in
+            var scene = unsafe effect_ground_cover_scene()
+            unsafe (scene.storm, scene.time, scene.cover, scene.snow, scene.light) = (weather, time, cover, snow, light)
+            unsafe (scene.plants, scene.plant_count) = (arena.buffer(plants), UInt32(plants.count))
+            unsafe (scene.clip, scene.eye, scene.comparison) = (clip, eye, comparison)
+            return unsafe scene
         }
     }
 }

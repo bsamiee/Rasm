@@ -8,7 +8,7 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ShortcutSettings: View {
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.spacing.xs) private var spacing
 
     @Binding private var shortcuts: [Command.ID: [CommandShortcut]]
 
@@ -29,53 +29,39 @@ public struct ShortcutSettings: View {
                 }
             }
             Section { Button(LocalizedStringResource.restoreDefaults) { shortcuts = [:] }.disabled(shortcuts.isEmpty) }
-        }.formStyle(.grouped).environment(\.shortcutLayout, layout).task { await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { layout = $0 } }
+        }.formStyle(.grouped).task { await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { layout = $0 } }
     }
 
     private func row(_ command: Command, in inventory: CommandInventory) -> some View {
         let stated = shortcuts[command.id] ?? command.shortcuts
         return LabeledContent {
-            HStack(spacing: theme.spacing.xs) {
+            HStack(spacing: spacing) {
                 ForEach(stated.enumerated(), id: \.offset) { position, shortcut in recorder(of: command, at: position, holding: shortcut, in: inventory) }
                 stated.isEmpty ? recorder(of: command, at: 0, holding: nil, in: inventory) : nil
-                Button(LocalizedStringResource.restoreDefault, systemImage: "arrow.uturn.backward") { shortcuts[command.id] = nil }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(
-                    shortcuts[command.id] == nil)
+                IconButton(LocalizedStringResource.restoreDefault, systemImage: "arrow.uturn.backward") { shortcuts[command.id] = nil }.disabled(shortcuts[command.id] == nil)
             }
         } label: {
             CommandLabel(command: command)
         }
     }
 
-    @ContentBuilder private func recorder(of command: Command, at position: Int, holding held: CommandShortcut?, in inventory: CommandInventory) -> some View {
-        let conflicts = conflict(over: held, of: command, in: inventory).fieldValidation
-        switch held {
-        case .physical(let shortcut)?:
-            let recorded = Binding<PhysicalShortcut?>(get: { shortcut }, set: { next, transaction in replace(held, of: command, at: position, with: next.map(CommandShortcut.physical), transaction) })
-            ShortcutRecorder(command.title, shortcut: recorded) { proposed in conflict(proposing: .physical(proposed), for: held, of: command, at: position) }.fieldValidation(conflicts)
-        case .keyboard?, nil:
-            let recorded = Binding<KeyChord?>(
-                get: { held?.keyChord }, set: { chord, transaction in replace(held, of: command, at: position, with: chord.flatMap { CommandShortcut($0) ?? held }, transaction) })
-            ShortcutRecorder(command.title, shortcut: recorded) { chord in CommandShortcut(chord).map { conflict(proposing: $0, for: held, of: command, at: position) } ?? .unmapped }.fieldValidation(
-                conflicts)
+    private func recorder(of command: Command, at position: Int, holding held: CommandShortcut?, in inventory: CommandInventory) -> some View {
+        let original = shortcuts[command.id] ?? command.shortcuts
+        func edited(_ next: CommandShortcut?) -> [CommandShortcut]? {
+            var current = shortcuts[command.id] ?? command.shortcuts
+            let slot = min(position, current.count)..<min(position + 1, current.count)
+            let isCurrent = original == current || current[slot].first == held && original.count { $0 == held } == 1 && current.count { $0 == held } == 1
+            current.replaceSubrange(slot, with: next.map { [$0] } ?? [])
+            return isCurrent ? current : nil
         }
-    }
-
-    private func edited(_ held: CommandShortcut?, of command: Command, at position: Int, to next: CommandShortcut?) -> [CommandShortcut]? {
-        var stated = shortcuts[command.id] ?? command.shortcuts
-        let slot = min(position, stated.count)..<min(position + 1, stated.count)
-        let isCurrent = stated[slot].first == held
-        stated.replaceSubrange(slot, with: next.map { [$0] } ?? [])
-        return isCurrent ? stated : shortcuts[command.id]
-    }
-
-    private func replace(_ held: CommandShortcut?, of command: Command, at position: Int, with next: CommandShortcut?, _ transaction: Transaction) {
-        $shortcuts.transaction(transaction)[dynamicMember: \.[command.id]].commit(edited(held, of: command, at: position, to: next))
-    }
-
-    private func conflict(proposing next: CommandShortcut, for held: CommandShortcut?, of command: Command, at position: Int) -> ShortcutRecorderValidation {
-        var proposed = shortcuts
-        proposed[command.id] = edited(held, of: command, at: position, to: next)
-        return conflict(over: next, of: command, in: CommandInventory(catalog.flatMap(\.commands), shortcuts: proposed))
+        let recorded = Binding<CommandShortcut?>(get: { held }, set: { next, transaction in edited(next).map { $shortcuts.transaction(transaction)[dynamicMember: \.[command.id]].commit($0) } })
+        return ShortcutRecorder(command.title, shortcut: recorded, layout: layout) { next in
+            edited(next).map { edited in
+                var proposed = shortcuts
+                proposed[command.id] = edited
+                return conflict(over: next, of: command, in: CommandInventory(catalog.flatMap(\.commands), shortcuts: proposed))
+            } ?? .unavailable
+        }.fieldValidation(conflict(over: held, of: command, in: inventory).fieldValidation)
     }
 
     private func conflict(over shortcut: CommandShortcut?, of command: Command, in inventory: CommandInventory) -> ShortcutRecorderValidation {
@@ -96,14 +82,19 @@ extension CommandShortcut: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let stated = try fields.decode(UInt.self, forKey: .modifiers)
-        switch try fields.decodeIfPresent(String.self, forKey: .key) {
-        case let text? where text.count == 1: self = .key(KeyEquivalent(Character(text)), modifiers: EventModifiers(rawValue: Int(truncatingIfNeeded: stated)))
-        case .some: throw DecodingError.dataCorruptedError(forKey: .key, in: fields, debugDescription: "A key is one character")
-        case nil:
+        switch (fields.contains(.key), fields.contains(.keyCodes)) {
+        case (true, false):
+            let key = try fields.decode(String.self, forKey: .key)
+            switch key.first {
+            case let character? where key.count == 1: self = .key(KeyEquivalent(character), modifiers: EventModifiers(rawValue: Int(bitPattern: stated)))
+            default: throw DecodingError.dataCorruptedError(forKey: .key, in: fields, debugDescription: "A key is one character")
+            }
+        case (false, true):
             switch try PhysicalShortcut(keyCodes: fields.decode(Set<UInt16>.self, forKey: .keyCodes), modifiers: NSEvent.ModifierFlags(rawValue: stated)) {
             case let shortcut?: self = .physical(shortcut)
             case nil: throw DecodingError.dataCorruptedError(forKey: .keyCodes, in: fields, debugDescription: "A physical shortcut needs a key or a modifier, and names no modifier as a key")
             }
+        default: throw DecodingError.dataCorruptedError(forKey: .key, in: fields, debugDescription: "Specify either a logical key or physical key codes")
         }
     }
 
@@ -112,7 +103,7 @@ extension CommandShortcut: Codable {
         switch self {
         case .keyboard(let shortcut):
             try fields.encode(String(shortcut.key.character), forKey: .key)
-            try fields.encode(shortcut.modifiers.rawValue, forKey: .modifiers)
+            try fields.encode(UInt(bitPattern: shortcut.modifiers.rawValue), forKey: .modifiers)
         case .physical(let shortcut):
             try fields.encode(shortcut.keyCodes.sorted(), forKey: .keyCodes)
             try fields.encode(shortcut.modifiers.rawValue, forKey: .modifiers)
@@ -125,7 +116,7 @@ extension CommandShortcut: Codable {
 extension EnvironmentValues { @Entry public var commandShortcuts: [Command.ID: [CommandShortcut]] = [:] }
 
 extension CommandShortcut {
-    @MainActor fileprivate init?(_ chord: KeyChord) {
+    @MainActor init?(_ chord: KeyChord, on layout: KeyboardLayout? = .current(from: .asciiCapable)) {
         let modifiers = EventModifiers(chord.modifiers)
         let key: KeyEquivalent? =
             switch chord.key {
@@ -133,7 +124,7 @@ extension CommandShortcut {
             case .character(let character): KeyEquivalent(character)
             case .code(let code) where Key.keypad.contains(code): nil
             case .code(let code):
-                KeyboardLayout.current(from: .asciiCapable).flatMap { layout in
+                layout.flatMap { layout in
                     let legend = layout.legend(for: code)?.lowercased()
                     return switch legend?.first {
                     case let key? where legend?.count == 1 && (try? KeyChord(.character(key), chord.modifiers).shortcut(on: [layout]).chord) == chord: KeyEquivalent(key)
@@ -151,10 +142,4 @@ extension CommandShortcut {
         }
     }
 
-    fileprivate var keyChord: KeyChord? {
-        switch self {
-        case .keyboard(let shortcut): KeyChord(ShortcutDisplayFormatter.equivalents[shortcut.key].map(Key.special) ?? Key(shortcut.key.character), shortcut.modifiers.modifiers)
-        case .physical(let shortcut): shortcut.systemShortcut?.chord
-        }
-    }
 }

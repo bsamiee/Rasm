@@ -49,7 +49,7 @@ extension ActionStep.Delivery {
 
     func requireKeyboardFocus(_ element: Element) async throws(AutomationError) {
         let notices = merge(
-            merge(session.channels.notices(of: .focusedUIElementChanged), session.channels.notices(of: .selectedTextChanged)),
+            merge(session.channels.notices(of: .focusedUIElementChanged), session.channels.notices(of: .selectedTextChanged), session.channels.notices(of: .valueChanged)),
             merge(session.channels.notices(of: .focusedWindowChanged), session.channels.notices(of: .mainWindowChanged)))
         let events = session.channels.live.stream().compactMap { message -> Result<Void, AutomationError>? in
             switch message {
@@ -66,8 +66,9 @@ extension ActionStep.Delivery {
     }
 
     private func promote(_ activation: InputRoute.WindowActivation, application: Element, opened: Bool) async throws(AutomationError) {
-        let (number, posted) = (activation.window.id, opened ? [] : [activation])
-        try AutomationError.catching { try posted.forEach { target in try target.serial.postWindowActivation(windowID: number, receiver: target.pid, active: true) } }
+        let number = activation.window.id
+        try AutomationError.checkCancellation()
+        _ = try AutomationError.catching { try (opened ? nil : activation.serial)?.postWindowActivation(windowID: number, receiver: activation.pid, active: true) }
         do throws(AccessibilityError) {
             let target = try await execution.isAccessible ? application.window(seeking: [number]) : nil
             try await target?.access(priority: .high, call: .action) { raw throws(AccessibilityError) in
@@ -75,6 +76,7 @@ extension ActionStep.Delivery {
                 case .some(true): ()
                 case .some, nil:
                     try AccessibilityError.require(raw.isSettable(.main), .unsupported)
+                    try AccessibilityError.checkCancellation()
                     try raw.set(.main, to: .bool(value: true))
                 }
             }
@@ -85,9 +87,12 @@ extension ActionStep.Delivery {
         after changes: some AsyncSequence<Result<Void, AutomationError>, Never> & Sendable, within limit: Duration, failure: AutomationError,
         reading focused: @escaping @Sendable () async throws(AutomationError) -> Bool, promoting promote: () async throws(AutomationError) -> Void = {}
     ) async throws(AutomationError) {
+        let deadline = environment.clock.now.advanced(by: limit)
         func settled() async throws(AutomationError) -> Bool {
+            try AutomationError.checkCancellation()
+            try AutomationError.require(environment.clock.now < deadline, failure)
             try await promote()
-            let observed = try await Task.withDeadline(in: limit, clock: environment.clock) { () async throws(AutomationError) -> Bool in
+            let observed = try await Task.withDeadline(at: deadline, clock: environment.clock) { () async throws(AutomationError) -> Bool in
                 let answers = changes.map { change async -> Result<Bool, AutomationError> in
                     switch change {
                     case .failure(let reason): .failure(reason)

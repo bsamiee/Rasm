@@ -35,7 +35,7 @@ public import SwiftUI
         fileprivate let layout: FlowLayout
         fileprivate let ideal: [Measurement]
         fileprivate let gaps: [CGFloat]
-        fileprivate let breaks: [Int]
+        fileprivate let paragraphs: [Range<Int>]
         fileprivate var arrangement: Arrangement?
     }
 
@@ -59,10 +59,13 @@ public import SwiftUI
     // --- [LAYOUT]
 
     public func makeCache(subviews: Subviews) -> CacheData {
-        CacheData(
-            layout: self, ideal: subviews.map { measure($0, in: .unspecified) },
-            gaps: subviews.adjacentPairs().map { first, second in max(0, spacing ?? first.spacing.distance(to: second.spacing, along: axis)) },
-            breaks: subviews.indices.dropFirst().filter { subviews[$0][FlowLineBreakKey.self] })
+        let paragraphs = subviews.indices.chunked { _, next in !subviews[next][FlowLineBreakKey.self] }
+        let gaps = paragraphs.flatMap { paragraph in
+            let distances = paragraph.adjacentPairs().lazy.map { first, second in max(0, spacing ?? subviews[first].spacing.distance(to: subviews[second].spacing, along: axis)) }
+            return chain(distances, CollectionOfOne(CGFloat.zero))
+        }
+        let distances = lineSizing == .equalCells ? Array(repeating: gaps.max() ?? 0, count: gaps.count) : gaps
+        return CacheData(layout: self, ideal: subviews.map { measure($0, in: .unspecified) }, gaps: distances, paragraphs: paragraphs)
     }
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { arrange(in: proposal, subviews: subviews, cache: &cache).size }
@@ -71,7 +74,7 @@ public import SwiftUI
         let arrangement = arrange(in: proposal, subviews: subviews, cache: &cache)
         let offset = leadingOffset(for: arrangement, in: bounds)
         zip(subviews, arrangement.placements).forEach { view, placement in
-            view.place(at: CGPoint(x: bounds.minX + offset.x + placement.origin.x, y: bounds.minY + offset.y + placement.origin.y), anchor: .topLeading, proposal: placement.proposal)
+            view.place(at: CGPoint(x: bounds.minX + offset.x + placement.origin.x, y: bounds.minY + offset.y + placement.origin.y), proposal: placement.proposal)
         }
     }
 
@@ -93,12 +96,16 @@ public import SwiftUI
 
     private func leadingOffset(for arrangement: Arrangement, in bounds: CGRect) -> CGPoint {
         let slack = max(0, bounds.size[keyPath: breadthKey] - arrangement.size[keyPath: breadthKey])
-        return switch (axis, alignment.horizontal, alignment.vertical) {
-        case (.horizontal, .center, _): CGPoint(x: slack / 2, y: 0)
-        case (.horizontal, .trailing, _): CGPoint(x: slack, y: 0)
-        case (.vertical, _, .center): CGPoint(x: 0, y: slack / 2)
-        case (.vertical, _, .bottom): CGPoint(x: 0, y: slack)
-        default: .zero
+        let (x, y) = axis.oriented(alignedPosition(in: slack) ?? 0, 0)
+        return CGPoint(x: x, y: y)
+    }
+
+    private func alignedPosition(in breadth: CGFloat) -> CGFloat? {
+        switch (axis, alignment.horizontal, alignment.vertical) {
+        case (.horizontal, .leading, _), (.vertical, _, .top): 0
+        case (.horizontal, .center, _), (.vertical, _, .center): breadth / 2
+        case (.horizontal, .trailing, _), (.vertical, _, .bottom): breadth
+        default: nil
         }
     }
 
@@ -114,7 +121,7 @@ public import SwiftUI
     }
 
     private func flow(in proposal: ProposedViewSize, subviews: Subviews, cache: CacheData) -> Arrangement {
-        let (breadth, depth) = oriented(proposal.width, proposal.height)
+        let (breadth, depth) = axis.oriented(proposal.width, proposal.height)
         let available = breadth ?? .infinity
         let ideal = depth.map { value in subviews.map { measure($0, in: proposed(breadth: nil, depth: value)) } } ?? cache.ideal
         let cell = lineSizing == .equalCells ? min(available, ideal.lazy.map(\.breadth).max() ?? 0) : nil
@@ -123,38 +130,29 @@ public import SwiftUI
             return cell == nil && breadth == item.breadth ? item : measure(view, in: proposed(breadth: breadth, depth: depth))
         }
         let equalBreadth = cell.map { target in max(target, fitted.lazy.map(\.breadth).max() ?? 0) }
-        let breadths = fitted.map { item in max(item.breadth, equalBreadth ?? 0) }
-        let equalGap = cell.flatMap { _ in
-            let separatingBreaks = Set(cache.breaks)
-            return cache.gaps.indexed().lazy.filter { index, _ in !separatingBreaks.contains(index + 1) }.map(\.element).max()
-        }
-        let gaps = (equalGap.map { gap in Array(repeating: gap, count: cache.gaps.count) } ?? cache.gaps) + [0]
-        let prefixes = zip(breadths, gaps).reductions(CGFloat.zero) { offset, item in offset + item.0 + item.1 }
+        let gaps = cache.gaps
+        let prefixes = zip(fitted, gaps).reductions(CGFloat.zero) { offset, item in offset + (equalBreadth ?? item.0.breadth) + item.1 }
         let lineBreadth: (Range<Int>) -> CGFloat = { indices in prefixes[indices.upperBound] - prefixes[indices.lowerBound] - gaps[indices.upperBound - 1] }
         let grows = available.isFinite && (lineSizing == .flexible || lineSizing == .justified)
         let maximum = proposed(breadth: .infinity, depth: depth)
-        let lines = ([0] + cache.breaks + [fitted.count]).adjacentPairs().flatMap { start, end in lineRanges(start..<end, available: available, breadthOf: lineBreadth) }
+        let lines = cache.paragraphs.flatMap { lineRanges($0, available: available, breadthOf: lineBreadth) }
 
-        let rows = lines.map { indices -> (depth: CGFloat, ascent: CGFloat, guide: CGFloat, breadth: CGFloat, starts: [CGFloat], spacing: ViewSpacing, items: [Measurement]) in
-            let slack = available - lineBreadth(indices)
+        let rows = lines.map { indices -> (depth: CGFloat, ascent: CGFloat, guide: CGFloat, breadth: CGFloat, starts: [CGFloat], spacing: ViewSpacing, items: ArraySlice<Measurement>) in
+            let natural = lineBreadth(indices)
+            let slack = available - natural
             let sizes = grows && slack > 0 ? expandedBreadths(indices, fitted: fitted, subviews: subviews, maximum: maximum, slack: slack) : [:]
-            let items = indices.map { index in sizes[index].map { breadth in measure(subviews[index], in: proposed(breadth: breadth, depth: depth)) } ?? fitted[index] }
+            let items =
+                sizes.isEmpty
+                ? fitted[indices] : ArraySlice(indices.lazy.map { index in sizes[index].map { breadth in measure(subviews[index], in: proposed(breadth: breadth, depth: depth)) } ?? fitted[index] })
             let ascent = items.lazy.map(\.depthGuide).max() ?? 0
             let descent = items.lazy.map { item in item.depth - item.depthGuide }.max() ?? 0
-            let actual = items.map { item in max(item.breadth, equalBreadth ?? 0) }
             let lineGaps = gaps[indices.dropLast()]
-            let used = actual.reduce(0, +) + lineGaps.reduce(0, +)
-            let extraGap = lineSizing == .justified && available.isFinite && indices.count > 1 ? max(0, (available - used) / CGFloat(indices.count - 1)) : 0
-            let starts = zip(actual, lineGaps).reductions(CGFloat.zero) { offset, item in offset + item.0 + item.1 + extraGap }
-            let breadth = used + extraGap * CGFloat(indices.count - 1)
-            let guide: CGFloat =
-                switch (axis, alignment.horizontal, alignment.vertical) {
-                case (.horizontal, .leading, _), (.vertical, _, .top): 0
-                case (.horizontal, .center, _), (.vertical, _, .center): breadth / 2
-                case (.horizontal, .trailing, _), (.vertical, _, .bottom): breadth
-                case (.horizontal, _, _): alignment.horizontal.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
-                case (.vertical, _, _): alignment.vertical.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
-                }
+            let used = sizes.isEmpty ? natural : items.lazy.map(\.breadth).reduce(0, +) + lineGaps.reduce(0, +)
+            let extraGap = lineSizing == .justified && available.isFinite && !lineGaps.isEmpty ? max(0, (available - used) / CGFloat(lineGaps.count)) : 0
+            let starts = zip(items, lineGaps).reductions(CGFloat.zero) { offset, item in offset + (equalBreadth ?? item.0.breadth) + item.1 + extraGap }
+            let breadth = used + extraGap * CGFloat(lineGaps.count)
+            let guides = zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }
+            let guide = alignedPosition(in: breadth) ?? (axis == .horizontal ? alignment.horizontal.combineExplicit(guides) : alignment.vertical.combineExplicit(guides)) ?? 0
             let lineEdges = lineSpacing == nil && spacing == nil ? indices.reduce(.zero) { aggregate, index in aggregate.union(subviews[index].spacing) } : ViewSpacing.zero
             return (ascent + descent, ascent, guide, breadth, starts, lineEdges, items)
         }
@@ -168,11 +166,11 @@ public import SwiftUI
             zip(row.starts, row.items).map { start, item in
                 let advance = leading - row.guide + start
                 let cross = top + row.ascent - item.depthGuide
-                let (x, y) = oriented(advance, cross)
+                let (x, y) = axis.oriented(advance, cross)
                 return (origin: CGPoint(x: x, y: y), proposal: item.proposal)
             }
         }
-        let (width, height) = oriented(leading + trailing, tops.last ?? 0)
+        let (width, height) = axis.oriented(leading + trailing, tops.last ?? 0)
         return Arrangement(proposal: proposal, size: CGSize(width: width, height: height), placements: placements)
     }
 
@@ -182,12 +180,12 @@ public import SwiftUI
             let capacity = min(slack, limit - fitted[index].breadth)
             return limit > fitted[index].breadth ? (index, capacity, subviews[index].priority) : nil
         }.sorted { left, right in (-left.priority, left.capacity) < (-right.priority, right.capacity) }
-        let groups = flex.chunked(on: \.priority).map(\.1)
+        let groups = flex.chunked { first, second in first.priority == second.priority }
         let remaining = groups.reductions(slack) { remaining, group -> CGFloat in
             let capacity = group.reduce(CGFloat.zero) { total, item in total + item.capacity }
             return max(0, remaining - capacity)
         }
-        let additions = zip(groups, remaining).flatMap { group, remaining in
+        let additions = zip(groups, remaining).lazy.flatMap { group, remaining in
             let free = group.lazy.reductions(remaining) { remainder, item in max(0, remainder - item.capacity) }
             let share = zip((1...group.count).reversed(), free).lazy.map { count, unlocked in unlocked / CGFloat(count) }.max() ?? 0
             return group.compactMap { item -> (Int, CGFloat)? in
@@ -208,10 +206,8 @@ public import SwiftUI
         }
     }
 
-    private func oriented<Length>(_ breadth: Length, _ depth: Length) -> (Length, Length) { axis == .horizontal ? (breadth, depth) : (depth, breadth) }
-
     private func proposed(breadth: CGFloat?, depth: CGFloat?) -> ProposedViewSize {
-        let (width, height) = oriented(breadth, depth)
+        let (width, height) = axis.oriented(breadth, depth)
         return ProposedViewSize(width: width, height: height)
     }
 
@@ -219,27 +215,30 @@ public import SwiftUI
 
     private func lineRanges(_ indices: Range<Int>, available: CGFloat, breadthOf: @escaping (Range<Int>) -> CGFloat) -> [Range<Int>] {
         let terminal = indices.upperBound
-        let isWhole = indices.isEmpty || !available.isFinite || breadthOf(indices) <= available
         let lineEnd: (Int) -> Int =
-            switch (lineBreaking, isWhole) {
-            case (_, true): { _ in terminal }
-            case (.greedy, false): { start in ((start + 1)..<terminal).first { next in breadthOf(start..<(next + 1)) > available } ?? terminal }
-            case (.balanced, false): { [ends = balancedEnds(indices, available: available, breadthOf: breadthOf)] start in ends[start - indices.lowerBound] }
+            switch lineBreaking {
+            case _ where indices.isEmpty || !available.isFinite || breadthOf(indices) <= available: { _ in terminal }
+            case .greedy: { start in ((start + 1)..<terminal).first { next in breadthOf(start..<(next + 1)) > available } ?? terminal }
+            case .balanced: { [ends = balancedEnds(indices, available: available, breadthOf: breadthOf)] start in ends[terminal - start - 1] }
             }
         return sequence(first: indices.lowerBound) { start in start < terminal ? lineEnd(start) : nil }.adjacentPairs().map { start, end in start..<end }
     }
 
     private func balancedEnds(_ indices: Range<Int>, available: CGFloat, breadthOf: @escaping (Range<Int>) -> CGFloat) -> [Int] {
         let terminal = indices.upperBound
-        let choices = indices.reversed().reduce(into: Array(repeating: (cost: CGFloat.zero, end: terminal), count: indices.count + 1)) { choices, start in
-            let lines = ((start + 1)...terminal).lazy.map { end in (end: end, breadth: breadthOf(start..<end)) }.prefix { line in line.end == start + 1 || line.breadth <= available }
-            choices[start - indices.lowerBound] = lines.reduce((cost: .infinity, end: start + 1)) { best, line in
-                let slack = max(0, available - line.breadth)
-                let cost = slack * slack + choices[line.end - indices.lowerBound].cost
-                return cost < best.cost ? (cost, line.end) : best
+        return withTemporaryAllocation(of: CGFloat.self, capacity: indices.count + 1) { costs in
+            costs.append(0)
+            return indices.reversed().map { start in
+                let lines = ((start + 1)...terminal).lazy.map { end in (end: end, breadth: breadthOf(start..<end)) }.prefix { line in line.end == start + 1 || line.breadth <= available }
+                let best = lines.reduce((cost: CGFloat.infinity, end: start + 1)) { best, line in
+                    let slack = max(0, available - line.breadth)
+                    let cost = slack * slack + costs.span[terminal - line.end]
+                    return cost < best.cost ? (cost, line.end) : best
+                }
+                costs.append(best.cost)
+                return best.end
             }
         }
-        return choices.map(\.end)
     }
 }
 

@@ -9,9 +9,15 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectFlashesTests {
-    @Test(arguments: [Lightning(), BlockGlitch(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect]) func anEffectWithoutFlashesAsksForNoFramesAndKeepsItsPlace(
-        _ source: any InlineSurfaceEffect
-    ) {
+    enum Flash: String, CaseIterable, Codable { case lightning, glitch, limited }
+
+    @Test(arguments: Flash.allCases) func anEffectWithoutFlashesAsksForNoFramesAndKeepsItsPlace(_ flash: Flash) {
+        let source: any InlineSurfaceEffect =
+            switch flash {
+            case .lightning: Lightning()
+            case .glitch: BlockGlitch()
+            case .limited: Lightning().limited(mix: 0.5)
+            }
         let effect = EffectChain.buildExpression(source)
         let steady = effect.withoutFlashes
         #expect(effect.drivers.contains(.clock))

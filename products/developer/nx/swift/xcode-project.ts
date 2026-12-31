@@ -1,3 +1,4 @@
+import { machine } from 'node:os';
 import { basename, extname, isAbsolute, posix, resolve } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { parseXml, XmlElement } from '@rgrove/parse-xml';
@@ -226,7 +227,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                             Option.filter((value) => value !== '' && value !== 'auto'),
                             Option.getOrElse(() => 'macosx'),
                         );
-                    const settings = evaluate({ sdk, arch: 'arm64' });
+                    const settings = evaluate({ sdk, arch: machine() });
                     const resolvePaths = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (filePath) => Xcconfig.locate(root, filePath))));
                     const references = PATH_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (filePath) => Xcconfig.locate(root, filePath))) }));
                     const fileLists = resolvePaths(scripts.flatMap(Struct.get('lists')));

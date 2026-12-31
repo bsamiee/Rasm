@@ -22,7 +22,7 @@ public struct LockScreenSpace: ~Copyable, Sendable {
     private let space: OwnedSpace
 
     public init(level: Int32 = Self.defaultLevel, settlingWithin timeout: Duration = .milliseconds(250), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
-        let created = try OwnedSpace(on: ServerTransport.connectionID(), kind: .unmanaged(level: level))
+        let created = try OwnedSpace(on: ServerTransport.connectionID(), kind: .unmanaged(level: level), requiresBinding: true)
         try await created.confirm(within: timeout, clock: clock)
         space = created
     }
@@ -37,7 +37,7 @@ public struct LockScreenSpace: ~Copyable, Sendable {
     public func submitBinding(_ ids: some Sequence<CGWindowID>) throws(WindowServerError) -> Binding {
         try WindowServerError.checkCancellation()
         let binding = Binding(space: space.creation, windows: Array(ids.filter { $0 != kCGNullWindowID }.uniqued()))
-        let status: CGError = binding.windows.isEmpty ? .success : ServerTransport.live.changeMembership(binding.space.connection, binding.windows, [spaceID], .replacing)
+        let status: CGError = binding.windows.isEmpty ? .success : ServerTransport.live.changeMembership(binding.space.connection, binding.windows, [spaceID], .replacing, .preferred)
         try WindowServerError.checkSubmission(status, awaitingObservation: true)
         return binding
     }
@@ -45,8 +45,9 @@ public struct LockScreenSpace: ~Copyable, Sendable {
     @MainActor public func submitBinding(_ window: NSWindow) throws(WindowServerError) -> Binding {
         let (id, connection) = (CGWindowID(exactly: window.windowNumber) ?? kCGNullWindowID, space.creation.connection)
         let listed = id == kCGNullWindowID ? nil : ServerTransport.windows(.ids([id]), excludingDesktopElements: false, reading: [], on: connection)?.first { $0.id == id }
+        let transform = window.screen?.display()?.quartzToAppKit ?? .quartzToAppKit
         let isOwn = listed.map { record in
-            record.isOwned(by: getpid(), connection: connection) && record.bounds.applying(.quartzToAppKit).integral == window.frame.integral && Int(record.level) == window.level.rawValue
+            record.isOwned(by: getpid(), connection: connection) && record.bounds.applying(transform).integral == window.frame.integral && Int(record.level) == window.level.rawValue
         }
         try WindowServerError.require(isOwn == true, .absent)
         return try submitBinding(CollectionOfOne(id))

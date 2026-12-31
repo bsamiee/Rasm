@@ -29,7 +29,7 @@ public struct Pagination: View {
     private let itemCount: Int
     private let sizes: [Int]
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.spacing) private var spacing
 
     public init(_ page: Binding<Page>, itemCount: Int, sizes: [Int] = [25, 50, 100]) {
         _page = page
@@ -42,7 +42,7 @@ public struct Pagination: View {
         let last = current.count(of: itemCount)
         let range = current.range(in: itemCount)
         let choices = Set(sizes + [current.size]).filter { size in size > 0 }.sorted()
-        FlowLayout(spacing: theme.spacing.sm, lineSpacing: theme.spacing.xs) {
+        FlowLayout(spacing: spacing.sm, lineSpacing: spacing.xs) {
             range.isEmpty ? Text("0 of \(itemCount)", bundle: .module) : Text("\(range.lowerBound + 1)–\(range.upperBound) of \(itemCount)", bundle: .module)
             last > 1 ? numbers(current.number, last: last) : nil
             choices.count > 1
@@ -58,7 +58,7 @@ public struct Pagination: View {
         let next = min(last - 1, current) + 1
         let nearby = [1, max(1, current - 1), current, next, last].uniqued()
         let shown = [1] + nearby.adjacentPairs().flatMap { before, after in after - before == 2 ? [before + 1, after] : [after] }
-        return FlowLayout(spacing: theme.spacing.xs) {
+        return FlowLayout(spacing: spacing.xs) {
             PageArrow(offset: -1) { page.number = current - 1 }.disabled(current == 1)
             ForEach(shown, id: \.self) { number in
                 let (weight, traits) = number == current ? (Font.Weight.bold, AccessibilityTraits.isSelected) : (.regular, [])
@@ -131,8 +131,8 @@ public struct PageIndicator<Mark: View>: View {
         let hasArrows = showsArrows && count > 1
         AnyLayout(along: axis, spacing: gap) {
             hasArrows ? arrow(-1) : nil
-            AnyLayout(along: axis, spacing: gap) { ForEach(shown, id: \.self) { number in button(number, in: shown) } }.coordinateSpace(.named(strip)).overlay(alignment: .topLeading) {
-                (shown.isEmpty ? nil : slots[current - shown.lowerBound]).map { slot in light(in: slot, among: shown) }
+            AnyLayout(along: axis, spacing: gap) { ForEach(shown, id: \.self) { index in button(index + 1, in: shown) } }.coordinateSpace(.named(strip)).overlay(alignment: .topLeading) {
+                (shown.isEmpty ? nil : slots[current - 1 - shown.lowerBound]).map { slot in light(in: slot, among: shown) }
             }
             hasArrows ? arrow(1) : nil
         }.onRovingMoveCommand(axes: axis.paging.axes) { delta in
@@ -147,7 +147,7 @@ public struct PageIndicator<Mark: View>: View {
             let mirror: CGFloat = axis == .horizontal && layoutDirection == .rightToLeft ? -1 : 1
             let extent = shown.indices.compactMap { index in slots[index - shown.lowerBound] }.reduce(CGRect.null) { extent, slot in extent.union(slot) }.size
             let lap = CGFloat(heading) * mirror * ((axis == .horizontal ? extent.width : extent.height) + gap)
-            let places = [previous, next].compactMap { number in slots[number - visible(around: number).lowerBound].map { slot in axis == .horizontal ? slot.midX : slot.midY } }
+            let places = [previous, next].compactMap { number in slots[number - 1 - visible(around: number).lowerBound].map { slot in axis == .horizontal ? slot.midX : slot.midY } }
             (movement, heading) = (Movement(id: movement.id + 1, distance: places.count == 2 ? places[0] - places[1] - lap : 0, lap: lap), 0)
         }.accessibilityElement(children: .contain)
     }
@@ -156,7 +156,7 @@ public struct PageIndicator<Mark: View>: View {
 
     private func visible(around number: Int) -> Range<Int> {
         let length = count > 1 ? min(maximumVisible, count) : 0
-        let first = min(max(number - length / 2, 1), count - length + 1)
+        let first = min(max(number - 1 - length / 2, 0), count - length)
         return first..<first + length
     }
 
@@ -169,7 +169,7 @@ public struct PageIndicator<Mark: View>: View {
         }.buttonStyle(.plain).contentShape(.focusEffect, Capsule()).onGeometryChange(for: CGRect.self) { [strip] proxy in
             proxy.frame(in: .named(strip))
         } action: { slot in
-            slots[number - shown.lowerBound] = slot
+            slots[number - 1 - shown.lowerBound] = slot
         }.help(name).accessibilityLabel(name).accessibilityAddTraits(number == current ? .isSelected : []).accessibilityAdjustableAction { direction in step(by: direction == .increment ? 1 : -1) }
     }
 
@@ -178,9 +178,9 @@ public struct PageIndicator<Mark: View>: View {
         let (movement, spring) = (self.movement, theme.motion.snappy)
         return ZStack {
             copy
-            movement.lap == 0 ? nil : copy.offset(axis.travel(movement.lap))
+            movement.lap == 0 ? nil : copy.offset(CGSize(along: axis, by: movement.lap))
         }.motionKeyframes(initialValue: CGFloat.zero, trigger: movement.id) { [axis] view, lead, _ in
-            view.offset(axis.travel(lead))
+            view.offset(CGSize(along: axis, by: lead))
         } keyframes: { lead in
             KeyframeTrack {
                 MoveKeyframe(lead + movement.distance)
@@ -191,7 +191,7 @@ public struct PageIndicator<Mark: View>: View {
     }
 
     private func drawn(_ number: Int, isSelected: Bool, in shown: Range<Int>) -> Mark {
-        mark(number, isSelected, (number == shown.lowerBound && number > 1) || (number == shown.upperBound - 1 && number < count))
+        mark(number, isSelected, (number == shown.lowerBound + 1 && number > 1) || (number == shown.upperBound && number < count))
     }
 
     private func arrow(_ offset: Int) -> some View {
@@ -207,9 +207,10 @@ public struct PageIndicator<Mark: View>: View {
 
     @discardableResult private func turn(to number: Int, heading: Int = 0) -> Bool {
         let previous = current
-        page = number
-        self.heading = current == previous ? 0 : heading
-        return number != previous
+        $page.commit(number)
+        let accepted = current
+        self.heading = accepted == number && accepted != previous ? heading : 0
+        return accepted != previous
     }
 }
 
@@ -233,8 +234,4 @@ extension Axis {
         case .vertical: (.vertical, .horizontal, .vertical, "chevron.up", "chevron.down")
         }
     }
-
-    fileprivate func travel(_ length: CGFloat) -> CGSize { self == .horizontal ? CGSize(width: length, height: 0) : CGSize(width: 0, height: length) }
 }
-
-extension AnyLayout { init(along axis: Axis, spacing: CGFloat) { self = axis == .horizontal ? Self(HStackLayout(spacing: spacing)) : Self(VStackLayout(spacing: spacing)) } }

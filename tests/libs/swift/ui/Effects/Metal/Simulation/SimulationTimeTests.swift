@@ -27,7 +27,7 @@ private struct Film {
     }
 
     func play(_ effect: some ComputeEffect, at rate: Int, through time: Double) async throws -> Raster<SIMD4<Float16>> {
-        try await frames(rate, to: time).async.forEach { instant in _ = try await submit(effect, in: frame(at: instant)) }
+        try await frames(rate, to: time).dropLast().async.forEach { instant in _ = try await submit(effect, in: frame(at: instant)) }
         return try await submit(effect, in: frame(at: time)).raster(.rgba16)
     }
 
@@ -73,11 +73,38 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
 
     // --- [FRAMES]
 
-    @Test(arguments: [24, 60, 120], [Self.pattern, Self.sparks, Self.plume] as [any ComputeEffect]) func aPreviewShowsTheFrameAnExportRenders(_ rate: Int, _ effect: any ComputeEffect) async throws {
+    enum Subject: String, Codable, CaseIterable { case reaction, particles, fluid }
+
+    @Test(arguments: [24, 60, 120], Subject.allCases) func aPreviewShowsTheFrameAnExportRenders(rate: Int, subject: Subject) async throws {
+        let effect: any ComputeEffect =
+            switch subject {
+            case .reaction: Self.pattern
+            case .particles: Self.sparks
+            case .fluid: Self.plume
+            }
         let shown = try await Film().play(effect, at: rate, through: 0.5)
         let rendered = try await Film().render(effect, at: 0.5)
         #expect(Set(rendered.values).count > 100)
-        expectNoDifference(shown.values, rendered.values)
+        try shown.expect(matches: rendered, within: 0)
+    }
+
+    @Test func aRecordingKeepsItsFieldsAfterTheFrameFinishes() async throws {
+        let film = try Film()
+        let output = try film.source.device.output(.rgba16, film.source.width, film.source.height)
+        let textures = EffectTextures(source: film.source, destination: output, session: film.session)
+        let frame = EffectFrame(covering: output, context: EffectContext(time: 0.125))
+        var capture: Fluid.Recording?
+        let ticket = try await film.ring.submit { graph throws(RenderingError) in capture = try Self.plume.snapshot(of: textures, in: frame, into: &graph) }
+        let recording = try #require(capture)
+        let snapshot = try await recording.snapshot(after: ticket)
+        #expect(snapshot.time == 0.125)
+        #expect(snapshot.field(.velocity) != nil)
+        #expect(snapshot.field(.smoke) != nil)
+        let slots = try Fluid.Snapshot.textures(in: [output, nil, film.source])
+        try #require(slots.count == 3)
+        #expect(slots[0] === output)
+        #expect(slots[1] == nil)
+        #expect(slots[2] === film.source)
     }
 
     @Test func aTapeSoughtShowsThePictureItPlaysAndRunsOnlyWhatDecidesIt() async throws {
@@ -86,7 +113,7 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         let shown = try await Film().play(tape, at: 30, through: 4)
         let sought = try await Film().render(tape, at: 4) { sent += 1 }
         #expect(sent < 60)
-        expectNoDifference(sought.values, shown.values)
+        try sought.expect(matches: shown, within: 0)
     }
 
     @Test func solversThatDifferMayNotShareTheirNumber() async throws {

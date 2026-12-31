@@ -72,9 +72,10 @@ internal import SwiftUI
     public var layers: Int = 1
     public var recession: Double = 1
 
-    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
+    public var drivers: EffectDriver { followed.drivers.union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
 
     var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
+    var authoredColors: [EffectColor] { followed.authoredColors }
     var effectiveLevels: Int { Int(shading_scatter_settings.held(Double(max(levels, 1)), at: \.levels)) }
     var effectiveSpacing: Double { Double(max(Float(spacing), .ulpOfOne)) }
 

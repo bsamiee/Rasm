@@ -1,4 +1,5 @@
 internal import CasePaths
+internal import Clocks
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -249,6 +250,7 @@ struct GestureSender: Hashable, Sendable {
         let registrationID: UUID
         @Init(default: nil) let sender: GestureSender?
         @Init(default: 0) let inputRevision: UInt64
+        @Init(default: 0) let recognitionRevision: UInt64
         @Init(default: Duration.zero) let onset: Duration
         @Init(default: Duration.zero) let threshold: Duration
         let decision: Decision
@@ -339,13 +341,13 @@ struct DragHoverEvent: Hashable, Sendable {
 struct DragConfirmation: Sendable {
     private enum Stage: Sendable {
         case idle
-        case waiting(began: DragHoverEvent, askedAt: ContinuousClock.Instant?)
+        case waiting(began: DragHoverEvent, askedAt: AnyClock<Duration>.Instant?)
         case confirmed(DragGrip)
     }
 
     private var stage = Stage.idle
 
-    mutating func admit(_ hover: DragHoverEvent, at now: ContinuousClock.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
+    mutating func admit(_ hover: DragHoverEvent, at now: AnyClock<Duration>.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
         let (next, events): (Stage, [DragHoverEvent]) =
             switch (hover.phase, stage) {
             case _ where hover.grip.isModifierDrag: (stage, [hover])
@@ -363,7 +365,7 @@ struct DragConfirmation: Sendable {
         return events
     }
 
-    private static func confirm(_ settled: DragHoverEvent, of hover: DragHoverEvent, since began: DragHoverEvent, at now: ContinuousClock.Instant) -> (Stage, [DragHoverEvent]) {
+    private static func confirm(_ settled: DragHoverEvent, of hover: DragHoverEvent, since began: DragHoverEvent, at now: AnyClock<Duration>.Instant) -> (Stage, [DragHoverEvent]) {
         switch (hover.phase, settled.phase == hover.phase) {
         case (.changed, true): (.confirmed(hover.grip), [began, settled])
         case (.changed, false): (.waiting(began: began, askedAt: now), [])

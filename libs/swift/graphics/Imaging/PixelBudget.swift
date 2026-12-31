@@ -46,7 +46,7 @@ public final class PixelBudget: Sendable {
         return Int(pixels) * bytesPerPixel
     }
 
-    func admit(_ image: CGImage) throws(RenderingError) -> Int { try admit(width: image.width, height: image.height, bytesPerPixel: 1 + (image.bytesPerRow - 1) / image.width) }
+    func admit(_ image: CGImage) throws(RenderingError) -> Int { try admit(width: image.bytesPerRow, height: image.height, bytesPerPixel: 1) }
 
     func admit(_ alternatives: some Sequence<(width: Int, height: Int, bytesPerPixel: Int)>) throws(RenderingError) -> Int {
         try alternatives.map { size throws(RenderingError) in try admit(width: size.width, height: size.height, bytesPerPixel: size.bytesPerPixel) }.max() ?? 0
@@ -60,8 +60,9 @@ public final class PixelBudget: Sendable {
         return try await work()
     }
 
-    func reserve(_ share: Int) async throws(RenderingError) -> Reservation {
-        try RenderingError.require((0...bytes).contains(share), .capacity(share, limit: bytes))
+    func reserve(_ amount: some BinaryInteger) async throws(RenderingError) -> Reservation {
+        try RenderingError.require(amount >= 0 && amount <= bytes, .capacity(Int(clamping: amount), limit: bytes))
+        let share = Int(amount)
         try RenderingError.checkCancellation()
         let turn = Deferred<Reservation, Never>()
         advance { state in state.pending.append((share, turn)) }

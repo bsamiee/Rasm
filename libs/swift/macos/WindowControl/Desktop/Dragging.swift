@@ -41,11 +41,6 @@ struct DragSession: Editable, Equatable, Sendable {
         return grip == next || isUntimed && (grip.window, grip.kind, grip.isModifierDrag) == (next.window, next.kind, next.isModifierDrag)
     }
 
-    fileprivate func involves(_ id: WindowSnapshot.ID) -> Bool {
-        let plan = target?.tile?.0
-        return windowID == id || origins[id] != nil || split?.participants[id] != nil || target?.stash == id || plan?.source.id == id || plan?.guide.id == id
-    }
-
     // --- [TARGETS]
 
     func retargeted(to event: DragHoverEvent, in state: DesktopState) -> Self {
@@ -67,8 +62,7 @@ struct DragSession: Editable, Equatable, Sendable {
         let zone: () -> Target? = { event.zonePreview.flatMap { preview in zoned(preview, in: state) } }
         let edge: () -> Target? = {
             event.snapPreview.flatMap { snap in
-                (event.snapDisplay ?? state.display(id: snap.displayID)).flatMap { display in display.id == snap.displayID && state.display(id: display.id) == display ? display : nil }.flatMap {
-                    display in
+                state.display(id: snap.displayID).flatMap { display in !display.isRetired && (event.snapDisplay ?? display) == display ? display : nil }.flatMap { display in
                     state.windows[windowID].flatMap { window in state.placement(of: .region(rect: snap.region), for: window, on: display) }.map { placement in
                         Target.place(placement, across: [], on: display)
                     }
@@ -139,13 +133,13 @@ struct DragSession: Editable, Equatable, Sendable {
         }
     }
 
-    func observing(frame: CGRect?, previous: CGRect?, insteadOf requested: CGRect, for id: WindowSnapshot.ID) -> Self {
+    func observing(frame: CGRect?, previous: CGRect?, insteadOf requested: CGRect, for id: WindowSnapshot.ID, tolerance: CGFloat) -> Self {
         switch (grip.kind, frame) {
         case (.move, _) where id == windowID && cursor == grip.origin && origins[id] == requested: with { session in session.origins[id] = frame ?? previous ?? requested }
         case (.resize, let actual?) where split == nil && origins[id] != nil:
             with { session in
                 session.resized.insert(id)
-                session.constraints[id, default: [:]].merge(learned(actual.size, from: previous?.size, insteadOf: requested.size, for: id)) { _, current in current }
+                session.constraints[id, default: [:]].merge(learned(actual.size, from: previous?.size, insteadOf: requested.size, for: id, tolerance: tolerance)) { _, current in current }
             }
         default: self
         }
@@ -160,9 +154,8 @@ struct DragSession: Editable, Equatable, Sendable {
         )
     }
 
-    private func learned(_ actual: CGSize, from previous: CGSize?, insteadOf requested: CGSize, for id: WindowSnapshot.ID) -> [(LayoutAxis, ClosedRange<CGFloat>)] {
-        let tolerance = FrameWritePolicy.tracking.readBackTolerance
-        return LayoutAxis.allCases.compactMap { axis in
+    private func learned(_ actual: CGSize, from previous: CGSize?, insteadOf requested: CGSize, for id: WindowSnapshot.ID, tolerance: CGFloat) -> [(LayoutAxis, ClosedRange<CGFloat>)] {
+        LayoutAxis.allCases.compactMap { axis in
             let (actual, requested) = (actual[keyPath: axis.length], requested[keyPath: axis.length])
             let isTested = previous.map { size in abs(size[keyPath: axis.length] - requested) > tolerance } == true
             let prior = constraints[id]?[axis] ?? 0 ... .infinity
@@ -259,13 +252,13 @@ extension DesktopState {
         switch session.target {
         case .stash(let stashed): return released + dropOnStash(stashed)
         case .tile(let plan, _): return released + drop(plan)
-        case .zone(let selection, let frame): return released + snap(window, into: (selection, frame), on: selection.display, history: history)
+        case .zone(let selection, let frame): return released + snap(window, into: (selection, frame), history: history)
         case .place(let placement, _, let display): return released + place(window.id, at: placement, on: display, history: history)
         case nil where session.followsNativeResize:
             let frame = event.nativeResize?.bounds ?? window.frame
             windows[window.id]?.frame = frame
             switch session.split {
-            case let split?: return released + finishSplitResize(split, at: .native(frame))
+            case let split?: return released + resizeSplit(split, to: .native(frame), finishing: true)
             case nil:
                 saveFrameHistory(frame, after: session.departures[window.id], for: window, on: session.sourceDisplay)
                 return released + follow(session, to: event.cursor, history: history, observed: frame)
@@ -273,14 +266,14 @@ extension DesktopState {
         case nil where !session.grip.isModifierDrag:
             saveFrameHistory(window.frame, after: session.departures[window.id], for: window, on: session.sourceDisplay)
             return released
-        case nil: return released + (session.split.map { finishSplitResize($0, at: .pointer(event.cursor)) } ?? follow(session, to: event.cursor, history: history))
+        case nil: return released + (session.split.map { resizeSplit($0, to: .pointer(event.cursor), finishing: true) } ?? follow(session, to: event.cursor, history: history))
         }
     }
 
     mutating func cancelDrag(_ session: DragSession) -> [DesktopEffect] {
         let released = releaseDrag(session)
         switch (session.split, session.followsNativeResize) {
-        case (let split?, true): return released + (windows[session.windowID].map { window in finishSplitResize(split, at: .native(window.frame)) } ?? [])
+        case (let split?, true): return released + (windows[session.windowID].map { window in resizeSplit(split, to: .native(window.frame), finishing: true) } ?? [])
         case (let split?, false): return released + cancelSplitResize(split)
         case (nil, _):
             session.resized.union([session.windowID]).sorted().compactMap { windows[$0] }.forEach { window in
@@ -292,9 +285,12 @@ extension DesktopState {
 
     mutating func retireInteraction(involving id: WindowSnapshot.ID) -> [DesktopEffect] {
         switch interactionMode {
-        case .dragging(let session) where session.involves(id): releaseDrag(session)
-        case .radial(let session) where session.target?.id == id: cancelRadial()
-        default: []
+        case .dragging(let session) where session.windowID == id || session.origins[id] != nil || session.split?.participants[id] != nil: return releaseDrag(session)
+        case .dragging(let session) where session.target?.stash == id || session.target?.tile?.0.guide.id == id:
+            interactionMode = .dragging(session.with { $0.target = nil })
+            return []
+        case .radial(let session) where session.target?.id == id: return cancelRadial()
+        default: return []
         }
     }
 

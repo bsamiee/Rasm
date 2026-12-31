@@ -139,7 +139,7 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         let display = fields.read(.display, (unsafe SLSCopyManagedDisplayForSpace?(connection, id.rawValue)?.takeRetainedValue()) as String?)
         self.init(id: id, type: Self.directType(of: id, on: connection))
         name = fields.read(.name, copySkyLightSpaceName(connection: connection, space: id.rawValue, backend: .preferred) as String?)
-        owners = fields.read(.owners, (unsafe SLSSpaceCopyOwners?(connection, id.rawValue)?.takeRetainedValue()) as? [pid_t])
+        owners = fields.read(.owners, Self.integers(unsafe SLSSpaceCopyOwners?(connection, id.rawValue)?.takeRetainedValue()))
         level = fields.read(.level, Self.level(of: id, on: connection))
         displayUUID = display.flatMap(ServerTransport.managedDisplayUUID)
         compatibilityID = fields.read(.compatibilityID, SLSSpaceGetCompatID?(connection, id.rawValue))
@@ -173,12 +173,19 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
     }
 
     static func membership(of window: CGWindowID, in scope: SpaceScope = .all, on connection: Int32, backend: skylight_space_backend = .preferred) -> [ID]? {
-        identifiers(copySkyLightSpaces(connection: connection, window: window, options: scope.rawValue, backend: backend))
+        identifiers(copySkyLightSpaces(connection: connection, windows: Span(ofOne: window), options: scope.rawValue, backend: backend))
     }
 
     static func identifier(_ raw: UInt64) -> ID? { raw == 0 ? nil : ID(rawValue: raw) }
 
-    private static func identifiers(_ list: CFArray?) -> [ID]? { (list as? [UInt64]).flatMap { raw in raw.contains(0) ? nil : raw.map { ID(rawValue: $0) } } }
+    private static func integers<Value: FixedWidthInteger>(_ list: CFArray?) -> [Value]? {
+        (list as? [NSNumber]).flatMap { numbers in
+            let values: [Value] = numbers.compactMap { ServerTransport.integer($0) }
+            return values.count == numbers.count ? values : nil
+        }
+    }
+
+    private static func identifiers(_ list: CFArray?) -> [ID]? { integers(list).flatMap { raw in raw.contains(0) ? nil : raw.map { ID(rawValue: $0) } } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

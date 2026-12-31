@@ -18,9 +18,7 @@ public struct FieldPreview: Codable, DrawnEffect {
     public var drivers: EffectDriver { shown.drivers }
     public var authoredColors: [EffectColor] { shown.authoredColors }
 
-    public func draw(in _: EffectFrame) -> EffectDraw {
-        EffectDraw(field_value(value: SIMD4(repeating: Float(shown.value)), least: 0, most: 1, unit: parameter_unit_one), members: shown.members(at: \.value))
-    }
+    public func draw(in _: EffectFrame) -> EffectDraw { EffectDraw(field_value(value: SIMD4(repeating: Float(shown.value)), least: 0, most: 1, unit: .one), members: shown.members(at: \.value)) }
 }
 
 struct PlacedOutline: Codable, FieldDesign {

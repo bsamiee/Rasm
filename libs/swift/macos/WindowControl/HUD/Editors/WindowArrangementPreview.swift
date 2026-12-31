@@ -20,7 +20,7 @@ public import SwiftUI
     public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
         let normalized = normalizedRect(within: displayFrame)
         let style = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
-        func percent(_ value: CGFloat) -> String { Double(min(max(value, 0), 1)).formatted(style) }
+        func percent(_ value: CGFloat) -> String { Double(value.isFinite ? value : 0).formatted(style) }
         return String(localized: "\(percent(normalized.width)) wide, \(percent(normalized.height)) high, \(percent(normalized.minX)) from left, \(percent(normalized.minY)) from top", bundle: .module)
     }
 }
@@ -33,9 +33,9 @@ struct HUDCanvasLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let size = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
-        let axes = [(proposal.width, size.width), (proposal.height, size.height)]
-        let scale =
-            axes.lazy.compactMap { offered, extent in offered.flatMap { value in value.isFinite ? value / extent : nil } }.min() ?? idealScale(for: subviews, within: CGRect(origin: .zero, size: size))
+        let proposed = proposal.replacingUnspecifiedDimensions(by: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+        let fit = min(proposed.width / size.width, proposed.height / size.height)
+        let scale = fit.clamped(fallback: idealScale(for: subviews, within: CGRect(origin: .zero, size: size)))
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
@@ -72,45 +72,41 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     @Binding public var selectedID: WindowID?
     public let onActivate: ((WindowID) -> Void)?
     public let emptyTitle: LocalizedStringResource
+    public var minimumTileEdge: CGFloat?
+    public var hoverDwell: HoverDwell
 
     @State private var hoveredID: WindowID?
 
     public init(
         displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil), emptyTitle: LocalizedStringResource? = nil,
-        onActivate: ((WindowID) -> Void)? = nil
+        minimumTileEdge: CGFloat? = nil, hoverDwell: HoverDwell = .immediate, onActivate: ((WindowID) -> Void)? = nil
     ) {
         self.displayFrame = displayFrame
         self.windows = IdentifiedArray(windows, uniquingIDsWith: { _, latest in latest })
-        self._selectedID = selectedID
-        self.onActivate = onActivate
+        _selectedID = selectedID
+        (self.minimumTileEdge, self.hoverDwell, self.onActivate) = (minimumTileEdge, hoverDwell, onActivate)
         self.emptyTitle = emptyTitle ?? LocalizedStringResource("No windows", bundle: .module)
     }
 
     public var body: some View {
-        HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: theme.spacing.md) {
-            windows.isEmpty
-                ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted])).frame(maxWidth: .infinity, maxHeight: .infinity).environment(
-                    \.layoutDirection, layoutDirection) : nil
-            ForEach(windows) { item in windowTile(for: item).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
+        HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: minimumTileEdge?.clamped(fallback: theme.spacing.md) ?? theme.spacing.md) {
+            Group {
+                windows.isEmpty ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted])).frame(maxWidth: .infinity, maxHeight: .infinity) : nil
+                ForEach(windows) { item in windowTile(for: item).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
+            }.environment(\.layoutDirection, layoutDirection)
         }.environment(\.layoutDirection, .leftToRight).padding(theme.spacing.sm).surface(.panel)
     }
 
     private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
         let isSelected = selectedID == item.id
-        let isHovered = hoveredID == item.id
-        let surfaceTier: SurfaceStyle.Tier? =
-            switch (item.isMinimized, isSelected, isHovered || item.isFocused) {
-            case (true, _, _): nil
-            case (false, true, _): .accent(item.tint)
-            case (false, false, true): .control(isInteractive: true)
-            case (false, false, false): .clearPanel
-            }
+        let outline = theme.surfaceShape(.control)
+        let idle: SurfaceStyle.Tier = hoveredID == item.id || item.isFocused ? .control(isInteractive: true) : .clearPanel
+        let surfaceTier: SurfaceStyle.Tier? = item.isMinimized ? nil : isSelected ? .accent(item.tint) : idle
 
         return Button {
             selectedID = item.id
             onActivate?(item.id)
         } label: {
-            let outline = theme.surfaceShape(.control)
             let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
                 minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             switch surfaceTier {
@@ -120,7 +116,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
                 ).contentShape([.interaction, .focusEffect], outline)
             case let tier?: tile.surface(tier, in: outline)
             }
-        }.buttonStyle(.plain).onHoverIntent(item.id, tracking: $hoveredID, in: theme.surfaceShape(.control)).accessibilityLabel(Text(item.title)).accessibilityValue(
+        }.buttonStyle(.plain).onHoverIntent(item.id, tracking: $hoveredID, in: outline, dwell: hoverDwell).accessibilityLabel(Text(item.title)).accessibilityValue(
             Text(item.accessibilityDimensionsLabel(within: displayFrame))
         ).accessibilityAddTraits(isSelected ? .isSelected : [])
     }

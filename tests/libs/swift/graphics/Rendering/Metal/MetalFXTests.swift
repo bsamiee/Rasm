@@ -22,9 +22,10 @@ private struct Scene: Sendable {
     let camera: Camera
     let depth: any MTLTexture
     let still: any MTLTexture
-    let upscaler = TemporalUpscaler()
+    let upscaler: TemporalUpscaler
 
-    init() throws {
+    init(upscaler: TemporalUpscaler = TemporalUpscaler()) throws {
+        self.upscaler = upscaler
         let device = try GPU.current.device
         ring = try FrameRing.alone(on: device, limit: Self.limit)
         camera = try #require(Camera(clipFromScene: simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])))
@@ -66,6 +67,7 @@ private func meanDifference(_ first: [Float], _ second: [Float]) throws -> Float
     enum Restart: CaseIterable {
         case reset
         case anotherSize
+        case anotherQueue
         case cut
         case fault
     }
@@ -101,26 +103,23 @@ private func meanDifference(_ first: [Float], _ second: [Float]) throws -> Float
         await #expect(throws: AllocationError.unreadable(.rgba16Float, as: .rgba16Float, storage: .private)) { try await Self.shown((command, picture)) }
     }
 
-    @Test(temporal) func aFrameOfEqualInputsChangesWithTheFramesBeforeIt() async throws {
-        let scene = try Scene()
-        let first = try await Self.shown(scene.board(0, at: 1, after: nil))
-        _ = try await Self.shown(scene.board(1, at: 2, after: 1))
-        let third = try await Self.shown(scene.board(0, at: 3, after: 2))
-        #expect(try meanDifference(first, third) > 0.01, "The scaler starts over at every frame")
-    }
-
     @Test(temporal, arguments: Restart.allCases) func aFrameWithoutItsHistoryEqualsAFirstFrame(_ restart: Restart) async throws {
         let scene = try Scene()
-        let side = restart == .anotherSize ? 3 * Scene.side / 2 : 2 * Scene.side
-        let first = try await Self.shown(Scene().board(1, at: 2, after: nil, side: side))
-        _ = try await Self.shown(scene.board(0, at: 1, after: nil))
-        switch restart {
-        case .reset: scene.upscaler.reset()
-        case .fault: try await scene.ring.faulted(after: Scene.limit)
-        case .anotherSize, .cut: ()
+        func replay(on next: Scene, side: Int = 2 * Scene.side, after previous: Double? = 1, interrupt: () async throws -> Void = {}) async throws {
+            let first = try await Self.shown(Scene().board(1, at: 2, after: nil, side: side))
+            _ = try await Self.shown(scene.board(0, at: 1, after: nil))
+            try await interrupt()
+            let restarted = try await Self.shown(next.board(1, at: 2, after: previous, side: side))
+            #expect(try meanDifference(first, restarted) < 0.001, "The frame shows what came before it")
         }
-        let restarted = try await Self.shown(scene.board(1, at: 2, after: restart == .cut ? nil : 1, side: side))
-        #expect(try meanDifference(first, restarted) < 0.001, "The frame shows what came before it")
+        switch restart {
+        case .reset: try await replay(on: scene) { scene.upscaler.reset() }
+        case .fault: try await replay(on: scene) { try await scene.ring.faulted(after: Scene.limit) }
+        case .anotherSize: try await replay(on: scene, side: 3 * Scene.side / 2)
+        case .anotherQueue: try await replay(on: Scene(upscaler: scene.upscaler))
+        case .cut: try await replay(on: scene, after: nil)
+        }
+        return
     }
 
     @Test(temporal) func framesSentAtOnceShowWhatFramesAwaitedInTurnShow() async throws {

@@ -65,9 +65,11 @@ extension Ripple.Wave {
         let levels = log(Double(abs(style.amplitude))) - log(max(Double(Float.ulpOfOne), Double(style.threshold)))
         let side = Double(min(size.width, size.height))
         let fall = decay(over: side) / side
-        let passed = (levels + far * fall) / (style.damping + max(0, Double(style.speed)) * fall)
-        let end = startTime + min(levels / style.damping, passed)
-        return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
+        let rate = style.damping + max(0, Double(style.speed)) * fall
+        let passed = rate > 0 ? (levels + far * fall) / rate : .infinity
+        let faded = style.damping > 0 ? levels / style.damping : .infinity
+        let end = startTime + min(faded, passed)
+        return startTime.isFinite && far.isFinite && side > 0 && levels.isFinite && levels > 0 && style.damping >= 0 && end > startTime ? startTime..<end : nil
     }
 
     func record(at time: Double, over extent: SIMD2<Float>) -> imaging_warp_ripple {

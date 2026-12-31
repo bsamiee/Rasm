@@ -97,9 +97,8 @@ extension Warp {
             let gain = Float(strength)
             let travel = SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure) * gain / side)
             let stroke = imaging_warp_stroke(
-                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero,
-                radius: Float(max(Double(frame.pixelSize.width), frame.points(radius))) / side, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
-                falloff: Float(falloff), restored: 0, frozen: 0, resting: 0, reserved: 0)
+                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero, radius: Float(max(Double(frame.pixelSpan), frame.points(radius))) / side,
+                pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0, falloff: Float(falloff), restored: 0, frozen: 0, resting: 0, reserved: 0)
             return [WarpMap(CollectionOfOne(stroke))]
         }
     }
@@ -256,10 +255,17 @@ extension Warp {
             case .offsets(let plane), .places(let plane, _): share.drivers.union(plane.drivers)
             }
         }
+        public var authoredColors: [EffectColor] {
+            switch source {
+            case .light: share.authoredColors
+            case .field(let followed): share.authoredColors + followed.authoredColors
+            case .offsets(let plane), .places(let plane, _): share.authoredColors + plane.authoredColors
+            }
+        }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let side = frame.bounds.size.extent.min()
-            let texel = sampleRadius * frame.pixelSize.width
+            let texel = sampleRadius * frame.pixelSpan
             let amount = axes * Float(frame.points(strength))
             let rise = amount * Float(texel) / (side * side)
             let farthest = (simd_abs(amount) + 2 * Float(texel)) / side
@@ -306,12 +312,18 @@ extension Warp {
         public var share: Varying = 1
 
         public var drivers: EffectDriver { share.drivers.union(vectors.plane.drivers) }
+        public var authoredColors: [EffectColor] { share.authoredColors + vectors.plane.authoredColors }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let moves = seconds != 0 && seconds.isFinite && field.span != 0
+            let moves = seconds != 0 && field.span != 0
             let bound = farthest.map { length in SIMD2(repeating: Float(frame.points(length)) / frame.bounds.size.extent.min()) } ?? .zero
             func held(_ picture: FieldPicture) -> WarpMap { WarpMap(imaging_warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture) }
-            return switch (vectors, Result { () throws(RenderingError) in try moves ? vectors.rows(in: frame) : nil }) {
+            let samples = Result { () throws(RenderingError) in
+                try RenderingError.require(Float(seconds).isFinite, .invalid, at: "seconds", stating: "Motion needs a finite interval")
+                try RenderingError.require(field.span.isFinite, .invalid, at: "field.span", stating: "Motion vectors need a finite span")
+                return try moves ? vectors.rows(in: frame) : nil
+            }
+            return switch (vectors, samples) {
             case (_, .success(let rows?)): [carried(rows.texels, columns: rows.columns, in: frame)]
             case (.picture(let picture), .success(nil)) where moves: [held(picture)]
             case (.picture(let picture), .failure(let error)): [held(picture).refused(by: error)]

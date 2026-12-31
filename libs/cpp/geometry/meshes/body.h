@@ -18,9 +18,9 @@ typedef struct mesh_frame {
 } mesh_frame;
 
 typedef struct mesh_body {
-    const packed_float3* _Nullable positions;
+    const packed_float3* _Nullable COUNTED_BY(vertex_count) positions;
     size_t vertex_count;
-    const uint32_t* _Nullable triangles MEANING("Three vertices of each triangle, counterclockwise from outside");
+    const uint32_t* _Nullable COUNTED_BY(3ULL * triangle_count) triangles MEANING("Three vertices of each triangle, counterclockwise from outside");
     size_t triangle_count;
     const packed_float3* _Nullable normals MEANING("Outward normal of each triangle corner, null for flat faces. An edge whose corners agree on both sides is smooth");
     const packed_float2* _Nullable coordinates MEANING("Texture coordinates of each triangle corner, u to the right and v up");

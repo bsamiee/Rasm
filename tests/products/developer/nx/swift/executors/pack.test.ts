@@ -7,7 +7,7 @@ import { expect } from 'vitest';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test('leaves the archives of its own run in a folder, without the one of an app under its earlier name, and every other file', async ({ workspace }) => {
-    workspace.write({ 'out/Viewer.zip': 'earlier', 'out/notes.txt': 'notes', 'out/Viewer.dmg': 'released' }).commands({ plutil: 'for last; do :; done; echo "Applications/$(basename "$(dirname "$last")" .xcarchive).app"', ditto: 'for last; do :; done; echo archive > "$last"' });
+    workspace.write({ 'out/Viewer.zip': 'earlier', 'out/notes.txt': 'notes', 'out/Viewer.dmg': 'released' }).commands({ plutil: 'archive=${!#%/*}; name=${archive##*/}; echo "Applications/${name%.xcarchive}.app"', ditto: 'echo archive > "${!#}"' });
 
     const { success } = await packExecutor({ archives: ['Reader', 'Writer'].map((name) => ({ path: `${name}.xcarchive`, outputPath: 'out' })) }, workspace.context({ graph: { nodes: { Reader: { name: 'Reader', type: 'app', data: { root: '.' } } }, dependencies: {} }, project: 'Reader', target: 'pack' }));
 

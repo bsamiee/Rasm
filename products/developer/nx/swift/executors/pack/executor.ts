@@ -25,7 +25,8 @@ const packExecutor = executor(
         exportOptions: Schema.String.annotate({ description: 'Path to ExportOptions.plist relative to the workspace root, Developer ID export options written when absent' }).pipe(Schema.optionalKey),
         outputs: executor.outputs,
     }).annotate({ description: 'Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and notarizes release archives with ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID' }),
-    function* ({ archives, products, release, exportOptions, __unparsed__: words }, { root }) {
+    function* ({ archives, products, release, exportOptions, __unparsed__: words }, context) {
+        const { root } = context;
         const fs = yield* FileSystem.FileSystem;
         const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => runProcess(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
         const releaseContext = yield* release
@@ -96,7 +97,7 @@ const packExecutor = executor(
         yield* Effect.forEach(
             products,
             Effect.fnUntraced(function* ({ command, executable, sign, outputPath }) {
-                yield* Effect.forEach(Array.fromNullishOr(command), (argv) => runDeveloperTool(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+                yield* Effect.forEach(Array.fromNullishOr(command), (argv) => runDeveloperTool(argv, { cwd: root, context, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
                 const outDir = resolve(root, outputPath);
                 const base = basename(executable);
                 yield* fs.makeDirectory(outDir, { recursive: true });

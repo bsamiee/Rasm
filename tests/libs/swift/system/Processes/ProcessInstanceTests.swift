@@ -331,17 +331,23 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         expectNoDifference(late, .unobserved(nil))
     }
 
-    @Test func waitsForTheSignalThatEndsAChildUntilItIsCancelled() async throws {
+    @Test(arguments: [false, true]) func cancellingOneObserverPreservesTheStatusForItsPeerAndOwner(signalled: Bool) async throws {
         let held = try HeldChild()
         defer { await held.finish() }
         let child = held.process
         let (cancelled, exit) = (Task.immediate { await Result(catching: child.waitForExit) }, Task.immediate { await Result(catching: child.waitForExit) })
+        defer {
+            exit.cancel()
+            _ = await exit.value
+        }
         cancelled.cancel()
         let abandoned = await cancelled.value
         expectNoDifference(abandoned, .failure(.canceled))
-        try child.signal(SIGKILL)
+        try signalled ? child.signal(SIGKILL) : held.send()
         let ended = await exit.value
-        expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
+        let expected = ProcessExit.exited(signalled ? .signaled(SIGKILL) : .exited(3), detail: [])
+        expectNoDifference(ended, .success(expected))
+        #expect(await held.exit.wait() == .success(expected))
     }
 
     @Test func readsTheStatusOfAnotherProcessesChild() async throws {

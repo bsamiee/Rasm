@@ -86,7 +86,8 @@ public struct MachineLock: Sendable {
     func recoverBorrower(_ recover: () async throws -> Void) async throws {
         try await locked(loan) {
             let parent = try #require(try mark)
-            try #require(parent.owner.process == getpid() && parent.borrower != nil)
+            try #require(parent.owner.process == getpid())
+            try #require(parent.borrower != nil)
             try await recover()
             try save(parent.lending(to: nil))
         }

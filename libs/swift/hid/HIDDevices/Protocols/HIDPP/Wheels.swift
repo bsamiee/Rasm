@@ -51,7 +51,6 @@ extension HIDPP {
         public var highResolution: Bool { reading[0] & 2 != 0 }
         public var inverted: Bool { reading[0] & 4 != 0 }
 
-        var mode: Data { reading.bytes(0..<3) }
         var eventLengths: Set<Int> { layout == .twoAxis ? [20] : [7, 20] }
 
         func supports(_ field: Field) -> Bool { field == .wheelInversion ? supportsInversion : field != .highResolution || multiplier != 0 }
@@ -106,7 +105,7 @@ extension HIDPP {
         public var touch: Bool? { flags & 2 == 0 ? nil : reading[1] & 2 != 0 }
         public var proximity: Bool? { flags & 4 == 0 ? nil : reading[1] & 4 != 0 }
 
-        var mode: Data { Data([reading[0], reading[1] & 1, 0]) }
+        var mode: [UInt8] { [reading[0], reading[1] & 1, 0] }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.thumbwheel() }
     }
@@ -206,16 +205,15 @@ extension HIDPP.Device {
 
 extension HIDConnection.Turn {
     fileprivate func wheel(_ layout: HIDPP.Wheel.Layout) async throws(DeviceError) -> HIDPP.Wheel {
-        let capabilities = try await query(require(0x2121), 0)
-        let reading = try await query(capabilities.feature, 1)
+        let (capabilities, reading) = try await settings(require(0x2121))
         try directory(target) { $0.wheel = layout }
         let ratchet = await outcome(when: capabilities[1] & 4 != 0) { () async throws(DeviceError) in try await query(capabilities.feature, 3)[0] & 1 }
         return HIDPP.Wheel(reading: reading, capabilities: capabilities, layout: layout, ratchetSwitch: ratchet)
     }
 
     fileprivate func thumbwheel() async throws(DeviceError) -> HIDPP.Thumbwheel {
-        let capabilities = try await query(require(0x2150), 0, isLong: true)
-        let wheel = HIDPP.Thumbwheel(reading: try await query(capabilities.feature, 1), capabilities: capabilities)
+        let (capabilities, reading) = try await settings(require(0x2150), isLong: true)
+        let wheel = HIDPP.Thumbwheel(reading: reading, capabilities: capabilities)
         try DeviceError.require(wheel.reading[0] <= 1, .malformed(wheel.reading.report.wireBytes, offset: 4))
         try directory(target) { $0.thumbwheel = wheel }
         return wheel
@@ -224,9 +222,9 @@ extension HIDConnection.Turn {
     fileprivate func smartShift() async throws(DeviceError) -> HIDPP.SmartShift {
         switch try await feature(0x2111) {
         case let enhanced?:
-            let capabilities = try await query(enhanced, 0, isLong: true)
-            return HIDPP.SmartShift(reading: try await query(enhanced, 1), capabilities: capabilities)
-        case nil: return HIDPP.SmartShift(reading: try await query(require(0x2110), 0), capabilities: nil)
+            let (capabilities, reading) = try await settings(enhanced, isLong: true)
+            return HIDPP.SmartShift(reading: reading, capabilities: capabilities)
+        case nil: return HIDPP.SmartShift(reading: try await query(0x2110), capabilities: nil)
         }
     }
 }

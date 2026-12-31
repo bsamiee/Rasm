@@ -32,16 +32,19 @@ internal import ShadingLayout
     public var grain: FieldPicture? = nil
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { Varying(1, follows: amount.meters).drivers.union([opening, behind, grain].compactMap(\.self).drivers) }
+    private var pictures: [FieldPicture] { [opening, behind, grain].compactMap(\.self) }
+    public var drivers: EffectDriver { (amount.meters?.field.drivers ?? []).union(pictures.drivers) }
+    public var authoredColors: [EffectColor] { (amount.meters?.authoredColors ?? []) + pictures.authoredColors }
 
-    func record(over size: CGSize, in frame: EffectFrame) -> imaging_defocus {
+    func record(in frame: EffectFrame, source: (any MTLTexture)? = nil) -> imaging_defocus {
         let share = frame.share.value
         var record = look
-        record.lens = look.lens.stopped(over: frame.texels(covering: size))
+        record.lens = look.lens.stopped(over: frame.pixels(of: source))
         record.time = Float(frame.context.time)
         switch amount {
         case .even(let radius):
-            record.radius = Float(frame.points(radius) * share / Double(max(size.height, .leastNormalMagnitude)))
+            let height = source.map { picture in frame.size(of: picture).height } ?? frame.bounds.height
+            record.radius = Float(frame.points(radius) * share / Double(max(height, .leastNormalMagnitude)))
             record.limit = abs(record.radius)
         case .depth: record.strength *= Float(share)
         }
@@ -51,7 +54,7 @@ internal import ShadingLayout
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let record = record(over: frame.bounds.size, in: frame)
+        let record = record(in: frame)
         let held = record.held
         let widest = Float(frame.bounds.height) * held.limit * imaging_defocus_spread(held.lens.pupil, held.channel_scale)
         let members = Varying(1, follows: amount.meters).members(at: \effect_defocus.depth, reach: .element)
@@ -62,24 +65,30 @@ internal import ShadingLayout
 
     // --- [WINDOWS]
 
-    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(in: frame, halved: halvings(in: frame)) }
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try survey(in: frame).reach }
 
     private func reach(in frame: EffectFrame, halved halvings: Int, making made: Set<imaging_defocus_role> = []) throws(RenderingError) -> PictureWindows.Reach {
         let stated: [imaging_defocus_role: Bool] = [.scene: true, .share: frame.share.isSpatial, .depth: amount.meters != nil, .aperture: opening != nil, .behind: behind != nil, .grain: grain != nil]
         let held = halvings > 0 && made.isEmpty ? Array(Self.far.keys) : []
-        let record = record(over: frame.bounds.size, in: frame).held
+        let record = record(in: frame).held
         return try record.plan(size: frame.pixels, reading: .expected(stated.filter { _, isRead in isRead }.keys + held), halved: halvings, making: made).reach
     }
 
-    private func halvings(in frame: EffectFrame) throws(RenderingError) -> Int {
+    private func survey(in frame: EffectFrame) throws(RenderingError) -> (halvings: Int, reach: PictureWindows.Reach) {
+        let direct = try reach(in: frame, halved: 0)
         switch frame.held?.halvings {
-        case let halvings? where 1...11 ~= halvings: return try reach(in: frame, halved: halvings) == reach(in: frame, halved: 0) ? 0 : halvings
-        case .some, nil: return 0
+        case let halvings? where 1...11 ~= halvings:
+            let reduced = try reach(in: frame, halved: halvings)
+            return (reduced == direct ? 0 : halvings, reduced)
+        case .some, nil: return (0, direct)
         }
     }
 
     private func far(beside frame: EffectFrame, halved halvings: Int, of textures: EffectTextures, in graph: borrowing PassGraph) throws(RenderingError) -> [imaging_defocus_role: any MTLTexture] {
-        try textures.standing(Self.self, Self.far, size: ((frame.pixels &- 1) &>> SIMD2(repeating: halvings)) &+ 1, in: graph)
+        let pixels = frame.pixels
+        try RenderingError.require(pixels.min() > 0, .matchingExtent)
+        let size = SIMD2(1 + ((pixels.x - 1) >> halvings), 1 + ((pixels.y - 1) >> halvings))
+        return try textures.standing(Self.self, Self.far, size: size, in: graph)
     }
 
     // --- [TEXTURES]
@@ -87,7 +96,7 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.drawing(in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
             let (record, measures) = try measured(textures, sharing: share, in: frame, into: &graph)
-            let (halvings, part) = (try halvings(in: frame), frame.part ?? (.init(), .init()))
+            let (halvings, part) = (try frame.held.map { _ throws(RenderingError) in try survey(in: frame).halvings } ?? 0, frame.part ?? (.init(), .init()))
             let far = try halvings == 0 ? [:] : far(beside: frame, halved: halvings, of: textures, in: graph)
             try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in
                 let read = measures.merging(far) { _, far in far }.merging([.scene: input]) { _, light in light }
@@ -102,14 +111,14 @@ internal import ShadingLayout
         let depth = try amount.meters.map { meters throws(RenderingError) in try graph.picture(of: meters, over: textures, in: frame) }
         let own: [imaging_defocus_role: (any MTLTexture)?] = [.depth: depth, .share: share.picture, .aperture: try graph.texture(of: opening, over: textures, in: frame)]
         let beside: [imaging_defocus_role: any MTLTexture] = try graph.textures(of: [.behind: behind, .grain: grain], over: textures, in: frame)
-        let record = record(over: frame.size(of: try textures.content()), in: frame).held
+        let record = try record(in: frame, source: textures.content()).held
         return (record, own.compactMapValues(\.self).merging(beside) { own, _ in own })
     }
 }
 
 extension Defocus: SweptEffect {
     func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
-        switch try halvings(in: frame) {
+        switch try survey(in: frame).halvings {
         case 0: return []
         case let halvings:
             let reach = try reach(in: frame, halved: halvings, making: Set(Self.far.keys))

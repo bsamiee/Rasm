@@ -67,11 +67,11 @@ struct FocusDriver: Sendable {
                 try WindowServerError.checkCancellation()
                 try validating(windowID)
                 try withTaskCancellationShield { () throws(WindowServerError) in
-                    let gain: (() throws(WindowServerError) -> Void)? = handoff.map { _ in { () throws(WindowServerError) in try postKeyFocus(serial, windowID, true) } }
-                    let raise: (() throws(WindowServerError) -> Void)? = raises ? { () throws(WindowServerError) in try access.send(.raise, windowID, pid) } : nil
-                    try gain?()
+                    let gain = handoff == nil ? nil : postKeyFocus
+                    let raise = raises ? access.send : nil
+                    try gain?(serial, windowID, true)
                     do throws(WindowServerError) { try focusKeyWindow(serial, windowID, options, clicking) } catch where gain != nil { throw error.afterSubmission }
-                    do throws(WindowServerError) { try raise?() } catch { throw error.afterSubmission }
+                    do throws(WindowServerError) { try raise?(.raise, windowID, pid) } catch { throw error.afterSubmission }
                 }
             }
         }
@@ -140,16 +140,12 @@ extension ServerConnection {
         let isRevealed = application.isHidden || target.isMinimized == true
         try WindowServerError.require(!application.isHidden || application.unhide() || !application.isHidden, .refused)
         do throws(WindowServerError) {
-            let restore: (() async throws(WindowServerError) -> Void)? =
-                target.isMinimized == true
-                ? { [self] () async throws(WindowServerError) in
-                    try await access.perform(pid: pid, call: .action) { [self] () throws(WindowServerError) in
-                        try WindowServerError.require(isCurrent(), .cancelled)
-                        try currentWindow(matching: target)
-                        try access.send(.system(.unminimize), id, pid)
-                    }
-                } : nil
-            try await restore?()
+            let minimized = target.isMinimized == true ? access : nil
+            try await minimized?.perform(pid: pid, call: .action) { [self] () throws(WindowServerError) in
+                try WindowServerError.require(isCurrent(), .cancelled)
+                try currentWindow(matching: target)
+                try access.send(.system(.unminimize), id, pid)
+            }
             let previous: CGWindowID? = try await handoffDelay == nil ? nil : focusedWindow(through: worker)
             try await FocusDriver.skyLight.focus(
                 id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: .init(raisingAllWindows: raisingAllWindows), clicking: !isUnclicked, clock: clock

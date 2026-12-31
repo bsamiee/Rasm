@@ -5,7 +5,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <functional>
 #include <memory_resource>
@@ -25,7 +24,6 @@
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/members.hxx"
-#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
 
 #include "domain.h"
@@ -39,22 +37,26 @@ namespace graphics::simulation {
 
 class Held_lists {
 public:
-    struct Layout {
-        std::size_t size;
-        std::span<const field_member> members{};
-    };
-
     auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return textures_; }
-
-    template <typename Row>
-    auto rows(std::span<const Row> stated) -> std::span<Row> {
-        return data::outcomes::borrowed(static_cast<Row*>(__builtin_assume_aligned(copied(stated.data(), stated.size_bytes()).data(), alignof(Row))), stated.size());
-    }
 
     template <typename Stated>
     auto list(const Stated& stated) -> Stated {
         const auto held = rows(data::outcomes::borrowed(stated));
-        return {.first = held.data(), .count = static_cast<std::uint32_t>(held.size())};
+        return {.first = held.data(), .count = stated.count};
+    }
+
+    auto nodes(std::span<const field_node> stated, std::span<const std::size_t> sizes) -> std::span<const field_node> {
+        const auto held = rows(stated);
+        std::ranges::for_each(held, [&](field_node& node) { capture(node, sizes[node.type]); });
+        return held;
+    }
+
+    auto followed(const simulation_fields& stated, std::span<const field_type> added = {}) -> std::expected<simulation_fields, scheduling::Failure>;
+
+private:
+    template <typename Row>
+    auto rows(std::span<const Row> stated) -> std::span<Row> {
+        return data::outcomes::borrowed(static_cast<Row*>(__builtin_assume_aligned(copied(stated.data(), stated.size_bytes()).data(), alignof(Row))), stated.size());
     }
 
     auto controls(const field_control* _Nullable first, std::size_t count) -> std::span<const field_control> {
@@ -63,68 +65,18 @@ public:
         return held;
     }
 
-    template <std::invocable<const field_node&> Read>
-    auto nodes(std::span<const field_node> stated, Read layout) -> std::span<const field_node> {
-        const auto held = rows(stated);
-        std::ranges::for_each(held, [&](field_node& node) {
-            const Layout own = std::invoke(layout, node);
-            const auto record = copied(node.record, own.size);
-            node.record = record.data();
-            node.controls = controls(node.controls, node.control_count).data();
-            std::ranges::for_each(own.members, [&](const field_member& member) { settle(record.subspan(member.offset), member); });
-        });
-        return held;
-    }
-
-    auto fields(std::span<const field_node> stated, std::span<const field_type> added = {}) -> std::span<const field_node> {
-        return nodes(stated, [added](const field_node& node) {
-            const auto& type = node.type < field_kind_added ? *field_kind_type(static_cast<field_kind>(node.type)) : added[node.type - field_kind_added];
-            return Layout{.size = type.size, .members = node.type == field_kind_stroke ? field_members<field_stroke>() : data::outcomes::borrowed(type.members, type.member_count)};
-        });
-    }
-
-    auto followed(const simulation_fields& stated) -> std::expected<simulation_fields, scheduling::Failure>;
-
-private:
-    struct List {
-        const void* _Nullable first;
-        std::uint32_t count;
-        std::uint32_t offset;
-    };
-
-    template <typename Value>
-    static auto taken(std::span<const std::byte> held) -> Value {
-        Value value{};
-        std::ranges::copy(held.first(sizeof(Value)), std::as_writable_bytes(std::span{&value, 1UZ}).begin());
-        return value;
-    }
-
-    template <typename Value>
-    static auto put(std::span<std::byte> held, const Value& value) -> void {
-        std::ranges::copy(std::as_bytes(std::span{&value, 1UZ}), held.begin());
+    auto capture(field_node& node, std::size_t size) -> std::span<std::byte> {
+        const auto record = copied(node.record, size);
+        node.record = record.data();
+        node.controls = controls(node.controls, node.control_count).data();
+        return record;
     }
 
     auto copied(const void* _Nullable bytes, std::size_t size) -> std::span<std::byte> {
-        const auto room = data::outcomes::borrowed(size > 0U ? static_cast<std::byte*>(rooms_.allocate(size)) : nullptr, size);
         const auto stated = data::outcomes::borrowed(static_cast<const std::byte*>(bytes), size);
+        const auto room = data::outcomes::borrowed(stated.empty() ? nullptr : static_cast<std::byte*>(rooms_.allocate(size)), size);
         std::ranges::copy(stated, room.begin());
-        std::ranges::fill(room.subspan(stated.size()), std::byte{});
         return room;
-    }
-
-    auto settle(std::span<std::byte> place, const field_member& member) -> void {
-        const bool lists = member.kind == field_member_kind_rows || member.kind == field_member_kind_authored;
-        std::ranges::for_each(std::views::repeat(place, lists ? 1 : 0), [&](std::span<std::byte> held) {
-            auto list = taken<List>(held);
-            list.first = copied(list.first, std::size_t{list.count} * member.size).data();
-            put(held, list);
-        });
-        std::ranges::for_each(std::views::repeat(place, member.kind == field_member_kind_picture ? 1 : 0), [&](std::span<std::byte> held) {
-            auto slot = taken<field_picture_slot>(held);
-            slot.path = nullptr;
-            textures_.append_range(std::views::repeat(slot.texture, slot.texture != nullptr ? 1 : 0));
-            put(held, slot);
-        });
     }
 
     std::pmr::monotonic_buffer_resource rooms_{};
@@ -143,13 +95,11 @@ struct Rows {
     bool follows{};
     bool moving{};
 
-    auto add(const field_graph& graph, std::span<const std::byte> record, std::uint32_t type = 0U) -> std::expected<std::size_t, field_lowered>;
+    auto add(const field_graph& graph, std::span<const std::byte> record, std::uint32_t type = 0U, std::size_t minimum = 0UZ) -> std::expected<std::size_t, field_lowered>;
 
     template <typename Record>
     auto at(std::size_t first) const -> Record {
-        Record held{};
-        std::ranges::copy(std::span{bytes}.subspan(first + sizeof(simulation_row), sizeof(held)), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
-        return held;
+        return shading::stored_at<Record>(bytes, first + sizeof(simulation_row));
     }
 };
 
@@ -195,9 +145,9 @@ auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) no
     try {
         const auto found = std::invoke(read).value_or(std::vector<field_picture_slot>{});
         const auto room = data::outcomes::borrowed(slots, count);
-        std::ranges::copy(std::span{found}.first(std::min(room.size(), found.size())), room.begin());
+        std::ranges::copy(found | std::views::take(room.size()), room.begin());
         return found.size();
-    } catch (const std::exception&) {
+    } catch (...) {
         return 0U;
     }
 }

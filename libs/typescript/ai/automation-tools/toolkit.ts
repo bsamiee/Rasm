@@ -6,7 +6,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.n
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Handle } from '@rasm/mcp/handle';
+import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, Struct } from 'effect';
@@ -23,16 +23,17 @@ import { notices } from '#/notices';
 import { ShownImages } from '#/shown-images';
 import { skillResource } from '#/skill-resource';
 import { Target } from '#/target';
-import { TargetState } from '#/target-state';
 import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Tools = (typeof AutomationTools)['tools'];
+
 interface Script {
     readonly description: string;
     readonly run: (target: ApplicationInterface, code: string, within?: Duration.Duration) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
 }
+
 interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof inspect>[0], 'serverLogFolders'> {
     readonly tools?: readonly (keyof Tools)[] | undefined;
     readonly descriptions?: Readonly<Partial<Record<Exclude<keyof Tools, 'execute_script'>, string>>> | undefined;
@@ -40,33 +41,10 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
     readonly render?: Parameters<typeof view>[0];
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const Limit = Schema.Int.check(Schema.isGreaterThan(0));
 
-const withServices = <P, A, E, R>(run: (parameters: P) => Effect.Effect<A, E, R | Handle>) => {
-    const issuing = Effect.fnUntraced(function* (parameters: P) {
-        const { selected } = yield* Handle.use((handle) => handle.get(TargetState.Current));
-        return yield* Effect.tap(run(parameters), (result) => ApplicationInterface.issue(result, { owner: Option.map(selected, Struct.get('instance')) }));
-    });
-    return Effect.map(Effect.context<R | AutomationClient>(), (services) => (parameters: P) => Effect.updateContext(issuing(parameters), (request: Context.Context<Handle>) => Context.merge(services, request)));
-};
+// --- [VALUES] --------------------------------------------------------------------------
 
-const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, hostState }, { longestSide }] = yield* Effect.all([AutomationClient, Target, AutomationTools.Limits]);
-    const target = yield* current;
-    const pasteboard = yield* client.pasteboard({ content: true });
-    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => ShownImages.add(png)) : Effect.void;
-    const refs = yield* target.intern([pasteboard.locator]);
-    const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
-    yield* ApplicationInterface.issue({ instance: target.watched.instance, ref }, { clipboard: pasteboard.locator });
-    return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
-}, Effect.scoped);
-const executeScript = (run: Script['run']) =>
-    Effect.fnUntraced(function* ({ code, within }: Tool.Parameters<Tools['execute_script']>) {
-        const { current, returnEarly } = yield* Target;
-        const target = yield* current;
-        yield* returnEarly(target.application, target.watched.instance);
-        return yield* run(target, code, within);
-    }, Effect.scoped);
 const scriptCommand: Script = {
     description: 'code is the direct parameter of the script command in the target dictionary',
     run: Effect.fnUntraced(function* ({ watched }, code, within) {
@@ -76,10 +54,35 @@ const scriptCommand: Script = {
     }),
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Limit = Schema.Int.check(Schema.isGreaterThan(0));
+const withServices = <P, A, E, R>(run: (parameters: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (parameters: P) => Effect.updateContext(run(parameters), (request: Context.Context<Handle>) => Context.merge(services, request)));
+
+const clipboard = Effect.fnUntraced(function* () {
+    const [client, { current, hostState }, { longestSide }] = yield* Effect.all([AutomationClient, Target, AutomationTools.Limits]);
+    const target = yield* current;
+    const pasteboard = yield* client.pasteboard({ content: true });
+    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => ShownImages.add(png)) : Effect.void;
+    const refs = yield* target.intern([pasteboard.locator]);
+    const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
+    yield* ApplicationInterface.issue(target.watched.instance, [ref], { target, clipboard: pasteboard.locator });
+    const host = yield* hostState([target.watched.instance]);
+    yield* target.ensureAttached;
+    return { clipboard: { ...pasteboard, ref }, ...host };
+}, Effect.scoped);
+
+const executeScript = (run: Script['run']) =>
+    Effect.fnUntraced(function* ({ code, within }: Tool.Parameters<Tools['execute_script']>) {
+        const { current, returnEarly } = yield* Target;
+        const target = yield* current;
+        yield* returnEarly(target.application, target.watched.instance);
+        yield* target.ensureAttached;
+        return yield* run(target, code, within);
+    }, Effect.scoped);
+
 const limitSetting = <const Name extends string>(name: Name, fallback: number, description: string) => Cli.setting(name, { base: Flag.Int, schema: Limit, fallback }, description);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logFolders, serverLogFolders }: Options & Pick<Parameters<typeof inspect>[0], 'serverLogFolders'> = {}) => {
     const offered = { ...AutomationTools.tools, ...(render === undefined && { view: AutomationTools.viewWithoutObjects }) };

@@ -305,8 +305,7 @@ imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added);
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that spread the light of a picture as its causes and the air scatter it") size_t imaging_glare_plan(
-    const imaging_glare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that spread the light of a picture as its causes and the air scatter it") size_t imaging_glare_plan(const imaging_glare_scene* scene, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

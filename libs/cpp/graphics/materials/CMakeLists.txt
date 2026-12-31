@@ -74,7 +74,7 @@ target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} FUNCTIONS ${PR
 target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-scheduling-processor)
 interface_digest(${PROJECT_NAME}-processor)
 set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-processor.json")
-package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}" FROM graphics/shading)
+package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}" FROM graphics/shading DEPENDS ${kernels} ${functions})
 set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${listing}" COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 
 # --- [METAL]

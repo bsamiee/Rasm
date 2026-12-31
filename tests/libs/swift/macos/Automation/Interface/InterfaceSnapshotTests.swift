@@ -47,7 +47,7 @@ private func interface(
 ) -> InterfaceTree {
     InterfaceTree(
         AccessibilitySnapshot(
-            asked: .now, sequence: 1, elements: elements, roots: roots, windows: windows, documents: [], regular: true, focused: nil, truncated: truncated, bars: bars, recognized: recognized,
+            asked: ContinuousClock().systemEpoch, sequence: 1, elements: elements, roots: roots, windows: windows, documents: [], regular: true, focused: nil, truncated: truncated, bars: bars, recognized: recognized,
             anchors: anchors), sequence: 1, locale: .testPOSIX, account: account, ref: intern)
 }
 

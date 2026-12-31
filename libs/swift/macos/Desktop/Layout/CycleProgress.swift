@@ -21,13 +21,13 @@ public enum CycleTransition: String, Codable, Sendable {
     @Init(.public) public private(set) var cursors: [CycleID: Cursor] = [:]
     @Init(.ignore) private var latestOrigin: Origin? = nil
 
-    public consuming func stepping(_ id: CycleID, through steps: [Step], transition: CycleTransition = .advance, origin: Origin? = nil) -> (progress: Self, step: Step?) {
+    public consuming func stepping(_ id: CycleID, through steps: [Step], transition: CycleTransition = .advance, origin: Origin? = nil, restartIndex: Int = 0) -> (progress: Self, step: Step?) {
         let cursor = cursors[id]
-        let current = cursor.flatMap { cursor in steps.element(at: cursor.index) == cursor.step ? cursor.index : steps.firstIndex(of: cursor.step) }
+        let current = transition == .restart ? nil : cursor.flatMap { cursor in steps.element(at: cursor.index) == cursor.step ? cursor.index : steps.firstIndex(of: cursor.step) }
         let continuing = origin == nil || (origin == cursor?.origin && (latestOrigin ?? origin) == origin) ? current : nil
         let index: Int =
             switch transition {
-            case .restart: 0
+            case .restart: max(0, restartIndex) % max(1, steps.count)
             case .selectCurrent: continuing ?? 0
             case .resumeCurrent, .retainCurrent: current ?? 0
             case .advance: continuing.map { index in (index + 1) % steps.count } ?? 0

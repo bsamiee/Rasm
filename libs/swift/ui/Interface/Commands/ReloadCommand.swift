@@ -7,7 +7,7 @@ public struct ReloadCommand: Commands {
 
     public init() {}
 
-    public var body: some Commands { CommandGroup(before: .toolbar) { Button(LocalizedStringResource.reload) { reload?() }.keyboardShortcut("r").disabled(reload == nil) } }
+    public var body: some Commands { CommandGroup(before: .toolbar) { Button(LocalizedStringResource.reload) { reload?.value() }.keyboardShortcut("r").disabled(reload == nil) } }
 }
 
 private struct ReloadTarget: ViewModifier {
@@ -17,18 +17,11 @@ private struct ReloadTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         let start: (@MainActor () -> Void)? = run.isRunning ? nil : refresh.map { refresh in { @MainActor in run.start(action: { _ in await refresh() }, onCompletion: { _ in }) } }
-        return content.focusedValue(\.reload, start).onDisappear { run.cancel() }
+        return content.focusedValue(\.reload, start.map(Reference.init)).onDisappear { run.cancel() }
     }
 }
 
-extension FocusedValues {
-    private struct ReloadKey<Value>: FocusedValueKey {}
-
-    var reload: (@MainActor () -> Void)? {
-        get { self[ReloadKey<@MainActor () -> Void>.self] }
-        set { self[ReloadKey<@MainActor () -> Void>.self] = newValue }
-    }
-}
+extension FocusedValues { @Entry fileprivate var reload: Reference<@MainActor () -> Void>? }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

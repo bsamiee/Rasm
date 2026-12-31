@@ -1,32 +1,48 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
+import type { Capture } from '@rasm/macos-automation/capture';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
-import { Array, Match, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Match, Record, Struct } from 'effect';
+import type { Tool } from 'effect/ai';
+import type { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Id = Instance['instance'];
-type Reference = readonly [instance: Id, ref: number];
-type Keys<A> = A extends unknown ? keyof A : never;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const NUMBERED = ['ref', 'opens', 'alternate', 'disclosedBy', 'default', 'cancel', 'close', 'windowButtons', 'container', 'control', 'in', 'openedContainer'] as const satisfies readonly (Keys<InterfaceElement> | Keys<InstanceEvent['change']> | 'in' | 'openedContainer')[];
+type Element = NonNullable<Tool.Success<(typeof AutomationTools)['tools']['view']>['elements']>[number];
+type Value = typeof InterfaceElement.AttributeValue.Type;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isInstance = Schema.is(Instance.fields.instance);
-const isNested = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObjectOrArray(value) && !Predicate.isError(value) && !ArrayBuffer.isView(value);
+const attributes = (fields: Record.ReadonlyRecord<string, Value>): readonly number[] => Record.values(fields).flatMap(value);
+const value: (input: Value) => readonly number[] = Match.type<Value>().pipe(
+    Match.tag('element', ({ id }) => [id]),
+    Match.tag('list', ({ values }): readonly number[] => values.flatMap(value)),
+    Match.tag('record', ({ fields }) => attributes(fields)),
+    Match.tag('attributedText', ({ value: text }) => text.runs.flatMap((run) => attributes(run.attributes))),
+    Match.orElse(Array.empty<number>),
+);
 
-const references = (value: unknown, owner: Option.Option<Id>): readonly Reference[] =>
-    Match.value(value).pipe(
-        Match.when(isNested, (fields) => {
-            const instance = Option.orElse(Array.findFirst([fields['instance'], fields['target']], isInstance), () => owner);
-            const direct = Record.toEntries(fields).flatMap(([key, each]) => (Array.contains<string>(NUMBERED, key) || (key === 'id' && fields['_tag'] === 'element') ? Array.ensure(each).filter(Predicate.isNumber) : []));
-            return [...Option.toArray(instance).flatMap((id) => direct.map((ref): Reference => [id, ref])), ...Record.values(fields).flatMap((each) => references(each, instance))];
-        }),
-        Match.orElse(() => []),
-    );
+const element = (node: Element): readonly number[] => {
+    const related = node._tag === 'container' ? [node.default, node.cancel, node.close, ...(node.windowButtons ?? [])] : node._tag === 'control' ? [node.opens, node.alternate, node.disclosedBy] : [];
+    const runs = node._tag === 'option' ? [] : (node.runs ?? []);
+    return [node.ref, ...related.flatMap(Array.fromNullishOr), ...runs.flatMap((run) => attributes(run.attributes)), ...(node._tag === 'control' && node.value !== undefined ? value(node.value) : []), ...node.children.flatMap(element)];
+};
+
+const change = Match.type<InstanceEvent['change']>().pipe(
+    Match.tag('opened', ({ container, buttons }) => [container, ...buttons.map(Struct.get('ref'))]),
+    Match.tag('closed', ({ container }) => [container]),
+    Match.tag('prompting', (prompt) => [prompt.container, ...prompt.answers.map(Struct.get('ref')), ...[prompt.secure?.ref, prompt.default, prompt.cancel, prompt.close].flatMap(Array.fromNullishOr)]),
+    Match.tag('selection', 'focused', ({ control }) => [control]),
+    Match.tag('value', (event) => [event.control, ...value(event.value)]),
+    Match.orElse(Array.empty<number>),
+);
+
+const references = {
+    element,
+    change,
+    image: ({ generatedNames, markers = [] }: Pick<typeof Capture.Image.Type, 'generatedNames' | 'markers'>) => [...Array.getSuccesses(Array.fromNullishOr(generatedNames)).flat().map(Struct.get('ref')), ...markers.flatMap((marker) => (marker._tag === 'event' ? change(marker.change) : []))],
+    windows: (state: Instance['state']) => Array.flatMapNullishOr(Instance.windows(state), Struct.get('container')),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

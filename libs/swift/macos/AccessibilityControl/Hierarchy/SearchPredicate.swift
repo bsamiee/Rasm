@@ -32,8 +32,9 @@ internal import MemberwiseInit
     fileprivate func parameter(limit: Int?) throws(AccessibilityError) -> CFDictionary {
         let maximum = try limit.map { value throws(AccessibilityError) in try UInt32(exactly: value).required(or: .init(.illegalArgument)) }
         let currentRange = try range.map { range throws(AccessibilityError) in try AttributeValue<AXElementHandle>.characterRange(range).accessibility.required(or: .init(.illegalArgument)) }
+        let current = try start.map { first throws(AccessibilityError) in try ProcessRequests.currentWorker.required(or: .notOpen).timed(first.element) }
         let fields: [String: Any?] = [
-            NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchCurrentElementKey: start?.element, NSAccessibilitySearchCurrentRangeKey: currentRange,
+            NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchCurrentElementKey: current, NSAccessibilitySearchCurrentRangeKey: currentRange,
             NSAccessibilitySearchDirectionKey: direction.identifier, NSAccessibilitySearchResultsLimitKey: maximum, NSAccessibilitySearchTextKey: text, "AXVisibleOnly": visibleOnly,
             "AXImmediateDescendantsOnly": immediateDescendantsOnly
         ]
@@ -52,7 +53,12 @@ public struct TextSearchResult: Sendable {
 
 extension Element {
     public func search(_ predicate: SearchPredicate = .init(), file: StaticString = #fileID, line: UInt = #line) async throws(AccessibilityError) -> [Element] {
-        try await search(using: predicate, file: file, line: line) { [client] target throws(AccessibilityError) in try target.search(predicate).map(client.bind) }
+        try await search(using: predicate, file: file, line: line) { [client] target throws(AccessibilityError) in
+            try target.search(predicate).map { raw throws(AccessibilityError) in
+                try AccessibilityError.checkCancellation()
+                return try client.bind(raw)
+            }
+        }
     }
 
     public func count(matching predicate: SearchPredicate = .init(), file: StaticString = #fileID, line: UInt = #line) async throws(AccessibilityError) -> Int {

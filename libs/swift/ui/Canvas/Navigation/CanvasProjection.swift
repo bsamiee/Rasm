@@ -9,13 +9,13 @@ final class CanvasProjection: Observable, Sendable {
     private struct State {
         var viewport: CanvasViewport?
         var presented: CanvasViewport?
-        var leaders = 0
         var frames = 0
-        var shown = 0
     }
 
     private let registrar = ObservationRegistrar()
     private let state = Mutex(State())
+    @MainActor private var leaders = 0
+    @MainActor private var shown = 0
 
     var viewport: CanvasViewport? {
         registrar.access(self, keyPath: \.viewport)
@@ -35,23 +35,29 @@ final class CanvasProjection: Observable, Sendable {
             state.frames += 1
             return state.frames
         }
-        return SurfaceFrame(
-            owner: self,
-            leads: { [weak self] leads in
-                self?.update { state in
-                    state.leaders += leads ? 1 : -1
-                    state.presented = state.leaders > 0 ? state.presented : nil
-                }
-            }, present: { [weak self] in self?.update { state in (state.shown, state.presented) = state.leaders > 0 && state.shown < order ? (order, viewport) : (state.shown, state.presented) } })
+        return SurfaceFrame(owner: self, leads: { [weak self] leads in self?.lead(leads) }, present: { [weak self] in self?.present(viewport, order: order) })
     }
 
-    @MainActor private func update(_ change: (inout State) -> Void) {
-        let changed = state.withLock { state in
-            let previous = state.presented
-            change(&state)
-            return state.presented == previous ? nil : registrar
+    @MainActor private func lead(_ active: Bool) {
+        leaders = max(0, leaders + (active ? 1 : -1))
+        switch leaders {
+        case 0: update(nil)
+        default: ()
         }
-        withTransaction(\.disablesAnimations, true) { changed?.withMutation(of: self, keyPath: \.presented) {} }
+    }
+
+    @MainActor private func present(_ viewport: CanvasViewport, order: Int) {
+        switch order {
+        case let next where leaders > 0 && next > shown:
+            shown = next
+            update(viewport)
+        default: ()
+        }
+    }
+
+    @MainActor private func update(_ viewport: CanvasViewport?) {
+        let changed = state.withLock { $0.presented == viewport ? nil : registrar }
+        withTransaction(\.disablesAnimations, true) { changed?.withMutation(of: self, keyPath: \.presented) { state.withLock { $0.presented = viewport } } }
     }
 }
 

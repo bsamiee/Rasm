@@ -27,7 +27,7 @@ internal import SwiftUI
     public var backing: EffectColor = .clear
 
     public var drivers: EffectDriver { EffectDriver(lenses.flatMap { lens in [lens.center.drivers, lens.outline.drivers] }).union(picture?.drivers ?? []) }
-    public var authoredColors: [EffectColor] { [grid ?? .black, mark, backing] }
+    public var authoredColors: [EffectColor] { [grid ?? .black, mark, backing] + lenses.flatMap(\.outline.authoredColors) + (picture?.authoredColors ?? []) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
@@ -40,7 +40,7 @@ internal import SwiftUI
         record.grid = (grid ?? .black.opacity(isIncreased ? 1 : 0.5)).sRGB(in: context)
         (record.mark, record.backing) = (mark.sRGB(in: context), backing.sRGB(in: context))
         record.onset = SIMD2(squares.lowerBound, squares.upperBound)
-        record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(frame.pixelSize.width))
+        record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(frame.pixelSpan))
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
         let shown = (placed.map(\.edge.picture) + [picture]).shared
@@ -89,4 +89,4 @@ extension PixelLoupe.Lens {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGSize { fileprivate func covering(_ other: Self) -> Self { Self(width: max(width, other.width), height: max(height, other.height)) } }
+extension CGSize { func covering(_ other: Self) -> Self { Self(width: max(width, other.width), height: max(height, other.height)) } }

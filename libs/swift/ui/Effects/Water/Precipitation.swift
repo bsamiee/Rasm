@@ -18,6 +18,7 @@ internal import ShadingLayout
     public var lamps: [SceneLamp] = []
 
     public var drivers: EffectDriver { [.clock, amount.drivers, scene.drivers, storm.drivers, crystal?.drivers ?? [], lamps.pictures.drivers] }
+    public var authoredColors: [EffectColor] { [amount.authoredColors, scene.authoredColors, storm.authoredColors, crystal?.authoredColors ?? [], lamps.pictures.authoredColors].flatMap(\.self) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { storm.refusals + look.refusals + lamps.refusals + (amount.follows?.field.refusals ?? []) }
 
@@ -55,14 +56,13 @@ internal import ShadingLayout
         lit lamps: [BoundLamp], reading: [effect_precipitation_role: Pass.Plan.Resource?], writing: [effect_precipitation_role: Pass.Plan.Resource] = [:]
     ) throws(RenderingError) -> Pass.Plan {
         let (storm, surroundings) = (try storm.record(raining: share), scene.environment)
-        return Pass.Plan(size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) { [look, travel] request, storage, bytes, refusal in
-            lamps.map(\.record).withUnsafeBufferPointer { lamps in
-                var scene = unsafe effect_precipitation_scene()
-                unsafe (scene.storm, scene.time, scene.look, scene.travel) = (storm, time, look, packed_float3(travel))
-                unsafe (scene.view, scene.whole, scene.shelter, scene.surroundings) = (views.seen, views.whole, shelter, surroundings)
-                unsafe (scene.lamps, scene.lamp_count, scene.encoding) = (lamps.baseAddress, UInt32(lamps.count), shading_color_encoding())
-                return withUnsafePointer(to: scene) { scene in unsafe effect_precipitation_plan(scene, request, storage, bytes, refusal) }
-            }
+        return unsafe Pass.Plan(effect_precipitation_plan, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) {
+            [look, travel] arena in
+            var scene = unsafe effect_precipitation_scene()
+            unsafe (scene.storm, scene.time, scene.look, scene.travel) = (storm, time, look, packed_float3(travel))
+            unsafe (scene.view, scene.whole, scene.shelter, scene.surroundings) = (views.seen, views.whole, shelter, surroundings)
+            unsafe (scene.lamps, scene.lamp_count, scene.encoding) = (arena.buffer(lamps.lazy.map(\.record)), UInt32(lamps.count), shading_color_encoding())
+            return unsafe scene
         }
     }
 }

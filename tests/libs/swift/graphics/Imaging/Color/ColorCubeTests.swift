@@ -26,11 +26,13 @@ struct ColorCubeTests {
         expectNoDifference(cube, try ColorCube(size: 1, samples: [.one], minimum: SIMD3(repeating: -0.5), maximum: SIMD3(repeating: 2)))
     }
 
-    @Test(
-        .temporaryFolder,
-        arguments: [
-            "LUT_3D_SIZE 1\nDOMAIN_MIN 0 0 0\nLUT_3D_INPUT_RANGE 0 1\n1 1 1", "LUT_3D_SIZE 1\nLUT_3D_SIZE 1\n1 1 1", "LUT_3D_SIZE 1\nDOMAIN_MAX 0 1 1\n1 1 1", "LUT_3D_SIZE 2\n1 1 1",
-            "LUT_3D_SIZE 1\n1 1 one", "LUT_1D_SIZE 1\n1 1 1"
-        ]) func aTableThatContradictsItselfIsRefused(text: String)
-    { #expect(throws: RenderingError.self) { try read(text) } }
+    @Test(.temporaryFolder, arguments: ["LUT_3D_SIZE 1\nDOMAIN_MIN 0 0 0\nLUT_3D_INPUT_RANGE 0 1\n1 1 1", "LUT_3D_SIZE 1\nLUT_3D_SIZE 1\n1 1 1", "LUT_3D_SIZE 1\n1 1 one", "LUT_1D_SIZE 1\n1 1 1"])
+    func aTableThatContradictsItselfIsRefused(text: String) {
+        let error = #expect(throws: RenderingError.self) { try read(text) }
+        #expect(error?.refusal?.reason == .malformed)
+    }
+
+    @Test(.temporaryFolder, arguments: ["LUT_3D_SIZE 1\nDOMAIN_MAX 0 1 1\n1 1 1", "LUT_3D_SIZE 2\n1 1 1"]) func aTableWithAnEmptyDomainOrMissingSamplesIsRefused(text: String) {
+        #expect(throws: RenderingError.unmet(.parameters)) { try read(text) }
+    }
 }

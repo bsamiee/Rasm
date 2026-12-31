@@ -18,9 +18,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_print_limit { imaging_print_limit_reach = 4U, imaging_print_limit_footprint = 16U } imaging_print_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_print_limit : uint32_t { imaging_print_limit_reach = 4U, imaging_print_limit_footprint = 16U } imaging_print_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_tile {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_tile : uint32_t {
     imaging_screen_tile_side = 256U,
     imaging_screen_tile_width MEANING("Columns of the screens: those of a tile, then one with the order a mark starts at for each step of its share") = imaging_screen_tile_side + 1U,
     imaging_screen_tile_fields = 8U,
@@ -120,7 +120,7 @@ typedef struct SUBJECT(pattern) imaging_screen_mark {
     packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
     packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a mark from the rows") USUAL(-3.1415927F, 3.1415927F);
-    float sides PARAMETER(parameter_unit_one, 3.0F, 24.0F, "Points of a star, whose inset 0 gives a triangle, diamond or polygon");
+    float sides UNUSED_WHEN_ZERO PARAMETER(parameter_unit_one, 3.0F, 24.0F, "Points of a star, whose inset 0 gives a triangle, diamond or polygon");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Depth of the notches of a star or cross as a share of its size");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Round part of the corners, 1 turning a long box into a dash with round ends");
     float ring PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Size of an outline that thickens with the tone, 0 for a mark that grows");
@@ -214,12 +214,12 @@ typedef struct SUBJECT(pattern) imaging_print_screen {
     float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Shift of a row from the darkest tone to the lightest, which engraves form into lines");
     float tool PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Radius of the knife or gouge that rounds a hand-cut edge");
     float bend PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Share of the shifts in the picture of bends the screen follows");
-    imaging_screen_wave wave;
-    imaging_screen_wander wander;
-    imaging_screen_lattice lattice;
+    imaging_screen_wave wave UNUSED_WHEN_ZERO;
+    imaging_screen_wander wander UNUSED_WHEN_ZERO;
+    imaging_screen_lattice lattice UNUSED_WHEN_ZERO;
     imaging_screen_mark mark;
     imaging_screen_sequence sequence;
-    imaging_screen_grain grain;
+    imaging_screen_grain grain UNUSED_WHEN_ZERO;
     imaging_screen_drops drops;
     imaging_screen_mesh mesh MEANING("Threads of a stencil, which cut its edges into teeth");
     uint32_t field PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Solved field the rows follow. Plates with one number share its rows, their beginnings and their ends");

@@ -39,10 +39,10 @@ public import VectorLayout
         let tips: Int
 
         package init(_ strokes: [Stroke], beneath halos: [Stroke], gathers: Bool) {
-            let passes: UInt32 = strokes.compactMap(\.sketch?.passes).max() ?? 1
+            let passes: UInt32 = strokes.lazy.compactMap(\.sketch?.passes).max() ?? 1
             let layers: Int = min(max(Int(passes), 1), 8) + (halos.isEmpty ? 0 : 1)
             count = gathers ? 2 * layers : layers
-            tips = (strokes + halos).map { stroke in stroke.style.start.isPointed ? 2 : stroke.style.end.isPointed ? 1 : 0 }.max() ?? 0
+            tips = chain(strokes, halos).lazy.map { stroke in stroke.style.start.isPointed ? 2 : stroke.style.end.isPointed ? 1 : 0 }.max() ?? 0
         }
 
         package var maximumPieces: Int { Self.groupPieces * (Self.groupLimit / count) - tips }
@@ -79,18 +79,26 @@ extension VectorRibbons {
     // --- [DRAWING]
 
     package func pass(_ slices: [Slice], into target: any MTLTexture, load: MTLLoadAction = .load, label: String, graph: inout PassGraph) throws(RenderingError) -> Pass {
-        let columns = try columns(in: &graph)
-        let passes = try slices.isEmpty ? [] : passes(slices, sharing: columns, into: target, load: load, label: label, graph: &graph)
-        return .ordered(passes, into: target, load: load, label: label)
+        try RenderingError.require(graph.commandQueue.device === target.device, .sameDevice)
+        try RenderingError.requireCompatible([heights].compactMap(\.self), target)
+        try RenderingError.require(heights?.allows(.shaderRead) != false, .textureUsage(.shaderRead))
+        switch slices.first {
+        case nil: return .render(into: target, load: load, label: label)
+        case .some: break
+        }
+        return .recorded(label, filling: target) { graph throws(RenderingError) in
+            let columns = try columns(in: &graph)
+            let recorded = try passes(slices, sharing: columns, into: target, load: load, label: label, graph: &graph)
+            try graph.encode(recorded)
+        }
     }
 
     func columns(in graph: inout PassGraph) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
-        let (records, dashes, stations) = VectorStroke.columns(of: strokes.map { stroke in VectorStroke(width: stroke.width, style: stroke.style) })
-        let (pens, bands) = (records.map(\.held), stations.isEmpty ? [vector_station()] : stations.map(\.held))
+        let (pens, dashes, stations) = try VectorStroke.columns(of: strokes.map { stroke in VectorStroke(width: stroke.width, style: stroke.style) })
         let inks = paints.map { color in vector_paint().with { paint in paint.tint = color } }
         var columns: [Pass.Binding: Pass.Argument] = [
             .slot(.paths): joined.paths, .slot(.joints): joined.joints, .slot(.distances): joined.distances, .slot(.strokes): .array(pens), .slot(.view): .value(view),
-            .slot(.paints): painted ?? .array(inks), .slot(.dashes): .array(dashes.isEmpty ? [0] : dashes), .slot(.stations): .array(bands), .slot(.softness): .array(strokes.map(\.softness))
+            .slot(.paints): painted ?? .array(inks), .slot(.dashes): .array(dashes.isEmpty ? [0] : dashes), .slot(.stations): .array(stations.isEmpty ? [vector_station()] : stations), .slot(.softness): .array(strokes.map(\.softness))
         ]
         columns[.slot(.sketches)] = isSketched ? .array(strokes.map { stroke in (stroke.sketch ?? .once).held }) : nil
         columns[.slot(.media)] = isInked ? .array(strokes.map { stroke in (stroke.medium ?? .even).held }) : nil
@@ -110,15 +118,32 @@ extension VectorRibbons {
             let whole = [command(slice.grid, sharing: shared)]
             switch (slice.grid, ribbons) {
             case (.indirect(let arguments, let offset), .buffer(let rows, let start, let length, _, _, _, _)):
-                let count = try rows.region(offset: start, length: length).count / MemoryLayout<vector_ribbon>.stride
+                try RenderingError.require(graph.commandQueue.device.supportsFamily(.apple9), .deviceFamily(.apple9))
+                try RenderingError.require(rows.device === graph.commandQueue.device && arguments.device === rows.device, .sameDevice)
+                let bytes = try rows.region(offset: start, length: length).count
+                let (count, tail) = bytes.quotientAndRemainder(dividingBy: MemoryLayout<vector_ribbon>.stride)
+                try RenderingError.require(tail == 0 && first == 0 && start.isMultiple(of: MemoryLayout<vector_ribbon>.alignment) && offset.isMultiple(of: MemoryLayout<UInt32>.alignment), .region)
+                _ = try arguments.region(offset: offset, length: 3 * MemoryLayout<UInt32>.stride)
+                _ = try UInt32(rows: count)
                 let drawn = Pass.Argument.buffer(arguments, offset: offset, length: MemoryLayout<UInt32>.stride)
-                let room = slice.pieces.flatMap { bound in bound.longest > widest.maximumPieces ? widest.room(for: count, holding: bound.total) : nil }
-                return try room.map { room throws(RenderingError) in try counted(drawn, of: count, in: room, layers: widest.count, sharing: shared, label: label, graph: &graph) } ?? ([], whole)
+                let room = try slice.pieces.flatMap { bound throws(RenderingError) -> (draws: Int, ranges: Int)? in
+                    try RenderingError.require(bound.longest >= 0 && bound.longest <= bound.total, .parameters)
+                    _ = try UInt32(rows: bound.total)
+                    return count > 0 && bound.longest > widest.maximumPieces ? widest.room(for: count, holding: bound.total) : nil
+                }
+                return try room.map { room throws(RenderingError) in try counted(drawn, of: count, in: room, layers: widest.count, sharing: shared, label: label, graph: &graph) } ?? ([], count > 0 ? whole : [])
             case (.threads(let size), _), (.threadgroups(let size), _):
+                try RenderingError.require(first >= 0 && first <= size.width && size.height == 1 && size.depth == 1, .parameters)
+                _ = try UInt32(rows: size.width)
                 let draws = slice.measured.flatMap { measured in ranges(of: first..<size.width, by: measured) }
-                return ([], try draws.map { draws throws(RenderingError) in try listed(draws, sharing: shared, graph: &graph) } ?? whole)
-            case (.indirect, _): return ([], whole)
+                return ([], try draws.map { draws throws(RenderingError) in try listed(draws, sharing: shared, graph: &graph) } ?? (first < size.width ? whole : []))
+            case (.indirect, _): throw .unmet(.parameters)
             }
+        }
+        let commands = drawn.flatMap(\.commands)
+        switch commands.first {
+        case nil: return [.render(into: target, load: load, label: label)]
+        case .some: break
         }
         let mark = MTLTextureDescriptor.plane(.r16Float, over: target.extent, usage: .renderTarget)
         mark.storageMode = .memoryless
@@ -126,7 +151,7 @@ extension VectorRibbons {
         descriptor.colorAttachments[1]?.texture = try gathers ? graph.texture(mark, label: label) : nil
         descriptor.colorAttachments[1]?.loadAction = gathers ? .clear : .dontCare
         descriptor.colorAttachments[1]?.storeAction = .dontCare
-        return drawn.flatMap(\.preparations) + [Pass.render(descriptor: descriptor, label: label) { drawn.flatMap(\.commands) }]
+        return drawn.flatMap(\.preparations) + [Pass.render(descriptor: descriptor, label: label) { commands }]
     }
 
     private func constants(_ choices: KeyValuePairs<vector_ribbon_constant, Bool>) -> [Int: FunctionConstantValue] {
@@ -147,19 +172,23 @@ extension VectorRibbons {
 
     func ranges(of rows: Range<Int>, by measured: (_ row: Int) -> (pieces: Int, stroke: Int, beneath: Int?)) -> [[vector_ribbon_range]]? {
         let works = rows.compactMap { row -> (row: Int, pieces: Int, layers: Layers)? in
-            let (pieces, stroke, beneath) = measured(row)
-            let halos: [Stroke] = beneath.map { halo in [strokes[halo]] } ?? []
-            return pieces > 0 ? (row: row, pieces: pieces, layers: Layers([strokes[stroke]], beneath: halos, gathers: gathers)) : nil
+            switch measured(row) {
+            case (let pieces, let stroke, let beneath) where pieces > 0 && pieces <= UInt32.max && UInt32(exactly: row) != nil && strokes.indices.contains(stroke):
+                let halos: [Stroke] = beneath.flatMap { halo in strokes.indices.contains(halo) ? [strokes[halo]] : nil } ?? []
+                return beneath == nil || !halos.isEmpty ? (row, pieces, Layers([strokes[stroke]], beneath: halos, gathers: gathers)) : nil
+            default: return nil
+            }
         }
-        let runs = works.chunked(on: { work in work.pieces <= work.layers.maximumPieces })
-        let draws = runs.flatMap { fits, run -> [[vector_ribbon_range]] in
+        let whole = rows.lowerBound == 0 && works.count == rows.count && works.allSatisfy { work in work.pieces <= work.layers.maximumPieces }
+        return whole ? nil : works.chunked(on: { work in work.pieces <= work.layers.maximumPieces }).flatMap { fits, run -> [[vector_ribbon_range]] in
             fits ? [run.map { work in vector_ribbon_range(ribbon: UInt32(work.row), first_group: 0) }] : run.flatMap { work in work.layers.ranges(over: work.pieces, of: work.row) }
         }
-        return rows.lowerBound == 0 && draws.joined().allSatisfy { range in range.first_group == 0 } ? nil : draws
     }
 
     private func listed(_ draws: [[vector_ribbon_range]], sharing shared: [Pass.Binding: Pass.Argument], graph: inout PassGraph) throws(RenderingError) -> [Pass.RenderCommand] {
-        let ranges = try Pass.Argument.array(draws.flatMap(\.self)).uploaded(in: &graph)
+        let listed = draws.flatMap(\.self)
+        _ = try UInt32(rows: listed.count)
+        let ranges = try Pass.Argument.array(listed).uploaded(in: &graph)
         return zip(draws, draws.map(\.count).offsets).map { draw, first in
             let dispatch = vector_ribbon_dispatch(x: UInt32(draw.count), y: 1, z: 1, first_range: UInt32(first))
             return command(.threadgroups(MTLSize(width: draw.count, height: 1, depth: 1)), taking: (ranges: ranges, dispatch: .value(dispatch)), sharing: shared)
@@ -169,33 +198,45 @@ extension VectorRibbons {
     private func counted(
         _ drawn: Pass.Argument, of rows: Int, in room: (draws: Int, ranges: Int), layers: Int, sharing shared: [Pass.Binding: Pass.Argument], label: String, graph: inout PassGraph
     ) throws(RenderingError) -> (preparations: [Pass], commands: [Pass.RenderCommand]) {
-        let words = try (0..<5).map { _ throws(RenderingError) in try graph.buffer(of: UInt32.self, count: rows + 1, label: label) }
-        let (counts, flags, rangeSums, flagSums, places) = (words[0], words[1], words[2], words[3], words[4])
+        _ = try UInt32(rows: room.draws)
+        _ = try UInt32(rows: room.ranges)
+        let values = rows * MemoryLayout<UInt32>.stride
+        let sums = values + MemoryLayout<UInt32>.stride
+        let slab = RecordArena.aligned(sums)
+        let limit = graph.commandQueue.device.maxBufferLength
+        try RenderingError.require(slab * 5 <= limit, .capacity(slab * 5, limit: limit))
         let (ranges, dispatches) = try (graph.buffer(of: vector_ribbon_range.self, count: room.ranges, label: label), graph.buffer(of: vector_ribbon_dispatch.self, count: room.draws, label: label))
         let styled: [Pass.Binding] = [.slot(.ribbons), .slot(.strokes), .slot(.sketches)]
         let read = shared.filter { slot, _ in styled.contains(slot) }
         let (held, stride) = (constants([.gathers: gathers, .sketched: isSketched]), MemoryLayout<vector_ribbon_dispatch>.stride)
-        func kernel(_ name: String, over count: Int, _ stated: [vector_ribbon_slot: Pass.Argument], _ buffers: [vector_ribbon_slot: any MTLBuffer]) -> Pass {
-            let own = stated.merging(buffers.mapValues { buffer in Pass.Argument.buffer(buffer) }) { stated, _ in stated }
-            let bindings = read.merging(own.map { slot, argument in (Pass.Binding.slot(slot), argument) }) { _, own in own }
-            return Pass(name, bindings: bindings, library: .bundle(VectorScene.shaders), constants: held, grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
+        let work = Pass.transient(bytes: slab * 5, label: label) { scratch in
+            func kernel(_ name: String, over count: Int, _ arguments: [vector_ribbon_slot: Pass.Argument]) -> Pass {
+                let bindings = read.merging(arguments.map { slot, argument in (Pass.Binding.slot(slot), argument) }) { _, own in own }
+                return Pass(name, bindings: bindings, library: .bundle(VectorScene.shaders), constants: held, grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
+            }
+            func summed(_ index: Int, places: Bool) -> Pass {
+                let reading: [scheduling_sum_role: Pass.Plan.Resource?] = [.values: .buffer(scratch, offset: slab * index, length: values)]
+                var writing: [scheduling_sum_role: Pass.Plan.Resource] = [.sums: .buffer(scratch, offset: slab * (index + 2), length: sums)]
+                writing[.places] = places ? .buffer(scratch, offset: slab * 4, length: values) : nil
+                return .plan(Pass.Plan(unsafe scheduling_sum_plan, scheduling_sum(capacity: UInt32(rows)), size: .one, reading: reading, writing: writing, library: .rendering))
+            }
+            let capacity = Pass.Argument.value(UInt32(rows))
+            let rangeSums = Pass.Argument.buffer(scratch, offset: slab * 2, length: sums)
+            return [
+                kernel("vector_ribbon_counts", over: rows, [.drawn: drawn, .counts: .buffer(scratch, length: values), .flags: .buffer(scratch, offset: slab, length: values)]),
+                summed(0, places: false), summed(1, places: true),
+                kernel("vector_ribbon_ranges", over: room.ranges, [.capacity: capacity, .range_sums: rangeSums, .ranges: .buffer(ranges)]),
+                kernel("vector_ribbon_dispatches", over: room.draws, [
+                    .capacity: capacity, .layers: .value(UInt32(layers)), .range_sums: rangeSums, .flag_sums: .buffer(scratch, offset: slab * 3, length: sums),
+                    .places: .buffer(scratch, offset: slab * 4, length: values), .dispatch: .buffer(dispatches)
+                ])
+            ]
         }
-        func summed(_ values: any MTLBuffer, into results: [scheduling_sum_role: any MTLBuffer]) -> Pass {
-            let reading: [scheduling_sum_role: Pass.Plan.Resource?] = [.values: .buffer(values)]
-            let writing: [scheduling_sum_role: Pass.Plan.Resource] = results.mapValues { buffer in .buffer(buffer) }
-            return .plan(Pass.Plan(unsafe scheduling_sum_plan, scheduling_sum(capacity: UInt32(rows)), size: .one, reading: reading, writing: writing, library: .rendering))
-        }
-        let capacity = Pass.Argument.value(UInt32(rows))
-        let counting = kernel("vector_ribbon_counts", over: rows, [.drawn: drawn], [.counts: counts, .flags: flags])
-        let ranging = kernel("vector_ribbon_ranges", over: room.ranges, [.capacity: capacity], [.range_sums: rangeSums, .ranges: ranges])
-        let dispatching = kernel(
-            "vector_ribbon_dispatches", over: room.draws, [.capacity: capacity, .layers: .value(UInt32(layers))], [.range_sums: rangeSums, .flag_sums: flagSums, .places: places, .dispatch: dispatches]
-        )
         let commands = (0..<room.draws).map { slot -> Pass.RenderCommand in
             let dispatch = Pass.Argument.buffer(dispatches, offset: slot * stride, length: stride)
             return command(.indirect(arguments: dispatches, offset: slot * stride), taking: (ranges: .buffer(ranges), dispatch: dispatch), sharing: shared)
         }
-        return (preparations: [counting, summed(counts, into: [.sums: rangeSums]), summed(flags, into: [.sums: flagSums, .places: places]), ranging, dispatching], commands: commands)
+        return (preparations: [work], commands: commands)
     }
 }
 
@@ -207,23 +248,13 @@ extension vector_sketch {
 }
 
 extension vector_ribbon_view {
-    package init(over extent: SIMD2<Float>, scale: Float = 1) {
+    package init(over extent: SIMD2<Float>, scale: Float = 1, nearest: Float = 0x1p-20) {
         let span: SIMD2<Float> = SIMD2(repeating: 2 * scale) / extent
-        self.init(transform: packed_float4x4(rows: (SIMD4(span.x, 0, 0, 0), SIMD4(0, -span.y, 0, 0), .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: scale, nearest: 0x1p-20, moving: 0)
+        self.init(transform: packed_float4x4(rows: (SIMD4(span.x, 0, 0, 0), SIMD4(0, -span.y, 0, 0), .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: scale, nearest: nearest, moving: 0)
     }
 }
 
 extension vector_medium { fileprivate static let even = Self().with { medium in (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1) } }
-
-extension Pass {
-    static func ordered(_ passes: [Self], into target: any MTLTexture, load: MTLLoadAction, label: String) -> Self {
-        switch passes.count {
-        case 0: .render(into: target, load: load, label: label)
-        case 1: passes[0]
-        default: .recorded(label, filling: target) { graph throws(RenderingError) in try graph.encode(passes) }
-        }
-    }
-}
 
 extension Pass.Argument {
     func uploaded(in graph: inout PassGraph) throws(RenderingError) -> Self {

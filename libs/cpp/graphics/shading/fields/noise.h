@@ -21,7 +21,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) shading_noise_basis {
+typedef enum __attribute__((enum_extensibility(closed))) shading_noise_basis : uint32_t {
     shading_noise_basis_perlin,
     shading_noise_basis_voronoi,
     shading_noise_basis_gabor,
@@ -31,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_noise_basis {
     shading_noise_basis_shard
 } shading_noise_basis;
 
-typedef enum __attribute__((enum_extensibility(closed))) shading_fractal {
+typedef enum __attribute__((enum_extensibility(closed))) shading_fractal : uint32_t {
     shading_fractal_fbm,
     shading_fractal_multifractal,
     shading_fractal_hetero_terrain,
@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_fractal {
     shading_fractal_turbulence
 } shading_fractal;
 
-typedef enum __attribute__((enum_extensibility(closed))) shading_voronoi_feature {
+typedef enum __attribute__((enum_extensibility(closed))) shading_voronoi_feature : uint32_t {
     shading_voronoi_feature_f1,
     shading_voronoi_feature_f2,
     shading_voronoi_feature_distance_to_edge,
@@ -50,9 +50,9 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_voronoi_feature
             "of 1 to 3 stands as many further sets of cells in those walls, each smaller by the lacunarity")
 } shading_voronoi_feature;
 
-typedef enum __attribute__((enum_extensibility(closed))) shading_wave_type { shading_wave_type_bands, shading_wave_type_rings } shading_wave_type;
+typedef enum __attribute__((enum_extensibility(closed))) shading_wave_type : uint32_t { shading_wave_type_bands, shading_wave_type_rings } shading_wave_type;
 
-typedef enum __attribute__((enum_extensibility(closed))) shading_wave_profile {
+typedef enum __attribute__((enum_extensibility(closed))) shading_wave_profile : uint32_t {
     shading_wave_profile_sine,
     shading_wave_profile_sawtooth,
     shading_wave_profile_triangle,

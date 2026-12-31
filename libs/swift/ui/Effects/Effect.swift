@@ -169,7 +169,7 @@ public enum EffectPass: Sendable {
 
     case surface(
         Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
-        within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
+        within: EffectLimit? = nil, encode: @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
 }
 
 extension EffectPass {

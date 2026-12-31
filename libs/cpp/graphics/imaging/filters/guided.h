@@ -77,8 +77,7 @@ PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RECORD(imaging_guided_role) size_t
-    imaging_guided_filter_plan(const imaging_guided_filter* _Nonnull filter, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(imaging_guided_role) size_t imaging_guided_filter_plan(const imaging_guided_filter* _Nonnull filter, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

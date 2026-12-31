@@ -10,12 +10,26 @@ internal import simd
 
 private func color(_ lightness: Double, _ chroma: Double = 0, _ hue: Double? = nil) -> PerceptualColor { PerceptualColor(oklch: .init(lightness: lightness, chroma: chroma, hue: hue)) }
 
+private let grounds: [SolvedColorScheme.Role] = [.canvas, .surface, .panel, .overlay, .raisedSurface]
+private let washes: [SolvedColorScheme.Role] = [.hover, .pressed, .highlight, .selected, .destructiveSurface, .disabledSurface]
+private let statuses: [SolvedColorScheme.Role] = [.destructive, .success, .warning, .info]
+
+private func over(_ ink: PerceptualColor, _ paper: PerceptualColor) -> PerceptualColor { PerceptualColor(xyz: paper.xyz + (ink.xyz - paper.xyz) * ink.alpha) }
+
+private func viewed(_ color: PerceptualColor, under viewing: ViewingConditions) -> SIMD3<Double> {
+    let veiled = (color.linear(.sRGB) + viewing.glare) / (1 + viewing.glare)
+    return (veiled * 1.01 - 0.01).clamped(lowerBound: .zero, upperBound: .one)
+}
+
+private func luminance(_ color: PerceptualColor, under viewing: ViewingConditions) -> Double {
+    let linear = viewed(color, under: viewing)
+    return 0.2126 * linear.x + 0.7152 * linear.y + 0.0722 * linear.z
+}
+
 private func ratio(_ ink: PerceptualColor, on paper: PerceptualColor, seenUnder viewing: ViewingConditions) -> Double {
-    let luminances = [ink.composited(over: paper), paper].map { layer in
-        let linear = viewing.corresponding(layer).linear(.sRGB).clamped(lowerBound: .zero, upperBound: .one)
-        return 0.2126 * linear.x + 0.7152 * linear.y + 0.0722 * linear.z + 0.05
-    }
-    return max(luminances[0], luminances[1]) / min(luminances[0], luminances[1])
+    let foreground = luminance(over(ink, paper), under: viewing) + 0.05
+    let background = luminance(paper, under: viewing) + 0.05
+    return max(foreground, background) / min(foreground, background)
 }
 
 private func turn(from seed: PerceptualColor, to color: PerceptualColor) -> Double { ((color.oklch.hue ?? .nan) - (seed.oklch.hue ?? .nan)).remainder(dividingBy: 360) }
@@ -32,15 +46,12 @@ private func unreadable(in scheme: SolvedColorScheme) -> [String] {
     ]
     return SolvedColorScheme.Mode.allCases.flatMap { mode in
         let appearance = scheme[mode]
-        let papers = [SolvedColorScheme.Role.canvas, .surface, .panel, .overlay, .raisedSurface].flatMap { ground in
-            [appearance[ground]] + [.hover, .pressed, .highlight, .selected, .destructiveSurface, .disabledSurface].map { wash in appearance[wash].composited(over: appearance[ground]) }
+        let papers = grounds.flatMap { ground in [appearance[ground]] + washes.map { wash in over(appearance[wash], appearance[ground]) } }
+        func failure(_ role: SolvedColorScheme.Role, below minimum: Double, on papers: [PerceptualColor]) -> String? {
+            let ink = appearance[role]
+            return papers.allSatisfy { ratio(ink, on: $0, seenUnder: appearance.viewing) >= minimum - 1e-6 } ? nil : "\(mode) \(role)"
         }
-        func isUnreadable(_ role: SolvedColorScheme.Role, below minimum: Double, on papers: [PerceptualColor]) -> Bool {
-            papers.contains { paper in ratio(appearance[role], on: paper, seenUnder: appearance.viewing) < minimum - 1e-6 }
-        }
-        let faded = inks.filter { role, minimum in isUnreadable(role, below: minimum, on: papers) }.map(\.role)
-        let buried = labels.filter { role, fills in isUnreadable(role, below: text, on: fills.map { fill in appearance[fill] }) }.map(\.role)
-        return (faded + buried).map { role in "\(mode) \(role)" }
+        return inks.compactMap { role, minimum in failure(role, below: minimum, on: papers) } + labels.compactMap { role, fills in failure(role, below: text, on: fills.map { appearance[$0] }) }
     }
 }
 
@@ -69,7 +80,7 @@ struct SolvedColorSchemeTests {
         let (red, green) = (PerceptualColor(oklch: gamut.cusp(hue: 29.2)), PerceptualColor(oklch: gamut.cusp(hue: 142.5)))
         let scheme = try SolvedColorScheme(.init(seeds: .init(accent: red, success: green, destructive: red), variant: .vibrant, gamut: gamut), adjusting: [.dark])
         expectNoDifference(unreadable(in: scheme), [])
-        #expect(SolvedColorScheme.Role.allCases.allSatisfy { role in scheme.light[role].inGamut(gamut) && scheme.dark[role].inGamut(gamut) })
+        SolvedColorScheme.Mode.allCases.forEach { mode in #expect(SolvedColorScheme.Role.allCases.filter { role in !scheme[mode][role].inGamut(gamut) } == [], "\(mode)") }
     }
 
     @Test func aCanvasSeenThroughIsSolvedAsSolidAndKeepsItsOpacityInTheSeeds() throws {
@@ -80,9 +91,35 @@ struct SolvedColorSchemeTests {
 
     @Test func statedViewingConditionsHoldForTheirModeAlone() throws {
         let night = ViewingConditions(luminance: 20, ambient: 0, background: PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.05)))
-        let (plain, dimmed) = try (SolvedColorScheme(), SolvedColorScheme(.init(viewing: [.dark: night])))
+        let dimmed = try SolvedColorScheme(.init(viewing: [.dark: night]))
         expectNoDifference(dimmed.dark.viewing, night)
-        expectNoDifference(dimmed.light.viewing, plain.light.viewing)
+        expectNoDifference(dimmed.light.viewing, SolvedColorScheme.default.light.viewing)
+        expectNoDifference(unreadable(in: dimmed), [])
+    }
+
+    @Test func limitingWashAndLabelKeepOppositeAPCAPolarities() throws {
+        let appearance = SolvedColorScheme.default.dark
+        func response(_ color: PerceptualColor) -> Double {
+            let rgb = viewed(color, under: appearance.viewing)
+            func channel(_ light: Double) -> Double {
+                let signal = light <= 0.0031308 ? 12.92 * light : 1.055 * pow(light, 1 / 2.4) - 0.055
+                return pow(signal, 2.4)
+            }
+            let y = 0.2126729 * channel(rgb.x) + 0.7151522 * channel(rgb.y) + 0.0721750 * channel(rgb.z)
+            return y + pow(max(0, 0.022 - y), 1.414)
+        }
+        let papers = product(grounds, washes).map { ground, wash in over(appearance[wash], appearance[ground]) }
+        let wash = try #require(papers.max { lhs, rhs in response(lhs) < response(rhs) })
+        let fills = [appearance[.primary], appearance[.primaryHover], appearance[.primaryPressed]]
+        let fill = try #require(fills.min { lhs, rhs in response(lhs) < response(rhs) })
+        let expectedInk = 114 * (pow(response(wash), 0.65) - pow(response(appearance[.primary]), 0.62)) + 2.7
+        let expectedLabel = 114 * (pow(response(fill), 0.56) - pow(response(appearance[.primaryForeground]), 0.57)) - 2.7
+        let ink = try #require(appearance[.primary].contrast(against: wash, algorithm: .apca, view: appearance.viewing.corresponding))
+        let label = try #require(appearance[.primaryForeground].contrast(against: fill, algorithm: .apca, view: appearance.viewing.corresponding))
+        #expect(abs(ink - expectedInk) < 1e-5)
+        #expect(abs(label - expectedLabel) < 1e-5)
+        #expect(ink <= -75 + 1e-6)
+        #expect(label >= 60 - 1e-6)
     }
 
     @Test(arguments: [("#000", SolvedColorScheme.Mode.dark), ("#fff", .light), ("#00f", .dark), ("#ff0", .light)]) func canvasesWhiteTextReadsOnAreDark(
@@ -91,12 +128,13 @@ struct SolvedColorSchemeTests {
 
     // --- [SURFACES]
 
-    @Test func aWashTakesTheHueOfTheInkItsPolicyNames() throws {
-        let scheme = try SolvedColorScheme(Self.greenHover)
+    @Test func aWashTakesItsAssignedHueAndKeepsTextReadable() throws {
+        var configuration = SolvedColorScheme.Configuration()
+        configuration.policy.inks[.hover] = .success
+        let scheme = try SolvedColorScheme(configuration)
         #expect(turn(from: scheme.configuration.seeds.success, to: scheme.light[.hover]).magnitude < 1)
+        expectNoDifference(unreadable(in: scheme), [])
     }
-
-    @Test func textReadsOnAWashOfAnotherInk() throws { expectNoDifference(unreadable(in: try SolvedColorScheme(Self.greenHover)), []) }
 
     @Test func groundsStandAsFarApartAsThePolicyStates() throws {
         var policy = SolvedColorScheme.Policy()
@@ -104,8 +142,9 @@ struct SolvedColorSchemeTests {
         let scheme = try SolvedColorScheme(.init(policy: policy))
         SolvedColorScheme.Mode.allCases.forEach { mode in
             let appearance = scheme[mode]
-            let distances = [SolvedColorScheme.Role.canvas, .panel, .overlay, .raisedSurface].map { ground in appearance.viewing.distance(from: appearance[ground], to: appearance[.surface]) }
-            #expect(distances.filter { distance in distance < 2 * PerceptualColor.jnd - 1e-6 } == [])
+            grounds.filter { $0 != .surface }.forEach { ground in
+                #expect(appearance.viewing.distance(from: appearance[ground], to: appearance[.surface]) >= 2 * PerceptualColor.jnd - 1e-6, "\(mode) \(ground)")
+            }
         }
     }
 
@@ -116,23 +155,17 @@ struct SolvedColorSchemeTests {
         SolvedColorScheme.Mode.allCases.forEach { mode in
             let appearance = scheme[mode]
             #expect(appearance[.border].deltaE(to: appearance[.controlBorder]) < 1e-6)
-            #expect([SolvedColorScheme.Role.canvas, .surface, .panel, .overlay, .raisedSurface].contains { ground in appearance[ground].deltaE(to: appearance[.borderSubtle]) < 1e-6 })
+            #expect(grounds.contains { ground in appearance[ground].deltaE(to: appearance[.borderSubtle]) < 1e-6 })
         }
     }
 
-    @Test(arguments: SolvedColorScheme.Mode.allCases) func scrimsHideTextAndLetTheWindowShow(mode: SolvedColorScheme.Mode) throws {
-        let appearance = try SolvedColorScheme()[mode]
+    @Test(arguments: SolvedColorScheme.Mode.allCases) func scrimsHideTextAndLetTheWindowShow(mode: SolvedColorScheme.Mode) {
+        let appearance = SolvedColorScheme.default[mode]
         func contrast(under scrim: PerceptualColor) -> Double { appearance.viewing.distance(from: scrim.composited(over: appearance[.canvas]), to: scrim.composited(over: appearance[.primary])) }
         let border = appearance.viewing.distance(from: appearance[.canvas], to: appearance[.controlBorder])
         #expect(contrast(under: appearance[.scrim]) <= border + 1e-6)
         #expect(contrast(under: appearance[.scrim].withAlpha(appearance[.scrim].alpha - 0.01)) > border)
     }
-
-    private static let greenHover: SolvedColorScheme.Configuration = {
-        var configuration = SolvedColorScheme.Configuration()
-        configuration.policy.inks[.hover] = .success
-        return configuration
-    }()
 
     // --- [INKS]
 
@@ -140,11 +173,9 @@ struct SolvedColorSchemeTests {
         seeds: SolvedColorScheme.Seeds, contrast: Contrast.Preference
     ) throws {
         let scheme = try SolvedColorScheme(.init(seeds: seeds, contrast: contrast))
-        let roles: [SolvedColorScheme.Role] = [.success, .warning, .destructive, .info]
-        let confused = [scheme.light, scheme.dark].flatMap { appearance in
-            roles.combinations(ofCount: 2).filter { pair in appearance[pair[0]].isConfusable(with: appearance[pair[1]], minimumDistance: 0.0399) }.map { pair in "\(pair[0]) \(pair[1])" }
+        SolvedColorScheme.Mode.allCases.forEach { mode in
+            statuses.combinations(ofCount: 2).forEach { pair in #expect(!scheme[mode][pair[0]].isConfusable(with: scheme[mode][pair[1]], minimumDistance: 0.0399), "\(mode) \(pair)") }
         }
-        expectNoDifference(confused, [])
     }
 
     @Test func anAccentTheOtherModeCannotShowTakesAReadableColorNearItsSeed() throws {
@@ -153,7 +184,10 @@ struct SolvedColorSchemeTests {
             configuration.policy.contrast[.accent] = Contrast(wcag21: 4.5)
             configuration.viewing[.light] = Self.conditions(white: PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.0001)))
         }
+        let target = scheme.light.viewing.correlates(of: .white)
+        #expect(scheme.dark.viewing.color(.lightness(target.lightness), .chroma(0), .angle(target.hue)) == nil)
         #expect(scheme.dark[.accent].deltaE(to: .white) < 1e-6)
+        #expect(grounds.filter { role in ratio(scheme.dark[.accent], on: scheme.dark[role], seenUnder: scheme.dark.viewing) < 4.5 } == [])
     }
 
     @Test func anAccentKeepsTheLightOfAWideGamut() throws {
@@ -164,10 +198,9 @@ struct SolvedColorSchemeTests {
     }
 
     @Test func aStatusTakesTheRoomBetweenTheColorsBeforeIt() throws {
-        let statuses: [SolvedColorScheme.Role] = [.destructive, .success, .warning]
         let scheme = try Self.isolated { configuration in
             (configuration.seeds.destructive, configuration.seeds.success, configuration.seeds.warning) = (.black, .white, .white)
-            configuration.policy.contrast = Dictionary(uniqueKeysWithValues: statuses.map { role in (role, Contrast(wcag21: 4.5)) })
+            configuration.policy.contrast = Dictionary(uniqueKeysWithValues: statuses.prefix(3).map { role in (role, Contrast(wcag21: 4.5)) })
             configuration.policy.statusSeparation = 2
         }
         let (warning, others) = (scheme.light[.warning], [scheme.light[.destructive], scheme.light[.success]])
@@ -205,25 +238,21 @@ struct SolvedColorSchemeTests {
             let colors = scheme[mode].chart.values.elements
             #expect(colors.count > 2)
             let sights = [colors] + ColorDeficiency.dichromacies.map { deficiency in colors.map(deficiency.simulate) }
-            let distances = sights.flatMap { seen in seen.indices.flatMap { index in seen[..<index].map { other in other.deltaE(to: seen[index]) } } }
-            #expect(distances.filter { distance in distance < 5 * PerceptualColor.jnd } == [])
+            sights.forEach { seen in seen.combinations(ofCount: 2).forEach { pair in #expect(pair[0].deltaE(to: pair[1]) >= 5 * PerceptualColor.jnd, "\(mode)") } }
         }
     }
 
-    @Test func theInksOfAChartLieExactlyAtTheirRatioFromTheNearestGround() throws {
-        let ratios = [7.0, 4.5, 3]
+    @Test(arguments: [([Contrast](), 64, 0, 0), ([.body], 0, 1, 3)]) func aCandidateLimitOnlyAffectsCategoricalColors(levels: [Contrast], limit: Int, sequential: Int, diverging: Int) throws {
         let scheme = try Self.isolated { configuration in
-            (configuration.variant, configuration.policy.chartContrast, configuration.policy.chartCandidateLimit) = (.monochrome, ratios.map { ratio in Contrast(wcag21: ratio) }, ratios.count)
-            (configuration.policy.chartHueTurn, configuration.policy.chartSeparation) = (0, 0.01)
+            configuration.policy.chartContrast = levels
+            configuration.policy.chartCandidateLimit = limit
         }
-        try SolvedColorScheme.Mode.allCases.forEach { mode in
+        SolvedColorScheme.Mode.allCases.forEach { mode in
             let appearance = scheme[mode]
-            let papers = [SolvedColorScheme.Role.canvas, .surface, .panel, .overlay, .raisedSurface].map { role in appearance[role] }
-            let measured = try ratios.indices.map { key in
-                let ink = try #require(appearance.chart[key])
-                return papers.map { paper in ratio(ink, on: paper, seenUnder: appearance.viewing) }.min() ?? 0
-            }
-            #expect(zip(measured, ratios).allSatisfy { measured, ratio in abs(measured - ratio) < 1e-3 }, "\(mode) \(measured)")
+            #expect(appearance.chart.isEmpty)
+            #expect(appearance.sequential.count == sequential)
+            #expect(appearance.diverging.count == diverging)
+            #expect(washes.filter { wash in appearance[wash].alpha != 0 } == [])
         }
     }
 
@@ -236,40 +265,63 @@ struct SolvedColorSchemeTests {
             (configuration.policy.chartContrast, configuration.policy.chartCandidateLimit) = (levels, levels.count)
             (configuration.policy.chartHueTurn, configuration.policy.chartSeparation) = (0, 0.01)
         }
-        expectNoDifference(SolvedColorScheme.Mode.allCases.map { mode in Array(scheme[mode].chart.keys) }, [keys, keys])
-        expectNoDifference([scheme.light.sequential.count, scheme.light.diverging.count], [levels.count, 2 * levels.count + 1])
+        try SolvedColorScheme.Mode.allCases.forEach { mode in
+            let appearance = scheme[mode]
+            expectNoDifference(Array(appearance.chart.keys), keys)
+            expectNoDifference([appearance.sequential.count, appearance.diverging.count], [levels.count, 2 * levels.count + 1])
+            let papers = grounds.map { role in appearance[role] }
+            let values = papers.map { paper in luminance(paper, under: appearance.viewing) }
+            let limiting = try #require(mode == .light ? values.min() : values.max())
+            try keys.forEach { key in
+                let ink = try #require(appearance.chart[key])
+                let minimum = try #require(levels[key].wcag21)
+                let expected = (limiting + 0.05) * (mode == .light ? 1 / minimum : minimum) - 0.05
+                let measured = luminance(ink, under: appearance.viewing)
+                #expect(abs(measured - expected) < 1e-5, "\(mode) key \(key)")
+            }
+            let continuous = appearance.sequential + appearance.diverging
+            let unreadable = continuous.filter { ink in papers.contains { paper in ratio(ink, on: paper, seenUnder: appearance.viewing) < 7 - 1e-6 } }
+            expectNoDifference(unreadable, [])
+        }
     }
 
     // --- [VERIFICATION]
 
-    @Test(
-        arguments: [(moved: SolvedColorScheme.Mode.light, kept: SolvedColorScheme.Mode.dark, light: 0.62, dark: 0.15), (moved: .dark, kept: .light, light: 1, dark: 0.38)], Contrast.Preference.allCases
-    ) func monochromeRecoversFromMidGrayCanvases(canvas: (moved: SolvedColorScheme.Mode, kept: SolvedColorScheme.Mode, light: Double, dark: Double), contrast: Contrast.Preference) throws {
-        let seeds = SolvedColorScheme.Seeds(light: color(canvas.light, 0.12, 210), dark: color(canvas.dark, 0.12, 30), accent: color(0.5, 0.22, 340))
-        let scheme = try SolvedColorScheme(.init(seeds: seeds, variant: .monochrome, contrast: contrast), adjusting: [canvas.moved])
+    @Test(arguments: SolvedColorScheme.Mode.allCases, Contrast.Preference.allCases) func monochromeRecoversFromMidGrayCanvases(moved: SolvedColorScheme.Mode, contrast: Contrast.Preference) throws {
+        let (kept, light, dark): (SolvedColorScheme.Mode, Double, Double) = moved == .light ? (.dark, 0.62, 0.15) : (.light, 1, 0.38)
+        let seeds = SolvedColorScheme.Seeds(light: color(light, 0.12, 210), dark: color(dark, 0.12, 30), accent: color(0.5, 0.22, 340))
+        let scheme = try SolvedColorScheme(.init(seeds: seeds, variant: .monochrome, contrast: contrast), adjusting: [moved])
         expectNoDifference(unreadable(in: scheme), [])
-        #expect(SolvedColorScheme.Role.allCases.allSatisfy { role in scheme[canvas.moved][role].oklch.chroma <= 5e-3 })
-        expectNoDifference(scheme.configuration.seeds[canvas: canvas.kept], seeds[canvas: canvas.kept])
+        #expect(SolvedColorScheme.Role.allCases.filter { role in scheme[moved][role].oklch.chroma > 5e-3 } == [])
+        expectNoDifference(scheme.configuration.seeds[canvas: kept], seeds[canvas: kept])
     }
 
     @Test(arguments: Contrast.Preference.allCases) func infeasibleCanvasesMoveTogetherAndKeepOtherSeeds(contrast: Contrast.Preference) throws {
         let seeds = SolvedColorScheme.Seeds(light: color(0.52), dark: color(0.49), accent: color(0.56, 0.1, 95))
         let configuration = SolvedColorScheme.Configuration(seeds: seeds, variant: .monochrome, contrast: contrast)
-        #expect(throws: ColorError.self) { try SolvedColorScheme(configuration, adjusting: []) }
-        #expect(throws: ColorError.self) { try SolvedColorScheme(configuration, adjusting: [.light]) }
+        try [Set<SolvedColorScheme.Mode>(), [.light]].forEach { allowed in
+            let error = try #require(throws: ColorError.self) { try SolvedColorScheme(configuration, adjusting: allowed) }
+            let rejected = Self.findings(in: error).compactMap { finding -> SolvedColorScheme.Mode? in
+                switch (finding.target, finding.shortfall) {
+                case (.role(.primary), .contrast(let layers, .wcag21, _, 7)) where layers == [.canvas]: finding.mode
+                default: nil
+                }
+            }
+            expectNoDifference(Set(rejected), Set(SolvedColorScheme.Mode.allCases).subtracting(allowed))
+        }
         let solved = try SolvedColorScheme(configuration).configuration.seeds
-        #expect(solved.light.luminance > seeds.light.luminance && solved.dark.luminance < seeds.dark.luminance)
+        #expect(solved.light.luminance > seeds.light.luminance)
+        #expect(solved.dark.luminance < seeds.dark.luminance)
         expectNoDifference(solved.accent, seeds.accent)
     }
 
     @Test func aDistanceShortByRoundingAloneStillCounts() {
         let minimum = 0.02 + 1e-9
-        expectNoDifference([isDistinct(0.02, by: minimum), isDistinct(0.02, by: minimum.nextUp.nextUp)], [true, false])
+        expectNoDifference([isDistinct(0.02, by: minimum), isDistinct(0.02, by: minimum.nextUp)], [true, false])
     }
 
     @Test(arguments: [(SolvedColorScheme.Variant.fidelity, 100, 6), (.monochrome, 100, 0), (.fidelity, 0, 0)] as [(SolvedColorScheme.Variant, Double, Int)])
     func statusColorsTooCloseAreNamedPairByPair(variant: SolvedColorScheme.Variant, separation: Double, pairs: Int) throws {
-        let statuses: [SolvedColorScheme.Role] = [.destructive, .success, .warning, .info]
         let scheme = try Self.isolated { configuration in
             configuration.seeds = .init(light: .white, dark: .black, success: .white, warning: .white, destructive: .white, info: .white)
             configuration.variant = variant
@@ -277,40 +329,55 @@ struct SolvedColorSchemeTests {
             configuration.policy.statusSeparation = separation
         }
         #expect(SolvedColorScheme.Mode.allCases.allSatisfy { mode in statuses.allSatisfy { role in scheme[mode][role].deltaE(to: .white) < 1e-6 } })
-        expectNoDifference(SolvedColorScheme.Mode.allCases.map { mode in scheme.statusFindings.count { finding in finding.mode == mode } }, [pairs, pairs])
+        let ordered: [(SolvedColorScheme.Role, SolvedColorScheme.Role)] = [
+            (.success, .destructive), (.warning, .destructive), (.warning, .success), (.info, .destructive), (.info, .success), (.info, .warning)
+        ]
+        let expected = SolvedColorScheme.Mode.allCases.flatMap { mode in
+            ordered.prefix(pairs).map { later, earlier in
+                let distance = Self.leastDistance(scheme[mode][later], scheme[mode][earlier])
+                return SolvedColorScheme.Finding(mode: mode, target: .role(later), shortfall: .distinction(from: earlier, measured: distance, minimum: 2))
+            }
+        }
+        expectNoDifference(scheme.statusFindings, expected)
+    }
+
+    private static func findings(in error: ColorError) -> [SolvedColorScheme.Finding] {
+        switch error {
+        case .unverified(let findings): findings
+        case .invalidHex: []
+        }
     }
 
     @Test func aRatioNoInkReachesIsNamedOnEveryLayerOfBothModes() throws {
         let configuration = SolvedColorScheme.Configuration(policy: .init(contrast: [.primary: Contrast(wcag21: 22)]))
-        let error = try #require(#expect(throws: ColorError.self) { try SolvedColorScheme(configuration, adjusting: []) })
-        let findings: [SolvedColorScheme.Finding] =
-            switch error {
-            case .unverified(let findings): findings
-            case .invalidHex: []
+        let error = try #require(throws: ColorError.self) { try SolvedColorScheme(configuration, adjusting: []) }
+        let findings = Self.findings(in: error)
+        let expected = grounds.flatMap { ground in [[ground]] + washes.map { wash in [wash, ground] } }
+        SolvedColorScheme.Mode.allCases.forEach { mode in
+            let paths = findings.compactMap { finding -> [SolvedColorScheme.Role]? in
+                switch (finding.mode, finding.target, finding.shortfall) {
+                case (mode, .role(.primary), .contrast(let layers, .wcag21, _, 22)): layers
+                default: nil
+                }
             }
-        let layers = findings.compactMap { finding -> String? in
-            switch (finding.target, finding.shortfall) {
-            case (.role(.primary), .contrast(let layers, _, _, _)): "\(finding.mode) \(layers.map(\.rawValue).joined(separator: " "))"
-            default: nil
-            }
+            #expect(paths.count == expected.count)
+            expectNoDifference(Set(paths), Set(expected))
         }
-        expectNoDifference([layers.count, Set(layers).count], [70, 70])
     }
 
     @Test func refusedSchemesNameEveryShortfallWorstFirst() throws {
-        let error = try #require(#expect(throws: ColorError.self) { try SolvedColorScheme(.init(distinction: 1)) })
-        let findings: [SolvedColorScheme.Finding] =
-            switch error {
-            case .unverified(let findings): findings
-            case .invalidHex: []
-            }
+        let error = try #require(throws: ColorError.self) { try SolvedColorScheme(.init(distinction: 1)) }
+        let findings = Self.findings(in: error)
         let shares = findings.map { finding in
             switch finding.shortfall {
             case .contrast(_, _, let measured, let minimum), .distinction(_, let measured, let minimum): measured / minimum
             case .gamut(_, let excess): 1 / (1 + excess)
             }
         }
-        #expect(Set(findings.lazy.map(\.target)).count > 1)
+        expectNoDifference(Set(findings.map(\.mode)), [.light, .dark])
+        let targets = Set(findings.map(\.target))
+        #expect(targets.contains(.role(.pressed)))
+        #expect(targets.contains(.role(.selected)))
         #expect(shares.allSatisfy { share in share < 1 })
         #expect(shares.adjacentPairs().allSatisfy { worse, better in worse <= better })
     }

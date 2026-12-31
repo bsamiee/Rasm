@@ -4,7 +4,7 @@ import { FileLock } from '@nx/devkit/internal';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { test } from '@rasm/testing-nx/xcode-workspace';
-import { Effect, Formatter } from 'effect';
+import { Formatter } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -14,16 +14,17 @@ const KIT = { graph: { nodes: { Kit: { name: 'Kit', type: 'lib', data: { root: '
 const results = 'results/Kit';
 const crashed = 'KitTests/First/Loops/ends()';
 const sibling = 'KitTests/Second/Loops/ends()';
-const crash = { targetName: 'KitTests', testIdentifierString: 'First/Loops/ends()', failureText: 'Crash: SIGABRT' };
-const twin = { targetName: 'KitTests', testIdentifierString: 'Second/Loops/ends()', failureText: 'Crash: SIGABRT' };
+const neighbor = 'NeighborTests/First/Loops/ends()';
+const crash = { targetName: 'KitTests', testIdentifierString: 'First/Loops/ends()', testIdentifierURL: 'test://com.apple.xcode/Kit/KitTests/First/Loops/ends()', failureText: 'The test process stopped' };
+const details = { testIdentifier: crash.testIdentifierString, testIdentifierURL: crash.testIdentifierURL, testResult: 'Failed' };
 const assertionFailure = { targetName: 'NeighborTests', testIdentifierString: 'First/Loops/ends()', failureText: 'Expectation failed: received 0' };
-const sharedFindings = [`${crashed}: ${crash.failureText}`, `${sibling}: ${twin.failureText}`];
-const interruption = { restart: true, failures: [crash, twin], attachments: { 'original.ips': 'original crash payload' } };
+const interruption = { restart: true, failures: [crash], details, attachments: { 'original.ips': 'original crash payload' } };
+const unattributed = { reason: { _tag: 'Refused', findings: ['Xcode did not identify the interrupted test'] } };
 const assertion = { failures: [assertionFailure], status: 65, attachments: { 'assertion.txt': 'receiver state at failure' } };
 const serial = ['-parallel-testing-enabled', 'NO'];
 const it = test.extend('xcodebuild', ({ workspace, recordXcode }) =>
-    (attempts: Parameters<typeof recordXcode>[0]) => {
-        const recording = recordXcode(attempts);
+    (attempts: Parameters<typeof recordXcode>[0], identifiers: readonly string[] = [crashed, sibling, neighbor], errors: readonly string[] = []) => {
+        const recording = recordXcode(attempts, { identifiers, errors });
         const run = (args: readonly string[] = [], options: { readonly timeLimit?: number; readonly __unparsed__?: readonly string[]; readonly results?: readonly string[] } = {}) =>
             workspace.capture(() => runExecutor({ commands: [], checks: [['xcodebuild', 'test-without-building', ...args]], results: [results], ...options }, workspace.context({ ...KIT, target: 'test' })));
         return { ...recording, run, bundles: () => readdirSync(recording.path(results)).toSorted() };
@@ -52,17 +53,20 @@ test('hands SwiftLint the compiler invocations of every build so far, a failed o
 });
 
 test('ends a check still running at its limit, with the processes it started', async ({ workspace }) => {
-    const late = join(workspace.root, 'late');
+    const command = `mkfifo ready
+trap 'wait' TERM
+(
+    trap 'echo stopped >> events; exit' TERM
+    echo started > events
+    read -rt 5 <> ready
+) & wait`;
 
-    await expect(runExecutor({ commands: [], checks: [['sh', '-c', `(sleep 1; touch '${late}') & wait`]], timeLimit: 0.2 }, workspace.context({ ...KIT, target: 'test-host' }))).rejects.toThrow(/timed out/v);
-
-    await Effect.runPromise(Effect.sleep('1500 millis'));
-
-    expect(existsSync(late)).toBe(false);
+    await expect(runExecutor({ commands: [], checks: [['bash', '-c', command]], timeLimit: 0.5 }, workspace.context({ ...KIT, target: 'test-host' }))).rejects.toMatchObject({ errors: [{ reason: { _tag: 'TimedOut' } }] });
+    expect(readFileSync(join(workspace.root, 'events'), 'utf-8')).toBe('started\nstopped\n');
 });
 
 test('runs and recovers from the published products of each portable build in a fresh private directory', async ({ workspace, recordXcode }) => {
-    const { launches, path } = recordXcode([interruption, {}, {}]);
+    const { launches, path } = recordXcode([interruption, {}, {}], { identifiers: [crashed, sibling] });
     const products = 'Derived Data/Kit.xctestproducts';
     const command = (action: string) => ['xcodebuild', action, '-testProductsPath', products];
     const options = { commands: [command('build-for-testing')], checks: [command('test-without-building')], results: [results] };
@@ -70,10 +74,10 @@ test('runs and recovers from the published products of each portable build in a 
     const execute = () => workspace.capture(() => runExecutor(options, context));
     workspace.write({ [`${products}/origin`]: 'earlier build' });
 
-    await expect(execute()).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', detail: 'a test process ended', findings: sharedFindings } }] });
+    await expect(execute()).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', findings: [crashed] } }] });
     await expect(execute()).resolves.toStrictEqual({ success: true });
 
-    const calls = launches().filter(({ args }) => args.includes('-testProductsPath'));
+    const calls = launches().filter(({ action }) => action === 'build-for-testing' || action === 'test-without-building');
     const paths = calls.flatMap(({ args }) => args.filter((_, index) => args[index - 1] === '-testProductsPath'));
 
     expect(calls.map(({ action }) => action)).toStrictEqual(['build-for-testing', 'test-without-building', 'test-without-building', 'build-for-testing', 'test-without-building']);
@@ -85,46 +89,116 @@ test('runs and recovers from the published products of each portable build in a 
     expect(readFileSync(path(`${products}/origin`), 'utf-8')).toBe('earlier build');
 });
 
-it('reruns only failures sharing one crash text in serial, keeping caller flags and both bundles', async ({ xcodebuild }) => {
-    const { run, runs, launches, path } = xcodebuild([{ ...interruption, status: 65, failures: [crash, twin, assertionFailure] }, assertion]);
+it('keeps the original crash and the independent assertion from a survivor with the same name', async ({ xcodebuild }) => {
+    const { run, runs, launches, path } = xcodebuild([{ ...interruption, status: 65 }, assertion]);
     const plan = ['-testPlan', 'Kit', '-only-test-configuration', 'Debug'];
-    const retained = ['-retry-tests-on-failure', '-test-iterations', '5'];
-    const args = [...plan, '-only-testing:KitTests', '-only-testing', 'NeighborTests', '-skip-testing:Other', '-parallel-testing-enabled', 'YES', ...retained];
+    const args = [...plan, '-only-testing:KitTests', '-only-testing', 'NeighborTests', '-skip-testing:KitTests', '-parallel-testing-enabled', 'YES', '-retry-tests-on-failure', '-test-iterations', '5', '-test-repetition-relaunch-enabled', 'YES'];
 
-    await expect(run(args)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused', detail: 'a test process ended', findings: [...sharedFindings, `NeighborTests/First/Loops/ends(): ${assertionFailure.failureText}`] } }, { reason: { _tag: 'Exited', code: 65 } }] });
-    expect(runs()).toStrictEqual([args, [...plan, ...retained, ...serial, `-only-testing:${crashed}`, `-only-testing:${sibling}`]]);
-    expect(launches().filter(({ action }) => action === 'summary')).toHaveLength(1);
+    await expect(run(args)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused', findings: [crashed] } }, { reason: { _tag: 'Exited', code: 65 } }] });
+    expect(runs()).toStrictEqual([args, [...plan, ...serial, `-only-testing:${sibling}`, `-only-testing:${neighbor}`]]);
+    expect(
+        launches()
+            .filter(({ action }) => action === 'test-details')
+            .map((launch) => launch.args[launch.args.indexOf('--test-id') + 1]),
+    ).toStrictEqual([crash.testIdentifierURL]);
     expect(readFileSync(path(`${results}/1.xcresult/original.ips`), 'utf-8')).toBe('original crash payload');
     expect(readFileSync(path(`${results}/2.xcresult/assertion.txt`), 'utf-8')).toBe('receiver state at failure');
 });
 
-it('runs nothing again when each failure names its own test, and lets a forwarded selection replace the configured one', async ({ xcodebuild }) => {
-    const { run, runs, bundles } = xcodebuild([{ ...interruption, status: 65, failures: [crash, assertionFailure] }]);
-    const selected = ['-only-testing:KitTests/First', '-only-testing:NeighborTests/First'];
+it.for([
+    { flag: '-only-testing', args: ['-only-testing:@chosen tests', '-only-testing', sibling, '-skip-testing', crashed], file: [crashed, neighbor], selected: [crashed, sibling, neighbor], retry: [`-only-testing:${sibling}`, `-only-testing:${neighbor}`] },
+    { flag: '-skip-testing', args: ['-skip-testing', '@chosen tests', '-skip-testing:OtherTests'], file: [neighbor, 'ExtraTests'], selected: [crashed, sibling], retry: [`-skip-testing:${crashed}`] },
+])('asks Xcode to enumerate $flag response files alongside inline selections', async ({ flag, args, file, selected, retry }, { workspace, xcodebuild }) => {
+    const { run, runs, launches } = xcodebuild([interruption, {}], selected);
+    workspace.write({ 'chosen tests': `\n${file.join('\n\n')}\n` });
 
-    await expect(run(['-testPlan', 'Kit', '-only-testing:KitTests'], { __unparsed__: selected })).rejects.toMatchObject({
-        errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused', detail: 'a test process ended', findings: [`${crashed}: ${crash.failureText}`, `NeighborTests/First/Loops/ends(): ${assertionFailure.failureText}`] } }],
-    });
-    expect(runs()).toStrictEqual([['-testPlan', 'Kit', ...selected]]);
+    await expect(run(args)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', findings: [crashed] } }] });
+
+    const discovery = launches().filter(({ action }) => action === 'enumerate');
+
+    expect(discovery.map(({ args: words }) => words.slice(1, words.indexOf('-enumerate-tests')))).toStrictEqual([args]);
+    expect(discovery[0]?.args).toStrictEqual(expect.arrayContaining(['-test-enumeration-format', 'json', '-test-enumeration-style', 'flat']));
+    expect(runs()).toStrictEqual([args, [...(flag === '-skip-testing' ? args : []), ...serial, ...retry]]);
+});
+
+it('narrows a configured bundle to a forwarded test and stops when no cases remain', async ({ xcodebuild }) => {
+    const { run, runs, bundles } = xcodebuild([interruption]);
+    const selected = ['-only-testing', crashed];
+
+    await expect(run(['-only-testing:KitTests'], { __unparsed__: selected })).rejects.toMatchObject({ errors: [{ reason: { findings: [crashed] } }] });
+    expect(runs()).toStrictEqual([selected]);
     expect(bundles()).toStrictEqual(['1.xcresult']);
 });
 
+it('keeps only the selected suite’s survivors on a forwarded inclusion', async ({ xcodebuild }) => {
+    const remaining = 'KitTests/First/Loops/continues()';
+    const { run, runs } = xcodebuild([interruption, {}], [crashed, sibling, neighbor, 'KitTests/FirstAid/loops()', remaining]);
+    const selected = ['-only-testing:KitTests/First'];
+
+    await expect(run(['-only-testing', 'KitTests'], { __unparsed__: selected })).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', findings: [crashed] } }] });
+    expect(runs()).toStrictEqual([selected, [...serial, `-only-testing:${remaining}`]]);
+});
+
 it.for([
-    { source: 'an empty summary', attempt: { restart: true, failures: [] }, errors: [{ reason: { _tag: 'Refused', detail: 'a test process ended' } }], kept: ['1.xcresult', '2.xcresult'] },
-    { source: 'an unreadable summary', attempt: { restart: true, missing: true }, errors: [{ reason: { _tag: 'Refused', detail: 'a test process ended' } }, { reason: { _tag: 'Exited', code: 1 } }], kept: ['2.xcresult'] },
-])('repeats the original selection serially on $source', async ({ attempt, errors, kept }, { xcodebuild }) => {
-    const { run, runs, bundles } = xcodebuild([attempt, {}]);
+    { selection: 'KitTests', finding: crashed, retry: [...serial, '-skip-testing:NeighborTests', `-skip-testing:${crashed}`] },
+    { selection: 'KitTests/First', finding: 'Xcode did not identify the interrupted test', retry: ['-only-testing:KitTests/First', ...serial] },
+])('keeps recovery within $selection when enumeration lists only bundles', async ({ selection, finding, retry }, { xcodebuild }) => {
+    const { run, runs } = xcodebuild([interruption, {}], ['KitTests', 'NeighborTests']);
+    const args = [`-only-testing:${selection}`];
+
+    await expect(run(args)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', findings: [finding] } }] });
+    expect(runs()).toStrictEqual([args, retry]);
+});
+
+it('removes each interrupted case once across three attempts with a single enumeration', async ({ xcodebuild }) => {
+    const second = { ...crash, testIdentifierString: 'Second/Loops/ends()', testIdentifierURL: 'test://com.apple.xcode/Kit/KitTests/Second/Loops/ends()' };
+    const third = { ...crash, targetName: 'NeighborTests', testIdentifierURL: 'test://com.apple.xcode/Kit/NeighborTests/First/Loops/ends()' };
+    const { run, runs, launches, bundles } = xcodebuild(
+        [crash, second, third].map((failure) => ({ restart: true, failures: [failure], details: { testIdentifier: failure.testIdentifierString, testIdentifierURL: failure.testIdentifierURL, testResult: 'Failed' } })),
+        [crashed, sibling, neighbor, 'KitTests/Remaining/works()'],
+    );
     const args = ['-skip-testing', 'UnrelatedTests'];
 
-    await expect(run(args)).rejects.toMatchObject({ errors });
+    await expect(run(args)).rejects.toMatchObject({ errors: [{ reason: { findings: [crashed] } }, { reason: { findings: [sibling] } }, { reason: { findings: [neighbor] } }] });
+    expect(runs()).toStrictEqual([args, [...args, ...serial, `-skip-testing:${crashed}`], [...args, ...serial, `-skip-testing:${crashed}`, `-skip-testing:${sibling}`]]);
+    expect(launches().filter(({ action }) => action === 'enumerate')).toHaveLength(1);
+    expect(bundles()).toStrictEqual(['1.xcresult', '2.xcresult', '3.xcresult']);
+});
+
+it.for([
+    { source: 'a restart without a bundle', attempt: { restart: true, missing: true }, issues: [{ reason: { _tag: 'Missing' } }] },
+    { source: 'an unreadable summary', attempt: { restart: true, attachments: { 'summary.json': '{' } }, issues: [{ reason: { _tag: 'Undecodable' } }] },
+    { source: 'a restart with no failures', attempt: { restart: true }, issues: [] },
+    { source: 'an argument of a parameterized test', attempt: { ...interruption, details: { ...details, arguments: [{ value: '1' }] } }, issues: [] },
+    { source: 'a different suite in the details', attempt: { ...interruption, details: { ...details, testIdentifier: 'Second/Loops/ends()' } }, issues: [] },
+    { source: 'a mismatched case URL', attempt: { ...interruption, details: { ...details, testIdentifierURL: `${crash.testIdentifierURL}/other` } }, issues: [] },
+    { source: 'a passed case in the details', attempt: { ...interruption, details: { ...details, testResult: 'Passed' } }, issues: [] },
+    { source: 'duplicate selector rows', attempt: interruption, identifiers: [crashed, crashed, sibling], issues: [{ reason: { _tag: 'Ambiguous', candidates: [crashed, crashed] } }] },
+    { source: 'two distinct result identities', attempt: { ...interruption, failures: [crash, { ...crash, testIdentifierURL: `${crash.testIdentifierURL}/case` }] }, issues: [{ reason: { _tag: 'Ambiguous' } }] },
+    { source: 'incomplete discovery', attempt: interruption, errors: ['discovery interrupted'], issues: [{ reason: { _tag: 'Refused', findings: ['discovery interrupted'] } }] },
+])('preserves the selection and retries only once after $source', async ({ attempt, identifiers, errors, issues }, { xcodebuild }) => {
+    const { run, runs } = xcodebuild([attempt, { restart: true }], identifiers, errors);
+    const args = ['-only-testing', 'KitTests', '-only-testing:NeighborTests'];
+
+    await expect(run(args)).rejects.toMatchObject({ errors: [unattributed, ...issues, unattributed] });
     expect(runs()).toStrictEqual([args, [...args, ...serial]]);
-    expect(bundles()).toStrictEqual(kept);
+});
+
+it.for([
+    { source: 'no bundle', attempt: { missing: true }, tag: 'Missing' },
+    { source: 'no cases', attempt: { totalTestCount: 0 }, tag: 'Refused' },
+    { source: 'only skipped cases', attempt: { totalTestCount: 3, skippedTests: 3 }, tag: 'Refused' },
+])('rejects a successful launch with $source', async ({ attempt, tag }, { xcodebuild }) => {
+    const { run, runs } = xcodebuild([attempt]);
+
+    await expect(run()).rejects.toMatchObject({ errors: [{ reason: { _tag: tag } }] });
+    expect(runs()).toStrictEqual([[]]);
 });
 
 it('keeps the initial crash bundle when recovery fails before producing a bundle', async ({ xcodebuild }) => {
     const { run, path, bundles } = xcodebuild([interruption, { missing: true, status: 70 }]);
 
-    await expect(run()).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', detail: 'a test process ended', findings: sharedFindings } }, { reason: { _tag: 'Exited', code: 70 } }] });
+    await expect(run()).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Refused', findings: [crashed] } }, { reason: { _tag: 'Exited', code: 70 } }] });
     expect(readFileSync(path(`${results}/1.xcresult/original.ips`), 'utf-8')).toBe('original crash payload');
     expect(bundles()).toStrictEqual(['1.xcresult']);
 });
@@ -152,12 +226,16 @@ it('leaves a pre-existing caller bundle alone when Xcode cannot create it', asyn
     expect(readFileSync(path('Prior.xcresult/summary.json'), 'utf-8')).toContain(crash.testIdentifierString);
 });
 
-it('keeps an ordinary assertion failure in a single attempt without reading summary', async ({ xcodebuild }) => {
-    const { run, runs, launches, path } = xcodebuild([assertion]);
+it.for([
+    { source: 'one assertion', failures: assertion.failures },
+    { source: 'an assertion quoting a crash', failures: [{ ...crash, failureText: 'Crash: SIGABRT' }] },
+    { source: 'two assertions with the same message', failures: [assertionFailure, { ...crash, failureText: assertionFailure.failureText }] },
+])('keeps $source in a single attempt without discovering tests', async ({ failures }, { xcodebuild }) => {
+    const { run, runs, launches, path } = xcodebuild([{ ...assertion, failures }]);
 
     await expect(run()).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 65 } }] });
     expect(runs()).toStrictEqual([[]]);
-    expect(launches().map(({ action }) => action)).toStrictEqual(['test-without-building']);
+    expect(launches().map(({ action }) => action)).toStrictEqual(['test-without-building', 'summary']);
     expect(readFileSync(path(`${results}/1.xcresult/assertion.txt`), 'utf-8')).toBe('receiver state at failure');
 });
 

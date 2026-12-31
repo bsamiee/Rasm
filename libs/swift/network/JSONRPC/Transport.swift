@@ -44,7 +44,10 @@ struct StreamOutput: Sendable {
     private let closed = Deferred<Void, Never>()
 
     init(_ output: consuming OwnedFileDescriptor) throws(Errno) {
-        try output.descriptor.suppressBrokenPipeSignal()
+        switch try output.descriptor.stat().type {
+        case .fifo, .socket: try output.descriptor.suppressBrokenPipeSignal()
+        default: ()
+        }
         let number = output.relinquish().rawValue
         channel = DispatchIO(type: .stream, fileDescriptor: number, queue: .global()) { [closed] _ in
             _ = Darwin.close(number)
@@ -52,21 +55,22 @@ struct StreamOutput: Sendable {
         }
     }
 
-    func write(_ frame: ByteBuffer) async throws(Errno) {
+    func write(_ frame: ByteBuffer) async throws(JSONRPCError) {
         let written = Deferred<Void, Errno>()
         channel.write(offset: 0, data: DispatchData(buffer: frame), queue: .global()) { done, _, error in
             let completed = done ? written : nil
             completed?.resolve(with: error == 0 ? .success(()) : .failure(Errno(rawValue: error)))
         }
-        try await withTaskCancellationHandler {
+        let result = await withTaskCancellationHandler {
             await written.wait()
         } onCancel: {
             channel.close(flags: .stop)
-        }.get()
+        }
+        try result.mapError { code in code == .canceled && Task.isCancelled ? JSONRPCError.cancelled : .system(code) }.get()
     }
 
     func close() async {
-        channel.close(flags: .stop)
+        channel.close()
         _ = await closed.wait()
     }
 }
@@ -78,6 +82,7 @@ struct Wire: Sendable {
     let timeout: Duration
     let clock: any Clock<Duration>
     let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
+    let decoder = JSONDecoder(dateDecodingStrategy: .iso8601)
 
     func admitted(_ message: Data) throws(JSONRPCError) -> Data {
         try JSONRPCError.require(message.isEmpty || message.count <= maxMessageBytes, .overflow(limit: maxMessageBytes))
@@ -115,11 +120,10 @@ extension NIOAsyncChannel<ByteBuffer, ByteBuffer> {
                 channel.closeFuture.whenComplete { [departure = peer.departure] _ in departure.resolve() }
                 return await Result { () async throws(JSONRPCError) in
                     try await peer.run(peer.wire.messages(in: bytes)) { [channel, framing = peer.wire.dialect.framing, departure = peer.departure] message in
-                        let written = channel.eventLoop.makePromise(of: Void.self)
-                        written.futureResult.whenFailure { error in departure.resolve(with: .failure(JSONRPCError(error))) }
-                        channel.writeAndFlush(framing.framed(message), promise: written)
+                        let written: EventLoopFuture<Void> = channel.writeAndFlush(framing.framed(message))
+                        written.whenFailure { error in departure.resolve(with: .failure(JSONRPCError(error))) }
                         try await withTaskCancellationHandler {
-                            try await written.futureResult.get()
+                            try await written.get()
                         } onCancel: {
                             channel.close(promise: nil)
                         }

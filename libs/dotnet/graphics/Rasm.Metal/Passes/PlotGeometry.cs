@@ -27,9 +27,10 @@ public sealed class ReducedLines {
     }
 
     public Fin<(int Offset, int Capacity)> RunRange(int line)
-        => Line(line).Map(index => _buckets.samples is 0
-            ? (index * (int)ChartGeometry.chart_series_runs(_buckets), (int)ChartGeometry.chart_series_runs(_buckets))
-            : ((int)_offsets[index] / 2, (int)(_offsets[index + 1] - _offsets[index]) / 2));
+        => Line(line).Map(index => {
+            int capacity = _buckets.samples is 0 ? (int)ChartGeometry.chart_series_runs(_buckets) : (int)(_offsets[index + 1] - _offsets[index]) / 2;
+            return (_buckets.samples is 0 ? index * capacity : (int)_offsets[index] / 2, capacity);
+        });
 
     public Fin<Picture> Band(Picture target, int upper, PlotResponse color, Option<int> lower = default, double level = 0d, float opacity = 1f)
         => from top in Line(upper)
@@ -84,7 +85,8 @@ public static class PlotGeometry {
             PlotResponse color, Vector2 life, float tail, float pace, float time, int stations, uint seed = 0, bool unoriented = false, float phase = 0f, float ripple = 0f, float contrast = 1f,
             float density = 1f, float thickness = 1f, float strength = 1f, float fading = 0f, Option<Picture> coverage = default, Option<Picture> width = default, Option<Picture> light = default,
             Option<Picture> noise = default)
-            => from admitted in Fault.Unless(steps >= 0 && stations >= 0, ImagingReason.Range, (steps, stations))
+            => from admitted in Fault.Unless(steps >= 1 && steps <= InternalMetalTypes.chart_flow_most_steps
+                   && stations >= 0 && stations <= InternalMetalTypes.chart_trail_most_stations, ImagingReason.Range, (steps, stations))
                from table in PlotTable.Of(drawing, [], [color])
                let settings = new chart_flow_drawing {
                    width = (uint)texels.Width, height = (uint)texels.Height,
@@ -107,7 +109,7 @@ public static class PlotGeometry {
     private static bool Ordered(chart_frame frame, chart_rows row) {
         return row.count is 0 || (frame is { across: { period: 0f, strength: > 0f }, up: { period: 0f, strength: > 0f } } && Placed(0d) && Placed(row.count - 1d));
 
-        bool Placed(double at) => float.IsFinite(Vector2.Dot(ChartGeometry.chart_frame_place(frame, Local(row.across, at), Local(row.up, at)), Vector2.One));
+        bool Placed(double at) => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(ChartGeometry.chart_frame_place(frame, Local(row.across, at), Local(row.up, at))));
 
         static float Local(chart_column column, double at)
             => (column.scalar, at - column.origin.X - column.origin.Y) switch {

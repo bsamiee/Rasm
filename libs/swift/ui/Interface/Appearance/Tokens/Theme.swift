@@ -14,8 +14,8 @@ public import SwiftUI
     public var colors: Palette = .default
     public var typography: Typography = .init()
     public var codeTraits: [SyntaxRole: InlinePresentationIntent] = [:]
-    public var spacing: SpacingScale = .regular
-    public var radii: CornerRadii = .regular
+    public var spacing: SpacingScale = .compact
+    public var radii: CornerRadii = .compact
     public var elevation: Elevation = .init()
     public var motion: Motion = .init()
     public var surface: SurfaceStyle = .init()

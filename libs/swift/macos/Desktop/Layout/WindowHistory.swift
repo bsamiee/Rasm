@@ -15,7 +15,9 @@ public struct WindowHistory: Hashable, Codable, Sendable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(from: fields.decode(forKey: .initialFrame), in: fields.decode(forKey: .initialBounds), depth: Int(clamping: fields.decode(UInt.self, forKey: .depth)))
+        let depth = try fields.decode(Int.self, forKey: .depth)
+        try DecodingError.require(depth >= 0, .dataCorruptedError(forKey: .depth, in: fields, debugDescription: "History depth cannot be negative"))
+        try self.init(from: fields.decode(forKey: .initialFrame), in: fields.decode(forKey: .initialBounds), depth: depth)
         appliedFrame = try fields.decode(forKey: .appliedFrame)
         (undoStack, redoStack) = try (fields.decode([CGRect].self, forKey: .undoStack).suffix(depth), fields.decode([CGRect].self, forKey: .redoStack).suffix(depth))
     }
@@ -25,6 +27,7 @@ public struct WindowHistory: Hashable, Codable, Sendable {
         appliedFrame = frame
         switch frame {
         case departed: return
+        case _ where depth == 0: return
         default:
             redoStack.removeAll()
             push(departed, onto: \.undoStack)

@@ -28,6 +28,7 @@ extension FilmPhotograph: ComputeEffect {
     private static let returned: Set<imaging_film_role> = [.returned, .print_returned, .heat]
 
     public var drivers: EffectDriver { pictures.values.drivers.union(gauge.rate == 0 && stop == nil ? [] : .clock) }
+    public var authoredColors: [EffectColor] { pictures.values.authoredColors }
 
     public var withoutFlashes: Self {
         with { film in

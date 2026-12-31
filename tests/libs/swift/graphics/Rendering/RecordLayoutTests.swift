@@ -1,4 +1,6 @@
 internal import CustomDump
+internal import Encoding
+internal import Foundation
 internal import Metal
 internal import ShadingLayout
 internal import Testing
@@ -84,29 +86,28 @@ struct RecordLayoutTests {
 
     // --- [SHADERS]
 
-    @Test func refusesARecordInAnotherLayoutThanItsShader() throws {
-        let layouts: [(host: RecordLayout, refusal: RenderingError.Requirement?)] = try [
-            (Glow.storage.layout, nil), (Grown.storage.layout, .recordSize(binding: "glow", host: 48, shader: 32)), (Table.storage.layout, .recordSize(binding: "glow", host: 16, shader: 32)),
-            (Swapped.storage.layout, .recordField(binding: "glow", host: "gain", shader: "count", offset: 0))
-        ]
-        layouts.forEach { host, refusal in #expect(Glow.shader.refusal(of: host, named: "glow") == refusal) }
+    @Test(arguments: try [
+        (Glow.storage.layout, nil), (Grown.storage.layout, .recordSize(binding: "glow", host: 48, shader: 32)), (Table.storage.layout, .recordSize(binding: "glow", host: 16, shader: 32)),
+        (Swapped.storage.layout, .recordField(binding: "glow", host: "gain", shader: "count", offset: 0))
+    ] as [(RecordLayout, RenderingError.Requirement?)])
+    func refusesARecordInAnotherLayoutThanItsShader(host: RecordLayout, refusal: RenderingError.Requirement?) {
+        #expect(Glow.shader.refusal(of: host, named: "glow") == refusal)
     }
 
-    @Test func refusesValuesOfAnotherKindOrSpacing() {
-        let packed = RecordLayout(.float3)
-        let accepted = [
-            (RecordLayout(of: Float.self), RecordLayout(.float4)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.float)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.float4x4)),
-            (RecordLayout(of: SIMD3<Float>.self), RecordLayout(.float3x3)), (RecordLayout(of: SIMD4<Float16>.self), RecordLayout(.half4)), (RecordLayout(of: Float.self), packed),
-            (RecordLayout(of: Int32.self), RecordLayout(.uint)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(members: [.init(name: "tint", offset: 0, layout: .init(.float4))], stride: 16)),
-            (RecordLayout(of: SIMD3<Float>.self), RecordLayout(members: [.init(name: "normal", offset: 0, layout: packed)], stride: 16))
-        ]
-        let refused = [
-            (RecordLayout(of: Float.self), RecordLayout(.uint)), (RecordLayout(of: UInt32.self), RecordLayout(.float)), (RecordLayout(of: SIMD3<Float>.self), packed),
-            (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.half4)), (RecordLayout(of: SIMD4<Float>.self), Glow.shader), (RecordLayout(of: UInt64.self), RecordLayout(.uint2))
-        ]
-        accepted.forEach { host, shader in #expect(shader.refusal(of: host, named: "values") == nil, "\(host) as \(shader)") }
-        refused.forEach { host, shader in #expect(shader.refusal(of: host, named: "values") != nil, "\(host) as \(shader)") }
-    }
+    @Test(arguments: [
+        (RecordLayout(of: Float.self), RecordLayout(.float4)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.float)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.float4x4)),
+        (RecordLayout(of: SIMD3<Float>.self), RecordLayout(.float3x3)), (RecordLayout(of: SIMD4<Float16>.self), RecordLayout(.half4)), (RecordLayout(of: Float.self), RecordLayout(.float3)),
+        (RecordLayout(of: Int32.self), RecordLayout(.uint)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(members: [.init(name: "tint", offset: 0, layout: .init(.float4))], stride: 16)),
+        (RecordLayout(of: SIMD3<Float>.self), RecordLayout(members: [.init(name: "normal", offset: 0, layout: .init(.float3))], stride: 16))
+    ]) func theHostSuppliesEveryValueItsShaderReads(host: RecordLayout, shader: RecordLayout) { #expect(shader.refusal(of: host, named: "values") == nil) }
+
+    @Test(
+        arguments: [
+            (RecordLayout(of: Float.self), RecordLayout(.uint), "", "", 0), (RecordLayout(of: UInt32.self), RecordLayout(.float), "", "", 0),
+            (RecordLayout(of: SIMD3<Float>.self), RecordLayout(.float3), nil, "", 12), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.half4), "", "", 0),
+            (RecordLayout(of: SIMD4<Float>.self), Glow.shader, "", "count", 0), (RecordLayout(of: UInt64.self), RecordLayout(.uint2), "", "", 0)
+        ] as [(RecordLayout, RecordLayout, String?, String, Int)]) func refusesValuesOfAnotherKindOrSpacing(host: RecordLayout, shader: RecordLayout, held: String?, read: String, offset: Int)
+    { #expect(shader.refusal(of: host, named: "values") == .recordField(binding: "values", host: held, shader: read, offset: offset)) }
 
     @Test func takesOneValueLongerThanItsSlotAndRefusesTwo() {
         let packed = RecordLayout(.uint3)
@@ -126,20 +127,88 @@ struct RecordLayoutTests {
 
     // --- [BYTES]
 
-    @Test func copiesEveryStatedByteAndZeroesTheOnesBetweenThem() throws {
+    @Test(arguments: [UInt32(0x3F80_0000), 0x8000_0000, 0x7FC0_0123], [UInt8.zero, .max]) func copiesEveryStatedBitAndZeroesThePadding(gain: UInt32, padding: UInt8) throws {
         var rows = [Grown](repeating: Grown(), count: 2)
-        rows.withUnsafeMutableBytes { bytes in _ = unsafe bytes.initializeMemory(as: UInt8.self, repeating: 0xFF) }
+        rows.withUnsafeMutableBytes { bytes in _ = unsafe bytes.initializeMemory(as: UInt8.self, repeating: padding) }
         rows.indices.forEach { row in
-            (rows[row].glow.count, rows[row].glow.gain, rows[row].seed) = (UInt32(row), 1, UInt32(row) + 7)
+            (rows[row].glow.count, rows[row].glow.gain, rows[row].seed) = (UInt32(row), Float(bitPattern: gain), UInt32(row) + 7)
             rows[row].glow.tint = SIMD4(1, 2, 3, 4)
         }
         let bytes = try Grown.storage.layout.bytes(copying: rows.span)
-        let words = stride(from: 0, to: bytes.count, by: 4).map { offset in bytes[offset..<(offset + 4)].reversed().reduce(UInt32.zero) { word, byte in word << 8 | UInt32(byte) } }
+        let words = bytes.withUnsafeBytes { buffer in
+            stride(from: 0, to: buffer.count, by: MemoryLayout<UInt32>.stride).map { offset in unsafe buffer.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+        }
         let numbers = (1...4).map { number in Float(number).bitPattern }
-        expectNoDifference(words, [0, numbers[0], 0, 0] + numbers + [7, 0, 0, 0] + [1, numbers[0], 0, 0] + numbers + [8, 0, 0, 0])
+        expectNoDifference(words, [0, gain, 0, 0] + numbers + [7, 0, 0, 0] + [1, gain, 0, 0] + numbers + [8, 0, 0, 0])
     }
 
     // --- [DECLARATIONS]
+
+    @Test(arguments: [Int128(Int64.min), 9_007_199_254_740_993, Int128(UInt64.max)], [false, true]) func aChoicePreservesAllTheBitsOfItsNativeValue(value: Int128, quoted: Bool) throws {
+        let number = quoted ? "\"\(value)\"" : String(value)
+        let row = #"{"name":"limit","title":"Limit","value":\#(number)}"#
+        let choice = try JSONDecoder().decode(RecordParameter.Case.self, from: Data(row.utf8))
+        #expect(choice.value == value)
+    }
+
+    @Test(arguments: ["0.25", #""1.0""#, #""18446744073709551615!""#, "true"]) func aChoiceRefusesANonintegerValue(_ number: String) {
+        let row = #"{"name":"limit","title":"Limit","value":\#(number)}"#
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(RecordParameter.Case.self, from: Data(row.utf8)) }
+    }
+
+    @Test(arguments: [
+        (#""least":"9007199254740993","most":"9007199254740992""#, "most"), (#""usual_least":5,"usual_most":4"#, "usual_most"),
+        (#""least":2,"most":7,"flags":true,"cases":[{"name":"near","title":"Near","value":1},{"name":"far","title":"Far","value":8}]"#, "most")
+    ]) func anEmptyRangeIsRefusedAtItsUpperBound(limits: String, endpoint: String) {
+        let row = #"{"path":"options","title":"Options","kind":"choice","scalar":"uint64",\#(limits)}"#
+        #expect {
+            try JSONDecoder().decode(RecordParameter.self, from: Data(row.utf8))
+        } throws: { error in
+            switch error {
+            case DecodingError.dataCorrupted(let context): context.codingPath.map(\.stringValue) == [endpoint]
+            default: false
+            }
+        }
+    }
+
+    @Test(arguments: [(0, []), (3, nil), (7, ["first", "pair", "both"])] as [(Int128, [String]?)])
+    func overlappingOptionsKeepEveryBitWhenNamesAloneCannot(value: Int128, names: [String]?) throws {
+        let flags: [RecordParameter.Case] = [
+            .init(name: "first", title: "First", meaning: nil, value: 1), .init(name: "pair", title: "Pair", meaning: nil, value: 6), .init(name: "both", title: "Both", meaning: nil, value: 5)
+        ]
+        let encoded = flags.stated(value, isCombined: true)
+        expectNoDifference(encoded, names.map { .array($0.map(JSONValue.string)) } ?? .integer(value))
+        #expect(try flags.number(encoded, isCombined: true, at: "options") { word in UInt8(exactly: word) != nil } == value)
+    }
+
+    @Test func anOptionSetUsesNamesOnlyWhenTheyRecoverEveryBit() throws {
+        let mask: Int128 = 1 << 63
+        let row = #"""
+            {"path":"options","title":"Options","kind":"choice","scalar":"uint64","least":2,"most":"9223372036854775809","flags":true,
+             "cases":[{"name":"none","title":"None","value":0},{"name":"enabled","title":"Enabled","value":1},{"name":"remote","title":"Remote","value":"9223372036854775808"}]}
+            """#
+        let parameter = try JSONDecoder().decode(RecordParameter.self, from: Data(row.utf8))
+        let flags = parameter.cases
+        expectNoDifference(parameter.mask, mask + 1)
+        expectNoDifference(parameter.integerLimits, mask...(mask + 1))
+        #expect(parameter.refusal(of: .integer(mask), at: "options") == nil)
+        #expect(parameter.refusal(of: .integer(mask + 1), at: "options") == nil)
+        #expect(parameter.refusal(of: .integer(mask + 2), at: "options")?.reason == .unknown)
+        let outside = try #require(parameter.refusal(of: .integer(1), at: "options"))
+        #expect(outside.reason == .outside(Double(mask)...Double(mask + 1)))
+        #expect(outside.place == "options")
+        #expect(outside.description.contains("9223372036854775808 to 9223372036854775809"))
+        expectNoDifference(flags.names(for: 0, isCombined: true), ["none"])
+        expectNoDifference(flags.names(for: mask + 1, isCombined: true), ["enabled", "remote"])
+        #expect(flags.names(for: mask + 1, isCombined: false) == nil)
+        #expect(flags.names(for: mask + 3, isCombined: true) == nil)
+        let exact = flags + [.init(name: "connected", title: "Connected", meaning: nil, value: mask + 1)]
+        expectNoDifference(exact.names(for: mask + 1, isCombined: true), ["connected"])
+        let names = try flags.number(JSONValue.array([.integer(1), .string("remote")]), isCombined: true, at: "options") { word in UInt64(exactly: word) != nil }
+        #expect(names == mask + 1)
+        let error = try #require(throws: RenderingError.self) { try flags.number(.array([.string("remote"), .integer(2)]), isCombined: true, at: "options") { word in UInt64(exactly: word) != nil } }
+        #expect(error.refusal?.place == "options[1]")
+    }
 
     @Test func aTypeWithoutStorageIsRefusedWhereverItLies() {
         let nested = #expect(throws: RenderingError.self) { try RecordStorage<Grown>(fields: [.init("glow", \.glow), .init("seed", \.seed)]) }
@@ -148,20 +217,18 @@ struct RecordLayoutTests {
         #expect(RecordLayout(of: [2 of Glow].self).refusal?.reason == .unknown)
     }
 
-    @Test func membersThatHoldNoBytesOfTheirOwnAreRefused() {
-        let declared: [([RecordStorage<Glow>.Member], RenderingError.Refusal.Reason)] = [
-            ([.init("brightness", \.brightness)], .absent), ([.init("count", \.count), .init("count", \.gain)], .repeated), ([.init("count", \.count), .init("first", \.count)], .unfit)
-        ]
-        declared.forEach { fields, reason in
-            let refused = #expect(throws: RenderingError.self) { try RecordStorage(fields: fields) }
-            #expect(refused?.refusal?.reason == reason)
-        }
+    @Test(arguments: [
+        ([.init("brightness", \.brightness)], .absent), ([.init("count", \.count), .init("count", \.gain)], .repeated), ([.init("count", \.count), .init("first", \.count)], .unfit)
+    ] as [([RecordStorage<Glow>.Member], RenderingError.Refusal.Reason)])
+    private func membersThatHoldNoBytesOfTheirOwnAreRefused(fields: [RecordStorage<Glow>.Member], reason: RenderingError.Refusal.Reason) {
+        let refused = #expect(throws: RenderingError.self) { try RecordStorage(fields: fields) }
+        #expect(refused?.refusal?.reason == reason)
     }
 
     @Test func aGeneratedListingStatesTheLayoutItsTypeHas() throws {
         let listed = unsafe RecordStorage<Glow>(
             generated: #"""
-                {"root": "glow", "parameters": [], "records": {"glow": {"size": 32, "stride": 32, "alignment": 16, "fields": [
+                {"root": "glow_record", "imported": "Glow", "parameters": [], "records": {"glow_record": {"size": 32, "stride": 32, "alignment": 16, "fields": [
                 {"name": "count", "type": "uint32_t", "offset": 0, "size": 4, "alignment": 4, "scalar": "uint32"},
                 {"name": "gain", "type": "float", "offset": 4, "size": 4, "alignment": 4, "scalar": "float32"},
                 {"name": "tint", "type": "simd_float4", "offset": 16, "size": 16, "alignment": 16, "scalar": "float32", "lanes": 4}]}}}
@@ -172,7 +239,38 @@ struct RecordLayoutTests {
     @Test(
         arguments: [
             ("{", .malformed, nil), (#"{"root": "glow", "parameters": [], "records": {}}"#, .absent, "glow"),
-            (#"{"root": "glow", "parameters": [], "records": {"glow": {"size": 16, "stride": 16, "alignment": 16, "fields": []}}}"#, .unfit, "Glow"),
+            (#"{"root":"glow","imported":"Swapped","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[]}}}"#, .unfit, "Glow"),
+            (
+                #"""
+                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
+                {"name":"count","type":"uint32_t","offset":0,"size":4,"alignment":4,"scalar":"uint32"},
+                {"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float32","when":{"path":"count","value":"4294967296"}}]}}}
+                """#, .unknown, "glow.gain"
+            ),
+            (
+                #"""
+                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
+                {"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float32","lanes":0}]}}}
+                """#, .unfit, "gain"
+            ),
+            (
+                #"""
+                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
+                {"name":"tint","type":"float","offset":16,"size":16,"alignment":4,"scalar":"float32","dimensions":[2,2],"strides":[8,8]}]}}}
+                """#, .unfit, "tint"
+            ),
+            (
+                #"""
+                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
+                {"name":"gain","type":"float","offset":4,"size":4,"alignment":4,"scalar":"float64"}]}}}
+                """#, .unfit, "gain"
+            ),
+            (
+                #"""
+                {"root":"glow","parameters":[],"records":{"glow":{"size":32,"stride":32,"alignment":16,"fields":[
+                {"name":"tint","type":"custom","offset":16,"size":16,"alignment":16}]}}}
+                """#, .unknown, "tint"
+            ), (#"{"root": "glow", "parameters": [], "records": {"glow": {"size": 16, "stride": 16, "alignment": 16, "fields": []}}}"#, .unfit, "Glow"),
             (
                 #"""
                 {"root": "glow", "parameters": [], "records": {"glow": {"size": 32, "stride": 32, "alignment": 16, "fields": [

@@ -33,18 +33,21 @@ internal import MemberwiseInit
         ]
 
         public init?(_ event: NSEvent) {
-            switch (event.type, Self.quartzTypes[event.type]) {
-            case (.mouseCancelled, _): self = .cancelled
-            case (.otherMouseDown, let type?), (.otherMouseDragged, let type?), (.otherMouseUp, let type?): self.init(type, buttonNumber: Int64(event.buttonNumber))
-            case (_, let type?): self.init(type, buttonNumber: 0)
-            case (_, nil): return nil
+            switch Self.quartzTypes[event.type] {
+            case let type?: self.init(type, buttonNumber: Int64(event.buttonNumber))
+            case nil where event.type == .mouseCancelled: self = .cancelled
+            case nil: return nil
             }
         }
 
         public init?(_ event: CGEvent) { self.init(event.type, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber)) }
 
-        public init?(_ type: CGEventType, buttonNumber: Int64) {
-            let auxiliary = Int(exactly: buttonNumber).flatMap(MouseButton.init(rawValue:)).flatMap { button in button.isAuxiliary ? button : nil }
+        public init?(_ type: CGEventType, buttonNumber: @autoclosure () -> Int64) {
+            let auxiliary: MouseButton? =
+                switch type {
+                case .otherMouseDown, .otherMouseDragged, .otherMouseUp: Int(exactly: buttonNumber()).flatMap(MouseButton.init(rawValue:)).flatMap { button in button.isAuxiliary ? button : nil }
+                default: nil
+                }
             switch (type, auxiliary) {
             case (.leftMouseDown, _): self = .button(.left, .down)
             case (.leftMouseDragged, _): self = .button(.left, .dragged)

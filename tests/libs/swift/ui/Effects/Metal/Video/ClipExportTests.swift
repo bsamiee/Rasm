@@ -37,22 +37,23 @@ private struct Written {
         try reader.start()
         var (times, codes): ([CMTime], [Raster<Int>]) = ([], [])
         while let sample = try await samples.next() {
-            switch sample.content {
-            case .pixelBuffer(let image):
-                times.append(sample.presentationTimeStamp)
-                let luma = image.withUnsafeBuffer { buffer -> Raster<Int>? in
-                    CVPixelBufferLockBaseAddress(buffer, .readOnly)
-                    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-                    let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
-                    return unsafe CVPixelBufferGetBaseAddressOfPlane(buffer, 0).map { rows in
-                        Raster(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)) { x, y in
-                            Int(unsafe rows.load(fromByteOffset: y * stride + MemoryLayout<UInt16>.stride * x, as: UInt16.self)) >> 6
+            let luma: Raster<Int>? =
+                switch sample.content {
+                case .pixelBuffer(let image):
+                    try image.withUnsafeBuffer { buffer -> Raster<Int>? in
+                        try #require(CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess)
+                        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+                        return unsafe CVPixelBufferGetBaseAddressOfPlane(buffer, 0).map { rows in
+                            Raster(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)) { x, y in
+                                Int(unsafe rows.load(fromByteOffset: y * stride + MemoryLayout<UInt16>.stride * x, as: UInt16.self)) >> 6
+                            }
                         }
                     }
+                default: nil
                 }
-                codes.append(try #require(luma))
-            default: ()
-            }
+            codes.append(try #require(luma))
+            times.append(sample.presentationTimeStamp)
         }
         func tag(_ key: CMFormatDescription.Extensions.Key) -> Any? { description.extensions[key]?.propertyListRepresentation }
         (self.times, self.codes, duration) = (times, codes, try await track.load(.timeRange).duration)

@@ -42,26 +42,11 @@ public import UniformTypeIdentifiers
 
     public init(from decoder: any Decoder) throws(any Error) {
         let root = try JSONValue(from: decoder)
-        var groups = GroupExpansion(root)
+        var groups = try GroupExpansion(root, at: decoder.codingPath)
         let expanded = groups.expanded()
-        let ambiguous = Self.names(in: root).first { name in name.contains(".") }
-        switch (ambiguous, groups.remaining) {
-        case (let name?, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath + [StringCodingKey(stringValue: name)], debugDescription: "A token name holds a dot"))
-        case (nil, 0...):
-            self.init(tokens: Dictionary(Self.leaves(of: expanded, at: [], type: nil)) { _, last in last }, extensions: root[.extensions]?.object ?? [:])
-            refusedGroups = groups.refused.map { path in path.joined(separator: ".") }
-        case (nil, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Groups extend each other into more than \(Self.maximumGroups)"))
-        }
-    }
-
-    private static func names(in root: JSONValue) -> some Sequence<String> {
-        sequence(state: [root]) { pending -> [String]? in
-            pending.popLast().map { node in
-                let members = node.groupMembers
-                pending.append(contentsOf: members.values)
-                return Array(members.keys)
-            }
-        }.joined()
+        try DecodingError.require(groups.remaining >= 0, .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Groups extend each other into more than \(Self.maximumGroups)")))
+        self.init(tokens: Dictionary(uniqueKeysWithValues: Self.leaves(of: expanded, at: [], type: nil)), extensions: root[.extensions]?.object ?? [:])
+        refusedGroups = groups.refused.map { path in path.joined(separator: ".") }
     }
 
     private static func leaves(of node: JSONValue, at path: [String], type inherited: String?) -> [(String, Token)] {
@@ -77,9 +62,11 @@ public import UniformTypeIdentifiers
     public func encode(to encoder: any Encoder) throws(any Error) {
         let prefixes = Set(tokens.keys.lazy.flatMap { path in path.indices.lazy.filter { path[$0] == "." }.map { path[..<$0] } })
         let members = tokens.map { path, token in
-            let target = token.value.string.flatMap { _ in TokenReference(token.value)?.path }
-            let reference = target.flatMap { target in tokens[target] != nil && prefixes.contains(target[...]) ? JSONValue.string("{\(target).\(Key.root.rawValue)}") : nil }
-            return (path: path.split(separator: ".")[...], token: Token(type: token.type, value: reference ?? token.value))
+            let value = token.value.mappingReferences { reference, original in
+                let target = reference.path
+                return tokens[target] != nil && prefixes.contains(target[...]) ? reference.rooted(original) : original
+            }
+            return (path: path.split(separator: ".", omittingEmptySubsequences: false)[...], token: Token(type: token.type, value: value ?? token.value))
         }
         let groups = try Self.groups(members, at: encoder.codingPath)
         let extensions: [String: JSONValue] = extensions.isEmpty ? [:] : [Key.extensions.rawValue: .object(extensions)]
@@ -109,11 +96,23 @@ private struct TokenReference {
     init?(_ value: JSONValue) {
         switch (value.string, value[.reference]?.string) {
         case (let alias?, _) where alias.hasPrefix("{") && alias.hasSuffix("}"): (path, members) = (String(alias.dropFirst().dropLast()), [])
-        case (_, let pointer?) where pointer.hasPrefix("#/"):
+        case (_, let pointer?) where pointer.hasPrefix("#/") && !pointer.contains(/~(?:[^01]|$)/):
             let names = pointer.dropFirst(2).split(separator: "/", omittingEmptySubsequences: false).map { name in String(name).replacing("~1", with: "/").replacing("~0", with: "~") }
             let owner = names.prefix { name in name != DesignTokens.Key.value.rawValue }
             (path, members) = (owner.joined(separator: "."), names.dropFirst(owner.count + 1))
         case (_, _): return nil
+        }
+    }
+
+    func rooted(_ original: JSONValue) -> JSONValue {
+        switch original[.reference]?.string {
+        case let pointer?:
+            var parts = pointer.split(separator: "/", omittingEmptySubsequences: false)
+            parts.insert(DesignTokens.Key.root.rawValue[...], at: parts.firstIndex(of: DesignTokens.Key.value.rawValue[...]) ?? parts.endIndex)
+            var fields = original.object ?? [:]
+            fields[DesignTokens.Key.reference.rawValue] = .string(parts.joined(separator: "/"))
+            return .object(fields)
+        case nil: return .string("{\(path).\(DesignTokens.Key.root.rawValue)}")
         }
     }
 }
@@ -126,16 +125,15 @@ private struct TokenReferences {
     init(tokens: [String: DesignTokens.Token]) { self.tokens = tokens }
 
     mutating func token(at path: String) -> DesignTokens.Token? {
-        var active: OrderedSet<String> = settled[path] == nil ? [path] : []
-        while let current = active.last {
-            switch tokens[current]?.value.references.lazy.map(\.path).first(where: { settled[$0] == nil }) {
-            case let dependency? where active.contains(dependency):
-                circles.formUnion(active.drop { $0 != dependency })
-                settled[current] = .some(nil)
-                active.removeLast()
-            case let dependency?: active.append(dependency)
+        var active: OrderedDictionary<String, ArraySlice<TokenReference>> = [:]
+        active[path] = settled[path] == nil ? tokens[path]?.value.references[...] : nil
+        while let current = active.keys.last {
+            switch active[current]?.popFirst()?.path {
+            case let dependency? where active.keys.contains(dependency): circles.formUnion(active.keys.drop { $0 != dependency })
+            case let dependency? where settled[dependency] == nil: active[dependency] = tokens[dependency]?.value.references[...]
+            case .some: ()
             case nil:
-                settled[current] = .some(tokens[current].flatMap(substituted))
+                settled[current] = .some(circles.contains(current) ? nil : tokens[current].flatMap(substituted))
                 active.removeLast()
             }
         }
@@ -145,20 +143,8 @@ private struct TokenReferences {
     private func substituted(_ token: DesignTokens.Token) -> DesignTokens.Token? {
         let reference = TokenReference(token.value)
         let inherited = reference.flatMap { reference in reference.members.isEmpty ? settled[reference.path].flatMap(\.self)?.type : nil }
-        return value(of: token.value).map { value in DesignTokens.Token(type: token.type ?? inherited, value: value) }
-    }
-
-    private func value(of node: JSONValue) -> JSONValue? {
-        switch (TokenReference(node), node) {
-        case (let reference?, _): return reference.members.reduce(settled[reference.path].flatMap(\.self)?.value) { node, name in node?.member(name) }
-        case (nil, .array(let items)):
-            let resolved = items.compactMap(value)
-            return resolved.count == items.count ? .array(resolved) : nil
-        case (nil, .object(let fields)):
-            let resolved = fields.compactMapValues(value)
-            return resolved.count == fields.count ? .object(resolved) : nil
-        case (nil, _): return node
-        }
+        let resolved = token.value.mappingReferences { reference, _ in reference.members.reduce(settled[reference.path].flatMap(\.self)?.value) { node, name in node?.member(name) } }
+        return resolved.map { value in DesignTokens.Token(type: token.type ?? inherited, value: value) }
     }
 }
 
@@ -169,7 +155,7 @@ private struct GroupExpansion {
     private(set) var refused: OrderedSet<[String]> = []
     private(set) var remaining = DesignTokens.maximumGroups
 
-    init(_ root: JSONValue) {
+    init(_ root: JSONValue, at codingPath: [any CodingKey]) throws(any Error) {
         let groups = sequence(state: [(path: [String](), node: root)]) { pending -> (path: [String], node: JSONValue)? in
             pending.popLast().map { group in
                 pending.append(contentsOf: group.node.groupMembers.sorted { first, second in first.key > second.key }.map { name, child in (group.path + [name], child) })
@@ -177,11 +163,14 @@ private struct GroupExpansion {
             }
         }
         self.root = root
-        targets = OrderedDictionary(
+        targets = try OrderedDictionary(
             uniqueKeysWithValues: groups.compactMap { path, node in
-                node[.extends].map { stated in
+                try DecodingError.require(
+                    path.last?.contains(".") != true, .dataCorrupted(.init(codingPath: codingPath + path.map(StringCodingKey.init(stringValue:)), debugDescription: "A token name holds a dot")))
+                return node[.extends].map { stated in
                     let pointer = stated.string?.hasPrefix("#/") == true ? JSONValue.object([DesignTokens.Key.reference.rawValue: stated]) : stated
-                    return (path, TokenReference(pointer)?.path.split(separator: ".").map(String.init) ?? [])
+                    let target = TokenReference(pointer).flatMap { reference in reference.members.isEmpty ? reference.path : nil }
+                    return (path, target?.split(separator: ".", omittingEmptySubsequences: false).map(String.init) ?? [])
                 }
             })
     }
@@ -193,41 +182,45 @@ private struct GroupExpansion {
 
     private func group(at path: [String]) -> JSONValue? {
         let node: JSONValue? = path.reduce(root) { (node: JSONValue?, name: String) in node?.object?[name] }
-        return node.flatMap { node in node.object != nil && node[.value] == nil && node[.reference] == nil ? node : nil }
+        return node.flatMap { $0.group == nil ? nil : $0 }
     }
 
     private mutating func settle(_ path: [String]) {
         var active: OrderedSet<[String]> = settled[path] == nil ? [path] : []
         while let current = active.last {
             let target: [String]? = targets[current].flatMap { target in current.starts(with: target) || group(at: target) == nil ? nil : target }
-            let waiting = targets.keys.first { other in isAwaited(other, by: current, extending: target) }
+            let waiting = dependency(under: current, of: current) ?? target.flatMap { dependency(under: $0, of: current) }
             switch waiting {
             case let dependency? where active.contains(dependency): refused.formUnion(active.drop { $0 != dependency })
             case let dependency?: active.append(dependency)
             case nil:
                 refused.formUnion(target == nil ? [current] : [])
                 let base: JSONValue = target.map { path in copied(group(at: path) ?? .object([:]), at: path) } ?? .object([:])
-                let own = own(at: current)
+                let own = members(of: group(at: current) ?? .object([:]), at: current)
                 settled[current] = merged(own, over: base)
                 active.removeLast()
             }
         }
     }
 
-    private func isAwaited(_ other: [String], by current: [String], extending target: [String]?) -> Bool {
-        let isNested = other.starts(with: current)
-        let isExtended = target.map { target in other.starts(with: target) } ?? false
-        return settled[other] == nil && other != current && !refused.contains(other) && (isNested || isExtended)
+    private func dependency(under path: [String], of current: [String]) -> [String]? {
+        let start = targets.keys.partitioningIndex { !$0.lexicographicallyPrecedes(path) }
+        return targets.keys[start...].lazy.prefix { $0.starts(with: path) }.first { $0 != current && settled[$0] == nil && !refused.contains($0) }
     }
 
-    private mutating func own(at path: [String]) -> JSONValue { members(of: group(at: path) ?? .object([:]), at: path) }
     private mutating func copied(_ node: JSONValue, at path: [String]) -> JSONValue { settled[path].map { count($0) } ?? members(of: node, at: path) }
 
     private mutating func members(of node: JSONValue, at path: [String]) -> JSONValue {
         remaining -= 1
-        return node.object == nil || node[.value] != nil || remaining < 0
-            ? node : .object((node.object ?? [:]).filter { name, _ in name != DesignTokens.Key.extends.rawValue }.mapKeyedValues { name, child in copied(child, at: path + [name]) })
+        switch node.group {
+        case var fields? where remaining >= 0:
+            fields[DesignTokens.Key.extends.rawValue] = nil
+            return .object(fields.mapKeyedValues { name, child in Self.isMember(name) ? copied(child, at: path + [name]) : child })
+        default: return node
+        }
     }
+
+    static func isMember(_ name: String) -> Bool { !name.hasPrefix("$") || name == DesignTokens.Key.root.rawValue }
 
     private mutating func count(_ node: JSONValue) -> JSONValue {
         let nodes = sequence(state: [node]) { pending -> JSONValue? in
@@ -241,8 +234,8 @@ private struct GroupExpansion {
     }
 
     private func merged(_ own: JSONValue, over base: JSONValue) -> JSONValue {
-        switch (own.object, base.object) {
-        case (let fields?, let held?) where own[.value] == nil && base[.value] == nil: .object(held.merging(fields) { held, own in merged(own, over: held) })
+        switch (own.group, base.group) {
+        case (let fields?, let held?): .object(held.merging(fields) { held, own in merged(own, over: held) })
         case (_, _): own
         }
     }
@@ -277,10 +270,26 @@ private enum ColorSpace: String {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONValue {
-    fileprivate var groupMembers: [String: Self] {
-        switch self {
-        case .object(let members) where self[.value] == nil && self[.reference] == nil: members.filter { name, _ in !name.hasPrefix("$") || name == DesignTokens.Key.root.rawValue }
-        case _: [:]
+    fileprivate var group: [String: Self]? {
+        object.flatMap { fields in
+            let keys = fields.keys
+            return keys.contains(DesignTokens.Key.value.rawValue) || keys.contains(DesignTokens.Key.reference.rawValue) ? nil : fields
+        }
+    }
+
+    fileprivate var groupMembers: [String: Self] { group?.filter { name, _ in GroupExpansion.isMember(name) } ?? [:] }
+
+    fileprivate func mappingReferences(_ transform: (TokenReference, Self) -> Self?) -> Self? {
+        switch (TokenReference(self), self) {
+        case (let reference?, _): return transform(reference, self)
+        case (nil, .array(let items)):
+            let resolved = items.compactMap { $0.mappingReferences(transform) }
+            return resolved.count == items.count ? .array(resolved) : nil
+        case (nil, .object) where self[.reference] != nil: return nil
+        case (nil, .object(let fields)):
+            let resolved = fields.compactMapValues { $0.mappingReferences(transform) }
+            return resolved.count == fields.count ? .object(resolved) : nil
+        case (nil, _): return self
         }
     }
 
@@ -298,7 +307,7 @@ extension JSONValue {
     fileprivate func member(_ name: String) -> Self? {
         switch self {
         case .object(let members): members[name]
-        case .array(let items): Int(name).flatMap { index in items.indices.contains(index) ? items[index] : nil }
+        case .array(let items): Int(name).flatMap { index in String(index) == name && items.indices.contains(index) ? items[index] : nil }
         case _: nil
         }
     }
@@ -356,9 +365,12 @@ extension ThemeDocument {
         }
         try Self.refuse(requested.map(\.path).filter { path in values[path].flatMap(\.self) == nil }, "A color refers to a token that is not there: ")
         let edited = requested.compactMap { entry -> (appearance: Appearance, name: String, role: SolvedColorScheme.Role?, color: PerceptualColor)? in
-            let exported = own?["exported"]?[entry.names.joined(separator: ".")].flatMap(PerceptualColor.init(token:))
+            let path = entry.names.joined(separator: ".")
+            let exported = own?["exported"]?[path].flatMap(PerceptualColor.init(token:))
+            let headroom = own?["headroom"]?[path]?.double
             return values[entry.path].flatMap(\.self).flatMap(PerceptualColor.init(token:)).flatMap { color in
-                exported.map { $0.alpha == color.alpha && $0.deltaE(to: color) <= 1e-6 } == true ? nil : (entry.appearance, entry.name, entry.role, color)
+                exported.map { $0.alpha == color.alpha && $0.deltaE(to: color) <= 1e-6 } == true
+                    ? nil : (entry.appearance, entry.name, entry.role, PerceptualColor(xyz: color.xyz, alpha: color.alpha, headroom: headroom))
             }
         }
         switch (own?["document"], edited.isEmpty) {
@@ -386,10 +398,13 @@ extension ThemeDocument {
 
 extension ThemeDocument.Resolved {
     public func designTokens(over inherited: Theme = .default, tokens: [ColorToken] = [], identifier: String = DesignTokens.identifier) throws(InterfaceError) -> DesignTokens {
-        let written = applying(to: inherited).colors.variants().flatMap { appearance, palette in palette.named(tokens).map { name, color in ("\(appearance.rawValue).\(name)", color.token) } }
-        let exported = Dictionary(written) { first, _ in first }
+        let written = applying(to: inherited).colors.variants().flatMap { appearance, palette in palette.named(tokens).map { name, color in ("\(appearance.rawValue).\(name)", color) } }
+        let colors = Dictionary(written) { first, _ in first }
+        let exported = colors.mapValues(\.token)
+        let headroom = colors.compactMapValues { $0.headroom.map(JSONValue.number) }
         let document = try InterfaceError.catching(JSONValue(encoding: source)) { failure in .encoding(source.id, failure) }
         return DesignTokens(
-            tokens: exported.mapValues { value in DesignTokens.Token(type: "color", value: value) }, extensions: [identifier: .object(["document": document, "exported": .object(exported)])])
+            tokens: exported.mapValues { value in DesignTokens.Token(type: "color", value: value) },
+            extensions: [identifier: .object(["document": document, "exported": .object(exported), "headroom": .object(headroom)])])
     }
 }

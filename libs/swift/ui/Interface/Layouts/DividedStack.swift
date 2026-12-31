@@ -1,3 +1,4 @@
+public import Color
 public import CoreGraphics
 public import SwiftUI
 
@@ -5,37 +6,42 @@ public import SwiftUI
 
 public struct DividedStack<Content: View>: View {
     private let axis: Axis
+    private let alignment: Alignment
     private let spacing: CGFloat?
     private let insets: EdgeInsets
+    private let dividerInsets: EdgeInsets?
+    private let dividerColor: SolvedColorScheme.Role
     private let content: Content
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.spacing.item) private var itemSpacing
     @Environment(\.hairlineWidth) private var hairline
 
-    public init(axis: Axis = .vertical, spacing: CGFloat? = nil, insets: EdgeInsets = EdgeInsets(), @ContentBuilder content: () -> Content) {
+    public init(
+        axis: Axis = .vertical, alignment: Alignment = .leading, spacing: CGFloat? = nil, insets: EdgeInsets = EdgeInsets(),
+        dividerInsets: EdgeInsets? = nil, dividerColor: SolvedColorScheme.Role = .borderSubtle, @ContentBuilder content: () -> Content
+    ) {
         self.axis = axis
+        self.alignment = alignment
         self.spacing = spacing
         self.insets = insets
+        self.dividerInsets = dividerInsets
+        self.dividerColor = dividerColor
         self.content = content()
     }
 
     public var body: some View {
-        let gap = spacing ?? theme.spacing.item
-        let (layout, width, height, ends): (AnyLayout, CGFloat?, CGFloat?, (first: Edge, last: Edge)) =
-            switch axis {
-            case .vertical: (AnyLayout(VStackLayout(alignment: .leading, spacing: 0)), nil, hairline, (.top, .bottom))
-            case .horizontal: (AnyLayout(HStackLayout(spacing: 0)), hairline, nil, (.leading, .trailing))
-            }
+        let gap = spacing ?? itemSpacing
+        let first: Edge = axis == .horizontal ? .leading : .top
+        let (width, height) = axis.oriented(hairline, CGFloat?.none)
+        let divider = Rectangle().fill(dividerColor).frame(width: width, height: height).padding(dividerInsets ?? insets.replacing([first: 0, first.opposite: 0])).accessibilityHidden(true)
 
         Group(subviews: content) { subviews in
-            layout {
+            AnyLayout(along: axis, alignment: alignment, spacing: 0) {
                 ForEach(subviews) { subview in
                     let isLast = subview.id == subviews.last?.id
-                    let toLines: [Edge: CGFloat] = [ends.first: subview.id == subviews.first?.id ? nil : gap, ends.last: isLast ? nil : gap].compactMapValues(\.self)
+                    let toLines: [Edge: CGFloat] = [first: subview.id == subviews.first?.id ? nil : gap, first.opposite: isLast ? nil : gap].compactMapValues(\.self)
                     subview.padding(insets.replacing(toLines).replacing(subview.containerValues.rowInsets))
-                    isLast
-                        ? nil
-                        : Rectangle().fill(theme.colors.borderSubtle).frame(width: width, height: height).padding(insets.replacing([ends.first: 0, ends.last: 0])).zIndex(-1).accessibilityHidden(true)
+                    isLast ? nil : divider.zIndex(-1)
                 }
             }
         }
@@ -43,6 +49,12 @@ public struct DividedStack<Content: View>: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AnyLayout {
+    init(along axis: Axis, alignment: Alignment = .center, spacing: CGFloat) {
+        self = axis == .horizontal ? Self(HStackLayout(alignment: alignment.vertical, spacing: spacing)) : Self(VStackLayout(alignment: alignment.horizontal, spacing: spacing))
+    }
+}
 
 extension ContainerValues {
     @Entry var rowInsets: [Edge: CGFloat] = [:]

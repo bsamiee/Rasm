@@ -1,3 +1,4 @@
+public import Color
 public import CoreGraphics
 internal import MemberwiseInit
 public import SwiftUI
@@ -9,6 +10,9 @@ public import SwiftUI
         public static let standard = Self()
 
         public var borderWidth: CGFloat = 1
+        public var fill: SolvedColorScheme.Role = .surface
+        public var cornerRadius: CGFloat? = nil
+        public var lineLimit: Int? = 1
         public var selectedBorderWidth: CGFloat? = nil
         public var currentDashPattern: [CGFloat] = [1, 3]
         public var inSelectionDashPattern: [CGFloat] = [4, 3]
@@ -16,7 +20,8 @@ public import SwiftUI
         public var minimumTagBarWidth: CGFloat = 2
         public var dragMinimumDistance: CGFloat = 3
         public var readableZoomThreshold: CGFloat = 0.45
-        public var alignmentTolerance: CGFloat = 6
+        public var alignmentTolerance: CGFloat = CanvasStyle.defaultAlignmentTolerance
+        public var alignmentSearchMargin: CGFloat = CanvasStyle.defaultAlignmentSearchMargin
     }
 
     @MemberwiseInit(.public) public struct Edge: Equatable, Hashable, Sendable {
@@ -70,6 +75,7 @@ public import SwiftUI
         public var dragMinimumDistance: CGFloat = 2
         public var snapViewportRadii: ClosedRange<CGFloat> = 10...16
         public var snapSwitchingDistance: CGFloat = 2
+        public var labelSpacing: CGFloat? = nil
 
         var hitRadius: CGFloat { visibleDiameter() / 2 + hitTargetOutset }
 
@@ -87,13 +93,16 @@ public import SwiftUI
     @MemberwiseInit(.public) public struct Overview: Equatable, Hashable, Sendable {
         public static let standard = Self()
 
-        public var size: CGSize = CGSize(width: 180, height: 120)
-        public var margin: CGFloat = 12
+        public var size: CGSize = CGSize(width: 144, height: 96)
+        public var margin: CGFloat = 8
+        public var fill: SolvedColorScheme.Role? = .panel
+        public var viewportLineWidth: CGFloat? = nil
     }
 
     public static let standard = Self()
 
     public var visibilityMargin: CGFloat = 96
+    public var groupOpacity: Double = 0.35
     public var node: Node = .standard
     public var edge: Edge = .standard
     public var port: Port = .standard

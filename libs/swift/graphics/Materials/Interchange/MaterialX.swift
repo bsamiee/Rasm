@@ -242,41 +242,36 @@ extension SurfaceGraph.Value {
 }
 
 extension MaterialBake {
-    func writeMaterialX(to url: URL, from found: MaterialFindings, reporting report: (@Sendable (Double) -> Void)?) async throws(RenderingError) -> [URL] {
-        let (graph, pictures, lower) = try await openPbr(named: url.stem, from: found)
+    func writeMaterialX(to url: URL, from found: MaterialFindings, reporting report: BakeProgress?) async throws(RenderingError) -> [URL] {
+        let (graph, pictures, lower) = try await openPbr(named: url.stem, from: found, reporting: report?.part(0, of: 2))
         return try await delivered(to: url) { staging async throws(RenderingError) in
-            try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: report, lower)
+            try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: report?.part(1, of: 2), lower)
             try RenderingError.bridging(as: RenderingError.unwritten) { try Data(graph.text.utf8).write(to: staging.appending(component: url.lastPathComponent)) }
             return pictures.map(\.file.name)
         }
     }
 
     func openPbr(
-        named stem: String, from found: MaterialFindings, isEmbedded: Bool = false
-    ) async throws(RenderingError) -> (
-        graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (TextureProfile.Projection) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> TextureProfile.Projection
-    ) {
+        named stem: String, from found: MaterialFindings, isEmbedded: Bool = false, reporting report: BakeProgress?
+    ) async throws(RenderingError) -> (graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> material_texel) {
         try RenderingError.require(library.deliveries[MaterialFormat.materialX.delivery] != nil, .missing, at: "deliveries.open_pbr", stating: "The listing states no inputs of an OpenPBR surface")
         let isHazy = found.range(.haze, lane: 3).upperBound > 0 && found.meets(.tinted, .haze)
         let isSplit = found.meets(.mixed, .conductor) || found.range(.conductor, lane: 3).upperBound > 0 && isHazy
-        let lower: @Sendable (material_texel) -> TextureProfile.Projection = { [library] texel in
-            let open = material_open_pbr(texel, isSplit, library.daylight(texel.surface))
-            return TextureProfile.Projection(own: open, seen: open)
-        }
+        let lower: @Sendable (material_texel) -> material_texel = { [library] texel in material_open_pbr(texel, isSplit, library.daylight(texel.surface)) }
         let files = library.openPbr.files.filter { file in found.reaches(file.lanes[0].property.stored) }
-        let reads = files.map { file in file.reading(in: library) }
-        let bounds = try await bounds(of: reads, from: library.exchangedRows, within: found, lower)
+        let reads = files.map { file in file.reading(in: library) { (texel: material_texel, _: material_property) in texel } }
+        let bounds = try await bounds(of: reads, from: library.exchangedRows, within: found, reporting: report, lower)
         let maps = zip(files, bounds).map { file, bounds in
             let peak = file.lanes.indices.prefix(3).map { lane in bounds.most[lane] }.max() ?? 0
             let low = file.lanes.indices.map { lane in bounds.least[lane] }.min() ?? 0
             let least: Float = file.lanes.count > 1 ? min(0, low) : low
             let range: ClosedRange<Float> = file.isColor ? 0...max(1, peak) : library.limits(of: file.lanes[0]) ?? least...max(least, peak)
-            return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: library.properties[file.lanes[0].property.stored]?.unit == parameter_unit_meter))
+            return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: library.properties[file.lanes[0].property.stored]?.unit == .meter))
         }
         let written = OpenPbrGraph(
             OrderedDictionary(uniqueKeysWithValues: maps), over: domain, named: stem, isSplit: isSplit, isEmbedded: isEmbedded,
             stating: try MaterialFindings.json(found.statement(for: .materialX, over: domain)))
-        let pictures = zip(maps, reads).compactMap { row, read -> (file: PictureFile, read: @Sendable (TextureProfile.Projection) -> SIMD4<Float>)? in
+        let pictures = zip(maps, reads).compactMap { row, read -> (file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)? in
             let (name, map) = row
             return map.isMap && written.graph.nodes["\(name)_map"] != nil ? (file: map.file.stored(as: "\(stem)_\(name).png", in: map.file.packing.map { _ in map.range }), read: read) : nil
         }

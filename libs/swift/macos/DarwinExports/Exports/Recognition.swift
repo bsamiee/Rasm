@@ -17,26 +17,43 @@ private let recognitionQueue = DispatchSerialQueue(label: String(reflecting: Rec
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private struct Bounded<Value: Comparable & Decodable & Numeric & Sendable, let lower: Int, let upper: Int>: Decodable, Sendable {
+    let value: Value
+
+    init(from decoder: any Decoder) throws(any Error) {
+        value =
+            switch (Value(exactly: lower), Value(exactly: upper)) {
+            case (let lower?, let upper?): try decoder.decode(within: lower...upper)
+            case (_, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(Value.self) cannot represent \(lower)...\(upper)"))
+            }
+    }
+}
+
+private enum TextLevel: String, Decodable, Sendable {
+    case accurate = "Accurate"
+    case fast = "Fast"
+}
+
 private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decodable & Sendable>: Decodable, Sendable {
     struct Region: Decodable, Sendable {
-        private enum CodingKeys: CodingKey {
-            case x
-            case y
-            case width
-            case height
+        private struct Bounds: Decodable {
+            let x: Double
+            let y: Double
+            let width: Double
+            let height: Double
         }
 
         let rect: NormalizedRect
 
         init(from decoder: any Decoder) throws(any Error) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let (x, y) = try (fields.decode(Double.self, forKey: .x), fields.decode(Double.self, forKey: .y))
-            let (width, height) = try (fields.decode(Double.self, forKey: .width), fields.decode(Double.self, forKey: .height))
-            rect =
-                switch (x, y, x + width, y + height) {
-                case (0..., 0..., ...1, ...1) where width > 0 && height > 0: NormalizedRect(x: x, y: y, width: width, height: height).verticallyFlipped()
-                case (_, _, _, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
-                }
+            let bounds = try Bounds(from: decoder)
+            let frame = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
+            let image = NormalizedRect.fullImage.cgRect
+            rect = if bounds.width > 0 && bounds.height > 0 && image.contains(frame.origin) && image.contains(frame) {
+                NormalizedRect(normalizedRect: frame).verticallyFlipped()
+            } else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
+            }
         }
     }
 
@@ -86,12 +103,12 @@ extension RecognitionOptions {
     private func perform<Request: TextRecognitionRequest, Outcome>(
         _ request: consuming Request, _ recognize: (Request, CGImagePropertyOrientation?) async throws(RecognitionError) -> Outcome
     ) async throws(DarwinExportsError) -> Outcome {
+        try DarwinExportsError.checkCancellation()
         request.regionOfInterest = regionOfInterest?.rect ?? request.regionOfInterest
-        let unsupported = request.preferLanguages(languages.map(Locale.Language.init(identifier:)), detectingLanguage: automaticallyDetectsLanguage)
         let configured =
-            switch unsupported {
+            switch request.preferLanguages(languages.map(Locale.Language.init(identifier:)), detectingLanguage: automaticallyDetectsLanguage) {
             case []: request
-            default: throw DarwinExportsError.unsupported(unsupported.map(\.minimalIdentifier))
+            case let unsupported: throw DarwinExportsError.unsupported(unsupported.map(\.minimalIdentifier))
             }
         do throws(RecognitionError) { return try await recognize(configured, orientation.flatMap { CGImagePropertyOrientation(rawValue: $0.value) }) } catch { throw DarwinExportsError(error) }
     }
@@ -105,9 +122,12 @@ private final class RecognitionJob: Sendable {
         _ image: CGImage, _ options: UnsafePointer<UInt8>?, _ count: Int, _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome,
         completion: FileDescriptor? = nil
     ) {
-        let json = unsafe Data(buffer: UnsafeBufferPointer(start: options, count: count))
+        let json = unsafe count > 0 && options != nil ? Data(buffer: UnsafeBufferPointer(start: options, count: count)) : Data()
         task = Task.detached(executorPreference: recognitionQueue, priority: Task.currentPriority) { [response] in
-            let outcome = await Result { () async throws(DarwinExportsError) in try await recognize(image, Self.decoded(json)) }
+            let outcome = await Result { () async throws(DarwinExportsError) -> Outcome in
+                try DarwinExportsError.checkCancellation()
+                return try await recognize(image, Self.decoded(json))
+            }
             response.resolve(Self.encoded(Task.isCancelled ? .failure(.cancelled) : outcome))
             try? completion?.close()
         }
@@ -145,23 +165,6 @@ private final class RecognitionJob: Sendable {
             return try? String(decoding: encoder.encode(EncodedResult(failure)), as: UTF8.self)
         }
     }
-}
-
-private struct Bounded<Value: Comparable & Decodable & Numeric & Sendable, let lower: Int, let upper: Int>: Decodable, Sendable {
-    let value: Value
-
-    init(from decoder: any Decoder) throws(any Error) {
-        value =
-            switch (Value(exactly: lower), Value(exactly: upper)) {
-            case (let lower?, let upper?): try decoder.decode(within: lower...upper)
-            case (_, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(Value.self) cannot represent \(lower)...\(upper)"))
-            }
-    }
-}
-
-private enum TextLevel: String, Decodable, Sendable {
-    case accurate = "Accurate"
-    case fast = "Fast"
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

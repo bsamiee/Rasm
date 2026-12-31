@@ -20,22 +20,25 @@ public import SwiftUI
     @Init(label: "_") public var blur: Blur
     public var look: imaging_deconvolution = .standard
 
-    public var drivers: EffectDriver {
+    private var picture: FieldPicture? {
         switch blur {
-        case .shake, .corners: []
-        case .lens(_, _, let opening): opening?.drivers ?? []
-        case .spread(let picture, _, _): picture.drivers
+        case .shake, .corners: nil
+        case .lens(_, _, let opening): opening
+        case .spread(let picture, _, _): picture
         }
     }
 
+    public var drivers: EffectDriver { picture?.drivers ?? [] }
+    public var authoredColors: [EffectColor] { picture?.authoredColors ?? [] }
+
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let (restoring, lens) = records(over: frame.bounds.size, in: frame)
+        let (restoring, lens) = records(in: frame)
         return restoring.refusals + (lens?.refusals ?? [])
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let (record, lens) = records(over: frame.size(of: source), in: frame)
+        let (record, lens) = records(in: frame, source: source)
         let restoring = record.held
         let spread: (picture: (any MTLTexture)?, version: UInt64?) =
             switch (blur, lens) {
@@ -48,7 +51,7 @@ public import SwiftUI
         try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))] }
     }
 
-    private func records(over size: CGSize, in frame: EffectFrame) -> (restoring: imaging_deconvolution, lens: imaging_defocus?) {
+    private func records(in frame: EffectFrame, source: (any MTLTexture)? = nil) -> (restoring: imaging_deconvolution, lens: imaging_defocus?) {
         var restoring = look
         let pitch = frame.pixelSize
         switch blur {
@@ -62,9 +65,10 @@ public import SwiftUI
             restoring.corners = Float(frame.pixels(deviation))
             return (restoring, nil)
         case .lens(let radius, let look, let opening):
-            var lens = Defocus(.even(radius), look: look, opening: opening).record(over: size, in: frame)
+            var lens = Defocus(.even(radius), look: look, opening: opening).record(in: frame, source: source)
             lens.time = 0
-            let reach = abs(Double(lens.radius)) * Double(size.height / pitch.height) * Double(imaging_defocus_spread(lens.held.lens.pupil, lens.held.channel_scale))
+            let height = frame.pixels(of: source).y
+            let reach = abs(Double(lens.radius)) * Double(height) * Double(imaging_defocus_spread(lens.held.lens.pupil, lens.held.channel_scale))
             let side = UInt32(exactly: 2 * reach.rounded(.up) + 1) ?? .max
             (restoring.filter.width, restoring.filter.height) = (side, side)
             return (restoring, lens)

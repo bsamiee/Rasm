@@ -41,7 +41,8 @@ extension FlowField {
     }
 
     fileprivate func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
-        let ways = axes(on: pointer.frame, over: pointer.area.size)
+        let projection = try record(chart_flow(), on: pointer.frame, over: pointer.area.size)
+        let ways = SIMD2<Double>(projection.axes)
         return try await vectors.texel(by: pointer).flatMap { cell, lattice, held in
             let vector = SIMD2(Double(held.x), Double(held.y))
             let length = (vector * vector).sum().squareRoot()
@@ -137,7 +138,7 @@ extension ArrowLayer {
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let size = page.points
-        let flow = try field.record(stated, on: page.frame, over: page.area.size)
+        let flow = try field.record(stated, on: page.frame, over: CGSize(width: size.x, height: size.y))
         let drawing = field.drawing(flow)
         let arrows = try field.buffers([.arrows], by: drawing, over: size, graph: &graph)[0]
         func column(_ member: PartialKeyPath<chart_arrow>, lane: Int = 0) throws(RenderingError) -> ChartColumn {
@@ -147,7 +148,7 @@ extension ArrowLayer {
         let rows = ChartRows(
             across: try column(\.at), up: try column(\.at, lane: 1), radius: .area(speed, over: lengths, radius: radius), turn: ChartChannel(try column(\.turn)), color: ChartChannel(speed, on: colors)
         )
-        let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(page.area.width)), up: ChartAxis(from: Double(page.area.height), to: 0))
+        let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(size.x)), up: ChartAxis(from: Double(size.y), to: 0))
         return try MarkLayer(rows, shapes: [shape], atlas: atlas).passes(on: page.holding(sheet), graph: &graph)
     }
 }
@@ -177,7 +178,7 @@ extension TrailLayer {
     private var stated: (flow: chart_flow, trails: chart_trails) {
         let flow = chart_flow().with { flow in (flow.spacing, flow.grain, flow.steps, flow.seed, flow.reference) = (Float(spacing), 1, 1, seed, colors.scale.strongest) }
         let trails = chart_trails().with { trails in
-            (trails.life, trails.tail, trails.stations) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(tail), UInt32(clamping: stations))
+            (trails.life, trails.tail, trails.stations) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(tail), UInt32(exactly: stations) ?? .max)
             (trails.pace, trails.time, trails.color.scale) = (Float(speed), Float(time), colors.scale)
             (trails.density, trails.thickness, trails.strength, trails.fading) = (Float(density.value), Float(thickness.value), Float(strength.value), fading)
         }
@@ -193,9 +194,10 @@ extension TrailLayer {
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(UInt32(exactly: stations) != nil, .parameters)
         let (size, stated, frame) = (page.points, stated, page.frame)
-        let ways = SIMD2(Double(page.area.width) / (frame.across.highest - frame.across.lowest), Double(page.area.height) / (frame.up.highest - frame.up.lowest))
-        let flow = try field.record(stated.flow, on: frame, over: page.area.size)
+        let ways = SIMD2(Double(size.x) / (frame.across.highest - frame.across.lowest), Double(size.y) / (frame.up.highest - frame.up.lowest))
+        let flow = try field.record(stated.flow, on: frame, over: CGSize(width: size.x, height: size.y))
         let table = try frame.table(beside: [ChartChannel(.number(0), on: colors)], in: page.context)
         let trails = stated.trails.with { trails in (trails.pace, trails.encoding, trails.color) = (Float(speed * max(abs(ways.x), abs(ways.y))), page.placement.encoding, table.channels[0]) }.held
         let lying = EffectFrame(covering: field.vectors.texture, context: page.context).at(time)

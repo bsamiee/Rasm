@@ -3,10 +3,11 @@ internal import AppKit
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class MenuKeyTracker {
-    private struct Claim {
-        let phase: GlobalHotKey.Phase
-        let key: CGKeyCode
-        let shortcut: SystemShortcut
+    private struct Observation {
+        let event: NSEvent
+        let keys: PhysicalKeys
+        let prior: SystemShortcut?
+        let claim: (phase: GlobalHotKey.Phase, shortcut: SystemShortcut)?
     }
 
     var isTracking = false { didSet { settle() } }
@@ -15,6 +16,7 @@ internal import AppKit
     private let accepts: @MainActor (SystemShortcut) -> Bool
     private let send: @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void
     private var keys = PhysicalKeys()
+    private var pending: Observation?
     private var claims: [CGKeyCode: SystemShortcut] = [:] { didSet { settle() } }
     private var isWatching = false
     private var stop: (@MainActor () -> Void)?
@@ -32,11 +34,14 @@ internal import AppKit
     private func settle() {
         let isNeeded = isTracking || !claims.isEmpty
         switch (exchange(&isWatching, with: isNeeded), isNeeded) {
-        case (false, true): stop = installed()
+        case (false, true):
+            keys = PhysicalKeys(modifiers: operations.heldModifiers())
+            stop = installed()
         case (true, false):
+            pending = nil
             keys = PhysicalKeys()
             stop.take()?()
-        default: return
+        default: break
         }
     }
 
@@ -55,34 +60,70 @@ internal import AppKit
         }
     }
 
-    private func takes(_ event: NSEvent) -> Bool { claim(on: event).map(take) != nil }
-    private func drain() { sequence(state: ()) { [self] _ in operations.nextEvent(false).flatMap(claim(on:)).flatMap { claim in operations.nextEvent(true).map { _ in claim } } }.forEach(take) }
+    private func takes(_ event: NSEvent) -> Bool {
+        let passed = pending?.event === event
+        commit(pending.take())
+        let current = passed ? nil : observation(of: event)
+        commit(current)
+        return current?.claim != nil
+    }
+
+    private func drain() {
+        sequence(state: ()) { [self] _ -> Observation? in
+            let event = operations.nextEvent(false)
+            switch event {
+            case let event? where pending?.event === event: return nil
+            default:
+                commit(pending.take())
+                let observed = event.flatMap(observation(of:))
+                pending = observed?.claim == nil ? observed : nil
+                return observed?.claim != nil && operations.nextEvent(true) === event ? observed : nil
+            }
+        }.forEach { observed in commit(observed) }
+    }
 
     // --- [CLAIMS]
 
-    private func claim(on event: NSEvent) -> Claim? {
-        func held(_ phase: GlobalHotKey.Phase, _ key: CGKeyCode?) -> Claim? { key.flatMap { key in claims[key].map { shortcut in Claim(phase: phase, key: key, shortcut: shortcut) } } }
-        keys.updateModifiers(keyCode: Modifier.function.key.code, flags: operations.heldModifiers(), isFlagsChanged: true)
+    private func observation(of event: NSEvent) -> Observation? {
         switch event.type {
-        case .keyDown where event.isARepeat: return held(.repeated, keys.hardwareKey(for: event.keyCode))
-        case .keyDown:
-            [held(.released, keys.release(event.keyCode))].compactMap(\.self).forEach(take)
-            keys.press(event.keyCode)
-            let pressed = isTracking ? SystemShortcut(event: event, functionHeld: keys.modifiers.contains(.function)) : nil
-            return pressed.flatMap { pressed in [pressed, pressed.ignoringCapsLock].first(where: accepts) }.map { shortcut in Claim(phase: .pressed, key: event.keyCode, shortcut: shortcut) }
-        case .keyUp: return held(.released, keys.release(event.keyCode))
+        case .keyDown, .keyUp, .flagsChanged: break
         default: return nil
         }
+        var next = keys
+        let key = event.keyCode
+        next.updateModifiers(keyCode: key, flags: event.modifierFlags, isFlagsChanged: event.type == .flagsChanged)
+        let prior = event.type == .keyDown && !event.isARepeat ? claims[key] : nil
+        let claim: (GlobalHotKey.Phase, SystemShortcut)?
+        switch event.type {
+        case .keyDown where event.isARepeat: claim = next.hardwareKey(for: key).flatMap { claims[$0] }.map { (.repeated, $0) }
+        case .keyDown:
+            _ = prior == nil ? nil : next.release(key)
+            let pressed = next.press(key) && isTracking ? SystemShortcut(event: event, functionHeld: next.modifiers.contains(.function)) : nil
+            claim = pressed.flatMap { pressed in [pressed, pressed.ignoringCapsLock].first(where: accepts) }.map { (.pressed, $0) }
+        case .keyUp: claim = next.release(key).flatMap { claims[$0] }.map { (.released, $0) }
+        default: claim = nil
+        }
+        return Observation(event: event, keys: next, prior: prior, claim: claim)
     }
 
-    private func take(_ claim: Claim) {
-        claims[claim.key] = claim.phase == .released ? nil : claim.shortcut
-        send(claim.phase, claim.shortcut)
+    private func commit(_ observed: Observation?) {
+        func take(_ claim: (GlobalHotKey.Phase, SystemShortcut)?) {
+            switch claim {
+            case let (phase, shortcut)?:
+                claims[shortcut.keyCode] = phase == .released ? nil : shortcut
+                send(phase, shortcut)
+            case nil: break
+            }
+        }
+        keys = observed?.keys ?? keys
+        take(observed?.prior.map { (.released, $0) })
+        take(observed?.claim)
     }
 
     // --- [CLEANUP]
 
     func cancel() {
+        pending = nil
         keys.releaseAll()
         claims.removeAll()
     }

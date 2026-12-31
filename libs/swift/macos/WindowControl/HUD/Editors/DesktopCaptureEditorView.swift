@@ -1,15 +1,24 @@
-internal import CoreGraphics
+public import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
-internal import Interface
+public import Interface
+internal import MemberwiseInit
 internal import SwiftUI
 internal import Tagged
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct DesktopCaptureEditorMetrics: Equatable, Sendable {
+    public var maxVisibleCandidateRows = 4
+    public var maxVisibleArgumentRows = 3
+    public var argumentLineLimit: ClosedRange<Int> = 1...3
+    public var minimumTileEdge: CGFloat? = nil
+    public var hoverDwell: HoverDwell = .immediate
+}
+
+@MemberwiseInit(.internal, optionalsDefaultNil: true) struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     let id: WindowID
     let bundleID: String
     let title: String
@@ -19,6 +28,19 @@ struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equ
     var isIncluded = true
     var zones: [Int] = []
     var documentURL: URL?
+    var instance: UUID?
+    var isMinimized = false
+    @Init(.ignore) fileprivate var draft: WorkspaceLaunchDraft? = nil
+
+    var displayTitle: String { title.isEmpty ? bundleID : title }
+
+    fileprivate var snapshot: WorkspaceAppSnapshot {
+        let target = draft?.target ?? launchTarget
+        let unchanged = target == launchTarget
+        return WorkspaceAppSnapshot(
+            bundleID: bundleID, displayUUID: display.configuration.registeredUUID, normalizedFrame: frame.normalized(in: display.usableBounds), zoneIndices: zones, launchTarget: target,
+            windowTitle: unchanged && !title.isEmpty ? title : nil, documentURL: unchanged ? documentURL : nil)
+    }
 }
 
 struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
@@ -26,35 +48,32 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
     let snapshotID: WorkspaceLayoutSnapshot.ID
     let displays: [Display]
     var name: String
-    var candidates: [DesktopCaptureCandidate<WindowID>]
+    var candidates: IdentifiedArrayOf<DesktopCaptureCandidate<WindowID>>
     var selectedID: WindowID?
-    fileprivate var launchDrafts: [WindowID: WorkspaceLaunchDraft] = [:]
 
-    init(name: String, displays: [Display], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())) {
+    init(
+        name: String, displays: [Display], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, activeDisplay: Display? = nil,
+        snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())
+    ) {
         (self.snapshotID, self.displays, self.name, selectedID) = (snapshotID, displays, name, windows.first?.id)
-        candidates = windows.map { window in
-            var matched = window
-            matched.zones =
-                window.zones.isEmpty
-                ? activeLayout?.resolved(in: window.display.usableBounds).selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY)).map { index in [index] } ?? [] : window.zones
-            return matched
-        }
+        let display = activeDisplay ?? (displays.count == 1 ? displays.first : nil)
+        let resolved = display.flatMap { display in activeLayout?.resolved(in: display.usableBounds) }
+        candidates = IdentifiedArray(
+            windows.lazy.map { window in
+                var matched = window
+                let zones = window.zones.isEmpty && window.display == display ? resolved : nil
+                matched.zones = zones?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY)).map { index in [index] } ?? window.zones
+                return matched
+            }, uniquingIDsWith: { _, latest in latest })
     }
+
+    var selected: DesktopCaptureCandidate<WindowID>? { selectedID.flatMap { id in candidates[id: id] } }
 
     var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && candidates.lazy.filter(\.isIncluded).allSatisfy { candidate in launchDrafts[candidate.id].map { $0.target != nil } ?? true }
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && candidates.allSatisfy { candidate in !candidate.isIncluded || (candidate.draft.map { $0.target != nil } ?? true) }
     }
 
-    var snapshot: WorkspaceLayoutSnapshot {
-        let apps = candidates.filter(\.isIncluded).map { candidate in
-            let target = launchDrafts[candidate.id]?.target ?? candidate.launchTarget
-            let sameTarget = target == candidate.launchTarget
-            return WorkspaceAppSnapshot(
-                bundleID: candidate.bundleID, displayUUID: candidate.display.configuration.registeredUUID, normalizedFrame: candidate.frame.normalized(in: candidate.display.usableBounds),
-                zoneIndices: candidate.zones, launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
-        }
-        return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
-    }
+    var snapshot: WorkspaceLayoutSnapshot { WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: candidates.lazy.filter(\.isIncluded).map(\.snapshot)) }
 }
 
 private struct WorkspaceLaunchDraft: Equatable, Sendable {
@@ -83,60 +102,64 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
     var arguments: IdentifiedArrayOf<Argument>
     private var nextArgumentID: Int
     private var values: [Kind: String]
+    var fileErrors: [Kind: String] = [:]
 
     init(_ target: WorkspaceLaunchTarget?, defaultBundleID: String) {
-        let input: (Kind, String, [String]) =
+        let input: (kind: Kind, value: String, arguments: [String]) =
             switch target ?? .appBundle(bundleID: defaultBundleID) {
             case .appBundle(let bundleID): (.application, bundleID, [])
             case .file(let url): (.document, url.absoluteString, [])
             case .url(let url): (.url, url.absoluteString, [])
             case .executable(let url, let arguments): (.executable, url.absoluteString, arguments)
             }
-        kind = input.0
-        arguments = IdentifiedArray(uniqueElements: input.2.enumerated().map { offset, value in Argument(id: offset, value: value) })
-        nextArgumentID = input.2.count
-        values = [.application: defaultBundleID].merging([input.0: input.1]) { _, authored in authored }
+        kind = input.kind
+        arguments = IdentifiedArray(uniqueElements: input.arguments.enumerated().map { index, value in Argument(id: index, value: value) })
+        nextArgumentID = input.arguments.count
+        values = [.application: defaultBundleID]
+        values[kind] = input.value
     }
 
     var value: String {
         get { values[kind, default: ""] }
-        set { values[kind] = newValue }
+        set { (values[kind], fileErrors[kind]) = (newValue, nil) }
     }
-
-    var target: WorkspaceLaunchTarget? {
-        switch kind {
-        case .application:
-            let bundleID = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            return bundleID.isEmpty || bundleID.contains(where: \.isWhitespace) ? nil : .appBundle(bundleID: bundleID)
-        case .document: return file.map { file in .file(url: file) }
-        case .url:
-            let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))
-            return url.flatMap { url in url.scheme == nil || url.isFileURL ? nil : .url(url: url) }
-        case .executable: return file.map { file in .executable(url: file, arguments: arguments.map(\.value)) }
-        }
-    }
-
-    private var file: URL? { value.hasPrefix("/") ? URL(filePath: value) : URL(string: value).flatMap { url in url.isFileURL && url.path(percentEncoded: false).hasPrefix("/") ? url : nil } }
-
-    mutating func choose(_ file: URL, for kind: Kind) { values[kind] = file.path(percentEncoded: false) }
 
     mutating func addArgument() {
         arguments.append(Argument(id: nextArgumentID, value: ""))
         nextArgumentID += 1
     }
+
+    var target: WorkspaceLaunchTarget? {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        func file() -> URL? { text.hasPrefix("/") ? URL(filePath: text) : URL(string: text).flatMap { url in url.isFileURL && url.path(percentEncoded: false).hasPrefix("/") ? url : nil } }
+        return switch kind {
+        case .application: text.isEmpty || text.contains(where: \.isWhitespace) ? nil : .appBundle(bundleID: text)
+        case .document: file().map(WorkspaceLaunchTarget.file)
+        case .url: URL(string: text).flatMap { url in url.scheme == nil || url.isFileURL ? nil : .url(url: url) }
+        case .executable: file().map { file in .executable(url: file, arguments: arguments.map(\.value)) }
+        }
+    }
 }
 
 struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
-
+    @Environment(\.fontResolutionContext) private var fontResolutionContext
     @Binding var model: DesktopCaptureEditorModel<WindowID>
-
-    var maxVisibleCandidateRows = 4
-    var maxVisibleArgumentRows = 3
-    var argumentLineLimit: ClosedRange<Int> = 1...3
+    var metrics = DesktopCaptureEditorMetrics()
 
     var body: some View {
-        let rowHeight = Typography.Role.body.defaultPointSize + theme.spacing.lg
+        let rowHeight = theme.typography.body.resolve(in: fontResolutionContext).pointSize + theme.spacing.lg
+        let opening = model.opening
+        let selection = model.selectedID
+        let included = Dictionary(grouping: model.candidates.lazy.filter(\.isIncluded), by: \.display.id)
+        let previews = HStack(spacing: theme.spacing.item) {
+            ForEach(model.displays) { display in
+                let windows = included[display.id, default: []].lazy.map { candidate in
+                    WindowArrangementItem(id: candidate.id, title: candidate.displayTitle, frame: candidate.frame, isFocused: candidate.id == selection, isMinimized: candidate.isMinimized)
+                }
+                WindowArrangementPreview(displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID, minimumTileEdge: metrics.minimumTileEdge, hoverDwell: metrics.hoverDwell)
+            }
+        }
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             TextField(LocalizedStringResource("Workspace Snapshot Name", bundle: .module), text: $model.name).textFieldStyle(.bordered)
             ViewThatFits(in: .horizontal) {
@@ -145,34 +168,23 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
             }
             List($model.candidates, selection: $model.selectedID) { $candidate in
                 HStack {
-                    Toggle(candidate.title.isEmpty ? candidate.bundleID : candidate.title, isOn: $candidate.isIncluded)
+                    Toggle(candidate.displayTitle, isOn: $candidate.isIncluded)
                     Spacer()
-                    Text(candidate.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)", bundle: .module) }.formatted()).font(.caption2.monospacedDigit())
+                    Text(candidate.bundleID).font(theme.typography.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)", bundle: .module) }.formatted()).font(theme.typography.caption2.monospacedDigit())
                 }.tag(candidate.id)
-            }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(maxVisibleCandidateRows, max(1, model.candidates.count))))
-            model.candidates.first(where: { $0.id == model.selectedID }).map { selected in
+            }.rows(model.candidates.count, atMost: metrics.maxVisibleCandidateRows, height: rowHeight)
+            model.selected.map { selected in
                 WorkspaceLaunchTargetEditor(
                     draft: Binding {
-                        model.launchDrafts[selected.id] ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
+                        model.candidates[id: selected.id]?.draft ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
                     } set: { authored in
-                        model.launchDrafts[selected.id] = authored
-                    }, maxVisibleArgumentRows: maxVisibleArgumentRows, argumentLineLimit: argumentLineLimit
-                ).id(selected.id)
+                        let current = model.opening == opening && model.selectedID == selected.id && model.selected?.instance == selected.instance
+                        (current ? selected.id : nil).map { id in model.candidates[id: id]?.draft = authored }
+                    }, metrics: metrics, rowHeight: rowHeight
+                ).id(selected.id).id(selected.instance)
             }
         }.padding(theme.spacing.contentPadding)
-    }
-
-    private var previews: some View {
-        let included = Dictionary(grouping: model.candidates.filter(\.isIncluded), by: \.display.id)
-        return HStack(spacing: theme.spacing.item) {
-            ForEach(model.displays) { display in
-                let windows = included[display.id, default: []].map { candidate in
-                    WindowArrangementItem(id: candidate.id, title: candidate.title, frame: candidate.frame, isFocused: candidate.id == model.selectedID)
-                }
-                WindowArrangementPreview(displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID)
-            }
-        }
     }
 }
 
@@ -180,14 +192,17 @@ private struct WorkspaceLaunchTargetEditor: View {
     @Environment(\.theme) private var theme
 
     @Binding var draft: WorkspaceLaunchDraft
-    let maxVisibleArgumentRows: Int
-    let argumentLineLimit: ClosedRange<Int>
+    let metrics: DesktopCaptureEditorMetrics
+    let rowHeight: CGFloat
 
-    @State private var chooser: WorkspaceLaunchDraft.Kind?
-    @State private var fileErrors: [WorkspaceLaunchDraft.Kind: String] = [:]
+    @State private var chooser: (id: UUID, kind: WorkspaceLaunchDraft.Kind)?
+    @State private var isChoosing = false
 
     var body: some View {
-        let traits = draft.kind.traits
+        let kind = draft.kind
+        let traits = kind.traits
+        let request = chooser
+        let dismiss = { (chooser, isChoosing) = (nil, false) }
         GroupBox(LocalizedStringResource("Launch Target", bundle: .module)) {
             VStack(alignment: .leading, spacing: theme.spacing.item) {
                 Picker(LocalizedStringResource("Kind", bundle: .module), selection: $draft.kind) {
@@ -195,51 +210,57 @@ private struct WorkspaceLaunchTargetEditor: View {
                 }
                 HStack {
                     TextField(traits.field, text: $draft.value).textFieldStyle(.bordered)
-                    switch draft.kind {
-                    case .document, .executable: Button(LocalizedStringResource("Choose File…", bundle: .module)) { chooser = draft.kind }
+                    switch kind {
+                    case .document, .executable: Button(LocalizedStringResource("Choose File…", bundle: .module)) { (chooser, isChoosing) = ((UUID(), kind), true) }
                     case .application, .url: EmptyView()
                     }
                 }
-                switch draft.kind {
+                switch kind {
                 case .application, .document, .url: EmptyView()
                 case .executable:
                     draft.arguments.isEmpty
                         ? nil
                         : ScrollView {
                             VStack(spacing: theme.spacing.xs) {
-                                ForEach(draft.arguments.enumerated(), id: \.element.id) { index, argument in
+                                ForEach($draft.arguments) { $argument in
+                                    let index = draft.arguments.index(id: argument.id) ?? draft.arguments.endIndex
                                     HStack {
-                                        let value = Binding {
-                                            draft.arguments[id: argument.id]?.value ?? argument.value
-                                        } set: { value in
-                                            draft.arguments[id: argument.id]?.value = value
-                                        }
-                                        TextField(LocalizedStringResource("Argument \(index + 1)", bundle: .module), text: value, axis: .vertical).textFieldStyle(.bordered).lineLimit(
-                                            argumentLineLimit)
-                                        Button(role: .destructive) {
-                                            draft.arguments.remove(id: argument.id)
-                                        } label: {
-                                            Label(LocalizedStringResource("Remove Argument \(index + 1)", bundle: .module), systemImage: "minus.circle")
-                                        }.labelStyle(.iconOnly).help(Text("Remove Argument \(index + 1)", bundle: .module))
+                                        TextField(LocalizedStringResource("Argument \(index + 1)", bundle: .module), text: $argument.value, axis: .vertical).textFieldStyle(.bordered).lineLimit(
+                                            metrics.argumentLineLimit.clamped(to: 1...Int.max))
+                                        let remove = LocalizedStringResource("Remove Argument \(index + 1)", bundle: .module)
+                                        Button(remove, systemImage: "minus.circle", role: .destructive) { draft.arguments.remove(id: argument.id) }.labelStyle(.iconOnly).help(Text(remove))
                                     }
                                 }
                             }
-                        }.frame(idealHeight: CGFloat(min(draft.arguments.count, maxVisibleArgumentRows)) * (Typography.Role.body.defaultPointSize + theme.spacing.lg))
+                        }.rows(draft.arguments.count, atMost: metrics.maxVisibleArgumentRows, height: rowHeight)
                     Button(LocalizedStringResource("Add Argument", bundle: .module), systemImage: "plus") { draft.addArgument() }
                 }
                 Group {
-                    fileErrors[draft.kind].map { message in Text(verbatim: message) }
+                    draft.fileErrors[kind].map { message in Text(verbatim: message) }
                     draft.target == nil ? Text("Enter a valid \(Text(traits.field)) to save this launch target.", bundle: .module) : nil
                 }.font(theme.typography.caption).foregroundStyle(.secondary)
             }
-        }.fileImporter(isPresented: Binding(get: { chooser != nil && chooser == draft.kind }, set: { isShown in chooser = isShown ? chooser : nil }), allowedContentTypes: [.item]) {
-            [kind = draft.kind] result in
-            switch result {
-            case .success(let file):
-                fileErrors[kind] = nil
-                draft.choose(file, for: kind)
-            case .failure(let error): fileErrors[kind] = error.localizedDescription
+        }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
+            (request?.id == chooser?.id && request?.kind == draft.kind ? request : nil).map { request in
+                chooser = nil
+                let choice: (value: String, error: String?) =
+                    switch result {
+                    case .success(let files): (files.first?.absoluteString ?? draft.value, nil)
+                    case .failure(let error): (draft.value, error.localizedDescription)
+                    }
+                (draft.value, draft.fileErrors[request.kind]) = choice
             }
-        }
+        } onCancellation: {
+            chooser = request?.id == chooser?.id ? nil : chooser
+        }.onChange(of: kind, dismiss).onDisappear(perform: dismiss)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    fileprivate func rows(_ count: Int, atMost limit: Int, height: CGFloat) -> some View {
+        let maximum = height * CGFloat(max(1, min(count, limit)))
+        return frame(minHeight: height, idealHeight: maximum, maxHeight: maximum)
     }
 }

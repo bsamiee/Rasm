@@ -272,8 +272,9 @@ extension Control {
 
     func withholding(_ withheld: Set<ElementID>, located: [Int: ElementID]) -> Self {
         let isWithheld = { (id: ElementID?) in id.map(withheld.contains) == true }
-        var control = isWithheld(located[ref]) ? replacingContent() : self
-        control.presentation.label = isWithheld(located[ref]) || isWithheld(sources.label) ? sources.direct : presentation.label
+        let hidden = isWithheld(located[ref])
+        var control = hidden ? replacingContent() : self
+        control.presentation.label = hidden || isWithheld(sources.label) ? sources.direct : presentation.label
         control.presentation.section = isWithheld(sources.section) ? nil : presentation.section
         control.interaction.options = interaction.options?.filter { option in !isWithheld(located[option.ref]) }
         control.text.runs = sources.attachments.isDisjoint(with: withheld) ? control.text.runs : nil
@@ -311,12 +312,7 @@ public struct Container: Encodable, Equatable, Sendable {
         case toolbar
         case web
 
-        var isPrompting: Bool {
-            switch self {
-            case .sheet, .prompt: true
-            case .window, .dialog, .panel, .popover, .drawer, .menuBar, .statusItem, .menu, .toolbar, .web: false
-            }
-        }
+        var isPrompting: Bool { self == .sheet || self == .prompt }
     }
 
     private enum CodingKeys: CodingKey {

@@ -1,4 +1,3 @@
-internal import CustomDump
 internal import Fixtures
 internal import Foundation
 internal import Imaging
@@ -23,6 +22,6 @@ internal import Testing
         let work = imaging_blur_work(blur: blur, frame: imaging_blur_frame(pixel: 1, reads: 256, primaries: .rec709, exact: 1))
         _ = try await Renderer.shared(for: device).run([.plan(work.plan(of: scene, into: picture))])
         let expected = Raster(width: side, height: side) { x, _ in SIMD4<Float>(repeating: Float(0.5 * (1 + erf((Double(x - side / 2) + 0.5) / (sigma * 2.0.squareRoot()))))) }
-        expectNoDifference(try picture.raster(.rgba32).snapped(to: expected, within: 0.01), expected)
+        try picture.raster(.rgba32).expect(matches: expected, within: 0.01)
     }
 }

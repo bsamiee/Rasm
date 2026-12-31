@@ -19,6 +19,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "graphics/materials/catalog.hxx"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/objects.hxx"
@@ -335,9 +336,6 @@ auto workload_of(const Node& node, float texel) -> std::uint64_t {
         return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), held, [&](Digest sum, const auto& row) -> Digest {
             const auto& [parameter, part] = row;
             const auto own = record.subspan(parameter.offset);
-            const auto entries = [&](Digest begun, std::span<const std::byte> rows, std::size_t count) {
-                return std::ranges::fold_left(std::views::indices(count), begun, [&](Digest total, std::size_t index) { return self(total, *part, rows.subspan(index * part->size, part->size)); });
-            };
             const auto numbers = [&] {
                 const bool draws = (parameter.flags & material_parameter_flags_seed) != 0U;
                 const auto words = draws ? 0UZ : std::size_t{std::max(1U, parameter.count)} * parameter.lanes;
@@ -347,11 +345,6 @@ auto workload_of(const Node& node, float texel) -> std::uint64_t {
                         return add(total, std::integral<Number> ? value : rounded(value));
                     });
                 });
-            };
-            const auto rows = [&] {
-                const auto list = got<field_knot_rows>(own);
-                const void* const first = list.first;
-                return entries(add(sum, list.count), data::outcomes::borrowed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
             };
             switch (parameter.kind) {
             case material_parameter_kind_number:
@@ -365,9 +358,11 @@ auto workload_of(const Node& node, float texel) -> std::uint64_t {
             case material_parameter_kind_picture:
                 return sum;
             case material_parameter_kind_part:
-                return entries(sum, own, std::max(1U, parameter.count));
-            case material_parameter_kind_rows:
-                return rows();
+            case material_parameter_kind_rows: {
+                const auto rows = records_in(parameter, *part, own);
+                const auto start = parameter.kind == material_parameter_kind_rows ? add(sum, static_cast<double>(rows.size())) : sum;
+                return std::ranges::fold_left(rows, start, [&](Digest total, auto entry) { return self(total, *part, entry); });
+            }
             case material_parameter_kind_guide:
                 return answered_by(sum, got<material_guide>(own).response);
             case material_parameter_kind_response:

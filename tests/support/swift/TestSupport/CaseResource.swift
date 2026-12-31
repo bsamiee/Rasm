@@ -35,11 +35,11 @@ private enum CaseScope { @TaskLocal static var resources: [ObjectIdentifier: @Se
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Result {
-    func get(after cleanup: () async throws -> Void) async throws -> Success {
+    func get(sourceLocation: SourceLocation = #Testing::sourceLocation, after cleanup: () async throws -> Void) async throws -> Success {
         do { try await withTaskCancellationShield(operation: cleanup) } catch {
             switch self {
             case .success: throw error
-            case .failure: Issue.record(error, "Case cleanup failed", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation)
+            case .failure: Issue.record(error, "Case cleanup failed", sourceLocation: sourceLocation)
             }
         }
         return try get()

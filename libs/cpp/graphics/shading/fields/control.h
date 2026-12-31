@@ -15,6 +15,7 @@
 #include "filtered.h"
 #elifdef __cplusplus
 #include <bit>
+#include <cstddef>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -85,6 +86,8 @@ typedef struct field_control {
     auto hidden(const Field_sample& followed) const -> float;
     auto bounded(float4 answer) const -> float4;
     auto store(float4 answer, thread uchar* record) const -> void;
+#elifdef __cplusplus
+    auto end() const -> std::size_t { return offset + std::size_t{lanes} * parameter_scalar_size(scalar); }
 #endif
 } field_control;
 
@@ -131,8 +134,11 @@ MEANING("Allowed choice nearest an answer, the even one of two as near") METAL_I
         const float fraction = answer - static_cast<float>(whole);
         const uint32_t below = submask_below(control.mask, whole, precision);
         const uint32_t above = submask_above(control.mask, whole + static_cast<uint32_t>(fraction > 0.0F), precision);
-        const float past = 2.0F * fraction - static_cast<float>(static_cast<int64_t>(above - whole) - static_cast<int64_t>(whole - below));
-        return static_cast<float>(past > 0.0F || (past >= 0.0F && (below & ~above & 1U) != 0U) ? above : below);
+        const uint32_t gap = above - below;
+        const uint32_t middle = below + gap / 2U;
+        const float half_gap = 0.5F * static_cast<float>(gap & 1U);
+        const bool higher = fraction > half_gap || (fraction >= half_gap && (below & ~above & 1U) != 0U);
+        return static_cast<float>(whole > middle || (whole == middle && higher) ? above : below);
     };
     return !(answer > control.least) ? control.least : answer >= control.most ? control.most : nearest();
 }

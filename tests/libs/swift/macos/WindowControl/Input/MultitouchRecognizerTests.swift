@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -33,23 +32,37 @@ private final class TrackpadDouble: Sendable {
     let events = Broadcast<InputEvent>()
     let (opened, closed, haptics) = (Recorded<UInt64>(), Recorded<UInt64>(), Recorded<MultitouchDevice.Haptic>())
     let senders = Recorded<[UInt64: GestureSender]>()
-    let lookups: AsyncStream<Call<TrackpadGestureEvent.Origin, Bool>>
-    private let confirm: @Sendable (TrackpadGestureEvent.Origin) async throws -> Bool
+    let lookups = Recorded<@Sendable (Bool) -> Void>()
+    let feedback = Recorded<@Sendable () -> Bool>()
 
-    init() { (lookups, confirm) = Call<TrackpadGestureEvent.Origin, Bool>.held() }
-
-    func recognizer(_ policy: MultitouchPolicy = MultitouchPolicy(), at location: CGPoint = CGPoint(x: 200, y: 120)) -> MultitouchRecognizer {
+    func recognizer(
+        _ policy: MultitouchPolicy = MultitouchPolicy(), at location: CGPoint = CGPoint(x: 200, y: 120), hit: Bool? = nil, duringStart: @escaping @Sendable () -> Void = {}
+    ) -> MultitouchRecognizer {
         let client = MultitouchClient(
             attachedDevices: { [self] () throws(TrackpadError) in try attached.withLock(\.devices).get() },
             startDevice: { [self] device, makeReceiver throws(WindowControlError) in
-                try WindowControlError.require(!attached.withLock(\.refused).contains(device.id), .windowServer(.refused))
-                opened.append(device.id)
                 let sender = attached.withLock { attached in
                     attached.receivers[device.id] = makeReceiver
                     return attached.senders[device.id]
                 }
+                duringStart()
+                try WindowControlError.require(!attached.withLock(\.refused).contains(device.id), .windowServer(.refused))
+                opened.append(device.id)
                 return (sender, { [self] in closed.append(device.id) })
-            }, actuateHaptic: { [self] haptic, _, _ in haptics.append(haptic) }, confirms: { [confirm] origin in (try? await confirm(origin)) == true }, uptime: { .zero }, pointer: { (location, []) })
+            },
+            actuateHaptic: { [self] haptic, _, current in
+                haptics.append(haptic)
+                feedback.append(current)
+            },
+            lookup: { [lookups] _, answer in
+                lookups.append(answer)
+                return Task.immediate {
+                    switch hit {
+                    case let result?: answer(result)
+                    case nil: ()
+                    }
+                }
+            }, uptime: { .zero }, pointer: { (location, []) })
         let window = DesktopFixtures.makeWindow(id: 1)
         let bindings: [GestureBinding] = [
             .swipe(direction: .right, fingerCount: 2), .swipe(direction: .right, fingerCount: 3), .swipe(direction: .down, fingerCount: 2), .pinchOut(fingerCount: 2),
@@ -61,22 +74,20 @@ private final class TrackpadDouble: Sendable {
         return MultitouchRecognizer(client: client, policy: policy, broadcast: events, projection: projection, sendersChanged: senders.append)
     }
 
-    func touch(_ positions: [(Double, Double)], on device: UInt64 = 1) {
+    func receipt(_ positions: [(Double, Double)], on device: UInt64 = 1) -> @Sendable () -> Void {
         let contacts = positions.enumerated().map { index, point in MultitouchContact(pathID: Int32(index + 1), fingerID: Int32(index + 1), state: .touching, position: CGPoint(x: point.0, y: point.1))
         }
         let (receiver, number) = attached.withLock { attached in
             attached.frames += 1
             return (attached.receivers[device], attached.frames)
         }
-        receiver?()(MultitouchDevice.Frame(deviceID: device, contacts: contacts, timestamp: .milliseconds(50 * Int(number)), number: number))
+        let accept = receiver?()
+        return { accept?(MultitouchDevice.Frame(deviceID: device, contacts: contacts, timestamp: .milliseconds(50 * Int(number)), number: number)) }
     }
 
-    func gestures(during work: () throws -> Void) async rethrows -> [TrackpadGestureEvent] {
-        let stream = events.stream()
-        try work()
-        events.finish()
-        return await Array(stream).compactMap { event in event[case: \.trackpadGesture] }
-    }
+    func touch(_ positions: [(Double, Double)], on device: UInt64 = 1) { receipt(positions, on: device)() }
+
+    func gestures(during work: () throws -> Void) async rethrows -> [TrackpadGestureEvent] { try await events.delivered(during: work).compactMap { event in event[case: \.trackpadGesture] } }
 }
 
 private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.5) } }
@@ -103,7 +114,7 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
             [start, end].forEach { positions in double.touch(positions) }
         }
         expectNoDifference(gestures.map(\.kind), [kind].compactMap(\.self))
-        withExtendedLifetime(recognizer) {}
+        extendLifetime(recognizer)
     }
 
     @Test(arguments: [.alignment, nil] as [MultitouchDevice.Haptic?]) func aGestureIsFeltOnceAsItBegins(haptic: MultitouchDevice.Haptic?) throws {
@@ -111,36 +122,84 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         policy.haptic = haptic
         let recognizer = double.recognizer(policy)
         try recognizer.start()
-        [fingers(0.3, 0.4), fingers(0.4, 0.5), fingers(0.5, 0.6), []].forEach { positions in double.touch(positions) }
+        [fingers(0.3, 0.4), fingers(0.4, 0.5), fingers(0.5, 0.6)].forEach { positions in double.touch(positions) }
+        expectNoDifference(double.feedback.elements.map { $0() }, haptic == nil ? [] : [true])
+        double.touch([])
+        expectNoDifference(double.feedback.elements.map { $0() }, haptic == nil ? [] : [false])
         expectNoDifference(double.haptics.elements, [haptic].compactMap(\.self))
-        withExtendedLifetime(recognizer) {}
+        extendLifetime(recognizer)
     }
 
     @Test(arguments: [(24.0, 2, true, true), (24.0, 2, false, false), (120.0, 2, nil, false), (120.0, 3, nil, true)] as [(Double, Int, Bool?, Bool)])
-    func twoFingersBelongToTheAppUnlessTheyLandOnATitlebar(fromTop: Double, count: Int, isHit: Bool?, begins: Bool) async throws {
+    func twoFingersBelongToTheAppUnlessTheyLandOnATitlebar(fromTop: Double, count: Int, isHit: Bool?, begins: Bool) throws {
         var policy = MultitouchPolicy()
         policy.activationRegion = .titlebar(height: 50)
-        let recognizer = double.recognizer(policy, at: CGPoint(x: 200, y: 100 + fromTop))
+        let recognizer = double.recognizer(policy, at: CGPoint(x: 200, y: 100 + fromTop), hit: isHit)
         let (start, end) = (Array(fingers(0.3, 0.4, 0.5).prefix(count)), Array(fingers(0.4, 0.5, 0.6).prefix(count)))
         try recognizer.start()
         double.touch(start)
-        switch isHit {
-        case let isHit?: try #require(await double.lookups.first { _ in true }).answer(isHit)
-        case nil: ()
+        double.touch(end)
+        expectNoDifference(double.lookups.elements.count, isHit == nil ? 0 : 1)
+        expectNoDifference(double.haptics.elements, begins ? [.alignment] : [])
+        extendLifetime(recognizer)
+    }
+
+    @Test func aLateTitlebarAnswerCannotAdmitTheNextLanding() throws {
+        var policy = MultitouchPolicy()
+        policy.activationRegion = .titlebar()
+        let recognizer = double.recognizer(policy)
+        try recognizer.start()
+        double.touch(fingers(0.3, 0.4))
+        let previous = try #require(double.lookups.elements.first)
+        double.touch([])
+        double.touch(fingers(0.3, 0.4))
+        previous(true)
+        double.touch(fingers(0.4, 0.5))
+        expectNoDifference(double.haptics.elements, [])
+        try #require(double.lookups.elements.last)(true)
+        double.touch(fingers(0.5, 0.6))
+        expectNoDifference(double.lookups.elements.count, 2)
+        expectNoDifference(double.haptics.elements, [.alignment])
+        extendLifetime(recognizer)
+    }
+
+    @Test func movementCapturedBeforeAnInterruptionCannotStartAGestureAfterIt() async throws {
+        let recognizer = double.recognizer()
+        let gestures = try await double.gestures {
+            try recognizer.start()
+            double.touch(fingers(0.3, 0.4))
+            let move = double.receipt(fingers(0.4, 0.5))
+            recognizer.interrupt()
+            move()
+            double.touch([])
+            double.touch(fingers(0.3, 0.4))
+            double.touch(fingers(0.4, 0.5))
+            double.touch([])
         }
-        let tries = AsyncStream<Bool>(unfolding: {
-            await Task.yield()
-            return true
-        })
-        _ = await tries.prefix(begins ? .max : 1).first { _ in
-            double.touch(end)
-            return !double.haptics.elements.isEmpty
-        }
-        expectNoDifference(double.haptics.elements.count, begins ? 1 : 0)
-        withExtendedLifetime(recognizer) {}
+        expectNoDifference(gestures.map(\.transition), [.began, .ended(.lifted)])
+        expectNoDifference(gestures.map(\.timestamp), [.milliseconds(250), .milliseconds(300)])
+        expectNoDifference(double.haptics.elements, [.alignment])
+        extendLifetime(recognizer)
     }
 
     // --- [DEVICES]
+
+    @Test(arguments: [true, false]) func inlineFramesWaitForTheOpeningToSucceed(refused: Bool) async throws {
+        double.attached.withLock { $0.refused = refused ? [1] : [] }
+        let recognizer = double.recognizer { [double] in
+            double.touch(fingers(0.3, 0.4))
+            double.touch(fingers(0.4, 0.5))
+            double.touch([])
+            expectNoDifference(double.haptics.elements, [])
+        }
+        let gestures = await double.gestures {
+            let error = WindowControlError.failure { () throws(WindowControlError) in try recognizer.start() }
+            expectNoDifference(error, refused ? .windowServer(.refused) : nil)
+        }
+        expectNoDifference(gestures.map(\.transition), refused ? [] : [.began, .ended(.lifted)])
+        expectNoDifference(double.haptics.elements, refused ? [] : [.alignment])
+        extendLifetime(recognizer)
+    }
 
     @Test func aTrackpadThatRefusesLeavesTheOthersAtWorkAndIsTriedAgain() {
         double.attached.withLock { attached in (attached.devices, attached.refused) = (.success([10, 20].map { id in MultitouchDevice(id: id) }), [20]) }
@@ -171,7 +230,7 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         }
         expectNoDifference(gestures.map(\.transition), [.began, .cancelled(.deviceRemoved)])
         expectNoDifference([double.opened.elements, double.closed.elements], [[1, 1], [1]])
-        withExtendedLifetime(recognizer) {}
+        extendLifetime(recognizer)
     }
 
     // --- [SENDERS]
@@ -190,7 +249,7 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         }
         expectNoDifference(gestures.filter { gesture in gesture.phase == .began }.map { gesture in [gesture.deviceID, gesture.session.sender?.id] }, [[1, nil], [2, nil], [1, 42]])
         expectNoDifference(double.senders.elements.map { senders in Array(senders.keys) }, [[42]])
-        withExtendedLifetime(recognizer) {}
+        extendLifetime(recognizer)
     }
 
     // --- [POLICY]

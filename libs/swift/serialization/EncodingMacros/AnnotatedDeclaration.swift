@@ -9,16 +9,16 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
     let attribute: AttributeSyntax
     let name: String
     let access: String
-    let availability: String
+    let availability: AttributeListSyntax
     let target: Target
     let members: [DeclSyntax]
+    let stated: Set<String>
     let context: any MacroExpansionContext
 
     init(_ declaration: some DeclGroupSyntax, named type: some TypeSyntaxProtocol, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
         let owners = context.lexicalContext.compactMap { $0.asProtocol((any DeclGroupSyntax).self) }
         let scopes: [any DeclGroupSyntax] = [declaration] + owners
-        let restrictions = scopes.dropLast().compactMap { scope -> TokenSyntax? in scope.modifiers.visibility }
-        let hidden = restrictions.first { (level: TokenSyntax) -> Bool in level.tokenKind == .keyword(.private) }
+        let hidden = scopes.dropLast().lazy.compactMap { scope -> TokenSyntax? in scope.modifiers.visibility }.first { $0.tokenKind == .keyword(.private) }
         let macro = "@\(attribute.attributeName.trimmedDescription)"
         let kind = Target.self == StructDeclSyntax.self ? "a struct" : "an enum"
         target =
@@ -36,9 +36,10 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
             default: ""
             }
         let attributes: [AttributeSyntax] = try context.active(declaration.attributes).compactMap { $0.as(AttributeSyntax.self) }
-        availability = attributes.filter { (stated: AttributeSyntax) -> Bool in stated.attributeName.source == "available" }.map { stated -> String in "\(stated.trimmed)\n" }.joined()
+        availability = AttributeListSyntax(attributes.filter { $0.attributeName.source == "available" }.map { .attribute($0.trimmed) })
         members = try context.active(declaration.memberBlock.members).map(\.decl)
-        (self.attribute, name, self.context) = (attribute, type.source, context)
+        stated = Set(members.flatMap(\.witnesses))
+        (self.attribute, name, self.context) = (attribute, Syntax(type).nominalName, context)
     }
 }
 
@@ -86,7 +87,17 @@ extension MacroExpansionContext {
 
     private func selected<List: SyntaxCollection>(_: List.Type, of directive: IfConfigDeclSyntax, in configuration: some BuildConfiguration) throws(DiagnosticsError) -> List {
         let (clause, diagnostics) = directive.activeClause(in: configuration)
-        try report(diagnostics.map { location(of: $0.node) == nil ? Diagnostic(node: directive.keyword, message: $0.diagMessage) : $0 })
+        try report(
+            diagnostics.map { diagnostic in
+                switch location(of: diagnostic.node) {
+                case .some: return diagnostic
+                case nil:
+                    let highlights = diagnostic.highlights.filter { location(of: $0) != nil }
+                    return Diagnostic(
+                        node: directive.keyword, message: diagnostic.diagMessage, highlights: highlights.isEmpty ? nil : highlights, notes: diagnostic.notes.filter { location(of: $0.node) != nil },
+                        fixIts: diagnostic.fixIts)
+                }
+            })
         return clause?.elements.flatMap { List($0) } ?? []
     }
 }
@@ -96,6 +107,16 @@ extension IfConfigDeclSyntax { fileprivate var keyword: Syntax { clauses.first.m
 // --- [NAMES]
 
 extension TokenSyntax { var unescaped: String { identifier?.name ?? text } }
+
+extension Syntax {
+    fileprivate var nominalName: String {
+        switch kind {
+        case .genericArgumentClause: ""
+        case .token: self.as(TokenSyntax.self)?.unescaped ?? ""
+        default: children(viewMode: .sourceAccurate).map(\.nominalName).joined()
+        }
+    }
+}
 
 extension SyntaxProtocol {
     var source: String { tokens(viewMode: .sourceAccurate).map(\.unescaped).joined() }

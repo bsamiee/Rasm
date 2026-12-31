@@ -1,36 +1,36 @@
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
+internal import MemberwiseInit
 internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CanvasGrid: View {
-    @Environment(\.canvasStyle.grid) private var inherited
-    @Environment(\.pixelLength) private var pixelLength
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct CanvasGrid: View {
+    @Init(.ignore) @Environment(\.canvasStyle.grid) private var inherited
+    @Init(.ignore) @Environment(\.pixelLength) private var pixelLength
 
-    private let viewport: CanvasViewport
-    private let grid: CanvasGridPolicy?
-
-    public init(viewport: CanvasViewport, grid: CanvasGridPolicy? = nil) {
-        self.viewport = viewport
-        self.grid = grid
-    }
+    @Init(.ignore) @State private var measured: CGSize?
+    @Init(.public) private let viewport: CanvasViewport
+    @Init(.public) private let grid: CanvasGridPolicy?
 
     public var body: some View {
-        GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.opacity(grid?.opacity ?? inherited.opacity).clipped().allowsHitTesting(false).accessibilityHidden(
-            true)
+        let size = viewport.viewportSize.isPositiveFinite ? viewport.viewportSize : measured ?? .zero
+        let needsSize = !viewport.viewportSize.isPositiveFinite
+        Color.clear.overlay { grid(in: size).map { Color.clear.surfaceEffect($0) } }.onGeometryChange(for: CGSize?.self, of: { needsSize ? $0.size : nil }) { measured = $0 }.opacity(
+            grid?.opacity ?? inherited.opacity
+        ).clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func grid(in size: CGSize) -> Ornament? {
         let policy = grid ?? inherited
         let step = policy.worldStep(in: viewport)
         let screenStep = step * viewport.scale
-        let visible = viewport.visibleWorldBounds(in: CGRect(origin: .zero, size: size), margin: max(screenStep * 2, 16))
+        let visible = viewport.visibleWorldBounds(in: CGRect(origin: .zero, size: size))
         let minimum = max(visible.width, visible.height) / CGFloat(max(1, policy.maximumVisibleIntervals))
         let pitch = screenStep * max(1, ceil(minimum / step))
-        let shown = grid ?? (inherited.showsUnits(at: viewport.scale) ? .pixelGrid : inherited)
+        let shown = grid ?? (inherited.showsUnits(at: viewport.scale) && inherited.pattern == CanvasGridPolicy.standard.pattern ? .pixelGrid : inherited)
         let isFilled = shown.pattern.strap.width == 0
         let isDrawn = size.isPositiveFinite && pitch.isFinite && pitch > 0 && !visible.isNull
         return isDrawn

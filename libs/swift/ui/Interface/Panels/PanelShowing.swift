@@ -46,6 +46,7 @@ internal import SwiftUI
     private weak var window: NSWindow?
     private let clips: [ObjectIdentifier]
     private let observation: WindowObservation
+    private let frame: NotificationCenter.ObservationToken
     private let scrolls: [NotificationCenter.ObservationToken]
 
     init(_ view: NSView, in window: NSWindow, moved: @escaping @MainActor () -> Void) {
@@ -57,6 +58,8 @@ internal import SwiftUI
             default: ()
             }
         }
+        view.postsFrameChangedNotifications = true
+        frame = NotificationCenter.default.addObserver(of: view, for: NSView.FrameDidChangeMessage.self) { _ in moved() }
         scrolls = enclosing.map { clip in
             clip.postsBoundsChangedNotifications = true
             return NotificationCenter.default.addObserver(of: clip as NSView, for: .boundsDidChange) { _ in moved() }
@@ -97,12 +100,14 @@ extension NSEvent { @MainActor var screenLocation: CGPoint { window?.convertPoin
 
 extension EventMonitor {
     static func everywhere(matching mask: NSEvent.EventTypeMask, _ handle: @escaping @MainActor (NSEvent) -> Void) -> [EventMonitor] {
-        [
-            .global(matching: mask, handle),
-            .local(matching: mask) { event in
-                handle(event)
-                return event
-            }
-        ]
+        mask.isEmpty
+            ? []
+            : [
+                .global(matching: mask, handle),
+                .local(matching: mask) { event in
+                    handle(event)
+                    return event
+                }
+            ]
     }
 }

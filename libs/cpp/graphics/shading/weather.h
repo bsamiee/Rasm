@@ -172,7 +172,8 @@ static inline packed_float3 shading_weather_wind_between(
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
 
-static inline uint32_t shading_weather_level_after(const shading_weather_level* _Nonnull const levels, const uint32_t count, const float base, const float height) {
+static inline uint32_t shading_weather_level_after(
+    const shading_weather_level* _Nullable COUNTED_BY(count) const levels __attribute__((noescape)), const uint32_t count, const float base, const float height) {
     uint32_t first = 0U;
     uint32_t last = count;
     while (first < last) {
@@ -184,11 +185,13 @@ static inline uint32_t shading_weather_level_after(const shading_weather_level* 
     return first;
 }
 
-MEANING("Air at a height above sea level, between the two levels around it. Past the ends that of the nearest") static inline shading_weather_level shading_weather_level_at(
-    const shading_weather_level* _Nonnull const levels, const uint32_t count, const float height) {
+MEANING("Air at a height above sea level, interpolated between levels. Uses the nearest level beyond the ends and reports NaN readings for an empty profile") static inline shading_weather_level
+shading_weather_level_at(const shading_weather_level* _Nullable COUNTED_BY(count) const levels __attribute__((noescape)), const uint32_t count, const float height) {
     const uint32_t next = shading_weather_level_after(levels, count, 0.0F, height);
-    const shading_weather_level above = levels[next < count ? next : count - 1U];
-    const shading_weather_level below = levels[next > 0U ? next - 1U : 0U];
+    const float missing = __builtin_nanf("");
+    const shading_weather_level empty = {height, missing, missing, {missing, missing, missing}};
+    const shading_weather_level below = next > 0U ? levels[next - 1U] : count > 0U ? levels[0] : empty;
+    const shading_weather_level above = next < count ? levels[next] : below;
     const float span = above.height - below.height;
     const float share = span > 0.0F ? (height - below.height) / span : 0.0F;
     const packed_float3 wind = {below.wind.x + share * (above.wind.x - below.wind.x), below.wind.y + share * (above.wind.y - below.wind.y), below.wind.z + share * (above.wind.z - below.wind.z)};
@@ -198,7 +201,8 @@ MEANING("Air at a height above sea level, between the two levels around it. Past
     return met;
 }
 
-static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* _Nonnull const levels, const uint32_t count, const float height) {
+static inline packed_float3 shading_weather_wind_aloft(
+    const shading_weather_wind wind, const shading_weather_level* _Nullable COUNTED_BY(count) const levels __attribute__((noescape)), const uint32_t count, const float height) {
     if (count <= 1U) {
         return shading_weather_wind_at(wind, height);
     }

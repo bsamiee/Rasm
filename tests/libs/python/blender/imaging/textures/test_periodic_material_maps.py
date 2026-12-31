@@ -8,7 +8,7 @@ import pytest
 
 from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps
+from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, Window
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -59,3 +59,21 @@ def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing:
     assert kept.varying.keys() == layers
     for name in listing.stored.keys() | layers:
         numpy.testing.assert_array_equal(kept[name], maps[name], err_msg=name)
+
+
+@pytest.mark.parametrize("chart", [None, "", "Stone"], ids=["tile", "unnamed chart", "named chart"])
+def test_a_window_reads_metalness_from_the_embedded_conductor_layout(listing: Listing, tmp_path: Path, chart: str | None) -> None:
+    """Read samples inside holes but keep the limits of covered texels across the whole sheet."""
+    height = numpy.array([[-4, -3, -2, -1], [0, 1, 2, 3]], numpy.float32) / 1024
+    covered = numpy.array([[1, 0, 0.375, 1], [1, 0.625, 1, 0]], numpy.float32)
+    metal = numpy.array([[0, 0.125, 0.25, 0.375], [0.5, 0.625, 0.75, 1]], numpy.float32)
+    planes = {"height": height[..., None], COVERAGE: covered[..., None], "conductor": numpy.dstack((covered, 1 - covered, 1 - metal, metal)), "wear": 1 - metal[..., None]}
+    source = MaterialMaps.of(listing, planes.items(), pitch=0.002, uv_map=chart)
+    file = settled(source.write(tmp_path / "stone.exr").bind(MaterialFile.read))
+    part = settled(file.maps(("height", COVERAGE, "base_metalness"), window=Window(1, 0, 3, 2)))
+    assert (part.extent, part.pitch, part.uv_map, part.repeats) == ((2, 3), 0.002, chart, (chart is None, False))
+    assert part.varying.keys() == {"height", COVERAGE, "conductor"}
+    numpy.testing.assert_array_equal(part.reach("height"), [[-4 / 1024], [2 / 1024]])
+    numpy.testing.assert_array_equal(part.reach("base_metalness"), [[0], [0.75]])
+    for name, samples in (("height", height), (COVERAGE, covered), ("base_metalness", metal)):
+        numpy.testing.assert_array_equal(part[name], samples[:, 1:, None], err_msg=name)

@@ -25,7 +25,8 @@ internal import MemberwiseInit
         near distance: Double, multipleOf base: Int, within limits: ClosedRange<Double> = Double.leastNonzeroMagnitude...Double.greatestFiniteMagnitude
     ) throws(PointerError) -> Double? {
         try Range.positive.check(distance, Double(base))
-        let interval = Double(base) * Double(incrementsPerTurn / Self.commonDivisor(incrementsPerTurn, base * nativePerTurn))
+        let units = incrementsPerTurn / Self.commonDivisor(incrementsPerTurn, nativePerTurn)
+        let interval = Double(Int128(base) * Int128(units / Self.commonDivisor(units, base)))
         let (first, last) = (max(1, (limits.lowerBound / interval).rounded(.up)), (limits.upperBound / interval).rounded(.down))
         return first <= last ? (first...last).clamping((distance / interval).rounded()) * interval : nil
     }

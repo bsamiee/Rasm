@@ -301,7 +301,7 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
             return sum + own.energy / width * normal_density((at.length - own.center) / width);
         });
     };
-    const auto store = [&](const uint at, const effect_fire_row row, const float3 light) { output.write(float4(light, 1.0F), uint2(at, index.y * uint(effect_fire_rows) + uint(row))); };
+    const auto store = [&](const uint at, const effect_fire_row row, const float3 light) { output.write(float4(light, 1.0F), uint2(at, index.y * uint(effect_fire_row_count) + uint(row))); };
     const shading_spectrum_thermal heat{.temperature = step * float(index.x), .optical_depth = opaque, .absorption_exponent = 0.0F};
     const Tristimulus spectrum = heat.temperature > 0.0F ? observed(visible, heat, absorbed) : Tristimulus{};
     threadgroup float3 soot[effect_fire_temperatures];

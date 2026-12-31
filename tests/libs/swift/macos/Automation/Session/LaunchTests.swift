@@ -1,11 +1,15 @@
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import CoreServices.AE
 internal import CustomDump
 internal import Encoding
+internal import Foundation
 internal import Privacy
 internal import Processes
+internal import System
 internal import TestSupport
 internal import Testing
 
@@ -55,23 +59,25 @@ private func running(_ status: InstanceState.Activity.Status, prompting: Bool = 
 
     // --- [CONSENT]
 
+    private static let denied = AutomationError.event(.notPermitted(AppleEventStatus(OSStatus(errAEEventNotPermitted))))
+
     @Test(
         arguments: [
-            ([.granted], [], true), ([.denied], [], false), ([.restricted], [], false), ([.unavailable], [], false), ([.notDetermined, .granted], [nil, true], true),
-            ([.notDetermined, .denied], [nil, false], false)
-        ] as [([Permission.Status], [Bool?], Bool)]) func consentIsAskedForOnlyWhereItWasNeverDecided(answers: [Permission.Status], consents: [Bool?], isAllowed: Bool) async
+            ([.granted], [], nil), ([.denied], [], Self.denied), ([.restricted], [], Self.denied), ([.unavailable], [], .system(.notSupported)), ([.notDetermined, .granted], [nil, true], nil),
+            ([.notDetermined, .denied], [nil, false], Self.denied)
+        ] as [([Permission.Status], [Bool?], AutomationError?)]) func consentIsAskedForOnlyWhereItWasNeverDecided(answers: [Permission.Status], consents: [Bool?], failure: AutomationError?) async
     {
         let (prompts, told) = (Recorded<Bool>(), Recorded<Bool?>())
         let result = await Result { () async throws(AutomationError) in
             try await ApplicationSession.requireConsent(
                 status: { isPrompting async throws(AutomationError) in
                     prompts.append(isPrompting)
-                    return answers[prompts.elements.count - 1]
+                    return try AutomationError.require(isPrompting ? answers.last : answers.first, or: .absent)
                 }, consenting: { granted in told.append(granted) })
         }
         expectNoDifference(prompts.elements, answers.count == 1 ? [false] : [false, true])
         expectNoDifference(told.elements, consents)
-        expectNoDifference(result.failure == nil, isAllowed)
+        expectNoDifference(result.failure, failure)
     }
 
     // --- [PUBLICATION]

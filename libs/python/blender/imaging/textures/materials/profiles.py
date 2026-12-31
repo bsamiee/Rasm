@@ -28,7 +28,7 @@ from rasm.textures.errors import TextureReason
 from rasm.textures.materials.library import MaterialLibrary, packaged_library
 from rasm.textures.materials.listing import DeliveryRules, listed, Listing, Plane, Transform
 from rasm.textures.materials.maps import beside, COVERAGE, in_bands, MaterialFile, MaterialMaps, OpenPBR, SLOPES, Window
-from rasm.textures.materials.texture_sets import BRIGHTNESS, color_config, components, inverted, Lane, LAYOUT, Levels, recovered, selected, TextureFile
+from rasm.textures.materials.texture_sets import BRIGHTNESS, color_config, inverted, Lane, LAYOUT, Levels, recovered, selected, TextureFile
 from rasm.textures.materialx.surfaces import Direction, surface_document, SurfaceLane, Texture
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -334,7 +334,9 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         whole = msgspec.structs.replace(whole, limits={**whole.limits, **{name: numpy.asarray(ends[name][:2], numpy.float32) for name in tilted}})
         packing = _Packing(whole, self.properties, selected(dict(enumerate(self.files)), range(len(self.files)), listing), outer)
         density = {} if whole.pitch is None or whole.pitch <= 0.0 else {"XResolution": _INCH / whole.pitch, "YResolution": _INCH / whole.pitch, "ResolutionUnit": "in"}
-        shared = whole.fields(packing.supplied) | ({} if packing.white is None else {BRIGHTNESS: str(packing.white)})
+        fields, constants = whole.header(packing.supplied)
+        shared = fields if packing.white is None else {**fields, BRIGHTNESS: str(packing.white)}
+        known = {Lane(name, index).address(listing): numpy.full((1, 1), value, numpy.float32) for name, lanes in constants.items() for index, value in lanes.items()}
 
         def sheet(file: TextureFile, /) -> Outcome[_Sheet]:
             """Starts a file. The second of two channels fills a third, as a picture of two has alpha."""
@@ -350,10 +352,10 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 
         with ExitStack() as scope:
             folding: Outcome[MaterialLibrary | None] = packaged_library() if packing.sunk else Ok(None)
-            opened = combined(completed(map(sheet, self.files)), folding, components(shared, listing)).outcome
+            opened = combined(completed(map(sheet, self.files)), folding).outcome
             if isinstance(opened, Error):
                 return opened
-            (sheets, library, known), best = opened.ok, packing.best
+            (sheets, library), best = opened.ok, packing.best
             steps = {lane: sheets[number].step(position) for lane, (number, position) in best.items()}
             outcomes = {
                 name: packing.credit(name, known, steps) for name in listing.distinct(tuple(filter(stated.__contains__, listing.channels))) if name not in listing.sources and packing.matters(name)

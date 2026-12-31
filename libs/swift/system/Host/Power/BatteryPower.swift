@@ -1,3 +1,4 @@
+internal import Encoding
 public import Foundation
 internal import IOKit.pwr_mgt
 
@@ -10,12 +11,12 @@ public struct BatteryPower: Equatable, Sendable {
 
 extension BatteryPower {
     init(_ properties: [String: Any]) {
-        let milliamperes = (properties[kIOPMPSAmperageKey] as? Int).map { value in Int32(truncatingIfNeeded: value) }
-        batteryIntake = (properties[kIOPMPSVoltageKey] as? Int).flatMap { millivolts in
-            milliamperes.map { milliamperes in Measurement(value: Double(millivolts * Int(milliamperes)), unit: .microwatts).converted(to: .watts) }
+        let milliamperes = properties[kIOPMPSAmperageKey].flatMap { raw in decodedProperty(raw, as: Int32.self) ?? decodedProperty(raw, as: UInt32.self).map(Int32.init(bitPattern:)) }
+        batteryIntake = properties[kIOPMPSVoltageKey].flatMap { decodedProperty($0, as: UInt32.self) }.flatMap { millivolts in
+            milliamperes.map { milliamperes in Measurement(value: Double(millivolts) * Double(milliamperes), unit: .microwatts).converted(to: .watts) }
         }
-        systemInput = ((properties["PowerTelemetryData"] as? [String: Any])?["SystemPowerIn"] as? Double).flatMap { milliwatts in
-            milliwatts.isFinite ? Measurement(value: milliwatts, unit: .milliwatts).converted(to: .watts) : nil
+        systemInput = (properties["PowerTelemetryData"] as? [String: Any])?["SystemPowerIn"].flatMap { raw in
+            decodedProperty(raw, as: Double.self).map { milliwatts in Measurement(value: milliwatts, unit: .milliwatts).converted(to: .watts) }
         }
     }
 

@@ -78,16 +78,16 @@ public import SwiftUI
         func fitted(_ values: [Double], on axis: Axis, suggesting suggestion: ClosedRange<Double>?) -> ClosedRange<Double>? {
             let stated = axis == .horizontal ? horizontal : vertical
             let scales: [NumericScale] = stated.filter { scale in !scale.isEmpty }
-            let sorted: [Double] = values.filter(\.isFinite).sorted()
+            let finite = values.lazy.filter(\.isFinite)
             let steps: [Double] = scales.map(\.increment)
             let step: Double = steps.filter { step in step.isFinite && step > 0 }.min() ?? 0
-            let observed = sorted.extent.map { held -> ClosedRange<Double> in
+            let observed = finite.extent.map { held -> ClosedRange<Double> in
                 let (least, most) = (held.lowerBound, held.upperBound)
                 let hinted: ClosedRange<Double> = suggestion.map { hint in min(least, hint.lowerBound)...max(most, hint.upperBound) } ?? held
                 let floor: Double = scales.map(\.range.lowerBound).min() ?? least
                 let ceiling: Double = scales.map(\.range.upperBound).max() ?? most
-                let second: Double? = sorted.first { value in value > least }
-                let penultimate: Double? = sorted.last { value in value < most }
+                let second: Double? = finite.filter { value in value > least }.min()
+                let penultimate: Double? = finite.filter { value in value < most }.max()
                 let low: Double = hinted.lowerBound < least ? hinted.lowerBound : min(least, max(floor, least - (second.map { value in value - least } ?? step)))
                 let high: Double = hinted.upperBound > most ? hinted.upperBound : max(most, min(ceiling, most + (penultimate.map { value in most - value } ?? step)))
                 return (low...high).widened
@@ -197,7 +197,7 @@ public import SwiftUI
             handle.value(at: next, on: track, of: proxy, in: terms.mapping.frames).map { value in (track.index, track.scale.snap(value, bypassingAttraction: isBypassed)) }
         }
         let isRead = !moved.isEmpty && values.count == moved.count
-        let pair = isRead ? values.reduce(into: former) { pair, lane in pair[lane.index] = lane.value } : former
+        let pair = isRead ? SIMD2(values.first { $0.index == 0 }?.value ?? former.x, values.first { $0.index == 1 }?.value ?? former.y) : former
         (self.factor, requested, cursor) = (factor, pair, isRead ? next : start)
         return isRead && (pair != former || hold == nil) ? pair : nil
     }
@@ -224,9 +224,11 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
 
     private var press: ChartPress<ID>? { hand.flatMap { hand in hand.isDown && hand.press.handle.id == handle.id ? hand.press : nil } }
     private var size: CGFloat { max(style.inspectionMarkSize, theme.spacing.sm) }
-    private var reach: CGFloat { size + 2 * theme.spacing.xs }
+    private var reach: CGFloat { size + 2 * max(0, style.handlePadding ?? theme.spacing.xs) }
     private var isHighlighted: Bool { press != nil || hovered == handle.id || selection == handle.id || focus.wrappedValue == handle.id }
-    private var shape: AnyShape { handle.edge == nil ? AnyShape(Circle()) : AnyShape(Rectangle()) }
+    private var shape: AnyShape {
+        style.handleCornerRadius.map { radius in AnyShape(RoundedRectangle(cornerRadius: max(0, radius))) } ?? (handle.edge == nil ? AnyShape(Circle()) : AnyShape(Rectangle()))
+    }
     private var center: CGPoint? { center(of: handle.point.value) }
     private var directions: (axes: Axis.Set, reversed: Axis.Set)? { mapping.map { mapping in handle.directions(for: mapping, in: direction) } }
 
@@ -254,22 +256,24 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
             session: handle.point, parts: handle.parts, pointer: .position(), part: handle.edge == nil ? lane : 0, reversedAxes: directions?.reversed ?? [],
             actions: handle.reset.map { title in [(title: title, action: reset)] } ?? [])
         let isReachable = press != nil || terms != nil && !clipped.isEmpty
-        shape.fill(isHighlighted ? theme.colors.accent : theme.colors.canvas).overlay { shape.stroke(theme.colors.accent, lineWidth: style.inspectionRingWidth) }.frame(width: size, height: size)
-            .frame(width: reach, height: reach).mask { clipped }.contentShape(.interaction, clipped).onHoverIntent(handle.id, tracking: $hovered, in: clipped).pointerDrag(
-                Drag.Configuration(axisLock: lock), coordinateSpace: .named(space), isEnabled: isReachable, shouldBegin: admit, onClick: { _ in finish(isClick: true) }, onTransition: move
-            ).onRoutedWheel(scroll).modifier(element).focused(focus, equals: handle.id).disabled(terms == nil).allowsHitTesting(isReachable).position(center ?? .zero).onChange(
-                of: focus.wrappedValue == handle.id
-            ) { _, isFocused in
-                selection = isFocused ? handle.id : selection
-                switch handle.horizontalPosition {
-                case let place? where isFocused && press == nil: domains.reveal?(place)
-                case .some, nil: ()
-                }
-            }.onChange(of: terms, validate).onChange(of: handle.point.value, validate).onChange(of: press.flatMap { press in center(of: press.initial) }, validate).onDisappear {
-                finish(reverting: true)
-                hand = hand?.press.handle.id == handle.id ? nil : hand
-                hovered = hovered == handle.id ? nil : hovered
+        let accent = style.handleColor ?? theme.colors.accent
+        shape.fill(isHighlighted ? accent : style.ringColor ?? theme.colors.canvas).overlay { shape.stroke(accent, lineWidth: style.inspectionRingWidth) }.frame(width: size, height: size).frame(
+            width: reach, height: reach
+        ).mask { clipped }.contentShape(.interaction, clipped).onHoverIntent(handle.id, tracking: $hovered, in: clipped).pointerDrag(
+            Drag.Configuration(axisLock: lock), coordinateSpace: .named(space), isEnabled: isReachable, shouldBegin: admit, onClick: { _ in finish(isClick: true) }, onTransition: move
+        ).onRoutedWheel(scroll).modifier(element).focused(focus, equals: handle.id).disabled(terms == nil).allowsHitTesting(isReachable).position(center ?? .zero).onChange(
+            of: focus.wrappedValue == handle.id
+        ) { _, isFocused in
+            selection = isFocused ? handle.id : selection
+            switch handle.horizontalPosition {
+            case let place? where isFocused && press == nil: domains.reveal?(place)
+            case .some, nil: ()
             }
+        }.onChange(of: terms, validate).onChange(of: handle.point.value, validate).onChange(of: press.flatMap { press in center(of: press.initial) }, validate).onDisappear {
+            finish(reverting: true)
+            hand = hand?.press.handle.id == handle.id ? nil : hand
+            hovered = hovered == handle.id ? nil : hovered
+        }
     }
 
     private var hit: Path {
@@ -323,10 +327,17 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
     }
 
     private func write(_ value: SIMD2<Double>, from press: ChartPress<ID>) {
-        let hold = press.hold ?? press.handle.point.begin()
-        let isOwned = hold.isCurrent(for: handle.point) && self.press === press && (press.hold != nil || domains.begin(press.terms.mapping, for: press.source))
-        press.hold = isOwned ? hold : nil
-        isOwned ? hold.set(value) : hold.end(reverting: true)
+        let accepted = self.press === press && (press.hold != nil || domains.begin(press.terms.mapping, for: press.source))
+        let hold = accepted ? press.hold ?? press.handle.point.claim() : nil
+        switch hold {
+        case let hold? where self.press === press && hold.isCurrent(for: handle.point):
+            press.hold = hold
+            hold.set(value)
+        default:
+            domains.end(press.source)
+            hold?.end(reverting: true)
+            hand = self.press === press ? nil : hand
+        }
     }
 
     private func scroll(_ delivery: WheelDelivery) -> Bool {
@@ -364,9 +375,21 @@ private struct ChartGrip<ID: Hashable & Sendable>: View {
     }
 
     private func reset() {
-        (hand, selection) = (nil, handle.id)
-        onClick(handle.id, .option, 1)
+        switch offer {
+        case .some where hand?.isDown != true:
+            (hand, selection) = (nil, handle.id)
+            onClick(handle.id, .option, 1)
+        default: ()
+        }
     }
+}
+
+private struct ChartEditor<Value: Equatable>: ViewModifier {
+    @Edited var value: Value
+    let handle: @MainActor (EditSession<Value>) -> ChartHandle<Int>
+    let onClick: @MainActor (EventModifiers, Int) -> Void
+
+    func body(content: Content) -> some View { content.modifier(ChartHandles(handles: [handle($value)]) { _, modifiers, count in onClick(modifiers, count) }) }
 }
 
 private struct ChartHandles<ID: Hashable & Sendable>: ViewModifier {
@@ -411,15 +434,14 @@ extension EnvironmentValues { @Entry var chartDomains: ChartDomains? }
 
 extension View {
     @MainActor public func chartHandle(
-        editing point: EditSession<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, reset: Text? = nil, onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }
-    ) -> some View { modifier(ChartHandles(handles: [ChartHandle(id: 0, point: point, x: x, y: y, reset: reset)]) { _, modifiers, count in onClick(modifiers, count) }) }
+        editing point: some EditSource<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, reset: Text? = nil, onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }
+    ) -> some View { modifier(ChartEditor(value: Edited(point), handle: { ChartHandle(id: 0, point: $0, x: x, y: y, reset: reset) }, onClick: onClick)) }
 
     @MainActor public func chartHandle(
-        editing value: EditSession<Double>, axis: AdjustableAxis, along edge: Edge, conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 }),
-        reset: Text? = nil, onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }
-    ) -> some View {
-        modifier(ChartHandles(handles: [ChartHandle(id: 0, value: value, axis: axis, along: edge, conversion: conversion, reset: reset)]) { _, modifiers, count in onClick(modifiers, count) })
-    }
+        editing value: some EditSource<Double>, axis: AdjustableAxis, along edge: Edge,
+        conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 }), reset: Text? = nil,
+        onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }
+    ) -> some View { modifier(ChartEditor(value: Edited(value), handle: { ChartHandle(id: 0, value: $0, axis: axis, along: edge, conversion: conversion, reset: reset) }, onClick: onClick)) }
 
     @MainActor package func chartHandles<Handles: RandomAccessCollection>(
         _ handles: Handles, selection: Binding<Handles.Element.ID?>, hovered: Binding<Handles.Element.ID?>,

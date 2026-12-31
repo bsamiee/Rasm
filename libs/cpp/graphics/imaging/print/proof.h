@@ -114,7 +114,7 @@ static_assert(imaging_print_role_followed < 64U);
 
 [[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions, relief or any plane of the sheet where the caller asks for it, and goes on from any the caller "
                          "holds. The bare sheet with its places and stains needs no plates") size_t
-imaging_print_plan(const imaging_print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_print_plan(const imaging_print_proof* proof, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

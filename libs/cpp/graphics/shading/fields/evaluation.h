@@ -3,8 +3,6 @@
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 
-#include "field.h"
-
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/fields/paths.h"
@@ -12,6 +10,7 @@
 #include "graphics/shading/fields/shapes.h"
 
 #include "control.h"
+#include "field.h"
 #include "noise.h"
 #include "scatter.h"
 #include "section.h"
@@ -238,7 +237,7 @@ struct Field_answers {
             const Field_answer row = rows[index];
             const uint at = row.offset - place;
             const auto stored = [&] { field_control{.lanes = row.lanes, .offset = at, .scalar = row.scalar}.store(row.level, reinterpret_cast<thread uchar*>(&driven)); };
-            at < sizeof(Record) ? stored() : void();
+            at < sizeof(Record) && row.lanes * parameter_scalar_size(row.scalar) <= sizeof(Record) - at ? stored() : void();
         });
         return driven;
     }
@@ -310,7 +309,8 @@ template <typename Record, typename Host, typename... Type>
                 const field_control control = row.control(first);
                 control.store(answer(control), bytes);
             };
-            field_reach(row.reach) == reach&& row.offset - first < sizeof(Record) ? stored() : void();
+            const uint offset = row.offset - first;
+            field_reach(row.reach) == reach && offset < sizeof(Record) && row.lanes * parameter_scalar_size(parameter_scalar(row.scalar)) <= sizeof(Record) - offset ? stored() : void();
         });
     };
     const device field_chain_header* const head = static_cast<const device field_chain_header*>(chain);

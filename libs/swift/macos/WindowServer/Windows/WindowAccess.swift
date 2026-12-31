@@ -56,6 +56,7 @@ struct WindowAccess: Sendable {
         pid: pid_t, priority: AccessibilityClient.Priority = .high, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil,
         operation: @escaping @Sendable () throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
+        try WindowServerError.require(timeout.map { $0 >= .zero } != false, .accessibility(.init(.illegalArgument)))
         let start = currentInstant()
         let worker = try target == nil ? workers?(pid) : nil
         let outcome: Result<Value, WindowServerError>
@@ -105,13 +106,7 @@ struct WindowAccess: Sendable {
         }
 
         return Self(
-            frame: { id, pid throws(WindowServerError) in
-                try access(id, pid) { window, _ throws(AccessibilityError) in
-                    let read = try window.attributes([.position, .size]).answered()
-                    let (position, size) = try (read.value(.position)?.point, read.value(.size)?.size)
-                    return position.flatMap { position in size.map { CGRect(origin: position, size: $0) } }
-                }.flatMap(\.self)
-            },
+            frame: { id, pid throws(WindowServerError) in try access(id, pid) { window, _ throws(AccessibilityError) in try window.frame }.flatMap(\.self) },
             isSettable: { attribute, id, pid throws(WindowServerError) in
                 try WindowServerError.require(access(id, pid) { window, _ throws(AccessibilityError) in try window.isSettable(attribute) }, or: .absent)
             },
@@ -140,11 +135,11 @@ struct WindowAccess: Sendable {
 final class WindowProcesses: Sendable {
     private struct State {
         var active: [ObjectIdentifier: (windows: ProcessWindows, unsubscribe: @Sendable () -> Void)]? = [:]
-        var retiring: [ProcessWindows] = []
+        var retiring: [Deferred<Void, Never>] = []
 
         mutating func retire(_ key: ObjectIdentifier) -> ProcessWindows? {
             let windows = active?.removeValue(forKey: key)?.windows
-            retiring = retiring.filter { !$0.retired.isResolved } + [windows].compactMap(\.self)
+            retiring = retiring.filter { !$0.isResolved } + [windows?.retired].compactMap(\.self)
             return windows
         }
     }
@@ -162,7 +157,8 @@ final class WindowProcesses: Sendable {
             switch try held.active.required(or: .cancelled)[key] {
             case let registered?: return registered.windows
             case nil:
-                let windows = ProcessWindows(process: try worker.identity.required(or: .noSuchProcess), worker: worker, policy: policy)
+                try AccessibilityError.require(worker.identity != nil, .noSuchProcess)
+                let windows = ProcessWindows(worker: worker, policy: policy)
                 let join: @Sendable () async -> Void = { [retired = windows.retired] in _ = await retired.wait() }
                 held.active?[key] = (windows, try worker.onClose(joining: join) { [weak self] _ in self?.state.withLock { $0.retire(key) }?.retire() })
                 return windows
@@ -176,6 +172,6 @@ final class WindowProcesses: Sendable {
             unsubscribe()
             windows.retire()
         }
-        await (active.values.map(\.windows) + retiring).async.forEach { _ = await $0.retired.wait() }
+        await (active.values.map(\.windows.retired) + retiring).async.forEach { _ = await $0.wait() }
     }
 }

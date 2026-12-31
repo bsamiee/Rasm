@@ -15,10 +15,10 @@ private struct FindCommand: ViewModifier {
     @State private var responder = FindResponder()
 
     func body(content: Content) -> some View {
-        content.onKeyPress("f", phases: .down) { press in
+        content.onFieldKey(["f"], phases: .down) { press in
             let find = press.heldModifiers == .command ? perform : nil
             find?()
-            return find == nil ? .ignored : .handled
+            return find != nil
         }.supplementalCommandTarget { [responder, perform] action, sender in
             let isFind = action == #selector(FindResponder.performTextFinderAction(_:)) && (sender as? any NSValidatedUserInterfaceItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue
             responder.perform = perform

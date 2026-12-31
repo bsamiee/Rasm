@@ -88,7 +88,7 @@ public struct SymbolCatalog: Sendable {
                 return scripts.contains(String(name[name.index(after: dot)...])) && names.contains(base) ? (name, base) : nil
             }
         }
-        let bases = Dictionary(variants.map { variant in (variant.name, variant.base) }, uniquingKeysWith: { first, _ in first })
+        let bases = Dictionary(uniqueKeysWithValues: variants.map { variant in (variant.name, variant.base) })
         let drawn = Dictionary(grouping: variants, by: \.base).mapValues { group in group.map(\.name) }
         let former = Dictionary(grouping: lists.aliases) { alias in bases[alias.value] ?? alias.value }.mapValues { group in group.map(\.key).sorted() }
         let symbols: [Symbol] = order.lazy.filter { name in bases[name] == nil }.map { (name: String) -> Symbol in
@@ -102,14 +102,14 @@ public struct SymbolCatalog: Sendable {
         }
         let memberships: [(category: String, symbol: String)] = symbols.flatMap { symbol in symbol.categories.map { category in (category, symbol.id) } }
         let members = Dictionary(grouping: memberships, by: \.category)
-        self.symbols = IdentifiedArray(symbols, uniquingIDsWith: { first, _ in first })
+        self.symbols = IdentifiedArray(uniqueElements: symbols)
         categories = IdentifiedArray(
             lists.subjects.compactMap { (subject: Lists.Subject) -> Category? in
                 members[subject.key].map { group in Category(id: subject.key, icon: SystemSymbol(subject.icon), symbols: group.map(\.symbol)) }
             }, uniquingIDsWith: { first, _ in first })
         let released: [Release] = lists.availability.releases.map { release in Release(id: release.key, platforms: release.value) }
         let ordered = released.sorted { (first: Release, second: Release) -> Bool in first.id.compare(second.id, options: .numeric) == .orderedAscending }
-        releases = IdentifiedArray(ordered, uniquingIDsWith: { first, _ in first })
+        releases = IdentifiedArray(uniqueElements: ordered)
         current = lists.aliases.mapValues { name in bases[name] ?? name }.merging(bases) { alias, _ in alias }
     }
 

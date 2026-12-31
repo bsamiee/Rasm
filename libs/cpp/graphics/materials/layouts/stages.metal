@@ -2,6 +2,7 @@
 #include "graphics/materials/forming.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
 
 #include "joints.h"
 #include "unit_finish.h"
@@ -117,20 +118,16 @@ struct Unit_rows {
     auto outlines_listed(const Unit_module& grid) const -> void;
     auto zones_listed(const Unit_module& grid) const -> void;
 
-    MEANING("Tells the host, which reads this before any other number, that the list leaves something out") auto fail() const -> void {
-        metal::atomic_store_explicit(&totals[3], 1U, metal::memory_order_relaxed);
-    }
-
-    MEANING("First of so many numbers of a count. One claim at least passes the end of a count that wraps, and that one fails") auto claimed(const uint count, const ulong wanted) const -> uint {
-        const uint first = metal::atomic_fetch_add_explicit(&totals[count], uint(wanted), metal::memory_order_relaxed);
-        wanted > ~0U - first ? fail() : void();
-        return first;
+    auto fail(const uint reason = 1U) const -> void {
+        metal::atomic_fetch_or_explicit(&totals[3], reason, metal::memory_order_relaxed);
     }
 
     template <typename Corner>
     auto write(const material_set_unit& unit, const material_unit_seat& seat, const uint count, const Corner& corner) const -> void {
-        const uint at = claimed(0U, 1UL);
-        const uint first = claimed(1U, count);
+        const uint2 row = reserved(totals[0], 1UL, ~0U);
+        const uint2 outline = reserved(totals[1], count, ~0U);
+        const uint at = row.x;
+        const uint first = outline.x;
         const auto store = [&] {
             units[at] = with<&material_set_unit::first_corner, &material_set_unit::corner_count, &material_set_unit::region>(unit, first, count, search.region);
             each(Steps<most_unit_corners>(count), [&](const uint index) { vertices[first + index] = corner(index); });
@@ -142,12 +139,14 @@ struct Unit_rows {
                     return held + ulong(side_steps(vertices[first + index], vertices[first + next], step));
                 };
                 const ulong points = metal::isfinite(step) ? fold(Steps<most_unit_corners>(count), 0UL, measured) : ulong(count);
-                seats[at] = with<&material_unit_seat::first, &material_unit_seat::step>(seat, claimed(2U, points), step);
+                const uint2 placed = reserved(totals[2], points, ~0U);
+                placed.y != 0U ? fail(placed.y) : void(seats[at] = with<&material_unit_seat::first, &material_unit_seat::step>(seat, placed.x, step));
             };
             search.state == material_unit_state_laid ? seated() : void();
         };
         const bool fits = at < search.unit_capacity && first <= search.corner_capacity && count <= search.corner_capacity - first;
-        fits ? store() : void();
+        const uint failure = row.y | outline.y;
+        failure != 0U ? fail(failure) : fits ? store() : void();
     }
 
     MEANING("Writes a unit by its corners, those past its own the line that trims it, each side of its own facing one joint") template <typename Corner>

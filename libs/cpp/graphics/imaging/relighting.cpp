@@ -8,7 +8,6 @@
 #include <iterator>
 #include <numbers>
 #include <ranges>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
@@ -54,7 +53,7 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
         supplies(request, imaging_relighting_role_scene, "scene"),
         supplies(request, imaging_relighting_role_depth, "depth"),
         within("present.taps", scene.present.taps, asked ? 1.0 : 0.0, imaging_relighting_most_taps),
-        within("relighting.lamps", scene.relighting.lamps, 0.0, scene.lamps != nullptr ? double{shading_most_lamps} : 0.0))
+        scheduling::direct_lamps("relighting.lamps", scene.lamps, scene.relighting.lamps, shading_most_lamps, &imaging_relighting_lamp::light))
         .transform([&] {
             Plan plan{request, imaging_relighting_role_picture};
             const auto picture = plan.supplied(imaging_relighting_role_scene);
@@ -62,10 +61,10 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
             const auto albedo = plan.supplied(imaging_relighting_role_albedo);
             const auto bounced = plan.supplied(imaging_relighting_role_bounced);
             const auto shines = [](const imaging_relighting_lamp& lamp) static { return simd_any(shading::unpacked(lamp.light.radiance) > 0.0F); };
-            const auto lamps = data::outcomes::borrowed(scene.lamps, scene.relighting.lamps) | std::views::filter(shines) | std::ranges::to<std::vector>();
+            auto lamps = data::outcomes::borrowed(scene.lamps, scene.relighting.lamps) | std::views::filter(shines);
             auto lighting = scene.relighting;
-            lighting.lamps = static_cast<std::uint32_t>(lamps.size());
-            const bool illuminates = !lamps.empty() || (lighting.bounce > 0.0F && bounced != Resource::none);
+            lighting.lamps = static_cast<std::uint32_t>(std::ranges::distance(lamps));
+            const bool illuminates = lighting.lamps != 0U || (lighting.bounce > 0.0F && bounced != Resource::none);
             const bool reads = lighting.retained < 1.0F || (illuminates && albedo == Resource::none);
             const bool estimates = (asked || reads) && scene.present.taps > 0U && !given;
             const auto light = estimates ? estimated(plan, scene, picture, depth) : plan.supplied(imaging_relighting_role_light);
@@ -80,7 +79,7 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
                             plan.supplied(imaging_relighting_role_hidden),
                             plan.supplied(imaging_relighting_role_open),
                             bounced},
-                    .records = {Record{lighting, lamps}}});
+                    .records = {Record{lighting, std::views::counted(lamps.begin(), lighting.lamps)}}});
             return plan;
         });
 }
@@ -106,11 +105,11 @@ auto planned(const imaging_rig_picture& picture, const scheduling_request& reque
     auto active = std::views::concat(std::views::indices(own), std::views::single(own))
                   | std::views::transform([&](std::uint32_t index) { return shading_light_rig_lamp_at(picture.rig, picture.daylight, index); })
                   | std::views::filter([](const shading_light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); });
-    const auto counted = [&] {
+    const auto measured = [&] {
         const auto count = std::ranges::distance(active);
         return within("rig.lamps", count, 0U, imaging_rig_most_glows).transform([&] { return static_cast<std::uint32_t>(count); });
     };
-    return sized(request).and_then([&] { return within("rig.lamps", own, 0U, picture.rig->lamps.first != nullptr ? own : 0U); }).and_then(counted).transform([&](std::uint32_t count) {
+    return every(sized(request), scheduling::counted("rig.lamps", own, picture.rig->lamps.first != nullptr, own)).and_then(measured).transform([&](std::uint32_t count) {
         auto rig = *picture.rig;
         rig.lamps = {.count = count};
         rig.cards = {};
@@ -119,7 +118,8 @@ auto planned(const imaging_rig_picture& picture, const scheduling_request& reque
         rig.sky.gel.color = shading_gel_color(rig.sky.temperature, rig.sky.gel);
         rig.rim.gel.color = shading_gel_color(0.0F, rig.rim.gel);
         Plan plan{request, imaging_relighting_role_picture};
-        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture()), {.records = {Record{rig, active | std::views::transform(glow_of)}}});
+        const auto glows = std::views::counted(active.begin(), count) | std::views::transform(glow_of);
+        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture()), {.records = {Record{rig, glows}}});
         return plan;
     });
 }

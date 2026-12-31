@@ -48,6 +48,6 @@ private let ribbons = lines.indices.map { line -> vector_ribbon in
             let isCovered = lines.contains { line in abs(center.y - line.height) < 2 && (line.from..<line.to).contains(center.x) }
             return isCovered ? SIMD4(1, 0, 0, 1) : .zero
         }
-        #expect(try target.raster(.rgba16).snapped(to: expected, within: 0.01) == expected)
+        try target.raster(.rgba16).expect(matches: expected, within: 0.01)
     }
 }

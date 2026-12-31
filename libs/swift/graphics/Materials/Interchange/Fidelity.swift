@@ -3,6 +3,7 @@ internal import Files
 internal import Foundation
 public import MaterialsLayout
 internal import OrderedCollections
+internal import ParametersLayout
 internal import Rendering
 internal import ShadingLayout
 internal import simd
@@ -74,7 +75,7 @@ struct MaterialFindings: Sendable {
     init(_ measure: material_measure, over domain: MaterialProgram.Domain, in library: MaterialLibrary) throws(RenderingError) {
         try RenderingError.require(measure.most.coverage > 0, .requiredInput)
         (self.library, self.measure, isPartial) = (library, measure, domain.isPartial)
-        try stored.forEach { channel throws(RenderingError) in
+        try library.stored.forEach { channel throws(RenderingError) in
             try channel.components.enumerated().forEach { lane, component throws(RenderingError) in
                 try RenderingError.require(
                     measure.least[component] <= measure.most[component], .invalid, at: "\(channel.exchange).\(lane)", stating: "\(channel.exchange) was measured with bounds out of order")
@@ -82,11 +83,12 @@ struct MaterialFindings: Sendable {
         }
     }
 
-    var stored: [MaterialLibrary.Channel] { library.channels.values.filter(\.isStored).sorted { one, other in one.property.rawValue < other.property.rawValue } }
-    var mattering: [MaterialLibrary.Channel] { stored.filter(matters) }
-    var independent: [MaterialLibrary.Channel] { stored.filter { channel in !stored.contains { other in other.components != channel.components && other.components.contains(channel.components) } } }
+    var mattering: [MaterialLibrary.Channel] { library.stored.filter(matters) }
 
-    func range(at component: Int) -> ClosedRange<Float> { measure.least[component]...measure.most[component] }
+    func range(at component: Int) -> ClosedRange<Float> {
+        let least = isCut && component == Int(material_property.coverage.rawValue) ? 0 : measure.least[component]
+        return least...measure.most[component]
+    }
     func range(_ property: material_property, lane: Int = 0) -> ClosedRange<Float> { range(at: Int(property.rawValue) + lane) }
 
     func constant(at component: Int) -> Float? {
@@ -105,8 +107,8 @@ struct MaterialFindings: Sendable {
     }
 
     func lanes(in rows: UInt64) -> [material_lane] {
-        let read = isPartial && rows != 0 ? rows | library.rows(of: [.coverage]) : rows
-        return independent.filter { channel in channel.rows & read != 0 }.flatMap { channel in
+        let read = isPartial && rows != 0 ? rows | material_property.coverage.rows : rows
+        return library.independent.filter { channel in channel.property.rows & read != 0 }.flatMap { channel in
             channel.components.enumerated().filter { _, component in constant(at: component) == nil || isPartial && channel.property == .coverage }.map { lane, _ in
                 material_lane(property: channel.property, lane: UInt32(lane), least: 0, most: 0)
             }
@@ -132,7 +134,6 @@ struct MaterialFindings: Sendable {
         let isStated = channel.components.enumerated().contains { lane, component in constant(at: component) != channel.unformed[lane] }
         return switch channel.property {
         case .coat_height: seen.contains(.covered)
-        case .coverage: isCut || isStated
         case let property: reaches(property) && (isStated || library.weights[property]?.isAlways == true)
         }
     }
@@ -226,17 +227,22 @@ struct Interchange: Decodable {
 }
 
 struct Listing {
-    let url: URL
+    let place: String
     let text: Data
     let interchange: Interchange
 
-    init(contentsOf url: URL) throws(RenderingError) {
-        text = try [url].withSecurityScope { () throws(RenderingError) in try RenderingError.bridging(as: { .libraryNotFound(url, $0) }) { try Data(contentsOf: url) } }
-        try RenderingError.require(!text.isEmpty, .malformed, at: url.path(percentEncoded: false), stating: "The listing is empty")
+    init(_ source: MaterialLibrary.Source, at index: Int) throws(RenderingError) {
+        (place, text) =
+            switch source {
+            case .bytes(let data): ("shaders[\(index)].listing", data)
+            case .file(let url):
+                (
+                    url.path(percentEncoded: false),
+                    try [url].withSecurityScope { () throws(RenderingError) in try RenderingError.bridging(as: { error in .libraryNotFound(url, error) }, { try Data(contentsOf: url) }) }
+                )
+            }
         interchange = try RenderingError.bridging(
-            as: { error in .refused(.init(.malformed, at: url.path(percentEncoded: false), stating: error.localizedDescription)) }, { [text] in try JSONDecoder().decode(Interchange.self, from: text) }
-        )
-        self.url = url
+            as: { [place] error in .refused(.init(.malformed, at: place, stating: "\(error)")) }, { [text] in try JSONDecoder().decode(Interchange.self, from: text) })
     }
 }
 
@@ -285,25 +291,23 @@ extension [Listing] {
 
     func channels() throws(RenderingError) -> OrderedDictionary<String, MaterialLibrary.Channel> {
         let named = try merged("channels", ordered: { listed in (listed.channels ?? []).map { channel in (key: channel.name, value: channel) } })
-        func rows(of name: String, within reading: [String]) throws(RenderingError) -> UInt64 {
-            let place = "channels.\(reading.last ?? name)"
-            let channel = try RenderingError.require(named[name], or: .refused(.init(.unknown, at: place, stating: "\(place) reads \(name), which no channel states")))
-            try RenderingError.require(!reading.contains(name), .circular, at: place, stating: "\(place) reads itself")
-            return try channel.derived
-                ? channel.sources.map { source throws(RenderingError) in try rows(of: source, within: reading + [name]) }.reduce(0, |)
-                : 1 << (UInt64(channel.property) / UInt64(SIMD4<Float>.scalarCount))
+        let channels = try named.elements.map { name, channel throws(RenderingError) in
+            try channel.sources.forEach { source throws(RenderingError) in
+                let place = "channels.\(name)"
+                let input = try RenderingError.require(named[source], or: .refused(.init(.unknown, at: place, stating: "\(place) reads \(source), which no channel states")))
+                try RenderingError.require(!input.derived, .invalid, at: place, stating: "\(place) needs a stored channel as its source")
+            }
+            return (name, try MaterialLibrary.Channel(channel))
         }
-        let channels = try named.elements.map { name, channel throws(RenderingError) in (name, try MaterialLibrary.Channel(channel, rows: rows(of: name, within: []))) }
         return OrderedDictionary(uniqueKeysWithValues: channels)
     }
 
     private func merged<Row: Equatable>(_ section: String, ordered rows: (Interchange) -> [(key: String, value: Row)]) throws(RenderingError) -> OrderedDictionary<String, Row> {
-        let stated = flatMap { listing in rows(listing.interchange).map { name, row in (name: name, row: row, url: listing.url) } }
+        let stated = flatMap { listing in rows(listing.interchange).map { name, row in (name: name, row: row, place: listing.place) } }
         let merged = OrderedDictionary(stated.map { row in (row.name, row) }) { first, _ in first }
         try stated.forEach { row throws(RenderingError) in
             let first = merged[row.name] ?? row
-            let files = [first.url, row.url].map { url in url.path(percentEncoded: false) }
-            try RenderingError.require(first.row == row.row, .repeated, at: "\(section).\(row.name)", stating: "\(files[0]) and \(files[1]) state different values")
+            try RenderingError.require(first.row == row.row, .repeated, at: "\(section).\(row.name)", stating: "\(first.place) and \(row.place) state different values")
         }
         return merged.mapValues(\.row)
     }
@@ -326,17 +330,20 @@ extension OrderedDictionary<String, MaterialLibrary.Channel> {
 }
 
 extension MaterialLibrary.Channel {
-    fileprivate init(_ listed: Interchange.Channel, rows: UInt64) throws(RenderingError) {
+    fileprivate init(_ listed: Interchange.Channel) throws(RenderingError) {
         let (least, most) = (listed.least ?? -.greatestFiniteMagnitude, listed.most ?? .greatestFiniteMagnitude)
         let place = "channels.\(listed.name)"
-        try RenderingError.require(least <= most, .invalid, at: place, stating: "\(listed.name) lists bounds out of order")
+        unit = try parameter_unit(listed.unit, at: place)
         property = try RenderingError.require(material_property(rawValue: listed.property), or: .refused(.init(.unknown, at: place, stating: "\(listed.name) has no property \(listed.property)")))
-        (self.listed, self.rows, limits) = (listed, rows, least...most)
+        let stored = Int(property.rawValue) < Int(material_texel_rows) * SIMD4<Float>.scalarCount
+        try RenderingError.require(
+            listed.lanes == Int(property.lanes) && property.lanes > 0 && listed.derived != stored, .invalid, at: place, stating: "\(listed.name) disagrees with the texel layout")
+        try RenderingError.require(least <= most, .invalid, at: place, stating: "\(listed.name) lists bounds out of order")
+        (self.listed, limits) = (listed, least...most)
         unformed = SIMD4(listed.unformed.prefix(4) + repeatElement(0, count: 4 - min(4, listed.unformed.count)))
     }
 
     var isStored: Bool { !listed.derived }
-    var isIdentity: Bool { listed.transform == "identity" }
     var isBounded: Bool { limits.lowerBound > -.greatestFiniteMagnitude && limits.upperBound < .greatestFiniteMagnitude }
     var components: Range<Int> { Int(listed.property)..<(Int(listed.property) + listed.lanes) }
 }

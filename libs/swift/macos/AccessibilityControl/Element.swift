@@ -81,7 +81,7 @@ internal import System
                 case .success(nil), .failure(.notOpen), .failure(.unanswered): true
                 default: false
                 }
-            let hasTime = timeout == .zero || client.currentInstant() < start.advanced(by: timeout)
+            let hasTime = ProcessRequests.deadline(after: timeout, startingAt: start).map { client.currentInstant() < $0 } ?? true
             return try await fallingBackToSystem && process != nil && isMiss && hasTime ? systemHit() : own.get()
         } catch { throw error.located(file: file, line: line) }
     }
@@ -92,9 +92,13 @@ internal import System
         priority: AccessibilityClient.Priority = .medium, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil, startingAt start: ContinuousClock.Instant? = nil,
         _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
     ) async throws(AccessibilityError) -> Value {
-        let options = RequestOptions(
-            priority: priority, ignoresCircuit: ignoringCircuit, call: call, timeout: requestTimeout(limitedTo: timeout), start: start ?? client.currentInstant(), target: AXElementHandle(element),
-            owner: owner)
+        let start = start ?? client.currentInstant()
+        let interval = requestTimeout(limitedTo: timeout)
+        let end = ProcessRequests.deadline(after: interval, startingAt: start)
+        try client.requireOpen()
+        try AccessibilityError.require(interval >= .zero, .init(.illegalArgument))
+        try AccessibilityError.require(end.map { client.currentInstant() < $0 } ?? true, .system(.timedOut))
+        let options = RequestOptions(priority: priority, ignoresCircuit: ignoringCircuit, call: call, timeout: interval, start: start, target: AXElementHandle(element), owner: owner)
         return try await client.worker(for: process).perform(options) { [element] () throws(AccessibilityError) in try operation(element) }
     }
 

@@ -1,4 +1,3 @@
-internal import Containers
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -160,10 +159,15 @@ extension effect_placement {
     }
 }
 
-extension FieldPicture {
+protocol EffectInput {
+    var drivers: EffectDriver { get }
+    var authoredColors: [EffectColor] { get }
+}
+
+extension FieldPicture: EffectInput {
     var authoredColors: [EffectColor] {
         switch source {
-        case .made(let reading as FieldReading): (reading.source as? any Effect)?.authoredColors ?? []
+        case .made(let reading as FieldReading): reading.source.authoredColors
         case .made(let effect as any Effect): effect.authoredColors
         case .content, .texture, .file, .image, .made: []
         }
@@ -180,8 +184,18 @@ extension FieldPicture {
     public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
 
     func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
-        try frame.grids.flatMap { _ throws(RenderingError) in try numbers(in: frame, within: 1 << 14) }.map { held in
-            (texels: unsafe held.texels.withUnsafeBytes { bytes in unsafe Array(bytes.bindMemory(to: SIMD4<Float>.self)) }, columns: held.width)
+        let most = 1 << 14
+        switch (source, frame.grids) {
+        case (.made(let reading as FieldReading), let grids?):
+            let grid = try grids.grid(of: reading, in: frame, within: most)
+            return (grid.texels, grid.width)
+        case (_, .some):
+            return try numbers(within: most).map { held in
+                let stride = MemoryLayout<SIMD4<Float>>.stride
+                let samples = held.texels.withUnsafeBytes { bytes in (0..<(bytes.count / stride)).map { index in unsafe bytes.loadUnaligned(fromByteOffset: index * stride, as: SIMD4<Float>.self) } }
+                return (samples, held.width)
+            }
+        case (_, nil): return nil
         }
     }
 
@@ -189,14 +203,18 @@ extension FieldPicture {
         switch (source, frame.grids) {
         case (.made(let reading as FieldReading), let grids?):
             let grid = try grids.grid(of: reading, in: frame, within: most)
-            return (grid.texels, grid.width, grid.height)
+            return (Data(grid.texels.span.bytes), grid.width, grid.height)
         case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: most)
         }
     }
 }
 
-extension Sequence<FieldPicture> {
+extension Sequence where Element: EffectInput {
+    var authoredColors: [EffectColor] { flatMap(\.authoredColors) }
     var drivers: EffectDriver { EffectDriver(map(\.drivers)) }
+}
+
+extension Sequence<FieldPicture> {
     var readsContent: Bool { contains { picture in picture.source == .content } }
 }
 
@@ -224,7 +242,7 @@ extension MTLTexture {
 extension MTLPixelFormat {
     fileprivate var laid: Self? {
         get throws(RenderingError) {
-            switch imaging_pixel_layout(format: self, options: []).sampled {
+            switch layout.sampled {
             case .uint: nil
             case .float: self == .r32Float || self == .depth32Float ? .r32Float : working
             default: throw .unmet(.pixelFormat(.r32Float))
@@ -350,7 +368,7 @@ extension PassGraph {
     private mutating func integers(of picture: FieldPicture?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
         try texture(of: picture?.holding(.data), over: textures, in: frame).map { held throws(RenderingError) in
             try RenderingError.requireCompatible([held], textures.destination)
-            try RenderingError.require(imaging_pixel_layout(format: held.pixelFormat, options: []).sampled == .uint, .pixelFormat(.r32Uint))
+            try RenderingError.require(held.pixelFormat.layout.sampled == .uint, .pixelFormat(.r32Uint))
             return held
         }
     }

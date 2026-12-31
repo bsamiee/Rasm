@@ -10,21 +10,24 @@ internal import struct os.OSSignposter
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class SignpostTracer: Tracer {
-    struct Span: Tracing.Span {
+    final class Span: Tracing.Span {
+        private let ended = Atomic(false)
         let span: any Tracing.Span
         let intervals: (points: (signposter: OSSignposter, state: OSSignpostIntervalState), metrics: (signposter: OSSignposter, state: OSSignpostIntervalState))?
 
+        init(span: any Tracing.Span, intervals: ((OSSignposter, OSSignpostIntervalState), (OSSignposter, OSSignpostIntervalState))?) { (self.span, self.intervals) = (span, intervals) }
+
         var context: InstrumentationContext { span.context }
-        var isRecording: Bool { span.isRecording }
+        var isRecording: Bool { !ended.load(ordering: .acquiring) && span.isRecording }
 
         var operationName: String {
             get { span.operationName }
-            nonmutating set { span.operationName = newValue }
+            set { span.operationName = newValue }
         }
 
         var attributes: SpanAttributes {
             get { span.attributes }
-            nonmutating set { span.attributes = newValue }
+            set { span.attributes = newValue }
         }
 
         func setStatus(_ status: SpanStatus) { span.setStatus(status) }
@@ -36,13 +39,14 @@ final class SignpostTracer: Tracer {
         }
 
         func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
+            let active = ended.exchange(true, ordering: .acquiringAndReleasing) ? nil : span
             switch intervals {
-            case (let points, let metrics)?:
+            case (let points, let metrics)? where active != nil:
                 points.signposter.endInterval("span", points.state)
                 metrics.signposter.endInterval("span", metrics.state)
-            case nil: break
+            default: break
             }
-            span.end(at: instant())
+            active?.end(at: instant())
         }
     }
 

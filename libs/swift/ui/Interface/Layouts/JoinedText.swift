@@ -12,8 +12,8 @@ public struct JoinedText: View {
 
     private let text: Text
 
-    public init(_ parts: [Text], separator: String = "·") {
-        let mark = Text(verbatim: "\u{00A0}\(separator) ").customAttribute(Separator())
+    public init(_ parts: some Collection<Text>, separator: String = "\u{00A0}· ") {
+        let mark = Text(verbatim: separator).customAttribute(Separator())
         text = parts.dropFirst().reduce(parts.first ?? Text(verbatim: "")) { joined, part in Text("\(joined)\(mark)\(part)") }
     }
 

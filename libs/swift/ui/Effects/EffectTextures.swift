@@ -104,7 +104,7 @@ extension FieldPicture {
 }
 
 extension MTLPixelFormat {
-    var hasAlpha: Bool { imaging_pixel_layout(format: self, options: []).has_alpha }
+    var hasAlpha: Bool { layout.has_alpha }
 
     var working: Self {
         switch self {

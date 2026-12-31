@@ -65,7 +65,8 @@ public struct Grade: DrawnEffect {
 
     public init(_ steps: [ColorStep]) {
         let recipe = Recipe(steps)
-        (self.steps, drivers, authoredColors) = (.stated(recipe), EffectDriver((recipe.records.success ?? []).map(\.drivers)), [])
+        let records = recipe.records.success ?? []
+        (self.steps, drivers, authoredColors) = (.stated(recipe), records.drivers, records.authoredColors)
     }
 
     public init<Value: Hashable & Sendable>(

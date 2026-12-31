@@ -58,18 +58,3 @@ public import System
 
     public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.localPath) { try ifPresent(read) } }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Result where Success: ~Copyable {
-    @_disfavoredOverload consuming func joined(with cleanup: FileError?) throws(any Error) -> Success {
-        switch cleanup {
-        case nil: return try get()
-        case let cleanup?:
-            switch consume self {
-            case .success: throw cleanup
-            case .failure(let failure): throw FileError(failure).adding([cleanup])
-            }
-        }
-    }
-}

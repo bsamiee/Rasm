@@ -194,7 +194,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_role : uin
 } imaging_jpeg_role;
 
 typedef struct imaging_jpeg_history {
-    const imaging_jpeg_copy* _Nullable copies MEANING("Saves in the order they were made, each of the one before");
+    const imaging_jpeg_copy* _Nullable COUNTED_BY(copy_count) copies MEANING("Saves in the order they were made, each of the one before");
     size_t copy_count;
     shading_color_pixel pixels MEANING("How the picture given and the one saved hold color. A file holds display values from 0 to 1, whatever it is handed");
 } imaging_jpeg_history;
@@ -237,13 +237,11 @@ MEANING("Pictures since the last one the encoder sent whole, 0 for that one") st
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that save a picture as JPEG any number of times, each with its own tables, crop and size") size_t imaging_jpeg_plan(
-    const imaging_jpeg_history* history, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that save a picture as JPEG any number of times, each with its own tables, crop and size") size_t imaging_jpeg_plan(const imaging_jpeg_history* history, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Type of imaging_codec_measurement, for the graph of the fields a stream follows") const struct field_type* imaging_codec_measurement_type(void);
 
-[[gnu::nothrow]] MEANING("Passes that code a picture as a stream does, break the stream and show what a decoder makes of it") size_t imaging_codec_plan(
-    const imaging_codec* clip, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that code a picture as a stream does, break the stream and show what a decoder makes of it") size_t imaging_codec_plan(const imaging_codec* clip, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

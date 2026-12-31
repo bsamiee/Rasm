@@ -210,8 +210,11 @@ internal import Synchronization
     public var id: Int = 0
 
     public var drivers: EffectDriver {
-        let rows: [[EffectDriver]] = [sources.map(\.drivers), bodies.map(\.drivers), [numbers, around, look.record].map(\.drivers)]
-        return EffectDriver(rows.joined()).union([.clock, lamps.flatMap(\.pictures).drivers])
+        [.clock, sources.drivers, bodies.drivers, [numbers, around, look.record].drivers, lamps.flatMap(\.pictures).drivers]
+    }
+
+    public var authoredColors: [EffectColor] {
+        sources.authoredColors + bodies.authoredColors + [numbers, around, look.record].authoredColors + lamps.flatMap(\.pictures).authoredColors
     }
 
     private var numbers: AuthoredRecord {
@@ -289,8 +292,6 @@ internal import Synchronization
     }
 
     // --- [DRAWING]
-
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Fluid", into: &graph) { light, target, graph throws(RenderingError) in
@@ -376,7 +377,7 @@ internal import Synchronization
 extension Fluid {
     public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
 
-    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: parameter_unit_meter_per_second).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
+    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: .meterPerSecond).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
 
     public func pushed(by velocity: Field, within cover: Following? = nil, perSecond rate: Double = 60) -> Self {
         var push = simulation_fluid_source.plain
@@ -395,7 +396,9 @@ final class FluidActivity: Sendable {
 
     func expect(_ step: SimulationStep) { held.withLock { held in held = (step, []) } }
 
-    func answer(_ step: SimulationStep, with awake: [UInt32]) { held.withLock { held in held = held?.step == step ? (step, awake) : held } }
+    func answer(_ step: SimulationStep, with awake: @autoclosure () -> [UInt32]) {
+        held.withLock { held in held = held?.step == step ? (step, awake()) : held }
+    }
 }
 
 private struct FluidDesign: @unsafe RecordOverRows, Sendable {
@@ -429,8 +432,7 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
         let buffer = try graph.commandQueue.device.buffer(of: UInt32.self, count: count, options: .storageModeShared)
         graph.onSubmission(of: activity) { activity.expect(step) }
         graph.onCompletion {
-            let words = unsafe UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt32.self), count: count)
-            activity.answer(step, with: unsafe Array(words.dropFirst(readings)))
+            activity.answer(step, with: (try? unsafe buffer.rows(of: UInt32.self, offset: readings * MemoryLayout<UInt32>.stride, count: count - readings)) ?? [])
         }
         return buffer
     }

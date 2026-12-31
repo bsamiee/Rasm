@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { upgradeExecutor } from '@rasm/nx-swift/executors/upgrade/executor';
@@ -13,7 +14,12 @@ test('starts no more git and swift processes at once than the run has slots, and
     const manifest = (version: string) => `let package = Package(name: "App", dependencies: [${urls.map((url) => `.package(url: "${url}", from: "${version}")`).join(', ')}])\n`;
     const node = (identity: string, dependencies: readonly unknown[]) => ({ identity, version: '1.0.0', path: root, dependencies });
     const log = join(root, 'processes.txt');
-    const countedAnswer = (answer: string) => `echo + >> '${log}'\nsleep 0.1\n${answer}\necho - >> '${log}'`;
+    execFileSync(...workspace.spawned('mkfifo', ['ready']));
+    const countedAnswer = (answer: string) => `echo + >> '${log}'
+exec {ready}<> '${root}/ready'
+mkdir '${root}/first' 2>/dev/null && { read -rt 5 -u "$ready" || exit 72; } || echo ready >&"$ready"
+${answer}
+echo - >> '${log}'`;
     workspace
         .write({
             'Package.swift': manifest('1.0.0'),

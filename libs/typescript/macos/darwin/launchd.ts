@@ -12,12 +12,17 @@ import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { CFBundle, launchd } = sdk.strings;
+const { _PATH_STDPATH } = sdk.strings.paths;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const InfoPlist = Schema.Struct({ identifier: Schema.String, version: Schema.String }).pipe(Schema.encodeKeys({ identifier: CFBundle.kCFBundleIdentifierKey, version: 'CFBundleShortVersionString' }));
 const IntegerFromString = Schema.FiniteFromString.check(Schema.isInt());
 const Port = Schema.Union([Schema.Int, IntegerFromString, Schema.String]);
+
 const LaunchdPlist = Schema.Struct({
     ...Struct.Record(['label', 'bundleProgram', 'program'], Schema.OptionFromOptionalKey(Schema.String)),
     programArguments: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
@@ -157,10 +162,10 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeLaunchdPlist = Schema.decodeUnknownEffect(LaunchdPlist);
 const decodeInfoPlist = Schema.decodeUnknownEffect(InfoPlist);
+const decodeLaunchdPlist = Schema.decodeUnknownEffect(LaunchdPlist);
 const decodePid = Schema.decodeEffect(IntegerFromString);
-const { _PATH_STDPATH } = sdk.strings.paths;
+
 const locate = (program: string) => (program.includes('/') ? [join('/', program)] : _PATH_STDPATH.split(':').map((folder) => join(folder, program)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -13,11 +13,12 @@ import { InterfaceSnapshot } from '#/interface/snapshot';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
 type OpenMap = Effect.Success<ReturnType<typeof open>>;
 type Storage = SqlDialect<'writes'> | SqlClient.SqlClient;
+type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
 
 const Condition = InterfaceSnapshot.fields.conditions.value;
+
 const StoredEntry = Schema.Struct({ conditions: Schema.Array(Condition), ...Schema.Natural.pipe(Schema.Array, InterfaceMap.Entry.of).fields }).pipe(
     Schema.decodeTo(Schema.toType(InterfaceMap.Entry), {
         decode: SchemaGetter.transformEffect((stored, options) => {
@@ -39,30 +40,38 @@ const StoredEntry = Schema.Struct({ conditions: Schema.Array(Condition), ...Sche
         }),
     }),
 );
+
 const applications = Table.make('applications', { bundle: Schema.String, language: Schema.String, body: Schema.fromJsonString(InterfaceMap.Application) }, { key: ['bundle', 'language'], unreadable: 'delete' });
 const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: InterfaceElement.Locator, body: Schema.fromJsonString(StoredEntry) }, { key: ['bundle', 'language', 'locator'], unreadable: 'delete' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sameEntry = Schema.toEquivalence(InterfaceMap.Entry);
+
 const read = Effect.fn('InterfaceMaps.read')(function* (bundle: string, language: string) {
     const [application, entries] = yield* Effect.annotateLogs(Effect.all([applications.get({ bundle, language }), containers.select({ bundle, language })]), { bundle, language });
     return new InterfaceMap({ application: Option.match(application, { onNone: () => InterfaceMap.empty.application, onSome: Struct.get('body') }), containers: Record.fromIterableWith(entries, ({ locator, body }) => [locator, body]) });
 });
+
 const open = Effect.fn('InterfaceMaps.open')(function* (bundle: string, language: string) {
     const [loaded, sql, services] = yield* Effect.all([read(bundle, language), SqlClient.SqlClient, Effect.context<Storage>()]);
     const state = yield* SynchronizedRef.make(loaded);
-    const modify = <A>(change: (map: InterfaceMap) => readonly [A, InterfaceMap]) =>
-        SynchronizedRef.modifyEffect(state, (map) => {
-            const [value, next] = change(map);
-            const changed = Record.filter(next.containers, (body, locator) => !Option.exists(Record.get(map.containers, locator), (prior) => sameEntry(prior, body)));
-            const rows = Record.collect(changed, (locator, body) => ({ bundle, language, locator, body }));
-            const isFirst = Record.isEmptyReadonlyRecord(map.containers) && Array.isReadonlyArrayNonEmpty(rows);
-            const writes = [...(next.application === map.application && !isFirst ? [] : [applications.upsert([{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [containers.upsert(rows)] : [])];
-            return (Array.isReadonlyArrayNonEmpty(writes) ? sql.withTransaction(Effect.all(writes)) : Effect.void).pipe(Effect.as([value, next] as const), Effect.provideContext(services));
-        });
-    return { get: SynchronizedRef.get(state), modify, update: (change: (map: InterfaceMap) => InterfaceMap) => modify((map) => [undefined, change(map)] as const) };
+    const modify = <A>(change: (map: InterfaceMap) => Effect.Effect<readonly [A, InterfaceMap]>) =>
+        SynchronizedRef.modifyEffect(
+            state,
+            Effect.fnUntraced(function* (map: InterfaceMap) {
+                const [value, next] = yield* change(map);
+                const changed = Record.filter(next.containers, (body, locator) => !Option.exists(Record.get(map.containers, locator), (prior) => sameEntry(prior, body)));
+                const rows = Record.collect(changed, (locator, body) => ({ bundle, language, locator, body }));
+                const isFirst = Record.isEmptyReadonlyRecord(map.containers) && Array.isReadonlyArrayNonEmpty(rows);
+                const writes = [...(next.application === map.application && !isFirst ? [] : [applications.upsert([{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [containers.upsert(rows)] : [])];
+                yield* Array.isReadonlyArrayNonEmpty(writes) ? sql.withTransaction(Effect.all(writes)).pipe(Effect.provideContext(services)) : Effect.void;
+                return [value, next] as const;
+            }),
+        );
+    return { get: SynchronizedRef.get(state), modify: <A>(change: (map: InterfaceMap) => readonly [A, InterfaceMap]) => modify((map) => Effect.succeed(change(map))), update: (change: (map: InterfaceMap) => Effect.Effect<InterfaceMap>) => modify((map) => Effect.map(change(map), (next) => [undefined, next] as const)) };
 });
+
 const make = Effect.fnUntraced(function* (policy?: Parameters<InterfaceMap['observe']>[2]) {
     const [client, scope, services] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => open(identifier, language) });
@@ -114,10 +123,10 @@ const make = Effect.fnUntraced(function* (policy?: Parameters<InterfaceMap['obse
 
 class InterfaceMaps extends Context.Service<InterfaceMaps>()('@rasm/macos-automation/interface/maps.node/InterfaceMaps', { make }) {
     static readonly database = Database.make({ tables: [applications, containers] });
-    static readonly layerNoDeps = (options?: Parameters<typeof make>[0]) => Layer.effect(InterfaceMaps, make(options));
-    static readonly layer = ({ folder, ...options }: { readonly folder: string } & Parameters<typeof make>[0]) => InterfaceMaps.layerNoDeps(options).pipe(Layer.provide(InterfaceMaps.database.layer(SqliteNode.layer({ filename: join(folder, 'map.sqlite') }))));
     static readonly read = read;
     static readonly open = open;
+    static readonly layerNoDeps = (options?: Parameters<typeof make>[0]) => Layer.effect(InterfaceMaps, make(options));
+    static readonly layer = ({ folder, ...options }: { readonly folder: string } & Parameters<typeof make>[0]) => InterfaceMaps.layerNoDeps(options).pipe(Layer.provide(InterfaceMaps.database.layer(SqliteNode.layer({ filename: join(folder, 'map.sqlite') }))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

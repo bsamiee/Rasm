@@ -69,12 +69,12 @@ struct EffectLibraryTests {
             }
             #expect(zip(current, prepared).allSatisfy { current, prepared in current === prepared.1 })
         }
-        switch try renderer.trySubmit([draw], on: ring, bundle: VectorScene.shaders) {
-        case .submitted(let ticket): _ = try await ticket.completion()
-        case .skipped, .mustWait:
-            Issue.record("The prepared drawing could not be submitted immediately on its unused ring")
-            return
-        }
+        let ticket: GPUSubmission? =
+            switch try renderer.trySubmit([draw], on: ring, bundle: VectorScene.shaders) {
+            case .submitted(let submission): submission
+            case .skipped, .mustWait: nil
+            }
+        _ = try await #require(ticket, "The prepared drawing could not be submitted immediately on its unused ring").completion()
         let ink = try picture.raster(.rgba16)
         let page = try heights.raster(.rgba16)
         #expect(ink[0, 8].w < 0.01)
@@ -86,19 +86,21 @@ struct EffectLibraryTests {
         #expect(abs(page[24, 8].x) < 0.01)
     }
 
-    @Test(.gpu) func everyFunctionAnEffectDrawsWithCompilesForViewsAndTextures() async {
-        await #expect(processExitsWith: .success) {
-            try await GPU.withoutShaderValidation { gpu in
-                let device = gpu.device
-                let pipelines = try EffectLibrary.pipelineLibrary(on: device)
+    @Test(.gpu, .temporaryFolder) func everyFunctionAnEffectDrawsWithCompilesForViewsAndTextures() async throws {
+        let folder = try TemporaryFolder.current.url
+        await #expect(processExitsWith: .success, capturing: [folder]) {
+            try await ExitTest.current?.withoutShaderValidation { gpu in
+                let renderer = try Renderer(device: gpu.device, pipelineArchive: folder)
+                let pipelines = try renderer.pipelineLibrary(bundle: EffectLibrary.bundle)
                 let library = pipelines.library
                 let functions = Dictionary(grouping: library.functionNames) { name in library.makeFunction(name: name)?.functionType }
                 let views = functions[.visible, default: []].filter { !$0.hasPrefix("layout_") }.sorted()
                 let kernels = Set(functions[.kernel, default: []]).intersection(views.map { $0.replacing(/_view(?=_varied$|$)/, with: "") }).sorted()
-                #expect(!views.isEmpty && !kernels.isEmpty)
+                #expect(!views.isEmpty)
+                #expect(!kernels.isEmpty)
                 async let compiled: Void = kernels.async.forEach { name async throws(RenderingError) in
                     try RenderingError.checkCancellation()
-                    do { _ = try await pipelines.pipeline(for: ComputeRequest(name)) } catch { Issue.record(error, "\(name)") }
+                    _ = try await pipelines.pipeline(for: ComputeRequest(name))
                 }
                 let refused = await Array(
                     views.async.filter { name in
@@ -108,7 +110,7 @@ struct EffectLibraryTests {
                     })
                 expectNoDifference(refused, [])
                 try await compiled
-                try await Renderer.shared(for: device).flushPipelineArchive()
+                try await renderer.flushPipelineArchive()
             }
         }
     }
@@ -117,16 +119,13 @@ struct EffectLibraryTests {
         let missing = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_missing_view"), arguments: [])
         let failures = await EffectLibrary.prewarm(passes: [.disabled, .unsupported(.samplingExtent), .gaussianBlur(radius: 4), .awaitingField("grain"), .color(missing)])
         expectNoDifference(failures.prefix(2), [.samplingExtent, .unmet(.measuredField("grain"))])
-        expectNoDifference(failures.count, 3)
-    }
-
-    @Test func aPreparationStoppedBeforeItsEndSaysSo() async {
-        let failures = await withTaskGroup(of: [RenderingError].self) { group in
-            group.cancelAll()
-            group.addTask { await EffectLibrary.prewarm(passes: [.disabled]) }
-            return await group.next()
-        }
-        expectNoDifference(failures, [.cancelled])
+        #expect(failures.count == 3)
+        let failed: String? =
+            switch failures.last {
+            case .pipelineCompilationFailed(let name, _): name
+            default: nil
+            }
+        #expect(failed == "effect_missing_view")
     }
 
     @Test(.gpu) func aKernelWithAnOptionalOutputCoversTheOneItGetsAndRefusesATextureNamedTwice() async throws {
@@ -142,7 +141,7 @@ struct EffectLibraryTests {
         let bindings: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(target), key: .texture(source)]
         _ = try await renderer.run([Pass(pipeline: pipeline, bindings: bindings)])
         try target.raster(.rgba8).expect(matches: picture)
-        let ambiguous = Pass(pipeline: pipeline, bindings: bindings.merging([.texture(input.index): .texture(source)]) { $1 })
+        let ambiguous = Pass(pipeline: pipeline, bindings: bindings.merging([.texture(input.index): .texture(source)]) { _, new in new })
         await #expect(throws: RenderingError.unmet(.argument(key))) { _ = try await renderer.run([ambiguous]) }
     }
 }

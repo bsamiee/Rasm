@@ -23,8 +23,8 @@ public import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
-    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
+    public var drivers: EffectDriver { followed.drivers.union(.clock) }
+    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] + followed.authoredColors }
 
     private var followed: [Field] { [raised, vapor, walls].compactMap(\.self) }
 
@@ -45,16 +45,14 @@ public import SimulationLayout
 
     // --- [DRAWING]
 
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
-
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try textures.inked(by: authoredColors, opacity: opacity, in: frame, label: "Effects.Crystals", into: &graph) { inks, graph throws(RenderingError) in
+        try textures.inked(by: [primaryColor, secondaryColor], opacity: opacity, in: frame, label: "Effects.Crystals", into: &graph) { inks, graph throws(RenderingError) in
             pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
         }
     }
 
     private func pigment(of grown: Reaction.Grown, in inks: [SIMD4<Float>]) -> Field {
-        let height = grown.height(in: parameter_unit_one, scale: Float(space.cells) / space.metersAcross)
+        let height = grown.height(in: .one, scale: Float(space.cells) / space.metersAcross)
         let tint = Field.value(inks[0]).combined(.over, with: .value(inks[1]), within: height.combined(.least, with: .value(1)))
         return tint.combined(.product, with: grown.lane(0))
     }

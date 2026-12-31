@@ -49,7 +49,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     public var body: some View {
         let rows = outline.visible(expanded: expanded)
         let reachable = canActivate == nil && outline.isFlat ? outline.ids : outline.reachable(in: rows) { canActivate?($0) != false }
-        let active = { highlighted.flatMap(reachable.firstIndex(of:)).map { reachable[$0] } }
+        let active = { highlighted.flatMap { reachable.contains($0) ? $0 : nil } }
         let runs: [(title: LocalizedStringResource?, rows: ArraySlice<Outline<Item>.Row>)] = section.map { title in outline.sections(of: rows, titled: title) } ?? [(nil, rows[...])]
         let sections = runs.map { run in (id: SectionID(root: section == nil ? nil : run.rows.first?.id), section: run) }
         ScrollView {
@@ -65,15 +65,14 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
                     }
                 }
             }.scrollTargetLayout().padding(theme.spacing.xs)
-        }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onScrollTargetVisibilityChange(
-            idType: Item.ID.self
-        ) { ids in visibleCount = max(1, ids.count { reachable.contains($0) }) }.focusable(isEnabled && !reachable.isEmpty).focusEffectDisabled().onRovingMoveCommand(
-            axes: outline.isFlat ? .vertical : [.vertical, .horizontal], pageSize: visibleCount
-        ) { delta in step(delta, among: reachable) }.onFieldKey([.return, .space], phases: .down) { press in
-            press.heldModifiers.isEmpty && choose(active().flatMap { outline[$0] }, confirming: press.key == .return ? confirm : nil)
-        }.onChange(of: reachable.elements) { previous, current in highlighted = RovingFocus.reconcile(in: current, current: highlighted, previousOrder: previous) }.onChange(
-            of: active(), initial: true
-        ) { _, current in $position.commit((current == hovered ? nil : current).map { ScrollPosition(id: $0) } ?? position) }.offersReload().accessibilityElement(children: .contain)
+        }.swipeActionsContainer().concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }
+            .onScrollTargetVisibilityChange(idType: Item.ID.self) { ids in visibleCount = max(1, ids.count { reachable.contains($0) }) }.focusable(isEnabled && !reachable.isEmpty)
+            .focusEffectDisabled().onRovingMoveCommand(axes: outline.isFlat ? .vertical : [.vertical, .horizontal], pageSize: visibleCount) { delta in step(delta, among: reachable) }.onFieldKey(
+                [.return, .space], phases: .down
+            ) { press in press.heldModifiers.isEmpty && choose(active().flatMap { outline[$0] }, confirming: press.key == .return ? confirm : nil) }.onChange(of: reachable.elements) {
+                previous, current in highlighted = RovingFocus.reconcile(in: current, current: highlighted, previousOrder: previous)
+            }.onChange(of: active(), initial: true) { _, current in $position.commit((current == hovered ? nil : current).map { ScrollPosition(id: $0) } ?? position) }.offersReload()
+            .accessibilityElement(children: .contain)
     }
 
     func confirming(_ confirm: @escaping () -> Void) -> Self {
@@ -156,6 +155,8 @@ private struct MatchCount: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
+    func onListStep(_ step: @escaping (Int) -> Bool) -> some View { onFieldKey([.upArrow, .downArrow]) { press in press.key.listOffset(with: press.modifiers).map(step) == true } }
+
     func onListStep<ID: Hashable>(
         in rows: OrderedSet<ID>, from current: @autoclosure @escaping () -> ID?, highlighting highlighted: Binding<ID?>, locale: Locale, title: @escaping (ID) -> LocalizedStringResource?
     ) -> some View {

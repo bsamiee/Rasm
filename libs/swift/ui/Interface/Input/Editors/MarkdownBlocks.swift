@@ -12,7 +12,10 @@ struct MarkdownBlock: Hashable, Sendable {
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.text.hasSameBytes(as: rhs.text) && lhs.definitions.hasSameBytes(as: rhs.definitions) }
 
-    func hash(into hasher: inout Hasher) { hasher.combine(text) }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(text)
+        hasher.combine(definitions)
+    }
 }
 
 extension MarkdownBlock {

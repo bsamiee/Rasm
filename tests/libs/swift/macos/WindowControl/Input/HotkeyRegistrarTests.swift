@@ -1,5 +1,4 @@
 internal import AppKit
-internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
 internal import CoreHID
@@ -9,6 +8,8 @@ internal import Encoding
 internal import Foundation
 internal import Keyboard
 internal import Pointer
+internal import Processes
+internal import Synchronization
 internal import System
 internal import Tagged
 internal import TestSupport
@@ -32,6 +33,9 @@ internal import WindowServer
     var stuck: Set<UInt32> = []
     var mapped: [HIDUsage: [HIDUsage]]? = [:]
     var write = HotkeyRegistrarTests.Write.accepted
+    var beforeSubmission: () -> Void = {}
+    var afterSubmission: () -> Void = {}
+    var submissions = 0
     var active: [SystemShortcut: (id: UUID, handler: @MainActor @Sendable (GlobalHotKey.Phase) -> Void)] = [:]
     var registrations = 0
     var cancelled: Set<UUID> = []
@@ -46,11 +50,16 @@ internal import WindowServer
                 try WindowControlError.require(!stuck.contains(id), .cancelled)
                 enabled = isEnabled ? enabled.union([id]) : enabled.subtracting([id])
             }, keyMappings: { [self] sources in mapped?.filter { entry in sources.contains(entry.key) } },
-            replaceKeyMappings: { [self] changes, _, beforeWrite throws(KeyboardError) in
-                let previous = mapped ?? [:]
+            replaceKeyMappings: { [self] changes, allowingUnset, beforeWrite throws(KeyboardError) in
+                let current = try KeyboardError.require(mapped ?? (allowingUnset ? [:] : nil), or: .mappingUnavailable)
+                let previous = Dictionary(uniqueKeysWithValues: changes.keys.map { source in (source, current[source, default: []]) })
+                try changes.forEach { source, change throws(KeyboardError) in try KeyboardError.require(change.expected == nil || change.expected == previous[source], .mappingConflict(source)) }
+                beforeSubmission()
                 try beforeWrite()
+                submissions += 1
                 try KeyboardError.require(write != .refused, .mappingRefused)
-                mapped = previous.merging(changes.mapValues(\.replacement)) { _, next in next }.filter { _, destinations in !destinations.isEmpty }
+                mapped = current.merging(changes.mapValues(\.replacement)) { _, next in next }.filter { _, destinations in !destinations.isEmpty }
+                afterSubmission()
                 try KeyboardError.require(write != .unread, .mappingReadback(previous: previous, cause: .mappingUnavailable))
             },
             register: { [self] shortcut, handler in
@@ -67,29 +76,24 @@ internal import WindowServer
             })
     }
 
-    func registrar(journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, boot: UUID = DesktopFixtures.primaryUUID) -> HotkeyRegistrar {
-        HotkeyRegistrar(broadcast: events, client: client, journal: journal, recovery: recovery, boot: boot)
+    func registrar(journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, boot: UUID = DesktopFixtures.primaryUUID, clock: HeldClock = .stopped) -> HotkeyRegistrar {
+        HotkeyRegistrar(broadcast: events, client: client, journal: journal, recovery: recovery, boot: boot, clock: clock)
     }
 
     func trigger(_ shortcut: SystemShortcut, _ phase: GlobalHotKey.Phase = .pressed) { active[shortcut]?.handler(phase) }
 
-    func delivered(during work: () throws -> Void) async rethrows -> [InputEvent] {
-        let stream = events.stream()
-        try work()
-        events.finish()
-        return await Array(stream).filter { event in event != .hotKeyAvailabilityChanged }
-    }
+    func delivered(during work: () throws -> Void) async rethrows -> [InputEvent] { try await events.delivered(during: work).filter { event in event != .hotKeyAvailabilityChanged } }
 }
 
 extension HotkeyRegistrar {
-    @discardableResult fileprivate func configure(_ links: BindingLink<KeyChord>..., layouts: [KeyboardLayout]? = nil) throws(WindowControlError) -> [BindingLink<SystemShortcut>] {
-        try configure(bindings: BindingStore(bindings: links), layouts: layouts)
+    @discardableResult fileprivate func configure(_ links: BindingLink<KeyChord>...) throws(WindowControlError) -> [BindingLink<SystemShortcut>] {
+        try configure(bindings: BindingStore(bindings: links))
     }
 
-    @discardableResult fileprivate func configure(bindings: BindingStore<KeyChord>, layouts: [KeyboardLayout]? = nil) throws(WindowControlError) -> [BindingLink<SystemShortcut>] {
+    @discardableResult fileprivate func configure(bindings: BindingStore<KeyChord>) throws(WindowControlError) -> [BindingLink<SystemShortcut>] {
         var input = WindowSettings.Input()
         (input.hyperKey, input.reservedShortcutCacheTTL) = (nil, .zero)
-        return try configure(bindings: bindings, input: input, layouts: layouts).bindings
+        return try configure(bindings: bindings, input: input, layouts: []).bindings
     }
 
     fileprivate func take(_ codes: CGKeyCode...) throws(WindowControlError) {
@@ -168,27 +172,60 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         expectNoDifference(delivered, [.hotKey(former, phase: .pressed), .hotKey(former, phase: .cancelled)])
     }
 
-    @Test func aFailedLayoutReadKeepsTheKeysThatFollowNoLayout() throws {
+    @Test func aFailedLayoutReadKeepsTheKeysThatFollowNoLayout() async throws {
         let (id, registrar) = (UUID(), double.registrar())
-        let declared = BindingStore(bindings: [link(.code(18), id: id), link(.character("q"), id: id)])
-        let configured = try registrar.configure(bindings: declared, layouts: KeyboardLayout.layouts())
-        try #require(configured.count == 2)
-        let retained = registrar.retainPhysicalBindings(BindingStore(bindings: configured), declared: declared)
-        expectNoDifference(retained.bindings.map(\.trigger), [SystemShortcut(keyCode: 18, modifiers: [.control])])
-        expectNoDifference(Array(double.active.keys), retained.bindings.map(\.trigger))
+        let fixed = link(.code(18), id: id)
+        let typed = link(.character("q"), id: id)
+        let declared = BindingStore(bindings: [fixed, typed])
+        let configured = try registrar.configure(fixed, link(.code(12), id: id))
+        let physical = try fixed.resolved(on: [])
+        let character = try #require(configured.last)
+        let delivered = await double.delivered {
+            double.trigger(character.trigger)
+            #expect(throws: WindowControlError.keyLayout(.unmapped(typed.trigger))) { try registrar.configure(bindings: declared) }
+            let retained = registrar.retainPhysicalBindings(BindingStore(bindings: configured), declared: declared)
+            expectNoDifference(retained.bindings, [physical])
+            expectNoDifference(Array(double.active.keys), [physical.trigger])
+            double.trigger(character.trigger, .released)
+            double.trigger(physical.trigger)
+        }
+        expectNoDifference(delivered, [.hotKey(character, phase: .pressed), .hotKey(character, phase: .cancelled), .hotKey(physical, phase: .pressed)])
     }
 
-    @Test func theReservedShortcutsAreReadOncePerChange() throws {
-        let registrar = double.registrar()
+    @Test(arguments: [(0, [1, 2, 3]), (100, [1, 1, 2])]) func reservedShortcutsAreReadOncePerChangeWhenTheirCacheExpires(ttl: Int, expected: [Int]) throws {
+        let clock = HeldClock()
+        let registrar = double.registrar(clock: clock)
+        var input = WindowSettings.Input()
+        (input.hyperKey, input.reservedShortcutCacheTTL) = (nil, .milliseconds(ttl))
         let links = ([123, 124, 126] as [CGKeyCode]).map { code in link(.code(code)) }
-        let reads = try [2, 3].map { count in
-            try registrar.configure(bindings: BindingStore(bindings: Array(links.prefix(count))))
+        let reads = try [0, 99, 1].enumerated().map { index, delta in
+            clock.advance(by: .milliseconds(delta))
+            _ = try registrar.configure(bindings: BindingStore(bindings: Array(links.prefix(index + 1))), input: input, layouts: [])
             return double.reservedReads
         }
-        expectNoDifference(reads, [1, 2])
+        expectNoDifference(reads, expected)
     }
 
     // --- [KEY_MAPPINGS]
+
+    @Test(arguments: [false, true], [false, true]) func anInterruptedMappingIsRecoveredOnlyIfSubmitted(submitted: Bool, cancelled: Bool) async throws {
+        let owner = double.registrar(journal: journal)
+        defer { extendLifetime(owner) }
+        let current = Mutex(true)
+        let interrupt: () -> Void = cancelled ? { Task.cancelCurrent() } : { current.withLock { $0 = false } }
+        double.beforeSubmission = submitted ? {} : interrupt
+        double.afterSubmission = submitted ? interrupt : {}
+        let outcome = await Task { @MainActor in WindowControlError.failure { () throws(WindowControlError) in try owner.remap(.default, whileCurrent: { current.withLock(\.self) }) } }.value
+        double.beforeSubmission = {}
+        double.afterSubmission = {}
+        expectNoDifference(outcome, cancelled ? .cancelled : .keyLayout(.mappingUnavailable))
+        expectNoDifference(double.submissions, submitted ? 1 : 0)
+        expectNoDifference(double.mapped, submitted ? [Self.capsLock: [HyperKeyPolicy.default.destination]] : [:])
+        let recovered = double.registrar(journal: journal)
+        expectNoDifference(recovered.unregisterAll(), nil)
+        expectNoDifference(double.submissions, submitted ? 2 : 0)
+        expectNoDifference(double.mapped, [:])
+    }
 
     @Test func unregisteringGivesTheKeyItsFormerMeaningAlone() throws {
         double.mapped = [Self.capsLock: [Self.f19], Self.f19: [Self.capsLock]]
@@ -231,7 +268,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         try relaunched.remap(next)
         relaunched.unregisterAll()
         expectNoDifference(double.mapped, [:])
-        withExtendedLifetime(crashed) {}
+        extendLifetime(crashed)
     }
 
     @Test(
@@ -249,7 +286,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         double.write = .accepted
         double.registrar(journal: journal).unregisterAll()
         expectNoDifference(double.mapped, [Self.capsLock: [Self.escape]])
-        withExtendedLifetime(crashed) {}
+        extendLifetime(crashed)
     }
 
     @Test func aStartAfterACrashLeavesAKeyThePersonRemappedSince() throws {
@@ -258,7 +295,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         double.mapped = [Self.capsLock: [Self.f19]]
         double.registrar(journal: journal).unregisterAll()
         expectNoDifference(double.mapped, [Self.capsLock: [Self.f19]])
-        withExtendedLifetime(crashed) {}
+        extendLifetime(crashed)
     }
 
     // --- [SYSTEM_SHORTCUTS]
@@ -293,7 +330,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         try #require(double.enabled == [])
         double.registrar(journal: journal).restoreSymbolicHotKeys()
         expectNoDifference(double.enabled, [79, 80])
-        withExtendedLifetime(crashed) {}
+        extendLifetime(crashed)
     }
 
     @Test func aShortcutThePersonTurnedOffAfterARestartStaysOff() throws {
@@ -302,7 +339,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         let restarted = double.registrar(journal: journal, boot: DesktopFixtures.secondaryUUID)
         expectNoDifference(restarted.restoreSymbolicHotKeys().restored, [])
         expectNoDifference(double.enabled, [])
-        withExtendedLifetime(crashed) {}
+        extendLifetime(crashed)
     }
 
     @Test func aSystemShortcutThatRefusesWaitsForTheNextTry() throws {
@@ -317,17 +354,24 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     }
 
     @Test(arguments: [false, true]) func aKilledProcessStartsItsRecoveryUnlessItGaveEverythingBack(gaveBack: Bool) async throws {
-        let recovered = try NamedPipe("recovered")
-        let (journal, pipe) = (self.journal.string, recovered.path.string)
-        await #expect(processExitsWith: .signal(SIGKILL)) { [journal = journal as String, pipe = pipe as String, gaveBack] in
-            try await MainActor.run {
-                let registrar = HotKeyDouble().registrar(journal: FilePath(journal), recovery: ("/bin/sh", ["-c", #"echo ran > "$0""#, pipe]))
+        let recovered = try TemporaryFolder.current.url.appending(component: "recovered")
+        let path = recovered.path(percentEncoded: false)
+        _ = try await #require(processExitsWith: .signal(SIGKILL)) { [journal = journal.string as String, path = path as String, gaveBack] in
+            let (registrar, cancelled) = try await MainActor.run {
+                let scope = ProcessInstance.Scope.children(of: try .current())
+                let children = try Set(ProcessInstance.all(in: scope))
+                let registrar = HotKeyDouble().registrar(journal: FilePath(journal), recovery: ("/usr/bin/touch", [path]))
                 try registrar.remap(.default)
-                [registrar].filter { _ in gaveBack }.forEach { registrar in registrar.unregisterAll() }
-                withExtendedLifetime(registrar) { _ = kill(getpid(), SIGKILL) }
+                let spawned = try Set(ProcessInstance.all(in: scope)).subtracting(children)
+                let watchdog = try #require(spawned.count == 1 ? spawned.first : nil)
+                try #require((gaveBack ? registrar : nil)?.unregisterAll() == nil)
+                return (registrar, gaveBack ? watchdog : nil)
             }
+            _ = try await cancelled?.waitForExit()
+            withExtendedLifetime(registrar) { _ = kill(getpid(), SIGKILL) }
         }
-        let ran = try await recovered.line(within: .seconds(gaveBack ? 1 : 10))
-        expectNoDifference(ran, gaveBack ? nil : "ran")
+        let wait = gaveBack ? nil : TemporaryFolder.waitForFile(at:)
+        try await wait?(recovered)
+        expectNoDifference(FileManager.default.fileExists(atPath: path), !gaveBack)
     }
 }

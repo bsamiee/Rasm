@@ -6,7 +6,7 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension HIDPP {
-    public struct Receiver: Sendable {
+    public struct Receiver: HIDConnection.Peripheral {
         public enum Kind: Sendable {
             case unifying
             case bolt
@@ -70,7 +70,7 @@ extension HIDPP {
         let connection: HIDConnection
 
         public func slots(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> [Slot] {
-            try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in
+            try await turn(until: deadline) { turn async throws(DeviceError) in
                 let subjects = try turn.session(Session.self) { session throws(DeviceError) in
                     try (1...capacity).map { index throws(DeviceError) in (index, try DeviceError.require(session.positions[index]?.target, or: .staleTarget)) }
                 }
@@ -85,11 +85,7 @@ extension HIDPP {
         public func device(in slot: Slot, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Device {
             try DeviceError.require(slot.receiver == target && slot.occupancy == .paired, .staleTarget)
             let pairing = try slot.pairing.get()
-            return try await connection.turn(to: slot.target, until: deadline) { turn async throws(DeviceError) in
-                let version = try await turn.ping(slot.target)
-                let subject = try turn.session(Session.self) { session throws(DeviceError) in try session.open(slot.target, expecting: pairing, version) }
-                return try await turn.device(subject, version: version)
-            }
+            return try await connection.turn(to: slot.target, until: deadline) { turn async throws(DeviceError) in try await turn.device(expecting: pairing) }
         }
     }
 
@@ -136,7 +132,6 @@ extension HIDPP {
 
         let reading: Reading
 
-        var mode: Data { reading.bytes(0..<3) }
         var eventLengths: Set<Int> { [7] }
         var reads: [Command] { [Command(feature: reading.feature, function: 0)] }
         var setter: Command { Command(feature: .register(0x80, on: target), function: 0) }
@@ -156,7 +151,10 @@ extension HIDConnection.Turn {
         let (serial, capacity) = (info.bytes(isBolt ? 0..<4 : 1..<5), isBolt ? 6 : info[6])
         try DeviceError.require((1...6).contains(capacity), .unsupportedRoute)
         let receiver = HIDPP.Receiver(target: target, kind: kind, capacity: capacity, serial: serial, receivedAt: info.receivedAt, connection: connection)
-        try session(HIDPP.Session.self) { session throws(DeviceError) in try session.open(receiver) }
+        do throws(DeviceError) { try session(HIDPP.Session.self) { session throws(DeviceError) in try session.open(receiver) } } catch .conflict {
+            _ = retire(target)
+            throw .conflict
+        }
         return receiver
     }
 

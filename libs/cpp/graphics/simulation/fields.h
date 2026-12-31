@@ -35,11 +35,11 @@ static_assert(sizeof(simulation_row) == 16U && alignof(simulation_row) == 4U);
 #pragma clang assume_nonnull begin
 
 typedef struct simulation_fields {
-    const field_node* _Nullable fields
+    const field_node* _Nullable COUNTED_BY(field_count) fields
         MEANING("Pictures, volumes, noises, strokes, clocks and results of other solvers, which shapes and controls name by their place, counted from 1. Each reads those before it alone. A picture "
                 "names its texture. One finer than the cells brings its smaller levels, or it is read at single points");
     size_t field_count;
-    const field_control* _Nullable controls
+    const field_control* _Nullable COUNTED_BY(control_count) controls
         MEANING("Numbers of the scene that follow a field. rows is 0 for a number of the scene itself, else the place in the scene of the list it lies in, counted from 1, and row its entry");
     size_t control_count;
 } simulation_fields;

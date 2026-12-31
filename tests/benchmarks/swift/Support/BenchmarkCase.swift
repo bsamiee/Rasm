@@ -25,25 +25,28 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
                 Benchmark(
                     name, configuration: configuration,
                     closure: { (benchmark: Benchmark, input: Input) throws(any Error) in
-                        let sample = benchmark.failureReason == nil ? run : nil
-                        let output = try sample?(input)
-                        output.map { output in record(output, benchmark) }
+                        switch benchmark.failureReason {
+                        case nil: try record(run(input), benchmark)
+                        case .some: ()
+                        }
                     }, setup: input)
             case .asynchronous(let run):
                 Benchmark(
                     name, configuration: configuration,
                     closure: { (benchmark: Benchmark, input: Input) async throws(any Error) in
-                        let sample = benchmark.failureReason == nil ? run : nil
-                        let output = try await sample?(input)
-                        output.map { output in record(output, benchmark) }
+                        switch benchmark.failureReason {
+                        case nil: try await record(run(input), benchmark)
+                        case .some: ()
+                        }
                     }, setup: input)
             case .onMainActor(let run):
                 Benchmark(
                     name, configuration: configuration,
                     closure: { @MainActor (benchmark: Benchmark, input: Input) async throws(any Error) in
-                        let sample = benchmark.failureReason == nil ? run : nil
-                        let output = try sample?(input)
-                        output.map { output in record(output, benchmark) }
+                        switch benchmark.failureReason {
+                        case nil: try record(run(input), benchmark)
+                        case .some: ()
+                        }
                     }, setup: input)
             }
         }
@@ -56,7 +59,7 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
         package init(_ name: String, _ value: @escaping @Sendable (Output) -> Int) { (metric, self.value) = (.custom(name, useScalingFactor: false), value) }
     }
 
-    private enum Failure: Error {
+    enum Failure: Error {
         case missingFixture(String)
         case operation(String)
         case wrongAnswer(name: String, answer: String)
@@ -82,10 +85,14 @@ package struct BenchmarkCase<Input: Sendable, Output: Sendable>: Sendable {
     package func register(measuring measurement: Measurement? = .current, teardown: @escaping @Sendable (Input) async throws(any Error) -> Void = { _ in }) {
         let benchmark = measurement.flatMap { measurement in
             let clocks = measurement == .timed ? readings : []
-            return run.benchmark(name, measurement.configuration(timedBy: clocks.map(\.metric), moving: costs), setup: input) { output, benchmark in
-                clocks.forEach { clock in benchmark.measurement(clock.metric, clock.value(output)) }
-                blackHole(output)
-            }
+            let record: @Sendable (Output, Benchmark) -> Void =
+                clocks.isEmpty
+                ? { @Sendable output, _ in blackHole(output) }
+                : { @Sendable output, benchmark in
+                    clocks.forEach { clock in benchmark.measurement(clock.metric, clock.value(output)) }
+                    blackHole(output)
+                }
+            return run.benchmark(name, measurement.configuration(timedBy: clocks.map(\.metric), moving: costs), setup: input, recording: record)
         }
         benchmark?.configuration.teardown = { [weak benchmark] in
             let fixture =

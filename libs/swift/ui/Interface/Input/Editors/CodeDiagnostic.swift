@@ -35,27 +35,25 @@ internal import MemberwiseInit
 
 struct CodeDiagnosticIndex: Equatable, Sendable {
     let ordered: [CodeDiagnostic]
+    let severity: [Int: CodeDiagnostic.Severity]
     private let reaches: [Int]
 
-    init(_ diagnostics: [CodeDiagnostic] = [], in length: Int = 0) {
-        ordered = diagnostics.compactMap { diagnostic in diagnostic.range.clamped(in: length).map { range in CodeDiagnostic(range: range, severity: diagnostic.severity, message: diagnostic.message) }
+    init(_ diagnostics: [CodeDiagnostic] = [], in lines: CodeLineIndex = .init()) {
+        ordered = diagnostics.compactMap { diagnostic in
+            diagnostic.range.clamped(in: lines.utf16Length).map { range in CodeDiagnostic(range: range, severity: diagnostic.severity, message: diagnostic.message) }
         }.sorted { left, right in left.range.location < right.range.location }
+        severity = Dictionary(ordered.lazy.map { diagnostic in (lines.lineIndex(atUTF16Offset: diagnostic.range.location), diagnostic.severity) }, uniquingKeysWith: max)
         reaches = ordered.map(\.range.upperBound).reductions { reach, end in max(reach, end) }
     }
 
-    func translated(by edit: EditorSourceEdit, in length: Int) -> Self {
-        Self(ordered.map { diagnostic in CodeDiagnostic(range: edit.translate(diagnostic.range), severity: diagnostic.severity, message: diagnostic.message) }, in: length)
+    func translated(by edit: EditorSourceEdit, in lines: CodeLineIndex) -> Self {
+        Self(ordered.map { diagnostic in CodeDiagnostic(range: edit.translate(diagnostic.range), severity: diagnostic.severity, message: diagnostic.message) }, in: lines)
     }
 
-    func overlapping(_ range: Range<Int>) -> [CodeDiagnostic] {
+    func overlapping(_ range: Range<Int>, includesEnd: Bool = false) -> [CodeDiagnostic] {
         let start = reaches.partitioningIndex { reach in reach >= range.lowerBound }
-        return ordered[start...].prefix { diagnostic in diagnostic.range.location < max(range.upperBound, range.lowerBound + 1) }.filter { diagnostic in
-            diagnostic.range.upperBound > range.lowerBound || diagnostic.range.location == range.lowerBound
+        return ordered[start...].prefix { diagnostic in diagnostic.range.location < range.upperBound || (includesEnd || range.isEmpty) && diagnostic.range.location == range.upperBound }.filter {
+            diagnostic in diagnostic.range.upperBound > range.lowerBound || diagnostic.range.location == range.lowerBound
         }
-    }
-
-    func severity(on line: Int, in lines: CodeLineIndex) -> CodeDiagnostic.Severity? {
-        let range = lines.lineRange(forLine: line)
-        return overlapping(range.lowerBound..<range.upperBound).filter { diagnostic in lines.lineIndex(atUTF16Offset: diagnostic.range.location) == line }.map(\.severity).max()
     }
 }

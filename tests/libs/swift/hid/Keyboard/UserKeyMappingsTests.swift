@@ -115,11 +115,15 @@ struct UserKeyMappingsTests {
             }
         }
         _ = match()
+        let first = try await arrivals.next() != nil
+        expectNoDifference(discovery.revision, 1)
         discovery.watch.remove(deviceID: 77)
         _ = match()
+        expectNoDifference(discovery.revision, 3)
         discovery.watch.finish(DeviceError.inputLost)
-        let arrived = [try await arrivals.next() != nil, try await arrivals.next() != nil]
-        expectNoDifference(arrived, [true, true])
+        expectNoDifference(discovery.revision, nil)
+        let next = try await arrivals.next() != nil
+        expectNoDifference([first, next], [true, true])
         await #expect(throws: DeviceError.inputLost) { try await arrivals.next() }
     }
 }

@@ -32,21 +32,25 @@ public struct DisplayTopology: Equatable, Sendable {
             let prior = accepted.first { display in display.configuration == screen.configuration && display.stageManagerEdge == screen.stageManagerEdge && display.configuration.isCurrentAttachment }
             return screen.measuring(stageManagerWindows: strips, last: prior?.stageManagerExtent)
         }
-        let focused = displays.first { display in display.id == focus }?.id
+        let focused = displays.first { display in display.id == focus && display.isUsable }?.id
         let location = focused == nil ? CGEvent(source: nil)?.location : nil
         activeDisplayID = focused ?? location.flatMap { [displays] point in displays.display(at: point)?.id }
-        let (records, visible) = (connection.managedDisplays(), Set(displays.map(\.configuration.uuid)))
-        let registered = Dictionary(grouping: records, by: \.displayUUID).compactMapValues { matches in matches.count == 1 ? matches[0] : nil }
+        let records = connection.managedDisplays()
+        let grouped = Dictionary(grouping: records, by: \.displayUUID)
+        let registered = Set(displays.compactMap(\.configuration.registeredUUID))
         let surfaces: [UUID: ManagedDisplayRecord] =
             switch layout {
-            case .separate: registered.filter { uuid, _ in visible.contains(uuid) }
-            case .shared(let primary?) where records.contains(where: { $0.displayUUID == primary }): visible.keyed(by: \.self).compactMapValues { _ in registered[primary] }
-            case .shared: visible.keyed(by: \.self).compactMapValues { _ in records.count == 1 ? records[0] : nil }
+            case .separate: grouped.filter { uuid, matches in matches.count == 1 && registered.contains(uuid) }.compactMapValues(\.first)
+            case .shared(let primary): Self.sharedSpaces(primary.flatMap { grouped[$0] } ?? records, on: displays)
             }
         spacesByDisplay = surfaces.compactMapValues(\.activation.current)
         managedSpaces = surfaces.mapValues(\.managedSpaceIDs)
         fullScreenDisplays = Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys)
         dock = Dock.process
+    }
+
+    private static func sharedSpaces(_ records: [ManagedDisplayRecord], on displays: [Display]) -> [UUID: ManagedDisplayRecord] {
+        records.count == 1 ? Set(displays.map(\.configuration.uuid)).keyed(by: \.self).compactMapValues { _ in records.first } : [:]
     }
 
     init(displays: [Display], spacesByDisplay: [UUID: SpaceRecord.ID], activeDisplayID: Display.ID?) {

@@ -2,7 +2,7 @@ public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@attached(extension, conformances: DomainError, names: named(errorDomain), named(reason)) public macro DomainError() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+@attached(extension, conformances: DomainError, names: named(errorDomain), named(reason), named(errors)) public macro DomainError() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
 public protocol DomainError: CustomNSError, Encodable, LocalizedError, Sendable {
     var reason: ErrorReason { get }

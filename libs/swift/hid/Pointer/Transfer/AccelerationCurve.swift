@@ -37,7 +37,8 @@ public struct AccelerationCurve: Equatable, Sendable {
 
     init(_ terms: SIMD8<Double>) {
         let (gains, knee, rollOff) = (terms.lowHalf, terms[ParametricCurve.Term.knee.rawValue], terms[ParametricCurve.Term.rollOff.rawValue])
-        let polynomial = Segment(origin: .zero, coefficients: SIMD4(gains.x, pow(gains.y, 2), pow(gains.z, 3), pow(gains.w, 4)))
+        let square = gains * gains
+        let polynomial = Segment(origin: .zero, coefficients: SIMD4(gains.x, square.y, square.z * gains.z, square.w * square.w))
         let bend = polynomial.reading(at: knee)
         let tangent = knee > 0 ? Segment(origin: SIMD2(knee, bend.value), coefficients: SIMD4(bend.slope, 0, 0, 0)) : nil
         let top = (tangent ?? polynomial).reading(at: rollOff)
@@ -55,10 +56,14 @@ public struct AccelerationCurve: Equatable, Sendable {
     public static func selection(
         among indices: some Sequence<Double>, nearest target: Double, current: Double, by metric: Selection.Metric = .ratio, reading: (Double) throws(PointerError) -> Double
     ) throws(PointerError) -> Selection {
-        let ranked = try indices.map { index throws(PointerError) in
-            let selection = Selection(index: index, reading: try reading(index))
-            let error = metric == .ratio ? log(selection.reading / target) : selection.reading - target
-            return (selection: selection, rank: (abs(error), abs(index - current), index))
+        let candidates = try indices.map { index throws(PointerError) in Selection(index: index, reading: try reading(index)) }
+        return try selection(among: candidates, nearest: target, current: current, by: metric)
+    }
+
+    static func selection(among candidates: some Sequence<Selection>, nearest target: Double, current: Double, by metric: Selection.Metric) throws(PointerError) -> Selection {
+        let ranked = candidates.lazy.map { selection in
+            let error = metric == .ratio ? log(selection.reading) - log(target) : selection.reading - target
+            return (selection: selection, rank: (abs(error), abs(selection.index - current), selection.index))
         }.filter { candidate in candidate.rank.0.isFinite }
         return try PointerError.require(ranked.min { left, right in left.rank < right.rank }?.selection, or: .infeasible)
     }

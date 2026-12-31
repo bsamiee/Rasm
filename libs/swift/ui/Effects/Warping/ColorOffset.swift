@@ -20,7 +20,8 @@ internal import ShadingLayout
     public var motion: FieldPicture? = nil
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { Varying(1, follows: focus?.meters).drivers.union([motion].compactMap(\.self).drivers) }
+    public var drivers: EffectDriver { (focus?.meters.field.drivers ?? []).union(motion?.drivers ?? []) }
+    public var authoredColors: [EffectColor] { (focus?.meters.authoredColors ?? []) + (motion?.authoredColors ?? []) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { offset.refusals + (focus?.look.refusals ?? []) }
 
@@ -36,7 +37,7 @@ internal import ShadingLayout
             let blur = try focus.map { focus throws(RenderingError) in
                 let depth = try graph.picture(of: focus.meters, over: textures, in: frame)
                 let radius = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.ColorOffset.Radius")
-                let lens = Defocus(.depth(focus.meters), look: focus.look).record(over: frame.size(of: source), in: frame.sharing(EffectShare())).held
+                let lens = Defocus(.depth(focus.meters), look: focus.look).record(in: frame.sharing(EffectShare()), source: source).held
                 return (radius: radius, plan: lens.plan(reading: [.depth: .texture(depth)], from: origin, in: whole, writing: [.radius: .texture(radius)]))
             }
             let moved = try motion.map { motion throws(RenderingError) in try graph.motion(laying: motion, by: offset.motion, over: textures, in: frame) }

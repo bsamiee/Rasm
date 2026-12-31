@@ -75,6 +75,15 @@ extension JSONValue {
 // --- [PLACES]
 
 extension JSONValue {
+    func strings(named key: String? = nil, under parent: String? = nil) -> [String] {
+        switch self {
+        case .object(let entries): entries.flatMap { name, value in value.strings(named: key, under: name) }
+        case .array(let list): list.flatMap { value in value.strings(named: key) }
+        case .string(let text) where key == nil || key == parent: [text]
+        default: []
+        }
+    }
+
     func leaves(at place: String = "", endingAt isWhole: (_ place: String, _ value: Self) -> Bool = { _, _ in false }) -> [(place: String, value: Self)] {
         let inner: [(place: String, value: Self)] =
             switch self {

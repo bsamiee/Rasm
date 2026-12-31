@@ -61,6 +61,7 @@ extension Overlay {
         public var scale: CGFloat = 0.05
         public var visible: Int = 3
         public var foldDelay: Duration = .milliseconds(220)
+        public var foldTiming: Motion.Timing = .snappy
 
         func step(at depth: Int) -> CGFloat { CGFloat(min(depth, max(1, visible) - 1)) }
         func shows(_ depth: Int) -> Bool { depth < max(1, visible) }

@@ -193,10 +193,10 @@ MEANING("Cushion of a tile that rises inside its parent, by the shares of the fr
 [[gnu::nothrow]]
 MEANING("Passes that list the marks in view and draw those, in the order of their rows, so a chart of ten million draws only what a person sees. The columns stay where they are, so the caller keeps "
         "their memory on the GPU") RECORD(chart_ink_role) size_t
-    chart_marks_plan(const chart_marks* _Nonnull marks, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    chart_marks_plan(const chart_marks* _Nonnull marks, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Draws a bar for each row, in their order") RECORD(chart_ink_role) size_t
-    chart_bars_plan(const chart_bars* _Nonnull bars, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    chart_bars_plan(const chart_bars* _Nonnull bars, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

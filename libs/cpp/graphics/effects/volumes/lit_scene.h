@@ -183,14 +183,14 @@ typedef struct SUBJECT(light) effect_volume_scene {
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, so shafts meet across a border. A lens without pixels for a picture by itself");
     uint32_t volume_count PARAMETER(
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
-    const effect_volume* _Nullable volumes;
-    const shading_light* _Nullable lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
+    const effect_volume* _Nullable COUNTED_BY(volume_count) volumes;
+    const shading_light* _Nullable COUNTED_BY(lamp_count) lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
                                                  "caller gives, counted from 1, 0 for none. "
                                                  "Their own masks stay empty, as those below stand before them all");
-    const shading_light_mask* _Nullable masks
+    const shading_light_mask* _Nullable COUNTED_BY(mask_count) masks
         MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
                 "number as that of a lamp does, 0 for a card");
-    const effect_volume_shade* _Nullable shades MEANING("Depths of the scene drawn from lamps, which cut shafts into their light, one role for each");
+    const effect_volume_shade* _Nullable COUNTED_BY(shade_count) shades MEANING("Depths of the scene drawn from lamps, which cut shafts into their light, one role for each");
     uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_volume_most_lamps, "Lamps, the sun among them");
     uint32_t mask_count PARAMETER(parameter_unit_one, 0, shading_light_most_masks, "Masks");
     uint32_t shade_count PARAMETER(parameter_unit_one, 0, effect_volume_most_shades, "Depths drawn from lamps");
@@ -223,8 +223,7 @@ effect_volume_bent(const shading_camera_lens lens, const float backdrop, const p
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_volume_plan(
-    const effect_volume_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_volume_plan(const effect_volume_scene* scene, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Slices the froxels of that plan are cut into, which their reader takes") effect_froxels effect_volume_froxels(const effect_volume_scene* scene);
 

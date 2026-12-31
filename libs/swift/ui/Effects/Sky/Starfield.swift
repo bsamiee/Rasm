@@ -135,7 +135,7 @@ internal import simd
     public var dimming: Double = 0
 
     public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle.stops != 0 && twinkle.perSecond != 0) ? .clock : []) }
-    public var authoredColors: [EffectColor] { stellarColors + [gasColor] }
+    public var authoredColors: [EffectColor] { stellarColors + [gasColor] + stars.authoredColors + (clusters?.places.authoredColors ?? []) }
 
     private var stellarColors: [EffectColor] { palette.isEmpty ? [.white] : palette }
     private var gasColor: EffectColor { (nebula ?? Nebula()).color }

@@ -25,7 +25,10 @@ extension RasterRevision {
         of subject: PictureSubject = .foreground, at topLeftPlace: CGPoint? = nil, longestSide: Int = 4_096, within memory: PixelBudget = .memory
     ) async throws(RenderingError) -> RasterRevision? {
         let refusal: (NSError) -> RenderingError = { error in Task.isCancelled ? .cancelled : .renderFailed(error) }
-        let handler = try await ImageRequestHandler(preview(longestSide: longestSide, layout: layout.covering(.sdr), within: memory))
+        let (input, width, height) = try image().fitted(longestSide: longestSide)
+        let grant = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel))
+        defer { extendLifetime(grant) }
+        let handler = ImageRequestHandler(input)
         let seen = try await RenderingError.bridging(as: refusal) {
             switch subject {
             case .foreground: try await handler.perform(GenerateForegroundInstanceMaskRequest())
@@ -55,23 +58,33 @@ extension Renderer {
         within memory: PixelBudget = .memory
     ) async throws(RenderingError) -> RasterRevision {
         let queue = try imageContext(color: PixelContract(keeping: picture.layout))
-        let size = SIMD2(Int(picture.bounds.width), Int(picture.bounds.height))
-        let halvings = PictureWindows.halvings(of: size, fitting: longestSide)
-        func windows(gathering: Bool) throws(RenderingError) -> PictureWindows {
-            try PictureWindows(dividing: size) { () throws(RenderingError) in
-                try foreground.reach(size: size, halved: halvings, gathering: gathering, beforeScene: scene != nil, keepingCoverage: false)
-            }
-        }
-        let draws = try windows(gathering: false)
-        let gathers = try draws.isWhole ? [] : windows(gathering: true).windows()
+        let (_, width, height) = try picture.bounds.finitePixelExtent()
+        let size = SIMD2(width, height)
         let working = queue.colorContract.workingLayout.bytesPerPixel
-        let coarse = (size &+ ((1 << halvings) - 1)) &>> SIMD2(repeating: halvings)
-        let largest = (draws.windows() + gathers).map { window in window.size.x * window.size.y }.max() ?? 0
-        let standing = try memory.admit(width: size.x, height: size.y, bytesPerPixel: working) + (draws.isWhole ? 0 : coarse.x * coarse.y * 50)
-        let grant = try await memory.reserve(standing + largest * (working * (scene == nil ? 2 : 3) + 1))
+        let output = try memory.admit(width: width, height: height, bytesPerPixel: working)
+        let limit = device.maximumTexture2DExtent
+        try RenderingError.require(longestSide > 0, .parameters)
+        let halvings = PictureWindows.halvings(of: size, fitting: min(longestSide, limit))
+        let maskBytes = queue.colorContract.pixelFormat(for: .mask).layout.block.bytes
+        let reading = working + maskBytes
+        let drawing = reading + working * (scene == nil ? 1 : 2)
+        let room = memory.bytes - output
+        let tiled = size.max() > limit || width * height > min(PictureWindows.atOnce, room / drawing)
+        let coarse = ((size &- 1) &>> SIMD2(repeating: halvings)) &+ 1
+        let standing = try tiled ? memory.admit(width: coarse.x, height: coarse.y, bytesPerPixel: ForegroundWindows.bytesPerPixel) : 0
+        func windows(gathering: Bool) throws(RenderingError) -> [PictureWindows.Window] {
+            let reach = try foreground.reach(size: size, halved: halvings, gathering: gathering, beforeScene: scene != nil, keepingCoverage: false)
+            let pixels = max(0, room - standing) / (gathering ? reading : drawing)
+            let side = min(PictureWindows.side, limit, max(Int(Double(pixels).squareRoot()), pixels / size.min()))
+            return try PictureWindows(over: size, reading: reach, side: side).windows()
+        }
+        let draws = try tiled ? windows(gathering: false) : PictureWindows(dividing: size, above: .max) { .whole }.windows()
+        let gathers = try tiled ? windows(gathering: true) : []
+        func peak(_ windows: [PictureWindows.Window], perPixel: Int) -> Int128 { windows.lazy.map { window in Int128(window.size.x) * Int128(window.size.y) * Int128(perPixel) }.max() ?? 0 }
+        let grant = try await memory.reserve(Int128(output) + Int128(standing) + max(peak(draws, perPixel: drawing), peak(gathers, perPixel: reading)))
         defer { extendLifetime(grant) }
         let parts =
-            try draws.isWhole
+            try !tiled
             ? nil
             : ForegroundWindows(size: size, halved: halvings, keepingCoverage: false) { extent, format throws(RenderingError) in
                 try queue.makeTexture(width: extent.x, height: extent.y, pixelFormat: format)
@@ -89,12 +102,23 @@ extension Renderer {
             try await queue.render(image, to: texture, bounds: area(window.drawn), role: role)
             return texture
         }
-        func gather(_ window: PictureWindows.Window) async throws(RenderingError) {
-            let (source, coverage) = (try await read(picture.rendered(in: area(window.drawn)), in: window), try await read(mask, in: window, role: .mask))
+        func inputs(_ window: PictureWindows.Window) async throws(RenderingError) -> (any MTLTexture, any MTLTexture) {
+            (try await read(picture.rendered(in: area(window.drawn)), in: window), try await read(mask, in: window, role: .mask))
+        }
+        try await gathers.async.forEach { window async throws(RenderingError) in
+            let (source, coverage) = try await inputs(window)
             _ = try await queue.ring.submit { graph throws(RenderingError) in try parts?.gather(foreground, of: source, matte: coverage, over: window, into: &graph) }.completion()
         }
-        func draw(_ window: PictureWindows.Window) async throws(RenderingError) -> CIImage {
-            let (source, coverage) = (try await read(picture.rendered(in: area(window.drawn)), in: window), try await read(mask, in: window, role: .mask))
+        func readback(_ output: any MTLTexture, in window: PictureWindows.Window) async throws(RenderingError) -> CIImage {
+            let drawn = area(window.drawn)
+            let shown = area(MTLRegion(origin: window.place, size: window.shown.size))
+            let image = try queue.picture(rendered: output).image().transformed(by: CGAffineTransform(translationX: drawn.minX, y: drawn.minY))
+            let held = try await queue.createCGImage(from: image, bounds: shown, within: memory, holding: grant)
+            return CIImage(cgImage: held).transformed(by: CGAffineTransform(translationX: shown.minX, y: shown.minY))
+        }
+        var regions: [CIImage] = []
+        try await draws.async.forEach { window async throws(RenderingError) in
+            let (source, coverage) = try await inputs(window)
             let behind: (any MTLTexture)? =
                 switch backdrop {
                 case let backdrop?: try await read(backdrop, in: window)
@@ -108,17 +132,12 @@ extension Renderer {
                 }
                 try graph.encode(whole.map { whole in [Pass.copy(from: output, region: window.shown, to: whole, at: window.place)] } ?? [])
             }.completion()
-            let (drawn, shown) = (area(window.drawn), area(MTLRegion(origin: window.place, size: window.shown.size)))
-            let image = try queue.picture(rendered: output).image().transformed(by: CGAffineTransform(translationX: drawn.minX, y: drawn.minY))
-            let held = try await whole == nil ? CIImage(cgImage: queue.createCGImage(from: image, bounds: shown, within: memory, holding: grant)) : nil
-            return held?.transformed(by: CGAffineTransform(translationX: shown.minX, y: shown.minY)) ?? .empty()
+            let tile = whole == nil ? try await readback(output, in: window) : nil
+            tile.map { tile in regions.append(tile) }
         }
-        try await gathers.async.forEach { window async throws(RenderingError) in try await gather(window) }
-        var regions = CIImage.empty()
-        try await draws.windows().async.forEach { window async throws(RenderingError) in regions = try await draw(window).composited(over: regions) }
         let result = try whole.map { whole throws(RenderingError) in
             try queue.picture(rendered: whole).image().transformed(by: CGAffineTransform(translationX: picture.bounds.minX, y: picture.bounds.minY))
         }
-        return try picture.edited { _ in result ?? regions }
+        return try picture.edited { _ in result ?? CIImage.composite(regions[...]) }
     }
 }

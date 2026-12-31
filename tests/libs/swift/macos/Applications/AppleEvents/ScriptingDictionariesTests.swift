@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import CoreServices.AE
 internal import CustomDump
 internal import Encoding
+internal import Fixtures
 internal import Foundation
 internal import Processes
 internal import Search
@@ -30,65 +31,73 @@ private func sdef(command name: String, code: String) -> Data {
         """.utf8)
 }
 
-private func emptyApplication(in directory: URL, stating extra: [String: String] = [:]) throws -> Installation {
-    let bundle = directory.appending(component: "Missing.app", directoryHint: .isDirectory)
-    let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-    let info = ["CFBundleIdentifier": "com.example.missing", "CFBundleVersion": "100", "CFBundlePackageType": "APPL"]
-    try PropertyListEncoder().encode(info.merging(extra) { _, stated in stated }).write(to: contents.appending(component: "Info.plist"))
-    return try Installation(at: bundle)
+extension DefinitionSources {
+    fileprivate init(installation: Installation, processes: [Int32] = [10], definition: @escaping @Sendable (Bool) async throws(ApplicationError) -> Data) {
+        self.init(installation: installation, cache: nil, running: { processes.map { (ProcessInstance(pid: $0, started: 1), definition) } }, terminology: { nil })
+    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct ScriptingDictionariesTests {
-    @Test func retriesFailedDiscoveryAndCachesTheFirstReadableFallbackUntilItsModificationDateAdvances() async throws {
+    @Test(arguments: [false, true]) func onlyAStaticFallbackWaitsForRefreshOrANewerDate(dynamic: Bool) async throws {
         let directory = try TemporaryFolder.current.url
-        let installation = try emptyApplication(in: directory)
+        let installation = try Installation(at: application("Fallback", ["OSAScriptingDefinitionIsDynamic": dynamic], in: directory))
+        let sources = DefinitionSources(installation: installation, cache: nil, running: { [] }, terminology: { nil })
         let malformed = directory.appending(component: "malformed.sdef")
         let fallback = directory.appending(component: "preferred.sdef")
         let later = directory.appending(component: "later.sdef")
         let cache = ScriptingDictionaries(.init(cacheDirectory: nil, fallbackDefinition: { _ in [malformed, fallback, later] }), capacity: 1)
 
-        let failure = try await #require(throws: ApplicationError.self) { try await cache.dictionary(of: installation) }
-        #expect(failure.is(\.undeclared))
+        await #expect(throws: ApplicationError.undeclared) { try await cache.dictionary(for: sources, by: nil) }
 
-        let initialDate = Date(timeIntervalSince1970: 1_700_000_000)
         try Data("<wrong-root/>".utf8).write(to: malformed)
-        try sdef(command: "first", code: "FixtFrst").write(to: fallback)
+        try write(sdef(command: "first", code: "FixtFrst"), to: fallback)
         try sdef(command: "later", code: "FixtLate").write(to: later)
-        try FileManager.default.setAttributes([.modificationDate: initialDate], ofItemAtPath: fallback.path(percentEncoded: false))
-        let first = try await cache.dictionary(of: installation)
+        let first = try await cache.dictionary(for: sources, by: nil)
         expectNoDifference(first.commands.map(\.name), ["first"])
 
-        try sdef(command: "revised", code: "FixtRevs").write(to: fallback)
-        try FileManager.default.setAttributes([.modificationDate: initialDate], ofItemAtPath: fallback.path(percentEncoded: false))
-        let hit = try await cache.dictionary(of: installation)
-        expectNoDifference(hit.commands.map(\.name), ["first"])
+        try write(sdef(command: "revised", code: "FixtRevs"), to: fallback)
+        let hit = try await cache.dictionary(for: sources, by: nil)
+        expectNoDifference(hit.commands.map(\.name), [dynamic ? "revised" : "first"])
+        let forced = try await cache.dictionary(for: sources, refreshing: true, by: nil)
+        expectNoDifference(forced.commands.map(\.name), ["revised"])
 
-        try FileManager.default.setAttributes([.modificationDate: initialDate.addingTimeInterval(2)], ofItemAtPath: fallback.path(percentEncoded: false))
-        let refreshed = try await cache.dictionary(of: installation)
-        expectNoDifference(refreshed.commands.map(\.name), ["revised"])
+        try write(sdef(command: "newer", code: "FixtNewr"), to: fallback, at: Date.testEpoch.addingTimeInterval(2))
+        let refreshed = try await cache.dictionary(for: sources, by: nil)
+        expectNoDifference(refreshed.commands.map(\.name), ["newer"])
     }
 
-    @Test(arguments: growing) func asksARunningApplicationAgainOnlyForACommandItCanStillAdd(name: String, isDynamic: Bool, reads: [String], selected: String?) async throws {
-        let installation = try emptyApplication(in: TemporaryFolder.current.url, stating: isDynamic ? ["OSAScriptingDefinitionIsDynamic": "YES"] : [:])
-        let store = ScriptingDictionaries(.init(cacheDirectory: nil))
-        let read = Recorded<String>()
+    @Test(arguments: [true, false]) func aDeclaredOrConvertedDictionaryNeedsNoRunningApplication(declared: Bool) async throws {
+        let directory = try TemporaryFolder.current.url
+        let bundle = try application("Static", declared ? ["OSAScriptingDefinition": "Terms.sdef"] : [:], in: directory)
+        try write(sdef(command: "declared", code: "FixtDecl"), to: bundle.appending(path: "Contents/Resources/Terms.sdef"))
+        let installation = try Installation(at: bundle)
+        let reads = Recorded<String>()
         let sources = DefinitionSources(
             installation: installation, cache: nil,
             running: {
-                [
-                    (
-                        ProcessInstance(pid: 10, started: 1),
-                        { _ in
-                            let command = read.elements.isEmpty ? "alpha" : "beta"
-                            read.append(command)
-                            return sdef(command: command, code: "Fixt\(command.prefix(4))")
-                        }
-                    )
-                ]
-            }, terminology: { nil })
+                reads.append("running")
+                return []
+            },
+            terminology: {
+                reads.append("converted")
+                return sdef(command: "legacy", code: "FixtLgcy")
+            })
+        let dictionary = try await ScriptingDictionaries(.init(cacheDirectory: nil)).dictionary(for: sources, by: nil)
+        expectNoDifference(dictionary.commands.map(\.name), [declared ? "declared" : "legacy"])
+        expectNoDifference(reads.elements, declared ? [] : ["converted"])
+    }
+
+    @Test(arguments: growing) func asksARunningApplicationAgainOnlyForACommandItCanStillAdd(name: String, isDynamic: Bool, reads: [String], selected: String?) async throws {
+        let installation = try Installation(at: application("Growing", ["OSAScriptingDefinitionIsDynamic": isDynamic ? "YES" : "NO"], in: TemporaryFolder.current.url))
+        let store = ScriptingDictionaries(.init(cacheDirectory: nil))
+        let read = Recorded<String>()
+        let sources = DefinitionSources(installation: installation) { _ in
+            let command = read.elements.isEmpty ? "alpha" : "beta"
+            read.append(command)
+            return sdef(command: command, code: "Fixt\(command.prefix(4))")
+        }
         let found = await Result { () async throws(ApplicationError) in
             try await ScriptingDictionaries.command(.name(name), taking: []) { refreshing async throws(ApplicationError) in try await store.dictionary(for: sources, refreshing: refreshing, by: nil) }
                 .command.name
@@ -99,32 +108,20 @@ private func emptyApplication(in directory: URL, stating extra: [String: String]
     }
 
     @Test func asksForConsentOnceAReadingNeedsItAndRefusesToChooseBetweenProcesses() async throws {
-        let installation = try emptyApplication(in: TemporaryFolder.current.url)
+        let installation = try Installation(at: application("Consent", in: TemporaryFolder.current.url))
         let store = ScriptingDictionaries(.init(cacheDirectory: nil))
         let prompts = Recorded<Bool>()
-        let consenting = DefinitionSources(
-            installation: installation, cache: nil,
-            running: {
-                [
-                    (
-                        ProcessInstance(pid: 10, started: 1),
-                        { prompting throws(ApplicationError) in
-                            prompts.append(prompting)
-                            try ApplicationError.require(prompting, needsConsent)
-                            return sdef(command: "prompted", code: "FixtPrmp")
-                        }
-                    )
-                ]
-            }, terminology: { nil })
+        let consenting = DefinitionSources(installation: installation) { prompting throws(ApplicationError) in
+            prompts.append(prompting)
+            try ApplicationError.require(prompting, needsConsent)
+            return sdef(command: "prompted", code: "FixtPrmp")
+        }
         await #expect(throws: needsConsent) { try await store.dictionary(for: consenting, by: nil) }
         let prompted = try await store.dictionary(for: consenting, prompting: true, by: nil)
         expectNoDifference(prompted.commands.map(\.name), ["prompted"])
         expectNoDifference(prompts.elements, [false, false, true])
 
-        let running: [(process: ProcessInstance, definition: @Sendable (Bool) async throws(ApplicationError) -> Data)] = [11, 10].map { pid in
-            (ProcessInstance(pid: pid, started: 1), { _ in sdef(command: "any", code: "FixtAnyy") })
-        }
-        let ambiguous = DefinitionSources(installation: installation, cache: nil, running: { running }, terminology: { nil })
+        let ambiguous = DefinitionSources(installation: installation, processes: [11, 10]) { _ in sdef(command: "any", code: "FixtAnyy") }
         let refusal = try await #require(throws: ApplicationError.self) { try await store.dictionary(for: ambiguous, by: nil) }
         expectNoDifference(refusal[case: \.unmatched]?.candidates, ["10@1", "11@1"])
     }

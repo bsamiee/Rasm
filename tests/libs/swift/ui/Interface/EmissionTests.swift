@@ -11,6 +11,21 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EmissionTests {
+    @Test(arguments: [0, 1, 17, 4_000]) func aParticleFollowsTheSamePathAcrossFrames(burst: Int) {
+        let particles = Emission.spray.particles(of: burst)
+        let next = Emission.spray.particles(of: burst + 1)
+        #expect(next != particles)
+        let midpoint = Emission.spray.particles(of: burst).map { $0.pose(at: 0.5) }
+        expectNoDifference(
+            midpoint.map(\.offset),
+            particles.map { particle in
+                let end = particle.pose(at: 1).offset
+                return CGSize(width: end.width / 2, height: end.height / 2)
+            })
+        expectNoDifference(midpoint.map(\.opacity), Array(repeating: 1, count: 11))
+        expectNoDifference(Emission.spray.particles(of: burst), particles)
+    }
+
     @Test func aParticleLeavesItsOriginClearAndEndsWithinItsDistance() async {
         await propertyCheck(
             input: Gen.int(in: 0...10), Gen.int(in: 1...4_000),

@@ -40,6 +40,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var titlebarHeight: CGFloat = 50
     public var resizeEdgeTolerance: CGFloat = 6
     public var dragThreshold: CGFloat = 6
+    public var speedMinimumFraction = 0.4
     @Seconds public var speedWindow = Duration.milliseconds(50)
     @Seconds public var confirmationInterval = Duration.milliseconds(33)
     public var moveModifiers: Set<Modifier> = [.option]
@@ -48,10 +49,11 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var spanButton: MouseButton? = .center
 
     mutating func clamp() {
-        centerHalfFraction = min(0.5, max(0, centerHalfFraction))
-        titlebarHeight = max(0, titlebarHeight)
-        resizeEdgeTolerance = max(0, resizeEdgeTolerance)
-        dragThreshold = max(0, dragThreshold)
+        centerHalfFraction = centerHalfFraction.clamped(to: 0...0.5, fallback: Self.default.centerHalfFraction)
+        titlebarHeight = titlebarHeight.clamped(fallback: Self.default.titlebarHeight)
+        resizeEdgeTolerance = resizeEdgeTolerance.clamped(fallback: Self.default.resizeEdgeTolerance)
+        dragThreshold = dragThreshold.clamped(fallback: Self.default.dragThreshold)
+        speedMinimumFraction = speedMinimumFraction.clamped(to: 0...1, fallback: Self.default.speedMinimumFraction)
         speedWindow = max(.zero, speedWindow)
         confirmationInterval = max(.zero, confirmationInterval)
     }
@@ -152,7 +154,7 @@ struct DragMonitor: Sendable {
         private mutating func hover(
             _ sample: (cursor: CGPoint, timestamp: Duration, flags: CGEventFlags, spans: Bool), phase: GesturePhase, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot
         ) -> DragHoverEvent {
-            estimator = estimator.recording(sample.cursor, at: sample.timestamp, minimumSpan: policy.speedWindow / 5 * 2)
+            estimator = estimator.recording(sample.cursor, at: sample.timestamp, minimumSpan: policy.speedWindow * policy.speedMinimumFraction)
             latest = sample
             let spanning = policy.enableMultiZoneSpanning || sample.spans || !sample.flags.isDisjoint(with: policy.spanModifiers)
             let event = DragHoverEvent(grip: grip, cursor: sample.cursor, phase: phase, velocity: estimator.velocity, multiZoneSpanningRequested: spanning)
@@ -212,7 +214,7 @@ struct DragMonitor: Sendable {
     }
 
     mutating func advance(_ input: DragInput, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot, copying: () -> Data?) -> (events: [DragHoverEvent], swallow: Bool, returned: Data?) {
-        let isStale = drag.map { drag in !desktop.retains(drag.grip.target) || drag.drop.map { drop in !desktop.retains(drop.target) } == true } == true
+        let isStale = drag.map { drag in !desktop.retains(drag.grip.target) } == true
         switch input {
         case .cancel(let tap): return finish(at: tap, over: desktop)
         case .tap(let tap) where tap.buttonChange == .button(.left, .down):

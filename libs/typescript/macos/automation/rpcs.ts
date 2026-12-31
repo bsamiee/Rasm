@@ -9,14 +9,17 @@ import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
 import { InterfaceElement } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
+import { Shortcut } from '#/interface/shortcut';
 import { InterfaceSnapshot } from '#/interface/snapshot';
 import { InterfaceTree } from '#/interface/tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { instance } = Instance.fields;
+const openParameters = AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({})));
 const released = Schema.optionalKey(AutomationError.Json);
 const within = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis), Schema.optionalKey);
+
 const LaunchEvent = Schema.TaggedUnion({
     launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean },
     state: { state: Instance.State },
@@ -24,13 +27,25 @@ const LaunchEvent = Schema.TaggedUnion({
     opened: { reply: AppleEventValue },
     failed: { failure: AutomationError.Json },
 });
+
 const LoginSession = Schema.Struct({ ...Struct.Record(['onConsole', 'asleep'], Schema.Boolean), locked: Schema.optionalKey(Schema.Boolean), secureInput: Schema.optionalKey(Schema.Struct({ frontmostWhenEnabled: Schema.optionalKey(Schema.Int) })) });
-const openParameters = AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({})));
 const StepOutcome = Action.StepOutcome.mapFields(({ tried, popUps, disturbed, ...fields }) => ({ ...fields, tried: tried.schema.to, popUps: popUps.schema.to, disturbed: disturbed.schema.to }));
+
+const Observation = InterfaceSnapshot.mapFields(({ modal, truncated, controls, ...fields }) => ({
+    ...fields,
+    modal: modal.schema.to,
+    truncated: truncated.schema.to,
+    controls: Schema.Record(
+        controls.key,
+        controls.value.mapFields(({ positional, ...control }) => ({ ...control, positional: positional.schema.to, shortcut: Schema.OptionFromOptionalKey(Shortcut.mapFields(({ key, modifiers }) => ({ key, modifiers: modifiers.schema.to }))) })),
+    ),
+}));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const request = <const Tag extends string, const Payload extends Schema.Struct.Fields, Success extends Schema.Top>(tag: Tag, payload: Payload, success: Success) => Rpc.make(tag, { payload, success, error: AutomationError.Thrown });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Diagnostics = request(
     'diagnostics',
@@ -43,8 +58,6 @@ const Diagnostics = request(
     },
     Schema.Struct({ reports: Schema.Array(Instance.CrashReport), samples: Schema.Array(Schema.URL), logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })), unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result), unreadable: Schema.Array(AutomationError.Json) }),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class AutomationRpcs extends RpcGroup.make(
     Rpc.make('subscribe', { success: Schema.Json, error: AutomationError.Thrown, stream: true }),
@@ -91,11 +104,12 @@ class AutomationRpcs extends RpcGroup.make(
     static readonly Diagnostics = Diagnostics;
     static readonly LaunchEvent = LaunchEvent;
     static readonly LoginSession = LoginSession;
+
     static readonly Event = Schema.TaggedUnion({
         installations: Installation.Listing.fields,
         instances: { read: Instance.pipe(Schema.Array, AutomationError.Result) },
         changed: { referenceScope: Instance.fields.referenceScope.schema, read: AutomationError.Result(InstanceEvent) },
-        observed: { instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, user: InterfaceSnapshot.User, observation: InterfaceSnapshot },
+        observed: { instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, user: InterfaceSnapshot.User, observation: Observation },
         session: { read: AutomationError.Result(LoginSession) },
     });
 }

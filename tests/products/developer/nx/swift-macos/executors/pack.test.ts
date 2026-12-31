@@ -19,7 +19,7 @@ const it = test
         workspace.write({
             'Viewer.xcarchive/Info.plist': plist({ ApplicationProperties: { ApplicationPath: 'Applications/Viewer.app' } }),
             'Viewer.xcarchive/Products/Applications/Viewer.app/Contents/Info.plist': plist({ CFBundleName: 'Viewer' }),
-            'Viewer.xcarchive/Products/Applications/Viewer.app/Contents/MacOS/Viewer': '#!/bin/sh\n',
+            'Viewer.xcarchive/Products/Applications/Viewer.app/Contents/MacOS/Viewer': '#!/usr/bin/env bash\n',
         }),
     );
 
@@ -40,21 +40,18 @@ it('exports a release through the ExportOptions plist it names into a disk image
         codesign: 'exit 0',
         syspolicy_check: 'exit 0',
         xcrun: `echo "$1" >> "${archived.root}/notary.txt"`,
-        xcodebuild: String.raw`
-while [ "$#" -gt 0 ]; do
+        xcodebuild: `
+while (( $# )); do
     case "$1" in
         -exportPath) export_path="$2"; shift 2 ;;
-        -exportOptionsPlist) printf '%s\n' "$2" > "${archived.root}/export-options.txt"; shift 2 ;;
+        -exportOptionsPlist) printf '%s\\n' "$2" > "${archived.root}/export-options.txt"; shift 2 ;;
         *) shift ;;
     esac
 done
-/bin/mkdir -p "${'$'}{export_path}/Viewer.app/Contents"
-printf 'app\n' > "${'$'}{export_path}/Viewer.app/Contents/Info.plist"
+mkdir -p "$export_path/Viewer.app/Contents"
+printf 'app\\n' > "$export_path/Viewer.app/Contents/Info.plist"
 `,
-        diskutil: String.raw`
-for last; do :; done
-printf 'dmg\n' > "$last"
-`,
+        diskutil: 'printf "dmg\\n" > "${!#}"',
     });
 
     const { success } = await packExecutor({ release: true, exportOptions: '.config/xcode/ExportOptions.plist', archives: [{ path: 'Viewer.xcarchive', outputPath: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack', configuration: 'release' }));

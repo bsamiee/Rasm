@@ -22,7 +22,7 @@ typedef struct scheduling_plan scheduling_plan;
 
 // --- [RESOURCES]
 
-typedef enum scheduling_format : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) scheduling_format : uint32_t {
     scheduling_format_any
     MEANING("A buffer, a texture whose format the caller chooses, or a previous one its reader takes in any format. Every other value is that of MTLPixelFormat, those without a name "
             "here included") = 0,
@@ -74,7 +74,7 @@ typedef struct scheduling_resource {
     uint64_t bytes MEANING("Length of a buffer");
     uint64_t identity MEANING("For a prepared resource, digest of every setting that decides what it holds. For a kept pair, digest of what its reader needs of an earlier state, as its format, "
                               "seed and size. A pair whose identity changed starts again");
-    const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. Resources of one plan lie side by side. Supply each as its caller resource of the same role and run it once");
+    const scheduling_plan* _Nullable made MEANING("Prepared resources in one parent with the same nonnull child plan are its outputs. Supply each by caller role and run the child once");
     uint32_t zeroed MEANING("1 for a buffer that starts as zeros, as a counter does");
     uint32_t pair MEANING("Number of the pair for one kept between frames");
     uint32_t step
@@ -82,7 +82,7 @@ typedef struct scheduling_resource {
                 "copy of the whole picture does, so that no read of it widens one");
     uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell, and "
                              "UINT32_MAX where this picture writes the state before it on unchanged");
-    const scheduling_region* _Nullable regions MEANING("Nonempty boxes within a placement sparse volume, in texels. A positive count requires the list. Zero backs the whole volume");
+    const scheduling_region* _Nullable COUNTED_BY(region_count) regions MEANING("Nonempty boxes within a placement sparse volume, in texels. A positive count requires the list. Zero backs the whole volume");
     size_t region_count;
 } scheduling_resource;
 
@@ -191,7 +191,7 @@ typedef struct scheduling_target {
 typedef struct scheduling_draw {
     const char* vertex MEANING("Vertex or mesh function");
     const char* _Nullable object;
-    const scheduling_target* _Nullable targets
+    const scheduling_target* _Nullable COUNTED_BY(target_count) targets
         MEANING("Color targets in order. Neighboring draws into the same targets, the later ones updating them, run in one render pass, so a target nothing else reads needs no memory of its own");
     size_t target_count;
     const scheduling_target* _Nullable depth;
@@ -203,13 +203,13 @@ typedef struct scheduling_draw {
 
 typedef struct scheduling_function {
     const char* name;
-    const scheduling_constant* _Nullable constants MEANING("Values for this function alone, the last at each index");
+    const scheduling_constant* _Nullable COUNTED_BY(constant_count) constants MEANING("Values for this function alone, the last at each index");
     size_t constant_count;
 } scheduling_function;
 
 typedef struct scheduling_chain {
     const char* name MEANING("Function the kernel calls, made of the steps");
-    const scheduling_function* _Nullable steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
+    const scheduling_function* _Nullable COUNTED_BY(step_count) steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
     size_t step_count;
     const char* _Nullable advance MEANING("Function that moves the last input to the record of the next step, null where all steps read one record");
     uint32_t inputs MEANING("Inputs of the function: the value, what every step shares, and the record");
@@ -218,12 +218,12 @@ typedef struct scheduling_chain {
 
 typedef struct scheduling_pass {
     const char* function MEANING("Kernel, or the fragment function of a draw");
-    const char* _Nonnull const* _Nullable linked MEANING("Functions linked into it, which it calls by their own names");
+    const char* _Nonnull const* _Nullable COUNTED_BY(linked_count) linked MEANING("Functions linked into it, which it calls by their own names");
     size_t linked_count;
     const scheduling_chain* _Nullable chain MEANING("Function made of steps, linked into it as well");
-    const scheduling_constant* _Nullable constants;
+    const scheduling_constant* _Nullable COUNTED_BY(constant_count) constants;
     size_t constant_count;
-    const scheduling_argument* _Nullable arguments MEANING("What each slot binds. Lifetimes and barriers follow from their accesses");
+    const scheduling_argument* _Nullable COUNTED_BY(argument_count) arguments MEANING("What each slot binds. Lifetimes and barriers follow from their accesses");
     size_t argument_count;
     const scheduling_draw* _Nullable draw MEANING("Null for a kernel");
     uint32_t grid MEANING("Threads or groups along each axis, or the vertices and instances of a draw")[3];
@@ -239,9 +239,9 @@ typedef struct scheduling_pass {
 } scheduling_pass;
 
 struct scheduling_plan {
-    const scheduling_resource* _Nullable resources;
+    const scheduling_resource* _Nullable COUNTED_BY(resource_count) resources;
     size_t resource_count;
-    const scheduling_pass* _Nullable passes MEANING("In order. Passes with no resource in common can overlap");
+    const scheduling_pass* _Nullable COUNTED_BY(pass_count) passes MEANING("In order. Passes with no resource in common can overlap");
     size_t pass_count;
     uint64_t shape MEANING("Digest of all but identities and the bytes of the records. A frame of the same shape needs the same pipelines, lifetimes and memory");
     uint32_t reach MEANING("Pixels around a window of the finished picture that decide its content, along each axis, counted from 1. 0 where all of the picture does")[2];
@@ -271,14 +271,16 @@ typedef struct scheduling_refusal {
     uint32_t reserved;
 } scheduling_refusal;
 
+#define SCHEDULING_OUTPUT const scheduling_request* _Nonnull request, void* _Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal* _Nullable refusal
+
 typedef size_t (*scheduling_planner MEANING("Answers the bytes a plan takes, and 0 where it refuses. Storage that holds them gets the plan at its start, with every list, record and name it leads to, "
                                             "so the plan outlives the library that wrote it. "
                                             "Equal requests write equal bytes into storage at one address, which is a multiple of 16"))(
-    const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const void* record, SCHEDULING_OUTPUT);
 
 typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan of a frame, asked with every pair kept, and writes its carried where it has any. A jump asks back to the first "
                                                    "frame while a pair is carried, so a caller keeps the answers of settings that stand still"))(
-    void* _Nullable context, uint64_t frame, uint64_t* carried);
+    void* context, uint64_t frame, uint64_t* carried);
 
 typedef void (*scheduling_tile_writer)(void* context, size_t x, size_t y, size_t z, size_t width, size_t offset);
 
@@ -290,12 +292,12 @@ static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_function) == 2
 
 [[gnu::nothrow]]
 MEANING("Visit disjoint rows synchronously in z, y, x order. Coordinates and offsets are in tiles. Return the tile count or zero for an empty cover or failure. Discard any rows on failure") size_t
-scheduling_tiles(const scheduling_region* _Nullable regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* context);
+scheduling_tiles(const scheduling_region* _Nullable COUNTED_BY(count) regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* __attribute__((noescape)) context);
 
 [[gnu::nothrow]]
 MEANING("Frame from which a stream runs, with no state before it, to show a frame as it looks after every one before it. held is the last frame whose state the caller has, 0 for none, and "
         "is the answer where a stream goes on from there") uint64_t
-scheduling_first_frame(uint64_t frame, uint64_t held, scheduling_frame_reader earlier, void* _Nullable context);
+scheduling_first_frame(uint64_t frame, uint64_t held, scheduling_frame_reader earlier, void* __attribute__((noescape)) context);
 
 #pragma clang assume_nonnull end
 

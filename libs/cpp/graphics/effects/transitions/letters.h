@@ -44,8 +44,8 @@ static_assert(sizeof(effect_text_transition) == 40U && alignof(effect_text_trans
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("How much of a letter shows at a share of its change, eased at both ends and falling where the text leaves") METAL_INLINE float effect_text_shown(
-    const effect_text_transition text, const float time) {
+MEANING("How much of a letter shows at a share of its change, eased at both ends and falling where the text leaves") MEMBER(effect_text_transition, shown(self:at:)) METAL_INLINE float
+effect_text_shown(const effect_text_transition text, const float time) {
     const float phase = time * time * time * (time * (6.0F * time - 15.0F) + 10.0F);
     return text.leaving != 0U ? 1.0F - phase : phase;
 }

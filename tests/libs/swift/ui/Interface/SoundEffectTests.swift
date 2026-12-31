@@ -32,7 +32,8 @@ struct SoundEffectTests {
         let player = SoundEffectPlayer(maximumDuration: .zero, playsInterfaceSounds: { false })
         let click = try SoundSource.pcm(#require(SoundSamples(samples: [0], sampleRate: 48_000)))
         try await player.play(click)
-        await #expect(throws: InterfaceError.self) { try await player.play(click, isContent: true) }
+        let refused = await #expect(throws: InterfaceError.self) { try await player.play(click, isContent: true) }
+        expectNoDifference(refused?[case: \.soundDuration]?.0, click)
     }
 
     @Test(.temporaryFolder) func aSoundLongerThanThePlayerAllowsIsRefused() async throws {

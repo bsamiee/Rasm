@@ -3,114 +3,112 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct BoundCard<Item, Card: View> {
+@MainActor private struct BoundCard<Item, Card: View> {
     let onEnd: (@MainActor (Overlay.EndReason) -> Void)?
-    let content: (Binding<Item>) -> Card
+    let content: @MainActor (Binding<Item>) -> Card
 }
 
 @MainActor @Observable private final class BoundOverlay {
-    private(set) var endings = 0
+    @MainActor final class Claim {
+        let parent: Overlay.Presentation.ID?
+        weak var presentation: Overlay.Presentation?
+        var end: @MainActor (Overlay.EndReason, Bool) -> Bool
+        weak var owner: BoundOverlay?
+        var ownsItem: Bool { owner?.claim === self }
 
+        init(owner: BoundOverlay, parent: Overlay.Presentation.ID?, end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool) { (self.owner, self.parent, self.end) = (owner, parent, end) }
+    }
+
+    private(set) var endings = 0
     @ObservationIgnored var animated = true
-    @ObservationIgnored private var submission: (id: UUID, presentation: Overlay.Presentation?)?
+    @ObservationIgnored private var claim: Claim?
 
     isolated deinit { withdraw(animated: false) }
 
     func present<Card: View>(
-        _ overlay: Overlay, in controller: OverlayController, from origin: Overlay.Presentation?, end: @escaping @MainActor (Overlay.EndReason) -> Bool, content: @escaping @MainActor () -> Card
+        _ overlay: Overlay, in controller: OverlayController, from origin: Overlay.Presentation?, end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool,
+        content: @escaping @MainActor (Claim) -> Card
     ) {
-        let (id, previous) = (UUID(), submission?.presentation)
-        submission = (id, nil)
-        let isKept = previous?.controller === controller
-        previous.flatMap { isKept ? nil : $0 }?.withdraw(animated: animated)
-        let next = controller.present(
-            overlay, replacing: isKept && previous?.phase.endReason == nil ? previous : nil, from: origin, animated: animated, onEnd: { [weak self] reason in self?.finish(id, reason, end) },
-            content: content)
-        submission = submission?.id == id ? (id, next) : submission
+        let next = Claim(owner: self, parent: controller.parent(origin), end: end)
+        let previous = exchange(&claim, with: next)
+        let card = previous?.presentation
+        let replaces = card?.controller === controller && previous?.parent == next.parent && card?.overlay.lane.id == overlay.lane.id && card?.phase.endReason == nil
+        (replaces ? nil : card)?.withdraw(animated: animated)
+        next.presentation = controller.present(
+            overlay, replacing: replaces ? card : nil, from: origin, animated: animated,
+            onEnd: { [weak self] reason in
+                let owns = next.ownsItem
+                (owns ? self : nil)?.claim = nil
+                let repeats = next.end(reason, owns)
+                (repeats && self?.claim == nil ? self : nil)?.endings += 1
+            }, content: { content(next) })
     }
 
-    func update<Card: View>(_ content: @escaping @MainActor () -> Card) { submission?.presentation?.update(content) }
-
-    func withdraw(animated: Bool) { submission.take()?.presentation?.withdraw(animated: animated) }
-
-    private func finish(_ id: UUID, _ reason: Overlay.EndReason, _ end: @MainActor (Overlay.EndReason) -> Bool) {
-        switch submission {
-        case let current? where current.id == id:
-            submission = nil
-            endings += end(reason) ? 1 : 0
-        case .some, nil: ()
-        }
+    func update<Card: View>(end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool, content: @escaping @MainActor (Claim) -> Card) {
+        claim?.end = end
+        claim.map { claim in claim.presentation?.content.update { content(claim) } }
     }
+
+    func withdraw(animated: Bool) { claim.take()?.presentation?.withdraw(animated: animated) }
 }
 
 private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewModifier {
     private struct Intent: Equatable {
         let id: ID?
         let controller: ObjectIdentifier?
-        let origin: Overlay.Presentation.ID?
+        let parent: Overlay.Presentation.ID?
         let lane: Overlay.Lane.ID
         let endings: Int
+    }
+
+    private struct Update: Equatable {
+        let intent: Intent
+        let card: Reference<BoundCard<Item, Card>>
     }
 
     @Environment(OverlayController.self) private var enclosing: OverlayController?
     @Environment(\.overlayPresentation) private var origin
 
     @State private var bound = BoundOverlay()
-    @State private var current: Reference<BoundCard<Item, Card>>?
 
     let overlay: Overlay
     let controller: OverlayController?
-
     @Binding var item: Item?
-
     let identify: @MainActor (Item) -> ID
     let card: Reference<BoundCard<Item, Card>>
 
     func body(content source: Content) -> some View {
         let target = controller ?? enclosing
-        let intent = Intent(id: item.map(identify), controller: target.map(ObjectIdentifier.init), origin: target?.parent(origin), lane: overlay.lane.id, endings: bound.endings)
-        source.transaction(value: intent) { [bound] transaction in bound.animated = !transaction.disablesAnimations }.onChange(of: intent) { synchronize(target) }.onChange(of: card, initial: true) {
-            current = card
-            switch item {
-            case let shown?: bound.update { card.value.content(standing(shown)) }
-            case nil: ()
-            }
-        }.onAppear { synchronize(target) }.onDisappear { bound.withdraw(animated: false) }
+        let intent = Intent(id: item.map(identify), controller: target.map(ObjectIdentifier.init), parent: target?.parent(origin), lane: overlay.lane.id, endings: bound.endings)
+        source.transaction(value: intent) { [bound] transaction in bound.animated = !transaction.disablesAnimations }.onChange(of: Update(intent: intent, card: card), initial: true) { previous, next in
+            synchronize(target, refresh: previous.intent == next.intent && previous.card !== next.card)
+        }.onDisappear { bound.withdraw(animated: false) }
     }
 
-    private func synchronize(_ target: OverlayController?) {
+    private func synchronize(_ target: OverlayController?, refresh: Bool) {
         switch (item, target) {
-        case (let shown?, let target?):
-            let id = identify(shown)
-            bound.present(
-                overlay, in: target, from: origin,
-                end: { reason in
-                    let isCleared = reason != .ownerReleased && clear(id)
-                    (current ?? card).value.onEnd?(reason)
-                    return isCleared
-                }, content: { card.value.content(standing(shown)) })
+        case (let last?, let target?):
+            let binding = $item
+            let matches = { @MainActor @Sendable [identify] in binding.wrappedValue.flatMap { identify($0) == identify(last) ? $0 : nil } }
+            let end = { @MainActor [card] (reason: Overlay.EndReason, owns: Bool) in
+                let clears = owns && reason != .ownerReleased && matches() != nil
+                (clears ? binding : nil)?.wrappedValue = nil
+                let cleared = clears && binding.wrappedValue == nil
+                card.value.onEnd?(reason)
+                return cleared && matches() != nil
+            }
+            let content = { @MainActor [card] (claim: BoundOverlay.Claim) in
+                card.value.content(
+                    Binding(
+                        get: { @MainActor in claim.ownsItem ? matches() ?? last : last },
+                        set: { @MainActor value, transaction in (claim.ownsItem && matches() != nil ? binding : nil)?.transaction(transaction).wrappedValue = value }))
+            }
+            switch target {
+            case _ where refresh: bound.update(end: end, content: content)
+            default: bound.present(overlay, in: target, from: origin, end: end, content: content)
+            }
         case (nil, _), (_, nil): bound.withdraw(animated: bound.animated)
         }
-    }
-
-    private func standing(_ last: Item) -> Binding<Item> {
-        let current: @MainActor @Sendable () -> Item? = { item.flatMap { identify($0) == identify(last) ? $0 : nil } }
-        return Binding(
-            get: { @MainActor in current() ?? last },
-            set: { @MainActor next, transaction in
-                switch current() {
-                case .some: $item.transaction(transaction).wrappedValue = next
-                case nil: ()
-                }
-            })
-    }
-
-    private func clear(_ id: ID) -> Bool {
-        switch item.map(identify) {
-        case id: item = nil
-        default: ()
-        }
-        return item == nil
     }
 }
 
@@ -144,12 +142,12 @@ extension View {
 
     public func overlay<Item: Identifiable & Sendable, Card: View>(
         _ overlay: Overlay, item: Binding<Item?>, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
-        @ContentBuilder content: @escaping (Binding<Item>) -> Card
+        @ContentBuilder content: @escaping @MainActor (Binding<Item>) -> Card
     ) -> some View { self.overlay(overlay, item: item, id: \.id, in: controller, onEnd: onEnd, content: content) }
 
     public func overlay<Item: Sendable, ID: Hashable, Card: View>(
         _ overlay: Overlay, item: Binding<Item?>, id: @escaping @MainActor (Item) -> ID, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
-        @ContentBuilder content: @escaping (Binding<Item>) -> Card
+        @ContentBuilder content: @escaping @MainActor (Binding<Item>) -> Card
     ) -> some View {
         modifier(OverlayBinding(overlay: overlay, controller: controller, item: item, identify: id, card: Reference(BoundCard(onEnd: onEnd, content: content)))).modifier(
             OverlayRoot(controller: controller))

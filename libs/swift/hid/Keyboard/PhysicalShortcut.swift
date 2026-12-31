@@ -97,7 +97,7 @@ package struct PhysicalKeys: Equatable, Sendable {
 
     package func hardwareKey(for key: UInt16) -> UInt16? {
         let underlying = Self.underlyingKey(for: key, functionHeld: modifiers.contains(.function))
-        return pressed.first { $0.reported == key }?.reported ?? pressed.first { $0.underlying == underlying }?.reported
+        return pressed.first { $0.reported == key }?.reported ?? pressed.first { $0.underlying == key }?.reported ?? pressed.first { $0.underlying == underlying }?.reported
     }
 
     @discardableResult package mutating func release(_ key: UInt16) -> UInt16? {
@@ -107,12 +107,12 @@ package struct PhysicalKeys: Equatable, Sendable {
     }
 
     static func underlyingKey(for key: UInt16, functionHeld: Bool) -> UInt16 {
-        switch functionHeld ? Key.Special.byCode[key] : nil {
-        case .home: Key.Special.left.codes.key
-        case .end: Key.Special.right.codes.key
-        case .pageUp: Key.Special.up.codes.key
-        case .pageDown: Key.Special.down.codes.key
-        case .forwardDelete: Key.Special.delete.codes.key
+        switch (functionHeld, Key.Special.byCode[key]) {
+        case (true, .home): Key.Special.left.codes.key
+        case (true, .end): Key.Special.right.codes.key
+        case (true, .pageUp): Key.Special.up.codes.key
+        case (true, .pageDown): Key.Special.down.codes.key
+        case (true, .forwardDelete): Key.Special.delete.codes.key
         default: key
         }
     }

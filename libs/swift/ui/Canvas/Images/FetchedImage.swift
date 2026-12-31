@@ -1,5 +1,6 @@
-internal import Algorithms
 public import CoreGraphics
+internal import Encoding
+internal import Foundation
 internal import Interface
 public import Rendering
 public import SwiftUI
@@ -9,9 +10,9 @@ public import SwiftUI
 public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Content: View>: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.motion) private var motion
 
-    @State private var answer: (key: ImageFetchKey<Request>, outcome: Result<Image, Failure>, shown: (request: Request, image: Image)?)?
+    @State private var answer = ImageLoad<ImageFetchKey<Request>, Image, Failure>.idle
 
     private let request: Request?
     private let scale: CGFloat?
@@ -33,30 +34,27 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
     }
 
     public var body: some View {
-        let pixelsPerPoint = [scale, displayScale].compacted().first { value in value.isFinite && value > 0 } ?? 1
+        let pixelsPerPoint = scale.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? (displayScale.isFinite && displayScale > 0 ? displayScale : 1)
         let key = request.map { wanted in ImageFetchKey(request: wanted, scale: pixelsPerPoint) }
-        content(key.flatMap { wanted in phase(of: wanted) }).task(id: key) { await load(key) }
+        let exact = key.flatMap { answer.result(for: $0) }
+        let cached = exact == nil ? key.flatMap { held($0.request, $0.scale) } : nil
+        let shown = exact ?? (cached ?? request.flatMap { retained(for: $0)?.value }).map(Result.success)
+        content(shown).task(id: key) { await load(key, cached: cached) }
     }
 
-    private func retained(for request: Request) -> Image? { answer?.shown.flatMap { shown in retains(shown.request, request) ? shown.image : nil } }
+    private func retained(for request: Request) -> (key: ImageFetchKey<Request>, value: Image)? { answer.shown.flatMap { shown in retains(shown.key.request, request) ? shown : nil } }
 
-    private func phase(of key: ImageFetchKey<Request>) -> Result<Image, Failure>? {
-        answer.flatMap { held in held.key == key ? held.outcome : nil } ?? (held(key.request, key.scale) ?? retained(for: key.request)).map(Result.success)
-    }
-
-    private func load(_ key: ImageFetchKey<Request>?) async {
-        switch (key, answer) {
+    private func load(_ key: ImageFetchKey<Request>?, cached: Image?) async {
+        switch (key, cached) {
         case _ where Task.isCancelled: ()
-        case (nil, _): answer = nil
-        case (let key?, (let held, .success, _)?) where held == key: ()
-        case (let key?, let previous):
-            switch await Result(catching: { () async throws(Failure) in try await fetch(key.request, key.scale) }) {
-            case _ where Task.isCancelled: ()
-            case .success(let image):
-                let fade = retained(for: key.request).flatMap { _ in theme.motion.animation(.micro, policy: max(motionPolicy, .reduced)) }
-                withAnimation(fade) { answer = (key, .success(image), (key.request, image)) }
-            case .failure(let error): answer = (key, .failure(error), previous?.shown)
-            }
+        case (nil, _): answer = .idle
+        case (let key?, let cached?): answer = .finished(key, .success(cached))
+        case (let key?, nil):
+            let previous = retained(for: key.request)
+            let invocation = answer.begin(key, retaining: previous)
+            let outcome = await Result(catching: { () async throws(Failure) in try await fetch(key.request, key.scale) })
+            let fade = previous != nil && outcome.success != nil ? motion.animation(.micro, policy: max(motionPolicy, .reduced)) : nil
+            withAnimation(fade) { _ = answer.finish(outcome, for: invocation) }
         }
     }
 }
@@ -75,4 +73,48 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
 private struct ImageFetchKey<Request: Equatable & Sendable>: Equatable, Sendable {
     let request: Request
     let scale: CGFloat
+}
+
+enum ImageLoad<Key: Equatable, Value, Failure: Error> {
+    struct Invocation: Equatable {
+        let key: Key
+        let id = UUID()
+    }
+
+    case idle
+    case pending(Invocation, previous: (key: Key, value: Value)?)
+    case finished(Key, Result<Value, Failure>)
+
+    var shown: (key: Key, value: Value)? {
+        switch self {
+        case .pending(_, let previous): previous
+        case .finished(let key, .success(let value)): (key, value)
+        case .idle, .finished(_, .failure): nil
+        }
+    }
+
+    func result(for key: Key) -> Result<Value, Failure>? {
+        switch self {
+        case .finished(key, let outcome): outcome
+        case .idle, .pending, .finished: nil
+        }
+    }
+
+    mutating func begin(_ key: Key, retaining previous: (key: Key, value: Value)? = nil) -> Invocation {
+        let work = Invocation(key: key)
+        self = .pending(work, previous: previous)
+        return work
+    }
+
+    mutating func finish(_ outcome: Result<Value, Failure>, for work: Invocation, cancelled: Bool = Task.isCancelled) -> Result<Value, Failure>? {
+        switch self {
+        case .pending(work, let previous) where cancelled:
+            self = previous.map { key, value in .finished(key, .success(value)) } ?? .idle
+            return nil
+        case .pending(work, _):
+            self = .finished(work.key, outcome)
+            return outcome
+        case .idle, .pending, .finished: return nil
+        }
+    }
 }

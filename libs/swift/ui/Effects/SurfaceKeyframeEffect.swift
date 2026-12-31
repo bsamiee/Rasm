@@ -6,13 +6,17 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-protocol KeyframedEffect: FiniteSurfaceEffect { func shown(at time: Double) -> EffectChain }
+protocol KeyframedEffect: FiniteSurfaceEffect {
+    func shown(at time: Double) -> EffectChain
+    func windows(of sample: any SurfaceEffect, in frame: EffectFrame) -> [Range<Double>]?
+}
 
 public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffect, UnkeptEffect {
     public let input: Input
     public let start: Double
     public let plays: Double
-    private let recipe = UUID()
+    private final class Recipe: Sendable {}
+    private let recipe = Recipe()
     private let duration: Double
     private var isSteady = false
     private var isSolid = false
@@ -46,9 +50,15 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffec
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown(at: frame.context.time).refusals(in: frame) }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.recipe, lhs.isSteady, lhs.isSolid) == (rhs.recipe, rhs.isSteady, rhs.isSolid) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.recipe === rhs.recipe && lhs.input == rhs.input && (lhs.start, lhs.plays, lhs.duration, lhs.isSteady, lhs.isSolid) == (rhs.start, rhs.plays, rhs.duration, rhs.isSteady, rhs.isSolid)
+    }
 
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { length.isFinite ? shown(at: frame.context.time).windows(in: frame).map { windows in windows + [start..<start + length] } : nil }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { length.isFinite ? windows(of: shown(at: frame.context.time), in: frame) : nil }
+
+    func windows(of sample: any SurfaceEffect, in frame: EffectFrame) -> [Range<Double>]? {
+        length.isFinite && start.isFinite ? sample.windows(in: frame).map { windows in windows + [start..<start + length] } : nil
+    }
 }
 
 extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {

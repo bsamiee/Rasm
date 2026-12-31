@@ -72,6 +72,7 @@ public import ShadingLayout
 
     private var pictures: [FieldPicture?] { lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture) }
     private var standing: [FieldPicture] { volumes.flatMap(\.stated.pictures) + pictures.compactMap(\.self) + shades.map(\.depth) }
+    public var authoredColors: [EffectColor] { standing.authoredColors + scene.authoredColors }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let shaded = shades.flatMap { shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias) }
@@ -141,18 +142,18 @@ public import ShadingLayout
             return window.held
         }
         nonisolated(unsafe) let records = unsafe volumes.enumerated().map { index, volume in unsafe volume.record(at: time, numbering: starts[index], grids: fields[index]) }
-        return Pass.Plan(
-            size: size, reading: reading, writing: Pass.Plan.Role.numbered(writing), making: Set(making.map { role in Pass.Plan.Role(role) }), stream: stream, library: .bundle(EffectLibrary.bundle)
-        ) { [view] request, storage, bytes, refusal in
-            let arena = RecordArena()
+        return unsafe Pass.Plan(
+            effect_volume_plan, size: size, reading: reading, writing: Pass.Plan.Role.numbered(writing), making: Set(making.map { role in Pass.Plan.Role(role) }), stream: stream,
+            library: EffectLibrary.planLibrary
+        ) { [view] arena in
             var scene = unsafe effect_volume_scene()
             unsafe (scene.view, scene.view.camera, scene.whole) = (view, camera, whole)
             unsafe (scene.accumulation, scene.previous, scene.sprite_capacity) = (accumulation, previous, UInt32(sprites))
-            unsafe (scene.volumes, scene.volume_count) = (UnsafePointer(arena.list(records)), UInt32(records.count))
-            unsafe (scene.lamps, scene.lamp_count) = (UnsafePointer(arena.list(lights)), UInt32(lights.count))
-            unsafe (scene.masks, scene.mask_count) = (UnsafePointer(arena.list(windows)), UInt32(windows.count))
-            unsafe (scene.shades, scene.shade_count) = (UnsafePointer(arena.list(views)), UInt32(views.count))
-            return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene.held) { scene in unsafe effect_volume_plan(scene, request, storage, bytes, refusal) } }
+            unsafe (scene.volumes, scene.volume_count) = (arena.buffer(records), UInt32(records.count))
+            unsafe (scene.lamps, scene.lamp_count) = (arena.buffer(lights), UInt32(lights.count))
+            unsafe (scene.masks, scene.mask_count) = (arena.buffer(windows), UInt32(windows.count))
+            unsafe (scene.shades, scene.shade_count) = (arena.buffer(views), UInt32(views.count))
+            return unsafe scene.held
         }
     }
 }

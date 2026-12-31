@@ -1,8 +1,9 @@
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
-internal import CasePathsCore
+internal import AsyncAlgorithms
 internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
+internal import Dispatch
 internal import Encoding
 internal import Foundation
 internal import OrderedCollections
@@ -28,7 +29,6 @@ package final class AXObserverSession: Sendable {
 
     private let member: SharedObserver.Member
     private let observer: SharedObserver
-    private let handler: Revocable<@Sendable (ElementNotification<AXElementHandle>, Int) -> Void>
     private let finish: @Sendable (AccessibilityError?) -> Void
     private let state = Mutex(State())
     private let turns = AsyncLock<Never>()
@@ -40,16 +40,20 @@ package final class AXObserverSession: Sendable {
     ) async throws(AccessibilityError) {
         let (worker, owner) = (options.worker, options.owner)
         let process = try worker.identity.required(or: .unsupported)
-        let handler = Revocable(receive)
+        let interval = options.timeout ?? worker.policy.messagingTimeout
+        let end = ProcessRequests.deadline(after: interval, startingAt: options.start)
+        try worker.check(owner?.identity)
+        try AccessibilityError.require(interval >= .zero, .init(.illegalArgument))
+        try AccessibilityError.require(end.map { worker.currentInstant() < $0 } ?? true, .system(.timedOut))
         observer = worker.calls.observers.join(process, on: options.runLoop, for: worker)
-        member = SharedObserver.Member(
-            id: UUID(), element: AXElementHandle(options.element ?? worker.application), sender: .init(worker: worker, owner: owner?.identity, timeout: options.timeout),
-            receive: { notice, ticket in handler.use { receive in receive(notice, ticket) } })
-        (self.handler, self.finish) = (handler, finish)
-        observer.admit(member)
+        member = SharedObserver.Member(element: AXElementHandle(options.element ?? worker.application), sender: .init(worker: worker, owner: owner?.identity, timeout: options.timeout))
+        self.finish = finish
+        member.active.enter()
+        observer.admit(member, receiving: receive)
         do throws(AccessibilityError) {
-            try ([worker] + [owner].compactMap(\.self).filter { $0 !== worker }).forEach { process throws(AccessibilityError) in try follow(process) }
-            try await interruption(of: observer.ready, until: deadline(startingAt: options.start))?.raise()
+            defer { member.active.leave() }
+            try [worker, owner === worker ? nil : owner].compactMap(\.self).forEach { process throws(AccessibilityError) in try follow(process) }
+            try await interruption(of: observer.ready, until: end)?.raise()
             _ = try observer.ready.result.required(or: .missing).get()
             try worker.check(owner?.identity)
         } catch {
@@ -61,12 +65,7 @@ package final class AXObserverSession: Sendable {
 
     deinit { invalidate() }
 
-    var ending: Result<Void, AccessibilityError>? { state.withLock(\.ending) }
-
-    private func deadline(startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
-        let sender = member.sender
-        return sender.worker.deadline(after: sender.timeout ?? sender.worker.policy.messagingTimeout, startingAt: start)
-    }
+    package var ending: Result<Void, AccessibilityError>? { state.withLock(\.ending) }
 
     private func interruption<Value, Failure>(of pending: Deferred<Value, Failure>, until end: ContinuousClock.Instant?) async -> AccessibilityError? {
         let ready: @Sendable () async -> Bool = { [ended] in await Task.race({ await pending.outcome() != nil }, against: { await ended.outcome().map { _ in .success(false) } }) }
@@ -76,8 +75,8 @@ package final class AXObserverSession: Sendable {
             case nil: await ready()
             }
         return switch (isReady, ending) {
-        case (true?, _): nil
         case (_, .failure(let reason)?): reason
+        case (true?, nil): nil
         case (nil, nil): .system(.timedOut)
         default: .cancelled
         }
@@ -88,19 +87,34 @@ package final class AXObserverSession: Sendable {
     @concurrent package func changeNotifications(
         adding additions: [NSAccessibility.Notification] = [], removing removals: [NSAccessibility.Notification] = [], startingAt start: ContinuousClock.Instant? = nil
     ) async -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
-        let start = start ?? member.sender.worker.currentInstant()
-        let end = deadline(startingAt: start)
+        let worker = member.sender.worker
+        let start = start ?? worker.currentInstant()
+        let end = ProcessRequests.deadline(after: member.sender.timeout ?? worker.policy.messagingTimeout, startingAt: start)
         let added = Set(additions)
-        let changes = OrderedSet(removals).union(additions).map { SharedObserver.Change(target: .init(element: member.element, name: $0), start: start, end: end) }
+        let changes = OrderedSet(removals).union(additions).map { SharedObserver.Change(target: .init(element: member.element, name: $0), start: start, end: end, now: worker.currentInstant) }
+        let refusal = state.withLock { held -> AccessibilityError? in
+            let reason = held.ending.map { $0.failure ?? .cancelled } ?? (Task.isCancelled || changes.isEmpty ? .cancelled : nil)
+            (reason == nil ? member.active : nil)?.enter()
+            return reason
+        }
+        switch refusal {
+        case let error?: return Dictionary(uniqueKeysWithValues: changes.map { ($0.target.name, .failure(error)) })
+        case nil: break
+        }
+        defer { member.active.leave() }
         let done = Deferred<Void, Never>()
         let job = Task { [turns, observer, member] in
-            _ = try? await turns.withLock { await changes.concurrentForEach(maxConcurrent: 1) { await observer.apply($0, adding: added.contains($0.target.name), for: member) } }
-            done.resolve()
+            defer { done.resolve() }
+            _ = try? await turns.withLock { await changes.async.forEach { change in await observer.apply(change, adding: added.contains(change.target.name), for: member) } }
         }
         let interrupted = await interruption(of: done, until: end)
         let cause = ending?.failure ?? interrupted ?? .cancelled
-        observer.interrupt(changes, for: member, cause: cause)
-        job.cancel()
+        switch interrupted {
+        case .some:
+            observer.interrupt(changes, for: member, cause: cause)
+            job.cancel()
+        case nil: break
+        }
         return Dictionary(uniqueKeysWithValues: changes.map { change in (change.target.name, change.reply.result.flatMap { $0 == .failure(.cancelled) ? nil : $0 } ?? .failure(cause)) })
     }
 
@@ -130,14 +144,14 @@ package final class AXObserverSession: Sendable {
         case nil: return false
         case let hooks?:
             let retire = observer.withdraw(member, throwing: failure ?? .cancelled)
-            handler.revoke()
             ended.resolve()
             finish(failure)
-            Task.detached { [handler, retired] in
+            Task.detached { [active = member.active, retired] in
                 let removals = await retire()
-                _ = await handler.drained.wait()
-                retired.resolve(removals)
-                hooks.forEach { $0() }
+                active.notify(queue: .global()) {
+                    retired.resolve(removals)
+                    hooks.forEach { $0() }
+                }
             }
             return true
         }

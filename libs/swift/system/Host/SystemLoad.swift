@@ -32,7 +32,12 @@ public struct SystemLoad: Encodable, Sendable {
                 .combined: kIOSystemLoadAdvisoryCombinedLevelKey
             ]
             return keys.compactMapValues { key in
-                levels[key].map { level in Result { () throws(HostError) in try HostError.require((level as? UInt64).flatMap(Self.init(rawValue:)), or: .unrecognized(.systemLoad, "\(key) \(level)")) }
+                levels[key].map { level in
+                    Result { () throws(HostError) in
+                        let query = HostQuery.advisoryField(key)
+                        let value: UInt64 = try query.decode(level)
+                        return try HostError.require(Self(rawValue: value), or: .unrecognized(query, String(value)))
+                    }
                 }
             }
         }
@@ -182,11 +187,20 @@ extension SystemLoad {
         }
     }
 
+    private static let revisions: [Int] = {
+        let fields: [KeyPath<vm_statistics64, UInt64>] = [\.decompressions, \.swapped_count, \.total_tag_storage_pages, \.speculative_pages_created, \.swap_count, \.executable_count]
+        return fields.compactMap { MemoryLayout<vm_statistics64>.offset(of: $0) } + [MemoryLayout<vm_statistics64>.size]
+    }()
+
     private static func vmStatistics(on host: host_t) throws(HostError) -> (record: vm_statistics64, size: Int) {
-        var filled = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride)
+        let stride = MemoryLayout<integer_t>.stride
+        let capacity = MemoryLayout<vm_statistics64>.size / stride
+        var filled = mach_msg_type_number_t(capacity)
         let statistics: vm_statistics64 = try unsafe readKernel { buffer throws(HostError) in
-            try HostQuery.systemLoad.check(unsafe host_statistics64(host, HOST_VM_INFO64, buffer.baseAddress?.assumingMemoryBound(to: integer_t.self), &filled))
+            try HostQuery.vmStatistics.check(unsafe host_statistics64(host, HOST_VM_INFO64, buffer.baseAddress?.assumingMemoryBound(to: integer_t.self), &filled))
         }
-        return (statistics, Int(filled) * MemoryLayout<integer_t>.stride)
+        let size = Int(filled) * stride
+        try HostError.require(revisions.contains(size), .size(.vmStatistics, expected: capacity, read: Int(filled)))
+        return (statistics, size)
     }
 }

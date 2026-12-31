@@ -3,7 +3,8 @@ internal import Containers
 internal import CoreGraphics
 internal import Desktop
 public import Effects
-internal import Interface
+internal import Encoding
+public import Interface
 internal import MemberwiseInit
 internal import SwiftUI
 internal import Tagged
@@ -13,29 +14,45 @@ internal import Tagged
 @MemberwiseInit(.public) public struct OverlayAppearance: Sendable {
     public static let standard = Self()
 
+    public var theme: Theme? = nil
+    public var zoneEditor: ZoneEditorMetrics = ZoneEditorMetrics()
+    public var captureEditor: DesktopCaptureEditorMetrics = DesktopCaptureEditorMetrics()
     public var zone: @Sendable (ZonePart, ZonePreviewConfiguration) -> [LayerBody] = { part, configuration in configuration.defaultLayers(of: part) }
     public var menu: @Sendable (RadialMenuPart, RadialMenuConfiguration) -> [LayerBody] = { part, configuration in configuration.defaultLayers(of: part) }
     public var border: @Sendable (WindowSnapshot, FocusBorderConfiguration) -> [LayerBody] = { window, configuration in configuration.defaultLayers(of: window) }
     public var proxy: @Sendable (WindowTravel, WindowProxyMode, WindowProxyStyle) -> WindowProxyAppearance = { travel, mode, style in style.defaultLayers(of: travel, as: mode) }
+
+    @MainActor func environment(scale: CGFloat) -> EnvironmentValues {
+        let workspace = NSWorkspace.shared
+        let dark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        var environment = ResolvedAppearance(
+            colorScheme: dark ? .dark : .light, contrast: workspace.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard, displayScale: scale,
+            reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency, differentiateWithoutColor: workspace.accessibilityDisplayShouldDifferentiateWithoutColor
+        ).environmentValues
+        environment.theme = theme ?? .system
+        return environment
+    }
 }
 
-@MemberwiseInit(.public) public struct OverlayLighting: Codable, Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct OverlayLighting: Equatable, Sendable {
     public var angleDegrees: Float = 45
     public var ambient: Float? = nil
+    public var surface: LayerSurface? = nil
 }
 
 extension OverlayLighting {
     var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
 
-    func shade(or standard: Float) -> Float { ambient.flatMap { level in level.isFinite ? min(max(level, 0), 1) : nil } ?? standard }
+    func shade(or standard: Float) -> Float { (ambient ?? standard).clamped(to: 0...1, fallback: standard) }
 
     func glass(thickness: Float, strength: Float) -> LayerSurface? {
         let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
-        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: 2.4 * strength)
+        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: LayerLamp.key.intensity * strength)
         return thickness > 0
-            ? LayerSurface(
-                profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
-                backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: 0.36 * strength))) : nil
+            ? surface
+                ?? LayerSurface(
+                    profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
+                    backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: LayerRoom().intensity * strength))) : nil
     }
 }
 
@@ -50,13 +67,13 @@ struct OverlayOutline {
             (.leading, height, radii.bottomLeading, radii.topLeading)
         ]
         let lengths = sides.map { side in run(to: side.length, of: side.length, side.first, side.last) }
-        let whole: Double = lengths.reduce(0) { total, length in total + length }
+        let whole: Double = lengths.reduce(0, +)
         let index = sides.firstIndex { side in side.edge == edge } ?? 0
         let side = sides[index]
         let turned = edge == .bottom || edge == .leading ? (side.length - places.upperBound)...(side.length - places.lowerBound) : places
         let held = turned.clamped(to: 0...side.length)
         let ends = (run(to: held.lowerBound, of: side.length, side.first, side.last), run(to: held.upperBound, of: side.length, side.first, side.last))
-        let before: Double = lengths.prefix(index).reduce(0) { total, length in total + length }
+        let before: Double = lengths.prefix(index).reduce(0, +)
         let top = run(to: width / 2, of: width, radii.topLeading, radii.topTrailing)
         let start: Double = (before + ends.0 - top) / whole
         return SIMD2(Float(start - start.rounded(.down)), Float((ends.1 - ends.0) / whole))
@@ -71,41 +88,46 @@ struct OverlayOutline {
 
 @MainActor final class OverlayPanels<Content: View> {
     private let makePanel: () -> SurfacePanel<Content>
-    private var panels: [Display.ID: (display: Display, panel: SurfacePanel<Content>)] = [:]
+    private var panels: [Display: SurfacePanel<Content>] = [:]
 
     init(_ makePanel: @escaping () -> SurfacePanel<Content>) { self.makePanel = makePanel }
 
-    var isPresented: Bool { panels.values.contains { entry in entry.panel.isPresented } }
+    var isPresented: Bool { panels.values.contains(where: \.isPresented) }
 
     @discardableResult func show(_ parts: [(display: Display, frame: CGRect)], as profile: PanelProfile? = nil, content: (CGRect) -> Content) -> [SurfacePanel<Content>] {
         let placed = parts.compactMap { display, frame in display.placement(of: frame).map { placement in (display: display, placement: placement) } }
-        let retired = panels.filter { id, entry in !placed.contains { part in part.display.id == id && part.display == entry.display } }
-        retired.values.forEach { entry in entry.panel.dismiss(animated: false) }
-        panels = panels.filter { id, _ in retired[id] == nil }
-        return placed.map { display, placement in
-            let panel = panels[display.id]?.panel ?? makePanel()
-            panels[display.id] = (display, panel)
+        let retained = Set(placed.lazy.map(\.display).filter(\.configuration.isCurrentAttachment))
+        panels.keys.filter { display in !retained.contains(display) }.forEach { display in panels.removeValue(forKey: display)?.dismiss(animated: false) }
+        let screens = placed.isEmpty ? [] : NSScreen.screens
+        return placed.compactMap { display, placement in
+            let panel = panels[display] ?? makePanel()
             panel.applyProfile(profile ?? panel.profile)
             let view = content(placement.quartz)
-            panel.show(at: .frame(placement.appKit), referenceScreen: display.id.screen) { view }
-            return panel
+            let screen = screens.first { screen in screen.displayID == display.id }
+            let shown = !display.isRetired && panel.show(at: .frame(placement.appKit), referenceScreen: screen) { view } && panel.isPresented && !display.isRetired
+            panels[display] = shown ? panel : nil
+            (shown ? nil : panel)?.dismiss(animated: false)
+            return panels[display]
         }
     }
 
-    func dismiss(animated: Bool) { panels.values.forEach { entry in entry.panel.dismiss(animated: animated) } }
+    func dismiss(animated: Bool) { panels.values.forEach { panel in panel.dismiss(animated: animated) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func clampedHUDMetric<Metric: FloatingPoint>(_ value: Metric, minimum: Metric = 0) -> Metric { value.isFinite ? max(minimum, value) : minimum }
-func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat clampedHUDMetric(each values)) }
+func clampedHUDMetrics<each Metric: BinaryFloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat (each values).clamped(fallback: 0)) }
 
 extension Display {
     var isRetired: Bool { configuration.hasAttachment && !configuration.isCurrentAttachment }
-    var drawingScale: CGFloat { backingScaleFactor ?? CGFloat(configuration.scale) }
+    var canPresent: Bool { configuration.isUsable && !isRetired }
+    var drawingScale: CGFloat {
+        let scale = backingScaleFactor ?? CGFloat(configuration.scale)
+        return scale.isFinite && scale > 0 ? scale : 1
+    }
 
     func placement(of frame: CGRect) -> (appKit: CGRect, quartz: CGRect)? {
-        quartzToAppKit.flatMap { transform in
+        (canPresent && frame.isFiniteNonEmpty ? quartzToAppKit : nil).flatMap { transform in
             let aligned = frame.applying(transform).pixelAligned(scale: drawingScale)
             return aligned.isFiniteNonEmpty ? (aligned, aligned.applying(transform.inverted())) : nil
         }

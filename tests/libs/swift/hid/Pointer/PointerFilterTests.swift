@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import IOKit
 internal import IOKit.hid
+internal import IOKit.hidsystem
 internal import Testing
 
 @testable internal import Pointer
@@ -12,7 +13,7 @@ private let curves = PointerFilter.Address.registry("UserPointerAccelCurvesKey")
 private let index = PointerFilter.Address.service(kIOHIDMouseAccelerationTypeKey)
 private let selector = PointerFilter.Address.service(kIOHIDPointerAccelerationTypeKey)
 private let initial: [PointerFilter.Address: PointerFilter.Observation] = [curves: .absent, index: .value(.integer(32_768)), selector: .value(.string(kIOHIDMouseAccelerationTypeKey))]
-private let snapshot = PointerFilter.Snapshot(serviceID: 7, subject: .tracking, observations: initial)
+private let snapshot = PointerFilter.Snapshot(serviceID: filter.serviceID, subject: .tracking, observations: initial)
 
 private let lookups: [(ids: [UInt64?], found: Result<Int, PointerError>)] = [
     ([1, 2], .success(0)), ([], .failure(.service(1, matches: 0))), ([nil, 2], .failure(.service(1, matches: 0))), ([1, 1], .failure(.service(1, matches: 2)))
@@ -62,7 +63,11 @@ struct PointerFilterTests {
         let update = try filter.apply(change(), replacing: snapshot, through: service.port)
         expectNoDifference(service.written, [curves, index])
         expectNoDifference(update.fields.map(\.attempt), [.registry(KERN_SUCCESS), .service(false), .skipped(.refused(index))])
-        expectNoDifference(update.fields.map(\.observed), [.value(try #require(update.fields[0].encoded)), .value(.integer(32_768)), .value(.string(kIOHIDMouseAccelerationTypeKey))])
+        let row: PointerFilter.Value = .dictionary([
+            kHIDAccelIndexKey: .integer(0), kHIDAccelGainLinearKey: .integer(65_536), kHIDAccelGainParabolicKey: .integer(0), kHIDAccelGainCubicKey: .integer(0),
+            kHIDAccelGainQuarticKey: .integer(0), kHIDAccelTangentSpeedLinearKey: .integer(0), kHIDAccelTangentSpeedParabolicRootKey: .integer(0)
+        ])
+        expectNoDifference(update.fields.map(\.observed), [.value(.array([row])), .value(.integer(32_768)), .value(.string(kIOHIDMouseAccelerationTypeKey))])
     }
 
     @Test func curvesReplacedBetweenWritesStopTheIndex() throws {

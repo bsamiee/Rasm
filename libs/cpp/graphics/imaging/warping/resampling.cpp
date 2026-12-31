@@ -550,7 +550,7 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
 
 SCHEDULING_PLAN(imaging_warp, imaging_warp, warp)
 
-extern "C" auto imaging_warp_reach(const imaging_warp_sampling* sampling, const void* moments, std::size_t bytes, packed_float2 extent, imaging_warp_box part) noexcept -> imaging_warp_bounds {
+extern "C" auto imaging_warp_reach(const imaging_warp_sampling* sampling, const void* moments __attribute__((noescape)), std::size_t bytes, packed_float2 extent, imaging_warp_box part) noexcept -> imaging_warp_bounds {
     const Steps<imaging_warp_most_moments> records{borrowed(static_cast<const std::byte*>(moments), bytes), sampling->moments};
     return bounds_of(*sampling, chains_of(records), extent, part);
 }

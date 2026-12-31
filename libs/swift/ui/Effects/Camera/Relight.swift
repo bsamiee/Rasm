@@ -30,7 +30,9 @@ internal import ShadingLayout
     public var bounced: FieldPicture? = nil
     public var shadowRays: Int = 1
 
-    public var drivers: EffectDriver { ([depth, normals, albedo, light, hidden, open, bounced].compactMap(\.self) + lamps.map(\.light).pictures).drivers }
+    private var inputs: [FieldPicture] { [depth, normals, albedo, light, hidden, open, bounced].compactMap(\.self) + lamps.map(\.light).pictures }
+    public var drivers: EffectDriver { inputs.drivers }
+    public var authoredColors: [EffectColor] { inputs.authoredColors }
 
     private var record: imaging_relighting {
         imaging_relighting(

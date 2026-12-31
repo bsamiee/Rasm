@@ -3,7 +3,7 @@ private import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SteelSeries: Sendable {
+public struct SteelSeries: HIDConnection.Peripheral {
     public enum PollingRate: UInt8, CaseIterable, Sendable {
         case hz125 = 3
         case hz250 = 2
@@ -40,15 +40,10 @@ public struct SteelSeries: Sendable {
         let input: Int
         let output: Int
 
-        init(_ descriptor: HIDConnection.Descriptor) {
-            isWireless = descriptor.productID.map(receivers.contains) == true
-            (input, output) = (descriptor.wireLength(.input, id: nil) ?? 0, descriptor.wireLength(.output, id: nil) ?? 0)
-        }
-
-        static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
-            let isListed = descriptor.vendorID == 0x1038 && descriptor.productID.map((cables + receivers).contains) == true
-            let session = Self(descriptor)
-            return isListed && descriptor.usbInterfaceNumber == 3 && descriptor.supports(usage) && session.input >= 2 && session.output >= 2
+        static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
+            let (input, output) = (descriptor.wireLength(.input, id: nil) ?? 0, descriptor.wireLength(.output, id: nil) ?? 0)
+            let supported = descriptor.usbInterfaceNumber == 3 && input >= 2 && output >= 2 && collections.contains { $0.matches(descriptor) }
+            return supported ? Self(isWireless: descriptor.productID.map(receivers.contains) == true, input: input, output: output) : nil
         }
 
         func request(_ command: UInt8, _ arguments: UInt8...) -> HIDReport { HIDReport(.output, id: nil, length: output, payload: [isWireless ? command | 0x40 : command] + arguments) }
@@ -71,14 +66,13 @@ public struct SteelSeries: Sendable {
     let session: Session
     let connection: HIDConnection
 
-    public static var collections: [HIDDiscovery.ReportCollection] { (cables + receivers).map { .init(vendorID: 0x1038, productID: $0, usage: usage) } }
-    private static var usage: HIDUsage { HIDUsage(page: 0xFFC0, usage: nil) }
+    public static let collections: [HIDDiscovery.ReportCollection] = (cables + receivers).map { .init(vendorID: 0x1038, productID: $0, usage: HIDUsage(page: 0xFFC0, usage: nil)) }
 
     public var wireless: Bool { session.isWireless }
 
     public func battery(layout: Battery.Layout = .steps, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
         let deadline = min(deadline, connection.watch.now().advanced(by: .milliseconds(200)))
-        return try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in
+        return try await turn(until: deadline) { turn async throws(DeviceError) in
             let answer = try await turn.submit(session.request(0x92))
             let report = try DeviceError.require(answer.report, or: .unanswered)
             return Battery(target: target, report: report, receivedAt: answer.event?.receivedAt ?? connection.watch.now(), layout: layout, attributed: wireless)
@@ -94,4 +88,9 @@ public struct SteelSeries: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection { public func steelSeries() throws(DeviceError) -> SteelSeries { try SteelSeries(target: target, session: recognized(SteelSeries.Session.self), connection: self) } }
+extension HIDConnection {
+    public func steelSeries() throws(DeviceError) -> SteelSeries {
+        let (target, session, _) = try recognized(SteelSeries.Session.self)
+        return SteelSeries(target: target, session: session, connection: self)
+    }
+}

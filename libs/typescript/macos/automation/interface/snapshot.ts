@@ -12,6 +12,7 @@ const { container, control } = InterfaceElement.cases;
 const optional = Struct.lambda<OptionFromOptionalKey>(Schema.OptionFromOptionalKey);
 const Condition = Schema.TaggedUnion({ value: { at: InterfaceElement.Locator, value: InterfaceElement.Scalar }, documents: { held: Schema.Boolean }, modal: { at: Schema.optionalKey(InterfaceElement.Locator) } });
 const Control = Schema.Struct({ ...Struct.pick(control.fields, ['kind', 'positional']), role: Schema.String, ...Struct.map(InterfaceElement.Description.fields, optional), options: Schema.String.pipe(Schema.Array, optional), ...Struct.Record(['opens', 'alternate', 'parent'], optional(InterfaceElement.Locator)) });
+
 class InterfaceSnapshot extends Schema.Opaque<InterfaceSnapshot>()(
     Schema.Struct({
         build: optional(Schema.String),

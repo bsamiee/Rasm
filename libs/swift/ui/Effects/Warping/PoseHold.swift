@@ -15,7 +15,9 @@ internal import ShadingLayout
     public var plate: FieldPicture? = nil
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    public var drivers: EffectDriver { [objects, plate].compactMap(\.self).drivers.union(camera?.drivers ?? []).union(.clock) }
+    private var inputs: [FieldPicture] { [objects, plate].compactMap(\.self) }
+    public var drivers: EffectDriver { inputs.drivers.union(camera?.drivers ?? []).union(.clock) }
+    public var authoredColors: [EffectColor] { inputs.authoredColors + (camera?.authoredColors ?? []) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let own = poses.enumerated().flatMap { index, pose in pose.refusals.map { refusal in refusal.within("poses[\(index)]") } }

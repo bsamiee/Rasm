@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
@@ -20,31 +20,23 @@ const graphTwice = async (workspace: Workspace) => [await workspace.graph(swiftP
 
 const library = (name: string) => `let package = Package(name: "${name}", targets: [.target(name: "Lib")])\n`;
 
-const it = test
-    .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm }) =>
-        fileWorkspace
-            .write({
-                ...xcode,
-                ...swiftpm({
-                    'packages/kit/Package.swift': 'let package = Package(name: "KitPackage", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])\n',
-                    'packages/consumer/Package.swift': 'let package = Package(name: "Consumer", dependencies: [.package(path: "../kit")], targets: [.executableTarget(name: "Consumer", dependencies: [.product(name: "Kit", package: "kit")])])\n',
-                    'packages/remote/Package.swift':
-                        'let package = Package(name: "Remote", dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0")], targets: [.executableTarget(name: "Remote", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])])\n',
-                    'x; touch pwned/Package.swift': 'let package = Package(name: "Shell", products: [.library(name: "Quoted", targets: ["Quoted"])], targets: [.target(name: "Quoted")])\n',
-                }),
-                'packages/kit/Sources/Kit/Kit.swift': 'public let kit = "kit"\n',
-                'packages/consumer/Sources/Consumer/main.swift': 'import Kit\nprint(kit)\n',
-                'packages/remote/Sources/Remote/main.swift': 'print("remote")\n',
-                'x; touch pwned/Sources/Quoted/Quoted.swift': 'public let quoted = 1\n',
-            })
-            .graph(swiftPlugin, { outputPath: 'dist' }),
-    )
-    .extend('swift', ({ workspace, scratch }) => {
-        const folder = scratch('swift-');
-        const shim = (toolchain: string) => workspace.commands({ swift: `# ${toolchain}\nprintf '%s\\n' "$*" >> '${folder}/calls.log'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder });
-        shim('first');
-        return { shim, calls: () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []) };
-    });
+const it = test.extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm }) =>
+    fileWorkspace
+        .write({
+            ...xcode,
+            ...swiftpm({
+                'packages/kit/Package.swift': 'let package = Package(name: "KitPackage", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])\n',
+                'packages/consumer/Package.swift': 'let package = Package(name: "Consumer", dependencies: [.package(path: "../kit")], targets: [.executableTarget(name: "Consumer", dependencies: [.product(name: "Kit", package: "kit")])])\n',
+                'packages/remote/Package.swift': 'let package = Package(name: "Remote", dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0")], targets: [.executableTarget(name: "Remote", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])])\n',
+                'x; touch pwned/Package.swift': 'let package = Package(name: "Shell", products: [.library(name: "Quoted", targets: ["Quoted"])], targets: [.target(name: "Quoted")])\n',
+            }),
+            'packages/kit/Sources/Kit/Kit.swift': 'public let kit = "kit"\n',
+            'packages/consumer/Sources/Consumer/main.swift': 'import Kit\nprint(kit)\n',
+            'packages/remote/Sources/Remote/main.swift': 'print("remote")\n',
+            'x; touch pwned/Sources/Quoted/Quoted.swift': 'public let quoted = 1\n',
+        })
+        .graph(swiftPlugin, { outputPath: 'dist' }),
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -57,7 +49,7 @@ describe('projects from SwiftPM manifests', () => {
         workspace.commands({ 'pkg-config': String.raw`printf "%s\n" "$@"` }, { folder: 'node_modules/.bin' });
         const { targets } = await NxRuntime(Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['Package.swift']), (reader) => reader.read('Package.swift')));
         const commands = targets.flatMap(({ inputs }) => inputs.flatMap((input) => (Predicate.hasProperty(input, 'runtime') ? [input.runtime] : [])));
-        const result = await workspace.run('sh', ['-c', commands.join(' && ')]);
+        const result = await workspace.run('bash', ['-c', commands.join(' && ')]);
 
         expect(targets.map(({ name, headerRoot }) => [name, headerRoot])).toStrictEqual([['Vector', folder]]);
         expect(result.lines).toStrictEqual(['--modversion', 'lib$vector', '--cflags', '--libs', 'lib$vector']);
@@ -155,7 +147,18 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
 });
 
 describe('graphs over earlier graphs', () => {
-    it('dumps each package once until its manifest or the swift toolchain changes, running neither swift package describe nor swift build', async ({ workspace, swiftpm, swift: { shim, calls } }) => {
+    it('links native targets and attached build tools without turning a module map use into a package dependency', async ({ workspace, layouts }) => {
+        const graph = await workspace.write(layouts).graph(swiftPlugin);
+        const projects = ['Colors', 'Shapes', 'Manual'];
+
+        expect(projects.map((name) => targetsOf(graph.dependencies[name]))).toStrictEqual([
+            ['PresetsPlugin', 'ink', 'shape'],
+            ['InterfaceDigestPlugin', 'ink', 'shape'],
+            ['InterfaceDigestPlugin', 'PresetsPlugin', 'ink', 'shape'],
+        ]);
+    });
+
+    it('dumps each package once until its manifest or the swift toolchain changes, running neither swift package describe nor swift build', async ({ workspace, swiftpm, swift: { upgrade, calls } }) => {
         const dumps = () => calls().filter((call) => call.startsWith('package ') && call.includes(' dump-package')).length;
         await workspace.write({ ...swiftpm({ 'proj/Package.swift': library('Proj') }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' }).graph(swiftPlugin);
 
@@ -167,7 +170,7 @@ describe('graphs over earlier graphs', () => {
         const warm = dumps();
         await workspace.write(swiftpm({ 'proj/Package.swift': library('Renamed') })).graph(swiftPlugin);
         const edited = dumps();
-        shim('upgraded');
+        upgrade();
         const upgraded = await workspace.graph(swiftPlugin);
 
         expect({ dumps: [cold, warm, edited, dumps()], others: calls().filter((call) => call.startsWith('build ') || call.includes(' describe ') || call.includes('--manifest-cache')), projects: Record.keys(upgraded.nodes).toSorted() }).toStrictEqual({ dumps: [1, 1, 2, 3], others: [], projects: ['Lib', 'Renamed'] });

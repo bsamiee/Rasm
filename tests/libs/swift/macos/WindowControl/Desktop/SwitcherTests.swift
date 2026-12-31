@@ -98,6 +98,11 @@ struct SwitcherTests {
         state.run(.switcher(.open(slot: 1)))
         let first = try #require(state.overlays.panel?.switcher)
         _ = state.reduce(.input(.switcher(.acted(.query("Shell", ordinal: 1), from: .panel(first.id)))))
+        _ = state.reduce(.input(.switcher(.acted(.query("Other", ordinal: 2), from: .panel(first.id &+ 1)))))
+        _ = state.reduce(.input(.switcher(.acted(.query("Previous", ordinal: 0), from: .panel(first.id)))))
+        _ = state.reduce(.input(.switcher(.acted(.query("Duplicate", ordinal: 1), from: .panel(first.id)))))
+        expectNoDifference(state.overlays.panel?.switcher?.query, "Shell")
+        expectNoDifference(state.overlays.panel?.switcher?.queryOrdinal, 1)
         state.run(.switcher(.open(slot: 2)))
         let second = try #require(state.overlays.panel?.switcher)
         expectNoDifference(second.id, first.id)
@@ -121,14 +126,16 @@ struct SwitcherTests {
         expectNoDifference(switcher.selectedCandidate?.window?.id, 3)
     }
 
-    @Test(arguments: [(SwitcherEvent.Action.commit, [2]), (.cancel, [])] as [(SwitcherEvent.Action, Set<WindowSnapshot.ID>)]) func theSwitcherClosesAndOnlyACommitMovesTheFocus(
-        ending: SwitcherEvent.Action, focused: Set<WindowSnapshot.ID>
+    @Test(arguments: [(SwitcherEvent.Action.commit, [2]), (.cancel, [])] as [(SwitcherEvent.Action, [WindowSnapshot.ID])]) func theSwitcherClosesAndOnlyACommitMovesTheFocus(
+        ending: SwitcherEvent.Action, focused: [WindowSnapshot.ID]
     ) throws {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, pid: 101), DesktopFixtures.makeWindow(id: 2, pid: 102, mruRank: 2)])
         state.run(.switcher(.open(slot: 1)))
         state.run(.switcher(.move(direction: .next)))
         let session = try #require(state.overlays.panel?.switcher?.id)
-        expectNoDifference(Set(state.reduce(.input(.switcher(.acted(ending, from: .panel(session))))).focused), focused)
+        expectNoDifference(state.reduce(.input(.switcher(.acted(.commit, from: .panel(session &+ 1))))).focused, [])
+        expectNoDifference(state.overlays.panel?.switcher?.id, session)
+        expectNoDifference(state.reduce(.input(.switcher(.acted(ending, from: .panel(session))))).focused, focused)
         expectNoDifference(state.focusedWindowID, focused.first ?? 1)
         expectNoDifference(state.overlays.panel, nil)
     }

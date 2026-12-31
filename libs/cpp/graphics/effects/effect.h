@@ -80,7 +80,7 @@ typedef struct effect_canvas {
     float reach SUPPLIED("Pixels from its point any field reads what lies under the drawing, as field_lowered.reach answers it. 0 where none does");
     shading_color_encoding encoding MEANING("Form of the colors of the picture, of those below and of what lies under it");
     uint32_t color_count COUNTS("colors");
-    const simd_half4* _Nullable colors MEANING("Colors the record names by their place, premultiplied");
+    const simd_half4* _Nullable COUNTED_BY(color_count) colors MEANING("Colors the record names by their place, premultiplied");
     const void* _Nullable fields MEANING("Chain field_graph_lower wrote for controls of the record, which count from it alone. Null where nothing follows");
 } effect_canvas;
 
@@ -241,15 +241,18 @@ struct Site {
     auto shown(const Lit_layer drawn) const -> float4;
 
     MEANING("Premultiplied light a share of the way through stated colors that stand evenly apart") auto blended(const uint first, const uint count, const float share) const -> float4 {
-        const float place = metal::saturate(share) * float(count - 1U);
-        const uint low = uint(place);
-        return metal::mix(light(first + low), light(first + metal::min(low + 1U, count - 1U)), place - float(low));
+        const auto mixed = [&] {
+            const float place = metal::saturate(share) * float(count - 1U);
+            const uint low = uint(place);
+            return metal::mix(light(first + low), light(first + metal::min(low + 1U, count - 1U)), place - float(low));
+        };
+        return count != 0U && first < color_count && count <= color_count - first ? mixed() : float4(0.0F);
     }
 
     MEANING("Rows of the payload behind this many of another kind") template <typename T, typename Before = T>
     auto items(const uint before = 0U) const -> Stored_rows<T> {
         const uint offset = before * uint(sizeof(Before));
-        return {reinterpret_cast<const device T*>(payload + offset), metal::subsat(payload_size, offset) / uint(sizeof(T))};
+        return before <= payload_size / uint(sizeof(Before)) ? Stored_rows<T>{reinterpret_cast<const device T*>(payload + offset), (payload_size - offset) / uint(sizeof(T))} : Stored_rows<T>{};
     }
 };
 
@@ -341,16 +344,23 @@ struct Placed_rows {
         const uint rows = effect_placement_chain_offset(placed.image);
         const auto chained = [&] {
             const device auto* const header = reinterpret_cast<const device field_chain_header*>(bytes + placed.chain);
-            return header->bytes <= size - placed.chain && header->pictures <= images;
+            return header->bytes >= sizeof(field_chain_header) && header->bytes <= size - placed.chain && header->steps <= field_steps_limit
+                   && header->steps <= (header->bytes - sizeof(field_chain_header)) / sizeof(field_step)
+                   && header->pictures <= images && header->pictures <= (placed.chain - sizeof(effect_placement)) / sizeof(effect_picture_part);
         };
-        return rows != 0U && rows <= size && placed.image <= images && (placed.chain == 0U || (placed.chain >= rows && placed.chain < size && chained()));
+        return rows != 0U && rows <= size && placed.image <= images
+               && (placed.chain == 0U || (placed.chain >= rows && placed.chain % field_alignment == 0U && placed.chain <= size - sizeof(field_chain_header) && chained()));
     }
 
     auto chain(const uint offset) const -> const device uchar* { return offset != 0U ? bytes + offset : nullptr; }
 
     auto picture(const Effect_picture image, const uint index) const -> Effect_picture {
         const device auto* const part = reinterpret_cast<const device effect_picture_part*>(bytes + sizeof(effect_placement)) + index;
-        return with<&Effect_picture::part, &Effect_picture::texels>(image, part, reinterpret_cast<const device float*>(chain(part->texels)));
+        const auto grid = [&] {
+            return part->texels % alignof(float) == 0U && part->texels < size && part->lanes > 0U && part->lanes <= 4U && part->width > 0U && part->height > 0U
+                   && ulong(part->width) * part->height <= (size - part->texels) / uint(sizeof(float)) / part->lanes;
+        };
+        return part->texels == 0U || grid() ? with<&Effect_picture::part, &Effect_picture::texels>(image, part, reinterpret_cast<const device float*>(chain(part->texels))) : Effect_picture{};
     }
 
     auto pictures(const device Texture_picture* const images) const {
@@ -514,9 +524,9 @@ template <typename At, typename Pictures>
     return Effect_fields{site.bounds, site.pitch, placed.time, placed.shutter, textures, content, pictures};
 }
 
-template <typename Effect, bool Varied, typename At, typename Pictures>
+template <typename Effect, bool Varied, typename At, typename Size, typename Pictures>
 [[gnu::always_inline]] static inline auto applied(
-    const At at, const device void* const record, const int size, const thread effect_placement& placed, const device uchar* const chain, const Field_textures textures, const Pictures pictures)
+    const At at, const device void* const record, const Size size, const thread effect_placement& placed, const device uchar* const chain, const Field_textures textures, const Pictures pictures)
     -> float4 {
     const Site site(at);
     const auto fields = fields_at(at, site, placed, textures, pictures);
@@ -579,11 +589,11 @@ template <typename Effect, typename Layer>
     }
 }
 
-MEANING("What a placement draws, or what stands in its place where its image or its fields lie past the bytes and the pictures bound") template <bool Varied, typename Missing, typename Found>
-[[gnu::always_inline]] static inline auto placed_within(const device void* const placement, const uint size, const uint images, const Missing& missing, const Found& found) {
-    const Placed_rows rows(placement, size);
+MEANING("What a placement draws, or what stands in its place where its image or its fields lie past the bytes and the pictures bound") template <bool Varied, typename Size, typename Missing, typename Found>
+[[gnu::always_inline]] static inline auto placed_within(const device void* const placement, const Size size, const uint images, const Missing& missing, const Found& found) {
+    const Placed_rows rows(placement, uint(size));
     const auto checked = [&](const effect_placement placed) __attribute__((always_inline)) { return Varied == (placed.chain != 0U) && rows.fits(placed, images) ? found(placed, rows) : missing(); };
-    return load_record<effect_placement>(placement, int(size), missing, checked);
+    return load_record<effect_placement>(placement, size, missing, checked);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -621,7 +631,7 @@ template <typename Effect, bool Varied>
         };
         const Texture_layer layer{source, levels, float4(-margin.xy, whole), pitch, placed.across, placed.down};
         const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer});
-        return applied<Effect, Varied>(at, record, int(counts.y), placed, rows.chain(placed.chain), Field_textures{images, bounds.zw}, picture);
+        return applied<Effect, Varied>(at, record, counts.y, placed, rows.chain(placed.chain), Field_textures{images, bounds.zw}, picture);
     };
     output.write(placed_within<Varied>(placement, counts.x, counts.w, [&] { return original(float4(0.0F)); }, laid), pixel);
 }

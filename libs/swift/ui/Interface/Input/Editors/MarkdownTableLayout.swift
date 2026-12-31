@@ -9,7 +9,7 @@ struct MarkdownTableLayout: Layout {
         var heights: [CGFloat] = []
     }
 
-    let columns: Int
+    let least: [CGFloat]
     let room: CGFloat
     let spacing: CGSize
 
@@ -24,9 +24,8 @@ struct MarkdownTableLayout: Layout {
 
     func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let rows = rows(of: subviews)
-        let least = subviews.prefix(columns).map { word in word.sizeThatFits(.unspecified).width }
-        let ideal = (0..<columns).map { column in rows.map { row in row[column].sizeThatFits(.unspecified).width }.max() ?? 0 }
-        let gaps = CGSize(width: spacing.width * CGFloat(columns - 1), height: spacing.height * CGFloat(max(0, rows.count - 1)))
+        let ideal = least.indices.map { column in rows.compactMap { row in row.dropFirst(column).first?.sizeThatFits(.unspecified).width }.max() ?? 0 }
+        let gaps = CGSize(width: spacing.width * CGFloat(max(0, least.count - 1)), height: spacing.height * CGFloat(max(0, rows.count - 1)))
         let widths = Self.widths(least: least, ideal: ideal, room: room - gaps.width)
         let heights = rows.map { row in zip(row, widths).map { cell, width in cell.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0 }
         cache = Cache(widths: widths, heights: heights)
@@ -36,13 +35,12 @@ struct MarkdownTableLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         let lefts = cache.widths.reductions(bounds.minX) { left, width in left + width + spacing.width }
         let tops = cache.heights.reductions(bounds.minY) { top, height in top + height + spacing.height }
-        subviews.prefix(columns).forEach { word in word.place(at: bounds.origin, proposal: .zero) }
-        subviews[columns].place(
+        subviews.first?.place(
             at: CGPoint(x: bounds.minX, y: bounds.minY + (cache.heights.first ?? 0) + spacing.height / 2), anchor: .leading, proposal: ProposedViewSize(width: bounds.width, height: nil))
         zip(rows(of: subviews), zip(tops, cache.heights)).forEach { row, line in
             zip(row, zip(lefts, cache.widths)).forEach { cell, column in cell.place(at: CGPoint(x: column.0, y: line.0), proposal: ProposedViewSize(width: column.1, height: line.1)) }
         }
     }
 
-    private func rows(of subviews: Subviews) -> [[LayoutSubview]] { Array(subviews.dropFirst(columns + 1)).chunks(ofCount: columns).map(Array.init) }
+    private func rows(of subviews: Subviews) -> some Collection<Subviews.SubSequence> { subviews.dropFirst().chunks(ofCount: max(1, least.count)) }
 }

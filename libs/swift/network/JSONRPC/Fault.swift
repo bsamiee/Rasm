@@ -47,34 +47,10 @@ struct Fault: Encodable, Sendable {
     }
 }
 
-struct Refusal: DecodableWithConfiguration {
-    @TaggedDecodable(cases: .capitalized) fileprivate enum Reason {
-        case fail(error: JSONValue = .null)
-        case die(defect: JSONValue = .null)
-        case interrupt
-    }
-
-    let failure: JSONRPCError
-
-    init(from decoder: any Decoder, configuration envelope: Envelope) throws(any Error) {
-        let fields = try decoder.container(keyedBy: Fault.CodingKeys.self)
-        let object = try JSONRPCError.ErrorObject(from: decoder)
-        let tag = envelope.dialect.failures == .causes ? try? fields.decode(Fault.Tag.self, forKey: .tag) : nil
-        failure =
-            switch (tag, envelope.isUncorrelated, object.data) {
-            case (.cause?, false, _):
-                try JSONRPCError(
-                    fields.decode([Reason].self, forKey: .data).map { reason -> JSONRPCError in
-                        switch reason {
-                        case .fail(let error): .failed(message: object.message, error)
-                        case .die(let defect): .died(message: object.message, defect)
-                        case .interrupt: .interrupted
-                        }
-                    }) ?? .refused(object)
-            case (.defect?, true, let data?) where object.code == .internalError: .died(message: object.message, data)
-            default: .refused(object)
-            }
-    }
+@TaggedDecodable(cases: .capitalized) private enum Cause {
+    case fail(error: JSONValue = .null)
+    case die(defect: JSONValue = .null)
+    case interrupt
 }
 
 struct Defect: Error { let error: any Error }
@@ -95,6 +71,34 @@ struct Defect: Error { let error: any Error }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Envelope {
+    func failure() -> JSONRPCError {
+        do {
+            let details = try fields.nestedContainer(keyedBy: Fault.CodingKeys.self, forKey: .error)
+            let tag = dialect.failures == .causes ? try? details.decode(Fault.Tag.self, forKey: .tag) : nil
+            let code = try details.decode(JSONRPCError.ErrorObject.Code.self, forKey: .code)
+            let message = try details.decode(String.self, forKey: .message)
+            switch tag {
+            case .cause? where !isUncorrelated:
+                let causes = try details.decode([Cause].self, forKey: .data).map { cause -> JSONRPCError in
+                    switch cause {
+                    case .fail(let error): .failed(message: message, error)
+                    case .die(let defect): .died(message: message, defect)
+                    case .interrupt: .interrupted
+                    }
+                }
+                return JSONRPCError(causes) ?? .refused(.init(code: code, message: message, data: .array([])))
+            default:
+                let data = try details.stated(JSONValue.self, at: .data)
+                return switch (tag, data) {
+                case (.defect?, let data?) where isUncorrelated && code == .internalError: .died(message: message, data)
+                default: .refused(.init(code: code, message: message, data: data))
+                }
+            }
+        } catch { return JSONRPCError(error) }
+    }
+}
 
 extension Error {
     var isCancellation: Bool {

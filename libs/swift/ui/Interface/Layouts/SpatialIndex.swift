@@ -40,53 +40,58 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     // --- [QUERIES]
 
-    public func bounds(for id: ID) -> CGRect? { leaves[id].map { entries[$0.entry].bounds } }
+    package func entry(for id: ID) -> Entry? { leaves[id].map { entries[$0.entry] } }
 
-    public func entries(intersecting rect: CGRect, margin: CGFloat = 0) -> [Entry] {
-        let query = rect.standardized.insetBy(dx: -margin, dy: -margin)
-        return reached { bounds in bounds.minX <= query.maxX && bounds.maxX >= query.minX && bounds.minY <= query.maxY && bounds.maxY >= query.minY }.sorted { first, second in
-            first.order < second.order
-        }
-    }
+    public func bounds(for id: ID) -> CGRect? { entry(for: id)?.bounds }
+
+    public func entries(intersecting rect: CGRect, margin: CGFloat = 0) -> [Entry] { candidates(in: rect, margin: margin).sorted { first, second in first.order < second.order } }
 
     public func entries(containing point: CGPoint, margin: CGFloat = 0) -> [Entry] { entries(intersecting: CGRect(origin: point, size: .zero), margin: margin) }
 
-    public func ids(intersecting rect: CGRect, where admits: (Entry) -> Bool = { _ in true }) -> Set<ID> {
-        Set(entries(intersecting: rect).compactMap { entry in entry.bounds.intersects(rect) && admits(entry) ? entry.id : nil })
-    }
+    public func ids(intersecting rect: CGRect, where admits: (Entry) -> Bool = { _ in true }) -> Set<ID> { Set(reached { $0.intersects(rect) }.compactMap { admits($0) ? $0.id : nil }) }
 
     public func matches(within radius: CGFloat, of point: CGPoint, where admits: (Entry) -> Bool = { _ in true }) -> [Match] {
-        reached { bounds in bounds.distance(to: point) <= radius }.filter(admits).map { Match(entry: $0, distance: $0.bounds.distance(to: point)) }.sorted(by: Self.precedes)
+        candidates(in: CGRect(origin: point, size: .zero), margin: radius).compactMap { entry -> Match? in
+            let distance = entry.bounds.distance(to: point)
+            return distance <= radius && admits(entry) ? Match(entry: entry, distance: distance) : nil
+        }.sorted(by: Self.precedes)
     }
 
     public func nearest(to point: CGPoint, within radius: CGFloat = .infinity, where admits: (Entry) -> Bool = { _ in true }) -> Match? {
-        func closest(_ best: Match?, below index: Int) -> Match? {
-            let node = nodes[index]
-            let distance = node.bounds.distance(to: point)
-            switch (distance <= min(radius, best?.distance ?? .infinity), node.entry) {
-            case (false, _): return best
-            case (true, let entry?):
-                let match = Match(entry: entries[entry], distance: distance)
+        func candidate(_ index: Int) -> (index: Int, distance: CGFloat) { (index, nodes[index].bounds.distance(to: point)) }
+        func closest(_ best: Match?, below branch: (index: Int, distance: CGFloat)) -> Match? {
+            switch nodes[branch.index].entry {
+            case _ where !(branch.distance <= min(radius, best?.distance ?? .infinity)): return best
+            case let entry?:
+                let match = Match(entry: entries[entry], distance: branch.distance)
                 return best.map { held in Self.precedes(match, held) } != false && admits(match.entry) ? match : best
-            case (true, nil):
-                let (left, right) = branches(of: index)
-                let (near, far) = nodes[left].bounds.distance(to: point) <= nodes[right].bounds.distance(to: point) ? (left, right) : (right, left)
+            case nil:
+                let (left, right) = branches(of: branch.index)
+                let (a, b) = (candidate(left), candidate(right))
+                let (near, far) = a.distance <= b.distance ? (a, b) : (b, a)
                 return closest(closest(best, below: near), below: far)
             }
         }
-        return nodes.isEmpty ? nil : closest(nil, below: 0)
+        return nodes.isEmpty ? nil : closest(nil, below: candidate(0))
     }
 
     private static func precedes(_ lhs: Match, _ rhs: Match) -> Bool { (lhs.distance, lhs.entry.order) < (rhs.distance, rhs.entry.order) }
 
-    private func reached(_ reaches: @escaping (CGRect) -> Bool) -> [Entry] {
+    private func candidates(in rect: CGRect, margin: CGFloat) -> some Sequence<Entry> {
+        let (left, right) = (rect.minX - margin, rect.maxX + margin)
+        let (top, bottom) = (rect.minY - margin, rect.maxY + margin)
+        let valid = !rect.isNull && left <= right && top <= bottom
+        return reached { bounds in valid && bounds.minX <= right && bounds.maxX >= left && bounds.minY <= bottom && bounds.maxY >= top }
+    }
+
+    private func reached(_ reaches: @escaping (CGRect) -> Bool) -> some Sequence<Entry> {
         sequence(state: 0) { [nodes] index -> Int?? in
             nodes[index...].first.map { node in
                 let isReached = reaches(node.bounds)
                 index = isReached ? index + 1 : node.end
                 return isReached ? node.entry : nil
             }
-        }.compactMap { entry in entry.map { entries[$0] } }
+        }.lazy.compacted().map { entries[$0] }
     }
 
     // --- [UPDATES]
@@ -122,18 +127,21 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
         entries = items.lazy.filter { $0.value.isIndexable }.enumerated().map { order, item in Entry(id: item.key, bounds: item.value.standardized, order: order) }
         nodes = []
         nodes.reserveCapacity(max(0, entries.count * 2 - 1))
+        leaves = Dictionary(minimumCapacity: entries.count)
         var order = Array(entries.indices)
-        [order.indices].filter { range in !range.isEmpty }.forEach { range in build(range, of: &order, under: nil) }
-        leaves = Dictionary(uniqueKeysWithValues: nodes.enumerated().lazy.compactMap { [entries] index, node in node.entry.map { entry in (entries[entry].id, (node: index, entry: entry)) } })
+        build(order.indices, of: &order, under: nil)
     }
 
     private mutating func build(_ range: Range<Int>, of order: inout [Int], under parent: Int?) {
         let node = nodes.count
-        let entry = range.count == 1 ? order[range.lowerBound] : nil
-        nodes.append(Node(parent: parent, entry: entry, end: node + 2 * range.count - 1, bounds: entry.map { entries[$0].bounds } ?? .null))
-        switch entry {
-        case .some: return
-        case nil:
+        switch range.count {
+        case 0: break
+        case 1:
+            let entry = order[range.lowerBound]
+            leaves[entries[entry].id] = (node, entry)
+            nodes.append(Node(parent: parent, entry: entry, end: node + 1, bounds: entries[entry].bounds))
+        default:
+            nodes.append(Node(parent: parent, entry: nil, end: node + 2 * range.count - 1, bounds: .null))
             func spread(_ center: KeyPath<CGRect, CGFloat>) -> CGFloat {
                 let centers = order[range].lazy.map { [entries] index in entries[index].bounds[keyPath: center] }
                 return centers.minAndMax().map { ends in ends.max - ends.min } ?? 0

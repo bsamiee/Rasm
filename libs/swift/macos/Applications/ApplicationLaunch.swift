@@ -33,16 +33,18 @@ extension Installation {
 
     // --- [SELECTION]
 
-    public var runningInstances: [RunningApplication] { get async throws(ApplicationError) { try await instances(countingStarting: false) } }
-
-    func instances(countingStarting: Bool) async throws(ApplicationError) -> [RunningApplication] {
-        let listed = await RunningApplication.listed
-        return try await blocking { () throws(ApplicationError) in
-            try Self.applications(listed: listed, countingStarting: countingStarting, starting: startingApplications) { application throws(ApplicationError) in
-                try runs(application) ? RunningApplication.live(application) : nil
+    public var runningInstances: [RunningApplication] {
+        get async throws(ApplicationError) {
+            let listed = await RunningApplication.listed
+            return try await blocking { () throws(ApplicationError) in
+                try Self.applications(
+                    listed: listed, starting: { () throws(ApplicationError) in try Self.startingApplications(at: Set([try executablePath].compactMap(\.self))).filter { runs($0.application) } },
+                    resolving: resolve)
             }
         }
     }
+
+    private func resolve(_ application: NSRunningApplication) throws(ApplicationError) -> RunningApplication? { try runs(application) ? RunningApplication.live(application) : nil }
 
     static func applications<Candidate, Application: Equatable>(
         listed: [Candidate], countingStarting: Bool = false, starting: () throws(ApplicationError) -> [Application], resolving: (Candidate) throws(ApplicationError) -> Application?
@@ -51,13 +53,41 @@ extension Installation {
         return try countingStarting || instances.isEmpty ? instances + starting().filter { !instances.contains($0) } : instances
     }
 
-    private func startingApplications() throws(ApplicationError) -> [RunningApplication] {
-        let path: FilePath? = try ApplicationError.catching(
-            executable.flatMap { file throws(FileError) in try FileError.ifPresent(file) { try file.canonical().localPath } }, as: ApplicationError.file)
-        let processes =
-            try path.map { path throws(ApplicationError) in try ApplicationError.catching(ProcessInstance.all(in: .user()) { executable in executable == path }, as: ApplicationError.system) } ?? []
+    private var executablePath: FilePath? {
+        get throws(ApplicationError) {
+            try ApplicationError.catching(executable.flatMap { file throws(FileError) in try FileError.ifPresent(file) { try file.canonical().localPath } }, as: ApplicationError.file)
+        }
+    }
+
+    private static func startingApplications(at paths: Set<FilePath>) throws(ApplicationError) -> [RunningApplication] {
+        let processes = try paths.isEmpty ? [] : ApplicationError.catching(ProcessInstance.all(in: .user(), executing: paths.contains), as: ApplicationError.system)
         let instances = try processes.map { process throws(ApplicationError) in try RunningApplication.present { () throws(ApplicationError) in try RunningApplication(process) } }
-        return instances.compactMap(\.self).filter { runs($0.application) }
+        return instances.compactMap(\.self)
+    }
+
+    static func replacements(for copies: [Installation], including known: [RunningApplication]) async throws(ApplicationError) -> [URL: Result<[RunningApplication], ApplicationError>] {
+        let listed = await RunningApplication.listed
+        return try await blocking { () throws(ApplicationError) in
+            let groups = Dictionary(grouping: copies, by: \.url)
+            let selected = groups.mapValues { group in
+                Result { () throws(ApplicationError) in
+                    let copy = group[0]
+                    let observed = try listed.map(copy.resolve).compactMap(\.self)
+                    let retained = try known.filter { copy.runs($0.application) }.map { instance throws(ApplicationError) in try instance.living() }.compactMap(\.self)
+                    let existing = Array((observed + retained).uniqued(on: \.process))
+                    return (copy: copy, existing: existing, path: try existing.count < group.count ? copy.executablePath : nil)
+                }
+            }
+            let paths = Set(selected.values.compactMap { $0.success?.path })
+            let starting = Result { () throws(ApplicationError) in try startingApplications(at: paths) }
+            return selected.mapValues { selection in
+                switch selection {
+                case .failure(let error): .failure(error)
+                case .success((_, let existing, nil)): .success(existing)
+                case .success((let copy, let existing, .some)): starting.map { found in Array((existing + found.filter { copy.runs($0.application) }).uniqued(on: \.process)) }
+                }
+            }
+        }
     }
 
     // --- [SUBMISSION]
@@ -146,10 +176,10 @@ extension Installation {
         }
     }
 
-    static func requireReachable(_ documents: [URL], by deadline: ContinuousClock.Instant? = nil) throws(ApplicationError) {
+    static func requireReachable<C: Clock<Duration>>(_ documents: [URL], by deadline: C.Instant? = nil, clock: C = ContinuousClock()) throws(ApplicationError) {
         try ApplicationError.catching {
             try documents.filter(\.isFileURL).uniqued().forEach { file in
-                try ApplicationError.checkDeadline(deadline)
+                try ApplicationError.checkDeadline(deadline, clock: clock)
                 try ApplicationError.require(file.checkResourceIsReachable(), .absent)
             }
         }

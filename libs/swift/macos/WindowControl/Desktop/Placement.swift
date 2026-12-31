@@ -44,8 +44,7 @@ struct CommandSelection: Equatable, Sendable {
         case .paired(let primary, let opposite): self.init(shiftHeld ? opposite : primary, shiftHeld: false, ring: ring, cycling: transition, origin: origin, from: progress)
         case .cycle(let id, let steps, let reverses):
             let turn: CycleTransition = ring > 0 ? .restart : reverses && shiftHeld ? .reverse : transition
-            let opening = progress.stepping(id, through: steps, transition: turn, origin: origin)
-            let reached = (0..<(ring % max(1, steps.count))).reduce(opening) { reached, _ in reached.progress.stepping(id, through: steps, origin: origin) }
+            let reached = progress.stepping(id, through: steps, transition: turn, origin: origin, restartIndex: ring)
             let nested = reached.step.flatMap { step in Self(step, shiftHeld: shiftHeld && !reverses, cycling: transition == .resumeCurrent ? transition : .advance, from: reached.progress) }
             switch nested {
             case let choice?: self.init(command: choice.command, progress: choice.progress, advances: true)
@@ -80,7 +79,15 @@ extension DesktopState {
     private mutating func perform(_ command: WindowCommand, on window: WindowSnapshot?) -> [DesktopEffect] {
         switch command {
         case .focus(let raises): focus(window?.id, by: .pointer(raises: raises))
-        case .place(let placement): window.map { window in place(window, by: placement) } ?? []
+        case .place(.undo):
+            window.map { window in
+                let frame = managed[window.id]?.history?.undo()
+                return written([frame.flatMap { move(window.id, to: $0) }])
+            } ?? []
+        case .place(let placement):
+            window.flatMap { window in
+                display(for: window).flatMap { display in solution(for: placement, window: window, on: display).map { place(window, using: $0, on: display) } }
+            } ?? []
         case .tile(let command): tile(command, on: window)
         case .strip(let command): editStrip(command, on: window)
         case .arrange(let arrangement): arrange(arrangement, around: window)
@@ -108,7 +115,7 @@ extension DesktopState {
 
     private mutating func moveToDisplay(_ window: WindowSnapshot, _ selector: DisplaySelector) -> [DesktopEffect] {
         display(for: window).flatMap { current in
-            displays.display(selector, from: current.id, order: policy.displayOrder, wraps: policy.wrapDisplays).flatMap { target in
+            displays.display(selector, from: current.id, order: policy.displayOrder, wraps: policy.wrapDisplays, minimumAlignment: policy.minimumDisplayAlignment).flatMap { target in
                 target.id == current.id
                     ? nil : placement(of: .proportional(from: current.paddedBounds(using: policy.padding)), for: window, on: target).map { moved in place(window.id, at: moved, on: target) }
             }
@@ -139,42 +146,25 @@ extension DesktopState {
 
     // --- [PLACEMENT]
 
-    private mutating func place(_ window: WindowSnapshot, by placement: WindowCommand.Placement) -> [DesktopEffect] {
-        let destination = display(for: window)
-        return switch placement {
-        case .frame, .grid, .initial: destination.flatMap { display in self.placement(of: placement, for: window, on: display).map { placed in place(window.id, at: placed, on: display) } } ?? []
-        case .zone, .zoneSpan: destination.flatMap { display in zoneSelection(placement, on: display).map { zoned in snap(window, into: zoned, on: display) } } ?? []
-        case .undo: commitFrames((managed[window.id]?.history?.undo()).map { frame in [window.id: frame] } ?? [:], history: .skip)
-        }
-    }
-
     mutating func place(_ preview: WindowController.Preview) -> [DesktopEffect] {
-        current(preview.window).map { window in
-            switch preview.solution {
-            case .placement(let placement): place(window.id, at: placement, on: preview.display)
-            case .zones(let selection, let frame): snap(window, into: (selection, frame), on: preview.display)
-            }
-        } ?? []
+        current(preview.window).map { place($0, using: preview.solution, on: preview.display) } ?? []
     }
 
-    func frame(of command: WindowCommand, for window: WindowSnapshot, on display: Display) -> CGRect? {
-        switch command {
-        case .place(let placement):
-            switch placement {
-            case .zone, .zoneSpan: zoneSelection(placement, on: display)?.frame
-            case .undo: managed[window.id]?.history?.undoStack.last
-            case .grid, .initial, .frame: self.placement(of: placement, for: window, on: display)?.frame
-            }
-        default: nil
+    private mutating func place(_ window: WindowSnapshot, using solution: WindowController.Preview.Solution, on display: Display) -> [DesktopEffect] {
+        switch solution {
+        case .placement(let placement): place(window.id, at: placement, on: display)
+        case .zones(let selection, let frame): snap(window, into: (selection, frame))
         }
     }
 
-    func placement(of placement: WindowCommand.Placement, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
-        switch placement {
-        case .frame(let action, _): self.placement(of: action, for: window, on: display)
-        case .grid(let cell): self.placement(of: .region(rect: cell.region), for: window, on: display)
-        case .initial: managed[window.id]?.history?.initialFrame(in: display.usableBounds).map { frame in WindowPlacement(frame: frame, bounds: display.usableBounds) }
-        case .zone, .zoneSpan, .undo: nil
+    func solution(for command: WindowCommand.Placement, window: WindowSnapshot, on display: Display) -> WindowController.Preview.Solution? {
+        switch command {
+        case .frame(let action, _): placement(of: action, for: window, on: display).map(WindowController.Preview.Solution.placement)
+        case .grid(let cell): placement(of: .region(rect: cell.region), for: window, on: display).map(WindowController.Preview.Solution.placement)
+        case .initial: managed[window.id]?.history?.initialFrame(in: display.usableBounds).map { frame in .placement(WindowPlacement(frame: frame, bounds: display.usableBounds)) }
+        case .zone(let index): selectZones(on: display) { _, _ in [index] }.map { selection, frame in .zones(selection, frame) }
+        case .zoneSpan(let start, let end): selectZones(on: display) { zones, _ in zones.combinedZoneRange(from: start, to: end) }.map { selection, frame in .zones(selection, frame) }
+        case .undo: nil
         }
     }
 
@@ -207,13 +197,16 @@ extension DesktopState {
         placement: WindowPlacement? = nil, reasserting: Bool = false
     ) -> FrameWriteRequest? {
         (frame.isFiniteNonEmpty ? windows[id] : nil).flatMap { window -> FrameWriteRequest? in
-            let target = display ?? (frame == window.frame ? nil : displays.display(holding: frame, preferring: window.displayID))
-            let origin = history.origin(of: window)
-            saveFrameHistory(frame, after: origin?.frame, for: window, on: origin?.display)
-            windows[id] = positioning(window, at: frame, on: target, in: space, from: window)
+            let writes = frame != window.frame || reasserting || (display?.id ?? window.displayID) != window.displayID
+            let displaced = writes ? pendingWorkspacePlacement?.writes[id.rawValue] : nil
+            let original = displaced.flatMap { write in window.isSameOccupant(as: write.window) ? write.window : nil } ?? window
+            settleWorkspacePlacement(displaced, accepted: false)
+            let target = display ?? (frame == original.frame ? nil : displays.display(holding: frame, preferring: original.displayID))
+            let origin = history.origin(of: original)
+            saveFrameHistory(frame, after: origin?.frame, for: original, on: origin?.display)
+            windows[id] = positioning(window, at: frame, on: target, in: space, from: original)
             managed[id]?.pendingZones = nil
-            return frame == window.frame && !reasserting
-                ? nil : FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, ownerConnection: window.ownerConnection ?? 0, animates: animates, placement: placement)
+            return writes ? FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, ownerConnection: window.ownerConnection ?? 0, animates: animates, placement: placement) : nil
         }
     }
 
@@ -244,13 +237,16 @@ extension DesktopState {
     // --- [RESULTS]
 
     mutating func settle(
-        _ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingArrival arrival: Result<WindowRecord?, WindowServerError>? = nil
+        _ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingArrival arrival: Result<WindowRecord?, WindowServerError>? = nil,
+        placing writes: [CGWindowID: WorkspacePlacementPlan.Write]? = nil
     ) -> WindowServerError? {
         let id = WindowSnapshot.ID(rawValue: request.windowID)
-        let placement = pendingWorkspacePlacement?.write(settledBy: request)
-        let prior = placement?.source ?? previous.windows[id]
+        let selected = (writes ?? previous.pendingWorkspacePlacement?.writes)?[request.windowID]
+        let placement = selected.flatMap { write in write.request == request ? write : nil }
+        let prior = placement?.window ?? previous.windows[id]
         let live = windows[id].flatMap { current in current.pid == request.pid && current.frame == request.targetFrame && prior.map(current.isSameOccupant(as:)) != false ? current : nil }
         switch live {
+        case _ where pendingWorkspacePlacement?.writes[request.windowID] != placement: return .cancelled
         case nil:
             settleWorkspacePlacement(placement, accepted: false)
             return .cancelled
@@ -293,14 +289,19 @@ extension DesktopState {
 
     private mutating func settleDrag(of before: WindowSnapshot, requesting target: CGRect, achieving frame: CGRect?, from previous: DesktopState) {
         let id = before.id
-        interactionMode = interactionMode[case: \.dragging].map { session in .dragging(session.observing(frame: frame, previous: before.frame, insteadOf: target, for: id)) } ?? interactionMode
+        interactionMode =
+            interactionMode[case: \.dragging].map { session in
+                .dragging(session.observing(frame: frame, previous: before.frame, insteadOf: target, for: id, tolerance: policy.trackingFrameWrite.readBackTolerance))
+            } ?? interactionMode
         let released = interactionMode == .idle ? previous.interactionMode[case: \.dragging] : nil
         let unrecorded = released.flatMap { drag in drag.split == nil && managed[id]?.history == previous.managed[id]?.history ? drag : nil }
         saveFrameHistory(frame ?? before.frame, after: unrecorded?.departures[id], for: before, on: unrecorded?.sourceDisplay)
     }
 
     private mutating func settleManagement(of window: WindowSnapshot, accepted: Bool, from previous: DesktopState) {
-        let joined = accepted ? managed[window.id]?.pendingZones.map { selection in joining(window, selection) } : nil
+        let joined = managed[window.id]?.pendingZones.flatMap { selection in
+            accepted && accepts(selection) && windows[window.id]?.displayID == selection.display.id ? joining(window, selection) : nil
+        }
         (zones, zoneTabs) = joined ?? (zones, zoneTabs)
         stash[id: window.id] = accepted ? stash[id: window.id] : previous.stash[id: window.id]
         let prior = previous.managed[window.id] ?? ManagedWindow()

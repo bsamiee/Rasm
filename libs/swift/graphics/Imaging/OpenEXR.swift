@@ -56,7 +56,8 @@ extension OpenEXR {
 
     func store(at url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
         let (planes, lines, sides) = (planes, compression.lines, 1...Int(Int32.max))
-        try RenderingError.require(sides.contains(width) && sides.contains(height) && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }, .parameters)
+        try RenderingError.require(
+            linesAtOnce > 0 && sides.contains(width) && sides.contains(height) && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }, .parameters)
         try RenderingError.require(planes.count <= sides.upperBound / (width * lines * MemoryLayout<Float>.size), .parameters)
         let header = try header(of: planes)
         let table = (height + lines - 1) / lines * MemoryLayout<UInt64>.size
@@ -66,6 +67,7 @@ extension OpenEXR {
             _ = try file.seekToEnd()
             return file
         }
+        defer { try? file.close() }
         var (offsets, end) = (Data(capacity: table), UInt64(header.count + table))
         let step = max(1, min(linesAtOnce, height) / lines) * lines
         try await stride(from: 0, to: height, by: step).async.forEach { start async throws(RenderingError) in

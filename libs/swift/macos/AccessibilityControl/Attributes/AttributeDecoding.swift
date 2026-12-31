@@ -3,6 +3,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package final class AttributeDecoding {
+    private static let defaults = AccessibilityClient.Policy()
     package let arrayLimit: Int
     private let depthLimit: Int
     private let itemLimit: Int
@@ -12,8 +13,9 @@ package final class AttributeDecoding {
     package private(set) var truncated = false
 
     package init(arrayLimit: Int = .max, depthLimit: Int? = nil, itemLimit: Int? = nil) {
-        let items = max(0, itemLimit ?? (arrayLimit == .max ? .max : 16_384))
-        (self.arrayLimit, self.depthLimit, self.itemLimit, remaining) = (max(0, arrayLimit), max(0, depthLimit ?? 128), items, items)
+        let policy = ProcessRequests.currentWorker?.policy ?? Self.defaults
+        let items = max(0, itemLimit ?? (arrayLimit == .max ? .max : policy.boundedValueItems))
+        (self.arrayLimit, self.depthLimit, self.itemLimit, remaining) = (max(0, arrayLimit), max(0, depthLimit ?? policy.valueDepth), items, items)
     }
 
     func beginField() { (remaining, hasCutField) = (itemLimit, false) }

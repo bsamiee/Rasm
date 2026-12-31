@@ -15,37 +15,48 @@ public struct ShortcutReference: View {
 
     @Environment(\.commandCenter) private var center
     @Environment(\.overlayPresentation) private var overlay
-    @Environment(\.theme) private var theme
-
-    @State private var query = ""
     @State private var layout: KeyboardLayout?
-
-    @FocusState private var isSearching: Bool
 
     public init(columnWidth: CGFloat? = nil) { self.columnWidth = columnWidth }
 
     public var body: some View {
-        SearchLocaleReader { locale in
-            let matcher = SearchMatcher(query, locale: locale)
-            let listings = center?.shortcutListings(in: locale, on: layout, beneath: overlay) ?? []
-            let listed: [(listing: ShortcutListing, match: SearchMatcher.Match?)] =
-                matcher.isEmpty ? listings.map { (listing: $0, match: nil) } : matcher.withMatching { _, match in listings.compactMap { listing in match(listing.candidate).map { (listing, $0) } } }
-            let sections = OrderedDictionary(grouping: listed) { $0.listing.sectionOffset }
-            let column = GridItem(.adaptive(minimum: columnWidth ?? theme.panels.popoverMinWidth), spacing: theme.spacing.lg, alignment: .topLeading)
-            PanelSections {
-                SearchField(text: $query).textRole(.title3).focused($isSearching).onAppear { isSearching = true }
-            } results: {
-                switch listed.first {
-                case nil: ContentUnavailableView.search(text: query)
-                case .some:
-                    ScrollView {
-                        LazyVGrid(columns: [column], alignment: .leading, spacing: theme.spacing.lg) { ForEach(sections.keys, id: \.self) { offset in section(sections[offset] ?? []) } }.padding(
-                            theme.spacing.contentPadding)
-                    }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).fittedScrollHeight(maxHeight: overlay == nil ? nil : theme.panels.commandPaletteSize.height).surface(
-                        .panel, in: theme.surfaceShape(.panel))
-                }
-            }.speaksMatches(listed.count, of: query).onExitCommand(perform: overlay.map { overlay in { overlay.dismiss() } })
-        }.task { await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { layout = $0 } }
+        SearchLocaleReader { locale in ShortcutResults(columnWidth: columnWidth, listings: center?.shortcutListings(in: locale, on: layout, beneath: overlay) ?? []) }.task {
+            await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { layout = $0 }
+        }
+    }
+}
+
+private struct ShortcutResults: View {
+    let columnWidth: CGFloat?
+    let listings: [ShortcutListing]
+
+    @Environment(\.locale) private var locale
+    @Environment(\.theme) private var theme
+    @Environment(\.commandPaletteConfiguration) private var configuration
+    @Environment(\.overlayPresentation) private var overlay
+    @State private var query = ""
+    @FocusState private var isSearching: Bool
+
+    var body: some View {
+        let matcher = SearchMatcher(query, locale: locale)
+        let listed: [(listing: ShortcutListing, match: SearchMatcher.Match?)] =
+            matcher.isEmpty ? listings.map { (listing: $0, match: nil) } : matcher.withMatching { _, match in listings.compactMap { listing in match(listing.candidate).map { (listing, $0) } } }
+        let sections = OrderedDictionary(grouping: listed) { $0.listing.sectionOffset }
+        let column = GridItem(.adaptive(minimum: columnWidth ?? theme.panels.popoverMinWidth), spacing: theme.spacing.lg, alignment: .topLeading)
+        PanelSections {
+            SearchField(text: $query).textRole(configuration.searchRole).focused($isSearching).onAppear { isSearching = true }
+        } results: {
+            switch listed.first {
+            case nil: ContentUnavailableView.search(text: query)
+            case .some:
+                ScrollView {
+                    LazyVGrid(columns: [column], alignment: .leading, spacing: theme.spacing.lg) { ForEach(sections.keys, id: \.self) { offset in section(sections[offset] ?? []) } }.padding(
+                        theme.spacing.contentPadding)
+                }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).fittedScrollHeight(
+                    maxHeight: overlay == nil ? nil : configuration.maxHeight?.positiveFinite ?? theme.panels.commandPaletteSize.height
+                ).surface(configuration.resultSurface, in: theme.surfaceShape(configuration.resultCorners))
+            }
+        }.speaksMatches(listed.count, of: query).onExitCommand(perform: overlay.map { overlay in { overlay.dismiss() } })
     }
 
     private func section(_ entries: [(listing: ShortcutListing, match: SearchMatcher.Match?)]) -> some View {
@@ -60,7 +71,7 @@ public struct ShortcutReference: View {
         let (title, subtitle) = listing.candidate.emphasized(match)
         return VStack(alignment: .leading, spacing: 0) {
             CollectionRow(title, subtitle: subtitle) {
-                listing.command.systemImage.map { symbol in Image(systemName: symbol).foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true) }
+                listing.command.systemImage.map { symbol in SystemSymbol(symbol).resolved.image.foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true) }
             } trailing: {
                 ForEach(listing.shortcuts, id: \.offset) { shortcut in ShortcutBadge(printed: shortcut.printed) }
             }
@@ -94,13 +105,18 @@ extension Command {
 
 extension CommandCenter {
     fileprivate func shortcutListings(in locale: Locale, on layout: KeyboardLayout?, beneath presentation: Overlay.Presentation?) -> [ShortcutListing] {
-        lineage.flatMap { center in center.groups.map { group in (center: center, group: group) } }.enumerated().flatMap { offset, entry in
+        let reachable = lineage(dismissing: presentation)
+        return reachable.flatMap { center in center.groups.map { group in (center: center, group: group) } }.enumerated().flatMap { offset, entry in
             let inventory = entry.center.inventory
-            return entry.group.ids.lazy.filter { entry.center.uncovers($0, dismissing: presentation) }.compactMap { inventory[$0] }.compactMap { command -> ShortcutListing? in
-                let shortcuts = inventory.shortcuts(running: command).enumerated().map { offset, shortcut in (offset: offset, printed: ShortcutDisplayFormatter.format(shortcut, on: layout)) }
-                let taken = inventory.collisions.filter { $0.blocked == command.id }.enumerated().compactMap { offset, collision in
-                    inventory[collision.command].map { owner in (offset: offset, printed: ShortcutDisplayFormatter.format(collision.shortcut, on: layout), owner: owner.title) }
+            let ahead = reachable.prefix { $0 !== entry.center }
+            return entry.group.ids.lazy.filter { id in entry.center.uncovers(id, dismissing: presentation) && !ahead.contains { $0.routes[id] != nil } }.compactMap { inventory[$0] }.compactMap {
+                command -> ShortcutListing? in
+                let claims = command.shortcuts.enumerated().map { offset, shortcut in
+                    let owner = ahead.firstNonNil { $0.inventory.command(runBy: shortcut) } ?? inventory.command(runBy: shortcut)
+                    return (offset: offset, printed: ShortcutDisplayFormatter.format(shortcut, on: layout), owner: owner?.title, taken: owner?.id != command.id)
                 }
+                let shortcuts = claims.filter { !$0.taken }.map { (offset: $0.offset, printed: $0.printed) }
+                let taken = claims.filter(\.taken).compactMap { claim in claim.owner.map { (offset: claim.offset, printed: claim.printed, owner: $0) } }
                 let printed = shortcuts.map(\.printed) + taken.map(\.printed)
                 return printed.isEmpty
                     ? nil

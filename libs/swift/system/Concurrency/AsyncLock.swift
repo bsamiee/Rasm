@@ -8,21 +8,16 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
         private(set) var holders = 0
         private var waiting: Deque<Deferred<Void, Never>> = []
 
-        mutating func enter(width: Int) -> Deferred<Void, Never>? {
-            switch holders {
-            case ..<width:
-                holders += 1
-                return nil
-            default:
-                let turn = Deferred<Void, Never>()
-                waiting.append(turn)
-                return turn
-            }
+        mutating func enterIfAvailable(width: Int) -> Bool {
+            let admitted = holders < width
+            holders += admitted ? 1 : 0
+            return admitted
         }
 
-        mutating func enterIfAvailable(width: Int) -> Bool {
-            defer { holders = min(holders + 1, width) }
-            return holders < width
+        mutating func enqueue() -> Deferred<Void, Never> {
+            let turn = Deferred<Void, Never>()
+            waiting.append(turn)
+            return turn
         }
 
         mutating func leave(withdrawing turn: Deferred<Void, Never>?) -> Deferred<Void, Never>? {
@@ -68,7 +63,7 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
 
     private func inTurn<Value: ~Copyable, Failure: CancellableError>(on key: Key?, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
         try Failure.checkCancellation()
-        let turn = queues.withLock { held in held[key, default: Queue()].enter(width: width) }
+        let turn = queues.withLock { held in held[key, default: Queue()].enterIfAvailable(width: width) ? nil : held[key]?.enqueue() }
         let withdrawn = await turn?.outcome() == nil ? turn : nil
         defer { leave(key, withdrawing: withdrawn) }
         try Failure.checkCancellation()
@@ -85,7 +80,10 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
     private func leave(_ key: Key?, withdrawing turn: Deferred<Void, Never>?) {
         queues.withLock { held in
             let next = held[key]?.leave(withdrawing: turn)
-            held[key] = held[key]?.holders == 0 ? nil : held[key]
+            switch held[key]?.holders {
+            case 0: held[key] = nil
+            default: break
+            }
             return next
         }?.resolve()
     }

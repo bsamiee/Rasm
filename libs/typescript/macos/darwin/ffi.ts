@@ -19,6 +19,24 @@ import { sdk } from '#/sdk';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const bundledImages = new Map<string, DynamicLibrary>();
+
+const ERRNO: Record.ReadonlyRecord<string, number> = {
+    ...Record.fromEntries(
+        getSystemErrorMap()
+            .entries()
+            .map(([code, [name]]) => [name, -code] as const),
+    ),
+    ...constants.errno,
+};
+
+const ERROR_TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
+    ...Struct.Record(['KERN_NO_ACCESS', 'KERN_DENIED', 'KERN_PROTECTION_FAILURE', 'errSecAuthFailed', 'errSecInteractionNotAllowed', 'errSecMissingEntitlement', 'NOTIFY_STATUS_NOT_AUTHORIZED'], 'PermissionDenied' as const),
+    ...Struct.Record(['KERN_NOT_FOUND', 'errSecItemNotFound', 'errSecCSStaticCodeNotFound', 'errSecCSNoSuchCode'], 'NotFound' as const),
+    ...Struct.Record(['errSecCSUnsigned', 'errSecCSSignatureFailed', 'errSecCSReqFailed'], 'InvalidData' as const),
+    errSecDuplicateItem: 'AlreadyExists',
+    KERN_OPERATION_TIMED_OUT: 'TimedOut',
+} satisfies Partial<Record.ReadonlyRecord<keyof (typeof sdk.enumerations.kern_return_t & typeof sdk.enumerations.OSStatus & typeof sdk.enumerations.notify_status), PlatformError.SystemErrorTag>>;
+
 const READERS = {
     i8: (record, { offset }) => record.readInt8(offset),
     u8: (record, { offset }) => record.readUInt8(offset),
@@ -37,37 +55,24 @@ const READERS = {
         return field.toString('utf-8', 0, end === -1 ? size : end);
     },
 } satisfies Record.ReadonlyRecord<string, (record: Buffer, field: { readonly offset: number; readonly size?: number }) => number | bigint | string>;
-const ERRNO: Record.ReadonlyRecord<string, number> = {
-    ...Record.fromEntries(
-        getSystemErrorMap()
-            .entries()
-            .map(([code, [name]]) => [name, -code] as const),
-    ),
-    ...constants.errno,
-};
-const ERROR_TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
-    ...Struct.Record(['KERN_NO_ACCESS', 'KERN_DENIED', 'KERN_PROTECTION_FAILURE', 'errSecAuthFailed', 'errSecInteractionNotAllowed', 'errSecMissingEntitlement', 'NOTIFY_STATUS_NOT_AUTHORIZED'], 'PermissionDenied' as const),
-    ...Struct.Record(['KERN_NOT_FOUND', 'errSecItemNotFound', 'errSecCSStaticCodeNotFound', 'errSecCSNoSuchCode'], 'NotFound' as const),
-    ...Struct.Record(['errSecCSUnsigned', 'errSecCSSignatureFailed', 'errSecCSReqFailed'], 'InvalidData' as const),
-    errSecDuplicateItem: 'AlreadyExists',
-    KERN_OPERATION_TIMED_OUT: 'TimedOut',
-} satisfies Partial<Record.ReadonlyRecord<keyof (typeof sdk.enumerations.kern_return_t & typeof sdk.enumerations.OSStatus & typeof sdk.enumerations.notify_status), PlatformError.SystemErrorTag>>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Call = Parameters<typeof systemError>[0];
-type Field = { readonly offset: number; readonly type: Exclude<keyof typeof READERS, 'cstring'> } | { readonly offset: number; readonly type: 'cstring'; readonly size: number };
-interface Read extends Struct.Lambda {
-    (field: Field): number | bigint | string;
-    readonly '~lambda.out': ReturnType<(typeof READERS)[Extract<this['~lambda.in'], Field>['type']]>;
-}
+type Decoded = PropertyList<URL | X509Certificate>;
 type Definition = FunctionSignature & { readonly symbol: string; readonly image: string };
+type Field = { readonly offset: number; readonly type: Exclude<keyof typeof READERS, 'cstring'> } | { readonly offset: number; readonly type: 'cstring'; readonly size: number };
+type Reader<Leaf> = readonly [identify: () => bigint, read: (ref: bigint) => Option.Option<PropertyList<Leaf>>];
+
 interface Bind extends Struct.Lambda {
     (definition: Definition): (...args: readonly unknown[]) => unknown;
     readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Definition>>;
 }
-type Reader<Leaf> = readonly [identify: () => bigint, read: (ref: bigint) => Option.Option<PropertyList<Leaf>>];
-type Decoded = PropertyList<URL | X509Certificate>;
+
+interface Read extends Struct.Lambda {
+    (field: Field): number | bigint | string;
+    readonly '~lambda.out': ReturnType<(typeof READERS)[Extract<this['~lambda.in'], Field>['type']]>;
+}
 
 class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
@@ -88,10 +93,10 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const symbols = Record.map(sdk.symbols, (image, name) => () => library(image).getSymbol(name));
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFAbsoluteTimeIntervalSince1970 } = sdk.constants;
         const { darwin_cf_integer_representation_signed, darwin_cf_integer_representation_unsigned } = sdk.enumerations.darwin_cf_integer_representation;
+        const adopt = (stack: DisposableStack, ref: bigint) => Option.map(Option.liftPredicate(ref, Predicate.isTruthy), (owned) => stack.adopt(owned, functions.CFRelease));
 
         // --- [READING]
 
-        const adopt = (stack: DisposableStack, ref: bigint) => Option.map(Option.liftPredicate(ref, Predicate.isTruthy), (owned) => stack.adopt(owned, functions.CFRelease));
         const readCopied = <A>(copied: bigint, read: (owned: bigint) => Option.Option<A>): Option.Option<A> => {
             using stack = new DisposableStack();
             return Option.flatMap(adopt(stack, copied), read);
@@ -227,6 +232,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 ),
                 Effect.map(({ result }) => result),
             );
+
         return {
             ffi,
             bind,
@@ -272,6 +278,9 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
+
+    // --- [RESOURCES]
+
     static readonly scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
 
     static readonly readDescriptor = <A extends { readonly fd: number }, R>(call: Call, acquire: Effect.Effect<A, PlatformError.PlatformError, R>, readSize?: number) =>
@@ -296,8 +305,10 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     static readonly describeCall =
         (module: string) =>
         (method: string, syscall?: { readonly name: string }, pathOrDescriptor?: string | number): Call => ({ module, method, syscall: syscall?.name, pathOrDescriptor });
+
     static readonly invalidError = (call: Call, cause: string | Error): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...call, ...(Predicate.isString(cause) ? { description: cause } : { description: cause.message, cause }) });
     static readonly notFoundError = (call: Call, description: string): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', ...call, description });
+
     static readonly statusError = (group: Record.ReadonlyRecord<string, number>, code: number, { description, ...call }: Call): PlatformError.PlatformError => {
         const name = Option.map(
             Record.findFirst(group, (member) => member === code),
@@ -311,9 +322,10 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         );
     };
 
-    // --- [DECODING]
+    // --- [CODECS]
 
     static readonly isDictionary = <Leaf>(value: PropertyList<Leaf>): value is Record.ReadonlyRecord<string, PropertyList<Leaf>> => Predicate.isObject(value) && Object.getPrototypeOf(value) === Object.prototype;
+
     static readonly decodeStruct =
         <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>
         (record: Buffer) =>
@@ -321,10 +333,12 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 fields,
                 Struct.lambda<Read>((field) => READERS[field.type](record, field)),
             );
+
     static readonly decodeStructs = <Fields extends Record.ReadonlyRecord<string, Field>>({ size, fields }: { readonly size: number; readonly fields: Fields }) => {
         const decode = Ffi.decodeStruct(fields);
         return (rows: Buffer) => globalThis.Array.from({ length: rows.length / size }, (_, row) => decode(rows.subarray(row * size)));
     };
+
     static readonly readRows = Effect.fnUntraced(
         function* <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>, call: Call) {
             const area = Buffer.alloc((yield* ask(null)) + size);
@@ -342,16 +356,19 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         },
         Effect.retry({ times: 1, while: (error) => PlatformError.isPlatformError(error) && (error.reason._tag === 'UnexpectedEof' || error.reason.cause === constants.errno.ENOMEM) }),
     );
+
     static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
         Record.findFirst(group, (member) => Object.is(member, value)).pipe(
             Option.map(([name]) => name),
             Effect.fromOption(() => Ffi.invalidError(call, `${value} matches none of ${new Format({ locales: 'en' }).list(Record.keys(group), { type: 'disjunction' })}`)),
         );
+
     static readonly encodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly NoInfer<Name>[]) =>
         members
             .values()
             .map((member) => group[member])
             .reduce((bits, flag) => bits | flag, 0) >>> 0;
+
     static readonly decodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number | bigint): readonly (Name | number)[] => {
         const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits >>> 0);
         const names = Record.keys(group).filter((name) => group[name] !== 0 && (value & BigInt(group[name])) === BigInt(group[name]));

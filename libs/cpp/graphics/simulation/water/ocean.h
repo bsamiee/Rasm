@@ -193,7 +193,7 @@ extern "C" {
                          "that grows keeps the waves it has") effect_water_bands simulation_ocean_bands(const simulation_ocean_sea* sea, uint32_t side);
 
 [[gnu::nothrow]] MEANING("The waves of one moment, with their motion where it is wanted. The spectrum is drawn anew only when the sea, its bands or its draw change") size_t simulation_ocean_plan(
-    const simulation_ocean_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const simulation_ocean_frame* frame, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] scheduling_status simulation_ocean_create(simulation_world* world,
     const simulation_ocean_sea* sea,
@@ -217,7 +217,7 @@ MEANING("Region the foam of a moment lies on: the one asked for, moved by up to 
 simulation_foam_window(const simulation_foam* foam, const effect_water_bands* bands, uint32_t side, double time);
 
 [[gnu::nothrow]] MEANING("One frame of foam. It keeps its age as pair 0 from one frame to the next, and starts from none without it") size_t simulation_foam_plan(
-    const simulation_foam_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const simulation_foam_frame* frame, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Side counts the cells along each ring. Eight half lives before a moment decide what it shows") scheduling_status simulation_foams_create(
     simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams* _Nullable* _Nonnull foams, void* _Nullable* _Nullable error);

@@ -40,22 +40,14 @@ struct NSRegularExpressionTests {
         let clock = HeldClock()
         let ranges = [NSRange(location: 5, length: 2), NSRange(location: 2, length: 2)]
         let full = regex.matches(in: text, ranges: ranges, until: clock.now.advanced(by: .seconds(5)), clock: clock)
+        expectNoDifference(full.found.map(\.range), ranges)
         expectNoDifference(full.found.map { $0.range(at: 1) }, [NSRange(location: 5, length: 1), NSRange(location: 2, length: 1)])
         #expect(full.isComplete)
 
         let deadline = clock.now.advanced(by: .seconds(1))
-        var step = 0
-        let advancing = AnySequence {
-            AnyIterator<NSRange> {
-                defer { step += 1 }
-                switch step {
-                case 0: return ranges[0]
-                case 1:
-                    clock.advance(by: .seconds(1))
-                    return ranges[1]
-                default: return nil
-                }
-            }
+        let advancing = ranges.enumerated().lazy.map { index, range in
+            clock.advance(by: .seconds(index))
+            return range
         }
         let stopped = regex.matches(in: text, ranges: advancing, until: deadline, clock: clock)
         expectNoDifference(stopped.found.map { $0.range(at: 1) }, [NSRange(location: 5, length: 1)])
@@ -69,7 +61,14 @@ struct NSRegularExpressionTests {
         let anchored = try NSRegularExpression(pattern: "^ab$")
         #expect(anchored.containsMatch(in: "xabz", options: [.withTransparentBounds, .withoutAnchoringBounds], range: slice, until: later, clock: clock) == false)
         #expect(anchored.containsMatch(in: "xabz", range: slice, until: clock.now, clock: clock) == nil)
-        let malformed = lookaround.matches(in: "xabz", options: [.withTransparentBounds], ranges: [slice, NSRange(location: -1, length: 1)], until: later, clock: clock)
+    }
+
+    @Test(arguments: [(-1, 1), (1, -1), (NSNotFound, 0), (2, Int.max), (Int.max - 1, 4), (3, 2)]) func aMalformedRangeStopsAtTheLastCompletedSearch(location: Int, length: Int) throws {
+        let clock = HeldClock()
+        let slice = NSRange(location: 1, length: 2)
+        let regex = try NSRegularExpression(pattern: "ab")
+        let ranges = [slice, NSRange(location: location, length: length), slice]
+        let malformed = regex.matches(in: "xabz", ranges: ranges, until: clock.now.advanced(by: .seconds(1)), clock: clock)
         expectNoDifference(malformed.found.map(\.range), [slice])
         #expect(!malformed.isComplete)
     }
@@ -81,7 +80,8 @@ struct NSRegularExpressionTests {
         expectNoDifference(search.found.map(\.range), [1, 2, 1, 2].map { location in NSRange(location: location, length: 0) })
         #expect(search.isComplete)
         let none = regex.matches(in: "abc", ranges: [], until: clock.now, clock: clock)
-        #expect(none.found.isEmpty && none.isComplete)
+        #expect(none.found.isEmpty)
+        #expect(none.isComplete)
     }
 
     @Test(

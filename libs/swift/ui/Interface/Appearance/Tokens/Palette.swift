@@ -170,10 +170,7 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
                 case .named(let token): resolved.support(of: .token(token), on: surface, in: environment)
                 default: background.map { paint in surface.compositing(paint.color(in: environment), in: resolved) } ?? surface
                 }
-            return support.resolved(in: resolved).map { ground in
-                let minimum = requirement.promoted(for: resolved.promotion.preference, through: resolved.promotion.levels)
-                return ink.legible(on: ground, requirement: minimum, viewing: resolved.viewing)
-            }?.resolved ?? ink.resolved
+            return support.resolved(in: resolved).map { ground in ink.legible(on: ground, requirement: resolved.promoted(requirement), viewing: resolved.viewing) }?.resolved ?? ink.resolved
         }
     }
 }
@@ -198,10 +195,16 @@ public struct ResolvedPalette: Hashable, Sendable {
     let promotion: (preference: Contrast.Preference, levels: [Contrast])
     let tokenOverrides: [String: PerceptualColor]
     let usesNativeColors: Bool
-    let appearance: ResolvedAppearance
+    package let appearance: ResolvedAppearance
     let revision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed).oldValue
 
     public subscript(role: SolvedColorScheme.Role) -> PerceptualColor { colors[role] ?? .clear }
+
+    func promoted(_ requirement: Contrast) -> Contrast { requirement.promoted(for: promotion.preference, through: promotion.levels) }
+
+    func foreground(_ preferred: PerceptualColor, on backdrops: [PerceptualColor], requirement: Contrast = .text) -> Contrast.Solution {
+        preferred.withContrast(promoted(requirement), against: backdrops, view: viewing.corresponding)
+    }
 
     fileprivate subscript(token: Palette.Token) -> PerceptualColor {
         switch token {
@@ -369,8 +372,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         inherited.colorScheme = ColorScheme(on: fill)
         let palette = resolved(in: inherited)
         let support = fill.composited(over: palette.visibleCanvas)
-        let minimum = Contrast.text.promoted(for: palette.promotion.preference, through: palette.promotion.levels)
-        let ink = palette[.primary].legible(on: support, requirement: minimum, viewing: palette.viewing)
+        let ink = palette[.primary].legible(on: support, requirement: palette.promoted(.text), viewing: palette.viewing)
         return Self.grounded.value(forKey: Grounding(palette: self, fill: fill, ink: ink)) {
             var child = self
             child.scopedAccent = nil
@@ -443,8 +445,7 @@ public struct ResolvedPalette: Hashable, Sendable {
     public func foreground(_ preferred: PerceptualColor, on background: PerceptualColor, requirement: Contrast = .text, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
         let palette = resolved(for: ColorScheme(on: background), contrast: contrast)
         let ground = background.composited(over: palette.visibleCanvas)
-        let minimum = requirement.promoted(for: Contrast.Preference(contrast))
-        return preferred.legible(on: ground, requirement: minimum, viewing: palette.viewing)
+        return preferred.legible(on: ground, requirement: palette.promoted(requirement), viewing: palette.viewing)
     }
 
     public func foreground(_ preferred: PerceptualColor, on backdrops: [PerceptualColor], requirement: Contrast = .text, contrast: ColorSchemeContrast = .standard) -> Contrast.Solution {
@@ -508,8 +509,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         func separation(_ first: SolvedColorScheme.Role, _ second: SolvedColorScheme.Role) -> Double {
             max(active.separation(of: first, from: second) ?? 0, active.separation(of: second, from: first) ?? 0)
         }
-        let movable: [SolvedColorScheme.Role] = paints.filter { role in role != .canvas && overrides[role] == nil && native[role] != nil }
-        let fixed: [SolvedColorScheme.Role] = paints.filter { role in !movable.contains(role) }
+        let (fixed, movable) = paints.partitioned { role in role != .canvas && overrides[role] == nil && native[role] != nil }
         var grounds: [SolvedColorScheme.Role: PerceptualColor] = Dictionary(uniqueKeysWithValues: fixed.map { role in (role, preferred(role)) })
         movable.forEach { role in
             let reserved = grounds.mapKeyedValues { other, paint in visible(paint, for: other) }
@@ -525,7 +525,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         let backdrops = paints.map { role in visible(grounds[role] ?? roles[role], for: role) }
         let unchanged = zip(paints, backdrops).allSatisfy { role, ground in ground == roles[role] }
 
-        func wash(_ role: SolvedColorScheme.Role) -> PerceptualColor {
+        func overlay(_ role: SolvedColorScheme.Role) -> PerceptualColor {
             switch authored[role] {
             case let paint?: return paint
             case nil:
@@ -535,20 +535,21 @@ public struct ResolvedPalette: Hashable, Sendable {
                 return existing ? roles[role] : viewing.overlay(ink, over: backdrops, minimumDistance: active.separation(of: role) ?? 0)
             }
         }
-        let washes = SolvedColorScheme.Role.overlays.map { role in (role, wash(role)) }
+        let overlays = SolvedColorScheme.Role.overlays.map { role in (role, overlay(role)) }
         let chosen = Dictionary(uniqueKeysWithValues: SolvedColorScheme.Role.allCases.map { role in (role, preferred(role)) })
-        let unadjusted = chosen.merging(grounds) { _, ground in ground }.merging(washes + [(.shadow, wash(.shadow))]) { _, paint in paint }
+        let unadjusted = chosen.merging(grounds) { _, ground in ground }.merging(overlays + [(.shadow, overlay(.shadow))]) { _, paint in paint }
 
         let labels = SolvedColorScheme.Role.fills.map(\.label)
         let matchesContrast = active.contrast == preference || requirements == policy.contrast
         func corrections() -> [SolvedColorScheme.Role: ResolvedPalette.Adjustment] {
-            let holds = matchesContrast && unchanged && washes.allSatisfy { role, paint in paint == roles[role] }
+            let holds = matchesContrast && unchanged && overlays.allSatisfy { role, paint in paint == roles[role] }
             let inks = requirements.filter { role, _ in
                 let isCorrected = role != .accent || preference == .increased
                 let isAuthored = !holds || unadjusted[role] != roles[role]
                 return isCorrected && isAuthored && !labels.contains(role)
             }
-            lazy var evaluation = Contrast.Evaluation(backdrops: backdrops.flatMap { ground in [ground] + washes.map { _, wash in wash.composited(over: ground) } }, view: viewing.corresponding)
+            lazy var evaluation = Contrast.Evaluation(
+                backdrops: backdrops.flatMap { ground in [ground] + overlays.map { _, overlay in overlay.composited(over: ground) } }, view: viewing.corresponding)
             lazy var direction: Contrast.Direction = evaluation.margin(of: .black, .text) > evaluation.margin(of: .white, .text) ? .darker : .lighter
             return inks.mapKeyedValues { role, requirement in
                 let ink = unadjusted[role] ?? roles[role]
@@ -582,7 +583,7 @@ public struct ResolvedPalette: Hashable, Sendable {
             colors[fill.label] = solved.label.color
             colors[fill.hover] = authored[fill.hover] ?? solved.hover
             colors[fill.pressed] = authored[fill.pressed] ?? solved.pressed
-            adjustments[fill.label] = requirements[fill.label].map { requirement in ResolvedPalette.Adjustment(authored: label ?? roles[fill.label], solution: solved.label, requirement: requirement) }
+            adjustments[fill.label] = requirements[fill.label].map { requirement in ResolvedPalette.Adjustment(authored: solved.ink, solution: solved.label, requirement: requirement) }
         }
 
         let chart = context.chart ?? Self.chartColors(standard: standard.light.chart, active: roles.chart)

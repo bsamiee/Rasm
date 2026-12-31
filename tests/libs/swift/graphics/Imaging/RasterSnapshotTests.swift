@@ -48,9 +48,31 @@ struct RasterSnapshotTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: [CGRect.null, CGRect(x: 600, y: 0, width: 8, height: 8), CGRect(x: -8, y: 0, width: 8, height: 8)]) func aRectangleBesideThePictureHoldsNothing(rectangle: CGRect) throws {
+    @Test(arguments: [
+        CGRect.null, CGRect(x: 600, y: 0, width: 8, height: 8), CGRect(x: -8, y: 0, width: 8, height: 8), CGRect(x: 8, y: 8, width: -4, height: 4), CGRect(x: 8, y: 8, width: 4, height: -4)
+    ]) func aRectangleOutsideThePictureOrWithNegativeSizeHoldsNothing(rectangle: CGRect) throws {
         let crop = try RasterSnapshot.mosaic.get().cropped(to: rectangle)
         expectNoDifference([crop.pixelWidth, crop.pixelHeight, crop.coordinates.count], [0, 0, 0])
+    }
+
+    @Test func aSinglePixelCropDropsTheSmallerLevels() throws {
+        let half = TileCoordinate(x: 0, y: 0, level: 1)
+        let last = TileCoordinate(x: 0, y: 0, level: 2)
+        let tiles = [origin: Data([1, 2, 3, 4]), half: Data([5, 6]), last: Data([7])]
+        let picture = try RasterSnapshot(pixelWidth: 4, pixelHeight: 1, pixelFormat: .r8Unorm, tiles: tiles)
+        let crop = picture.cropped(to: CGRect(x: 3, y: 0, width: 1, height: 1))
+        #expect(crop.coordinates == [origin])
+        #expect(crop.tile(at: origin)?.first == 4)
+        #expect(throws: RenderingError.unmet(.region)) { try crop.revision(at: 1) }
+    }
+
+    @Test func aSparseCropAtTheLastTileMovesItsPixelToTheOrigin() throws {
+        let far = TileCoordinate(x: .max, y: .max)
+        let edge = Int(Int32.max) * RasterSnapshot.tileDimension
+        let picture = try RasterSnapshot(pixelWidth: edge + 1, pixelHeight: edge + 1, pixelFormat: .r8Unorm, tiles: [origin: Data([1]), far: Data([42])])
+        let crop = picture.cropped(to: CGRect(x: edge, y: edge, width: 1, height: 1))
+        #expect(crop.coordinates == [origin])
+        #expect(crop.tile(at: origin)?.first == 42)
     }
 
     // --- [TILES]
@@ -94,6 +116,13 @@ struct RasterSnapshotTests {
     }
 
     // --- [REVISIONS]
+
+    @Test(arguments: [(.rgba16Unorm, .rgba16), (.rgba16Float, .rgba16Float), (.rgba32Float, .rgba32Float)] as [(MTLPixelFormat, BitmapLayout)]) func aRevisionPreservesTheRepresentationOfEachChannel(
+        format: MTLPixelFormat, layout: BitmapLayout
+    ) throws {
+        let revision = try RasterSnapshot(pixelWidth: 1, pixelHeight: 1, pixelFormat: format).revision()
+        #expect(revision.layout == layout)
+    }
 
     @Test func aPictureWithoutAFiniteSizeHasNoRevision() { [CIImage.empty(), CIImage(color: .red)].forEach { image in #expect(throws: RenderingError.unmet(.region)) { try RasterRevision(image) } } }
 }

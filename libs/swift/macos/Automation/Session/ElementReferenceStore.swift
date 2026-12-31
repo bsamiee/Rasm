@@ -15,7 +15,7 @@ internal import System
 
 extension ApplicationSession {
     struct ElementReferenceStore: ~Copyable {
-        private(set) var table: LocatorTable
+        var table: LocatorTable
         private(set) var identities: [AXUIElement: ElementID] = [:]
         private(set) var handles: [ElementID: AXUIElement] = [:]
         private(set) var retiredAt: ContinuousClock.Instant?
@@ -61,17 +61,10 @@ extension ApplicationSession {
         }
 
         mutating func intern(_ element: Element) -> ElementID {
-            let raw = element.element
-            switch identities[raw].flatMap({ bindings[$0] }) {
-            case let held? where held != element: retire([raw])
-            case .some, nil: ()
-            }
-            let id = intern(raw)
+            let id = intern(element.element)
             bindings[id] = element
             return id
         }
-
-        mutating func intern(_ locator: Locator) -> Int { table.intern(locator) }
 
         func binding(for raw: AXUIElement) throws(AccessibilityError) -> Element {
             switch identities[raw].flatMap({ bindings[$0] }) {
@@ -79,8 +72,6 @@ extension ApplicationSession {
             case nil: try client.element(raw)
             }
         }
-
-        mutating func save() throws(AutomationError) { try table.save() }
 
         mutating func referencesByElement() -> [ElementID: Int] {
             let indexed =
@@ -106,10 +97,9 @@ extension ApplicationSession {
             return ids
         }
 
-        @discardableResult mutating func retire(_ elements: some Sequence<AXUIElement>) -> (ids: [ElementID], refs: Set<Int>, owners: Set<Int>) {
-            let targets = Array(elements)
-            retiredAt = targets.isEmpty ? retiredAt : client.currentInstant()
-            let ids = discard(targets)
+        mutating func retire(_ elements: some Collection<AXUIElement>) -> (ids: [ElementID], refs: Set<Int>, owners: Set<Int>) {
+            retiredAt = client.currentInstant()
+            let ids = discard(elements)
             let removed = Set(located.filter { handles[$0.value] == nil }.keys)
             let owners = Set(removed.map { ref in controls[ref]?.container ?? optionOwners[ref]?.container ?? ref })
             release(removed)
@@ -180,10 +170,7 @@ extension ApplicationSession {
 
         var liveHandleIDs: some Collection<ElementID> { references.live }
 
-        mutating func bind(_ target: SessionElement) -> Int {
-            let handle = intern(target.bound(to: client))
-            return references.bind(handle, owner: target.owner, receiver: target.receiver)
-        }
+        mutating func bind(_ target: SessionElement, id: ElementID) -> Int { references.bind(id, owner: target.owner, receiver: target.receiver) }
 
         mutating func resolve(
             _ reference: ElementReference, session: UUID, matching expected: (id: ElementID, binding: Element)? = nil, binding bind: (AXUIElement) -> SessionElement?,
@@ -352,12 +339,12 @@ struct LocatorTable: ~Copyable {
     private static func adopting(_ suffix: Data, into known: OrderedSet<Locator>, from start: Int) throws(AutomationError) -> (locators: OrderedSet<Locator>, count: Int, bytes: Int64) {
         let decoder = JSONDecoder()
         let lines = suffix.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).dropLast()
-        let decoded = lines.map { line in Result { try decoder.decode([Locator.Step].self, from: line) }.success }.prefix { $0 != nil }
-        let records = decoded.compactMap { $0.map(Locator.init(steps:)) }
+        let decoded = lines.lazy.map { line in try? Locator(steps: decoder.decode([Locator.Step].self, from: line)) }
+        let records: [Locator] = Array(decoded.prefix { $0 != nil }.compactMap(\.self))
         let merged = known.union(records)
-        let agrees = merged[start...].starts(with: records)
-        try AutomationError.require(agrees, .system(.resourceBusy))
-        return (merged, records.count, Int64(lines.prefix(records.count).last.map { $0.endIndex + 1 - suffix.startIndex } ?? 0))
+        try AutomationError.require(merged[start...].starts(with: records), .system(.resourceBusy))
+        let consumed = lines.prefix(records.count).last.map { line in line.endIndex + 1 - suffix.startIndex } ?? 0
+        return (merged, records.count, Int64(consumed))
     }
 }
 
@@ -370,7 +357,7 @@ struct ReferenceSlots<Handle: Hashable & Sendable, Peer: Equatable & Sendable>: 
 
     var live: some Collection<Handle> { references.values.lazy.map(\.handle) }
 
-    func reference(in slot: Int) -> (handle: Handle, owner: Peer, receiver: Peer)? { references[slot] }
+    mutating func reference(in slot: Int) -> (handle: Handle, owner: Peer, receiver: Peer)? { references[slot].flatMap { held in slots[held.handle] == slot ? held : nil } }
 
     mutating func bind(_ handle: Handle, owner: Peer, receiver: Peer) -> Int {
         let held = slots[handle].flatMap { slot in references[slot].flatMap { peers in peers.owner == owner && peers.receiver == receiver ? slot : nil } }

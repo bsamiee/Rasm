@@ -24,15 +24,18 @@ struct Value_grid {
     uint count;
     uint2 extent;
 
+    Value_grid(const device float* const data, const int size, const float2 grid)
+        : values(data), count(uint(metal::max(size, 0)) / 4U), extent(metal::all(grid >= 1.0F && grid <= float(count)) ? uint2(grid) : uint2(0U)) {}
+
     auto read(const uint2 at) const -> float4 {
         const uint index = at.y * extent.x + at.x;
-        return index < count / 4U ? float4(reinterpret_cast<const device packed_float4*>(values)[index]) : float4(0.0F);
+        return float4(reinterpret_cast<const device packed_float4*>(values)[index]);
     }
 
     auto operator()(const float2 uv, const bool smooth = true) const -> float4 {
         const Sample_grid grid{extent, [&](const uint2 at) { return read(at); }};
         const auto sampled = [&] { return smooth ? bilinear(grid, uv * float2(extent)) : read(texel_under(uv, extent)); };
-        return count != 0U ? sampled() : float4(0.0F);
+        return extent.x != 0U && extent.y <= count / extent.x ? sampled() : float4(0.0F);
     }
 };
 
@@ -40,10 +43,10 @@ struct Layer_picture {
     SwiftUI::Layer layer;
     float4 bounds;
     shading_color_pixel pixels;
-    float pixel;
+    float2 pixel;
 
     auto stored(const float2 uv) const -> half4 {
-        const float2 inset = 0.5F * metal::min(bounds.zw, float2(pixel));
+        const float2 inset = 0.5F * metal::min(bounds.zw, pixel);
         return layer.sample(bounds.xy + metal::clamp(uv * bounds.zw, inset, bounds.zw - inset));
     }
 };
@@ -163,29 +166,29 @@ template <typename Geometry>
     const float pictured = layout.x;
     const float separation = layout.y;
     const bool mirrored = scene.frame.mirrored != 0U;
-    const float pixel = swiftui_pixel_width(position);
-    const float2 extent = metal::max(bounds.zw - float2(0.0F, metal::abs(separation)), float2(pixel));
+    const float2 pixel = swiftui_pixel_size(position);
+    const float2 extent = metal::max(bounds.zw - float2(0.0F, metal::abs(separation)), pixel);
     const auto shown = [&] {
         const float2 seen = (position - bounds.xy) / extent;
         const float2 uv = transition_oriented(seen, mirrored);
         const shading_color_pixel pixels{swiftui_display_encoding(gray, red), shading_color_alpha_premultiplied};
         const Stacked_atlas lane = Stacked_atlas::above(image, float2(metal::ceil(extent.x), layout.z), extent, pictured > 0.0F);
-        const Image_picture whole{
-            image, pixels, scene.frame.surround, float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(float2(texture_extent(image))))), pictured > 0.0F
-        };
-        const Image_picture target = lane.held() ? with<&Image_picture::window, &Image_picture::scale>(whole, lane.beneath(extent), float2(1.0F)) : whole;
+        const float4 window = lane.held() ? lane.beneath(extent) : float4(0.0F, 0.0F, 1.0F, 1.0F);
+        const float2 size = (window.zw - window.xy) * float2(texture_extent(image));
+        const float2 scale = float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(size)));
+        const Image_picture target{image, pixels, scene.frame.surround, scale, pictured > 0.0F, window};
         const auto page = [&](const float offset) { return Layer_picture{layer, float4(bounds.x, bounds.y + metal::max(offset, 0.0F), extent), pixels, pixel}; };
         const Layer_picture source = page(separation);
         const Layer_picture incoming = page(-separation);
         const bool arriving = pictured < 0.0F;
-        const Transition_location at{.uv = uv, .extent = extent, .pixel = float2(pixel)};
+        const Transition_location at{.uv = uv, .extent = extent, .pixel = pixel};
         const auto drawn = [&](const thread Geometry& sheet, const float transmission) __attribute__((always_inline)) {
             const Layer_pair<Layer_picture> pictures{{source, target, !arriving, mirrored}, {incoming, target, arriving || separation != 0.0F, mirrored, transmission}, moves, guides, lane};
             const auto endpoint = [&](const bool to) { return float4(to ? pictures.second.stored(uv) : pictures.first.stored(uv)); };
             return half4(transition_between(scene.timing.progress, endpoint, [&] { return display_encoded(transition_drawn(scene, sheet, at, pictures), pixels); }));
         };
         if constexpr (metal::is_same_v<Geometry, effect_transition_prisms>) {
-            const auto card = with<&effect_transition_prisms::turn, &effect_transition_prisms::ground>(geometry, M_PI_F, arriving ? float4(0.0F) : geometry.ground);
+            const auto card = with<&effect_transition_prisms::ground>(geometry, arriving ? float4(0.0F) : geometry.ground);
             return drawn(card, arriving ? 1.0F - geometry.ground.a : 1.0F);
         } else {
             return drawn(geometry, 1.0F);
@@ -215,12 +218,12 @@ template <typename Geometry>
     const auto unchanged = [&] { return layer.sample(position); };
     return load_record<effect_transition_scene>(record, size, unchanged, [&](const thread effect_transition_scene& scene) {
         const auto shown = [&](const thread Geometry& geometry) __attribute__((always_inline)) {
-            return viewed<Geometry>(position, layer, bounds, scene, geometry, {moves, uint(move_count), uint2(move_grid)}, {guides, uint(guide_count), uint2(guide_grid)}, gray, red, image, layout);
+            return viewed<Geometry>(position, layer, bounds, scene, geometry, {moves, move_count, move_grid}, {guides, guide_count, guide_grid}, gray, red, image, layout);
         };
         if constexpr (metal::is_same_v<Geometry, effect_transition_scene>) {
             return shown(scene);
         } else {
-            return load_record<Geometry>(step_after<effect_transition_scene>(record), size - int(sizeof(effect_transition_scene)), unchanged, shown);
+            return load_record<Geometry>(step_after<effect_transition_scene>(record), payload_length<effect_transition_scene>(record, uint(size)), unchanged, shown);
         }
     });
 }
@@ -242,20 +245,24 @@ template <typename Geometry>
     const half4 red,
     const metal::texture2d<half> image,
     const float2 guide) {
-    const float pixel = swiftui_pixel_width(position);
+    const float2 pixel = swiftui_pixel_size(position);
     const auto unchanged = [&] { return layer.sample(position); };
     return load_record<effect_text_transition>(record, size, unchanged, [&](const effect_text_transition text) {
         const device auto* const rows = reinterpret_cast<const device effect_text_line*>(static_cast<const device effect_text_transition*>(record) + 1);
-        const device auto* const places = reinterpret_cast<const device effect_text_slot*>(rows + metal::max(text.lines, 1U));
+        const uint bytes = uint(size) - uint(sizeof(effect_text_transition));
+        const uint lines = metal::min(metal::max(text.lines, 1U), bytes / uint(sizeof(effect_text_line)));
+        const uint slots = (bytes - lines * uint(sizeof(effect_text_line))) / uint(sizeof(effect_text_slot));
+        const device auto* const places = reinterpret_cast<const device effect_text_slot*>(rows + lines);
         const auto turned = [&](const float2 pair) { return text.vertical != 0U ? pair.yx : pair; };
         const bool alone = text.lines == 0U;
         const bool leaving = text.leaving != 0U;
         const float2 local = position - bounds.xy;
         const float2 axes = turned(local);
-        const uint row = partition_point(0U, text.lines, [&](const uint index) { return rows[index].end <= axes.y; });
+        const uint row = alone ? 0U : partition_point(0U, lines, [&](const uint index) { return rows[index].end <= axes.y; });
         const auto lined = [&] {
             const effect_text_line line = rows[row];
-            const uint place = alone ? line.first : partition_point(line.first, line.last, [&](const uint index) { return places[index].end <= axes.x; });
+            const bool fits = line.first < line.last && line.last <= slots && line.end > line.start;
+            const uint place = !fits || alone ? line.first : partition_point(line.first, line.last, [&](const uint index) { return places[index].end <= axes.x; });
             const auto shown = [&] {
                 const effect_text_slot slot = places[place];
                 const float here = effect_text_shown(text, slot.time);
@@ -279,21 +286,17 @@ template <typename Geometry>
                     const bool mirrored = scene.frame.mirrored != 0U;
                     const Image_picture nothing{image, pixels, float4(0.0F), float2(1.0F), false};
                     const Layer_pair<Letter_picture> pictures{
-                        {letter, nothing, leaving, mirrored},
-                        {letter, nothing, !leaving, mirrored},
-                        {moves, uint(move_count), uint2(move_grid)},
-                        {guides, uint(guide_count), uint2(guide_grid)},
-                        {image, guide, guide}
+                        {letter, nothing, leaving, mirrored}, {letter, nothing, !leaving, mirrored}, {moves, move_count, move_grid}, {guides, guide_count, guide_grid}, {image, guide, guide}
                     };
-                    const Transition_location at{.uv = transition_oriented(held, mirrored), .extent = extent, .pixel = float2(pixel)};
+                    const Transition_location at{.uv = transition_oriented(held, mirrored), .extent = extent, .pixel = pixel};
                     const auto endpoint = [&](const bool to) { return to != leaving ? float4(letter.at(local)) : float4(0.0F); };
                     return half4(transition_between(phase, endpoint, [&] { return display_encoded(transition_drawn(scene, scene, at, pictures), pixels); }));
                 };
                 return load_record<effect_transition_scene>(change, change_size, dimmed, played);
             };
-            return alone || (place < line.last && axes.x >= places[place].start) ? shown() : unchanged();
+            return fits && place < line.last && places[place].end > places[place].start && (alone || axes.x >= places[place].start) ? shown() : unchanged();
         };
-        return alone || (row < text.lines && axes.y >= rows[row].start) ? lined() : unchanged();
+        return text.duration > 0.0F && lines >= text.lines && row < lines && (alone || axes.y >= rows[row].start) ? lined() : unchanged();
     });
 }
 

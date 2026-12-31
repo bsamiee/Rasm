@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <iterator>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -42,6 +41,7 @@ using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::counted;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::everywhere;
@@ -159,16 +159,16 @@ Lit_scene::Lit_scene(const effect_volume_scene& scene, bool wide)
     : volumes{std::from_range, stated_volumes(scene)},
       flames{scheduling::constant(volume_flames_constant, std::ranges::contains(volumes, effect_volume_form_flame, &effect_volume::form))},
       sprites{scene.sprite_capacity},
-      lamps{borrowed(scene.lamps, std::min<std::size_t>(scene.lamp_count, effect_volume_most_lamps))},
-      masks{borrowed(scene.masks, std::min<std::size_t>(scene.mask_count, shading_light_most_masks))},
-      shades{borrowed(scene.shades, std::min<std::size_t>(scene.shade_count, effect_volume_most_shades))},
+      lamps{borrowed(scene.lamps, scene.lamp_count)},
+      masks{borrowed(scene.masks, scene.mask_count)},
+      shades{borrowed(scene.shades, scene.shade_count)},
       frame{
           .view = scene.view,
           .seen = wide && scene.whole.camera.lens.width != 0U ? scene.whole : scene.view.camera,
           .volumes = 0U,
-          .lamps = static_cast<std::uint32_t>(lamps.size()),
-          .masks = static_cast<std::uint32_t>(masks.size()),
-          .shades = static_cast<std::uint32_t>(shades.size()),
+          .lamps = scene.lamp_count,
+          .masks = scene.mask_count,
+          .shades = scene.shade_count,
           .distant = 0U,
           .burning = 0U,
           .sun = scene.view.up
@@ -190,12 +190,7 @@ Lit_scene::Lit_scene(const effect_volume_scene& scene, bool wide)
         fires.resize(std::max(fires.size(), slot + 1UZ), index);
         places[index].fire = static_cast<std::uint32_t>(slot) + 1U;
     });
-    const auto sun = std::ranges::find(lamps, shading_light_shape_distant, &shading_light::shape);
     frame.burning = std::uint32_t{!fires.empty()};
-    frame.distant = sun == lamps.end() ? 0U : static_cast<std::uint32_t>(std::ranges::distance(lamps.begin(), sun)) + 1U;
-    const auto& way = sun == lamps.end() ? scene.view.up : sun->center;
-    const auto length = std::hypot(way.x, way.y, way.z);
-    frame.sun = {.x = way.x / length, .y = way.y / length, .z = way.z / length};
 }
 
 // --- [CONTENTS]
@@ -239,9 +234,13 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             stands("volumes.alternate", volume.alternate));
     };
     const auto shines = [&](const shading_light& lamp, std::uint32_t row) {
-        return every(shown("lamps.picture", lamp.picture, row), shown("lamps.profile", lamp.profile, row), within("lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
+        return every(scheduling::lamp_direction(lamp, row), shown("lamps.picture", lamp.picture, row),
+            shown("lamps.profile", lamp.profile, row),
+            within("lamps.mask_count", lamp.mask_count, 0U, 0U, row),
+            within("lamps.masks", lamp.masks, 0U, 0U, row),
+            within("lamps.emitter", lamp.emitter, 0U, 0U, row));
     };
-    return every(within_limits(scene, scene.volume_count, scene.lamp_count, scene.mask_count, scene.shade_count, view.slices, view.pixels, view.cells),
+    return every(within_limits(scene, view.slices, view.pixels, view.cells),
         within_limits(scene, view.march.samples, view.march.octaves, view.shadow_samples, view.near_samples),
         within("volumes.form", lit.filled, 0.0, effect_volume_most_filled),
         within("volumes.fire", lit.fires.size(), 0.0, effect_volume_most_fires),
@@ -254,7 +253,8 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         .and_then([&] { return each_row(lit.masks, [&](const shading_light_mask& mask, std::uint32_t row) { return shown("masks.picture", mask.picture, row); }); })
         .and_then([&] {
             return each_row(lit.shades, [&](const effect_volume_shade& shade, std::uint32_t row) {
-                return within("shades.lamp", shade.lamp + 1U, 1.0, lit.lamps.size(), row).and_then([&] { return given("shades", effect_volume_role_shade, effect_volume_most_shades, row, row); });
+                return within("shades.lamp", shade.lamp, 0.0, static_cast<double>(lit.lamps.size()) - 1.0, row)
+                    .and_then([&] { return given("shades", effect_volume_role_shade, effect_volume_most_shades, row, row); });
             });
         });
 }
@@ -315,7 +315,7 @@ auto prepare_grids(Plan& plan, const Lit_scene& lit, Resource matter) -> std::ar
 
 auto prepare_glow(Plan& plan, const Lit_scene& lit) -> Resource {
     const auto count = static_cast<std::uint32_t>(lit.fires.size());
-    const auto content = standing_whole(plane(scheduling_format_rgba32_float, effect_fire_temperatures, count * std::uint32_t{effect_fire_rows}));
+    const auto content = standing_whole(plane(scheduling_format_rgba32_float, effect_fire_temperatures, count * std::uint32_t{effect_fire_row_count}));
     const auto made = [&](Plan& apart) {
         std::array<Volume_fire, effect_volume_most_fires> rows{};
         std::ranges::transform(lit.fires, rows.begin(), [&](std::uint32_t index) { return Volume_fire{.fire = lit.volumes[index].fire, .medium = lit.volumes[index].medium}; });
@@ -413,9 +413,13 @@ auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels
 
 // --- [PLAN]
 
-auto planned(const effect_volume_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const Lit_scene lit{scene, includes(request.held, effect_volume_role_whole_depth)};
+auto planned(const effect_volume_scene& scene, const scheduling_request& request, Lit_scene lit) -> std::expected<Plan, scheduling_refusal> {
     return accepted(scene, request, lit).transform([&] {
+        const auto sun = std::ranges::find(lit.lamps, shading_light_shape_distant, &shading_light::shape);
+        lit.frame.distant = sun == lit.lamps.end() ? 0U : static_cast<std::uint32_t>(sun - lit.lamps.begin()) + 1U;
+        const auto& direction = sun == lit.lamps.end() ? scene.view.up : sun->center;
+        const auto length = std::hypot(direction.x, direction.y, direction.z);
+        lit.frame.sun = {.x = direction.x / length, .y = direction.y / length, .z = direction.z / length};
         Plan plan{request, effect_volume_role_picture};
         const auto surfaces = plan.supplied(effect_volume_role_depth);
         const auto beyond = plan.holds(effect_volume_role_whole_depth) ? given_whole(plan, effect_volume_role_whole_depth) : surfaces;
@@ -481,6 +485,14 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
             std::views::indices(results.size()) | std::views::filter(retained), [&](std::size_t index) { averaged(plan, scene, lit.frame.view.froxels, slices_drawn[index], results[index]); });
         return plan;
     });
+}
+
+auto planned(const effect_volume_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(counted("volume_count", scene.volume_count, scene.volumes != nullptr, effect_volume_most),
+        counted("lamp_count", scene.lamp_count, scene.lamps != nullptr, effect_volume_most_lamps),
+        counted("mask_count", scene.mask_count, scene.masks != nullptr, shading_light_most_masks),
+        counted("shade_count", scene.shade_count, scene.shades != nullptr, effect_volume_most_shades))
+        .and_then([&] { return planned(scene, request, Lit_scene{scene, includes(request.held, effect_volume_role_whole_depth)}); });
 }
 
 }

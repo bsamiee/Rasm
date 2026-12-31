@@ -4,6 +4,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Configuration
+internal import DequeModule
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -29,8 +30,11 @@ internal import UserNotifications
 
     let store: AccountStore
     private(set) var loginStatus = SMAppService.Status.notRegistered
+    private let loginChanges = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let limitAlert: Double
     private let notifications: NotificationDelivery?
+    private var latestOpening: (id: UUID, date: Date)?
+    @ObservationIgnored private var openings: [AccountNotice.Scope: Deque<Date>] = [:]
     private let widgets: UsageFile?
     private let shows: AsyncStream<Void>
     private let logger = Logger(label: String(reflecting: MenuBar.self))
@@ -46,25 +50,28 @@ internal import UserNotifications
     }
 
     var status: (needsAttention: Bool, reading: LocalizedStringResource?) {
-        let needsSignIn = store.accounts.contains { model in !model.isConnected(at: store.signInsCheckedAt) }
-        return switch (store.phase, highestUse) {
-        case (.unavailable, _): (true, "Relay could not start")
-        case _ where needsSignIn || store.signIn?.phase.is(\.refused) == true: (true, "Sign-in required")
-        case (_, let (account, fraction)?): (fraction >= limitAlert, "\(account.provider.name) \(fraction.formattedUse(in: .current)) used")
-        case (_, nil): (false, nil)
+        switch store.phase {
+        case .unavailable: (true, "Relay could not start")
+        case _ where store.signIn?.phase.is(\.refused) == true || store.accounts.contains(where: { !$0.isConnected(at: store.signInsCheckedAt) }): (true, "Sign-in required")
+        default: highestUse.map { account, fraction in (fraction >= limitAlert, LocalizedStringResource("\(account.provider.name) \(fraction.formattedUse(in: .current)) used")) } ?? (false, nil)
         }
     }
 
     // --- [LIFECYCLE]
 
     func run() async {
-        let panel = SurfacePanel(profile: .menuBar, transitionConfiguration: .instant) { MenuBarExtraContent(menuBar: self) }
+        let panel = SurfacePanel(profile: .menuBar, transitionConfiguration: .instant) { MenuBarExtraContent(menuBar: self).theme { $0.apply(.compact) } }
         let session = StatusItemSession(
             autosaveName: AppIdentity.current.identifier, opening: .panel(panel), contextMenu: NSHostingMenu(rootView: RelayMenuItems(menuBar: self)),
-            describing: { [self] in StatusItemDescription(name: "Relay", value: status.reading, help: status.reading) },
-            label: { [self] in StatusItemGlyph(hasStatusDot: status.needsAttention) { Image(.mark).resizable().scaledToFit() } })
-        panel.onPresented = store.menuOpened
-        panel.onDismiss = { [store] _ in store.menuClosed() }
+            describing: { [self] in
+                let reading = status.reading
+                return StatusItemDescription(name: "Relay", value: reading, help: reading)
+            }, label: { [self] in StatusItemGlyph(hasStatusDot: status.needsAttention) { Image(.mark).resizable().scaledToFit() } })
+        panel.onPresented = menuOpened
+        panel.onDismiss = { [store, loginChanges] _ in
+            store.menuClosed()
+            loginChanges.continuation.yield()
+        }
         NSApplication.shared.unhideWithoutActivation()
         session.install()
         defer { session.tearDownSession() }
@@ -72,17 +79,17 @@ internal import UserNotifications
             UserDefaults.standard.setValuesForKeys([Self.selectionKey: provider?.rawValue].compactMapValues(\.self))
             session.isPresented = true
         }
-        let revealed = Observations { (panel.isPresented, session.isMenuTracking) }.map { @Sendable _ in () }
-        let statuses = LaunchdService.mainApp.statuses(refreshingOn: revealed)
+        let tracking = Observations { session.isMenuTracking }.map { @Sendable _ in () }
+        let statuses = LaunchdService.mainApp.statuses(refreshingOn: merge(tracking, loginChanges.stream))
         let usage = Observations { [store] in store.phase.is(\.ready) && !store.isRefreshing ? UsageEntry.changes(of: store.accounts) : nil }
         let names = Observations { [store] in store.accounts.map(\.account.identifyingName) }.removeDuplicates()
         await withDiscardingTaskGroup { group in
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
-            group.addTask(name: "Clock changes") { await clockChanges.cancelOnGracefulShutdown().forEach { _ in await self.store.reschedule() } }
-            group.addTask(name: "Show usage") { [shows] in await shows.cancelOnGracefulShutdown().filter { _ in await self.isRunning }.forEach { _ in await present(nil) } }
-            group.addTask(name: "Login status") { @MainActor in await statuses.cancelOnGracefulShutdown().forEach { status in self.loginStatus = status } }
-            group.addTask(name: "Widgets") { await usage.compactMap { @Sendable entries in entries }.removeDuplicates().cancelOnGracefulShutdown().forEach { entries in await self.publish(entries) } }
-            group.addTask(name: "Shortcut parameters") { await names.cancelOnGracefulShutdown().forEach { _ in RelayShortcuts.updateAppShortcutParameters() } }
+            group.addTask(name: "Clock changes") { await clockChanges.forEach { _ in await self.store.reschedule() } }
+            group.addTask(name: "Show usage") { [shows] in await shows.filter { _ in await self.isRunning }.forEach { _ in await present(nil) } }
+            group.addTask(name: "Login status") { @MainActor in await statuses.forEach { status in self.loginStatus = status } }
+            group.addTask(name: "Widgets") { await usage.compactMap { @Sendable entries in entries }.removeDuplicates().forEach { entries in await self.publish(entries) } }
+            group.addTask(name: "Shortcut parameters") { await names.forEach { _ in RelayShortcuts.updateAppShortcutParameters() } }
             group.addTask(name: "Notices") { await self.deliverNotices() }
             group.addTask(name: "Notification responses") { [notifications] in await self.answer(notifications?.responses ?? .init { $0.finish() }, present: present) }
             let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
@@ -105,28 +112,60 @@ internal import UserNotifications
 
     // --- [NOTIFICATIONS]
 
-    func deliverNotices() async {
-        var delivered: AccountNotice.Demand?
-        await Observations { [store] in (store.notices, store.signInsCheckedAt) }.cancelOnGracefulShutdown().forEach { demand, _ in
-            let isCurrent = demand == delivered ? true : await deliver(demand)
-            delivered = isCurrent ? demand : nil
+    func menuOpened() {
+        let date = store.menuOpened()
+        switch notifications {
+        case .some:
+            AccountNotice.Scope.allCases.forEach { openings[$0, default: []].append(date) }
+            latestOpening = (UUID(), date)
+        case nil: break
         }
-        _ = await withTaskCancellationShield { await deliver(.init(notices: nil, openedAt: store.notices.openedAt)) }
+        loginChanges.continuation.yield()
     }
 
-    private func deliver(_ demand: AccountNotice.Demand) async -> Bool {
-        let (scope, openedAt) = ("accounts", demand.openedAt)
-        do throws(HostingError) {
-            switch demand.notices {
-            case let notices?: return try await notifications?.schedule(notices.map(\.request), in: scope) { _, date in date > openedAt } ?? true
-            case nil:
-                try await notifications?.removeDelivered(in: scope, through: openedAt)
-                return true
-            }
-        } catch {
-            logger.log(level: error.errors.allSatisfy { $0.is(\.cancelled) } ? .debug : .error, "notices not delivered", error: error)
-            return false
+    func deliverNotices() async {
+        switch notifications {
+        case let center?:
+            async let resets: Void = observeNotices(.reset, through: center) { [store] in store.resetNotices }
+            async let signIn: Void = observeNotices(.signIn, through: center) { [store] in store.signInNotices }
+            _ = await (resets, signIn)
+        case nil: break
         }
+    }
+
+    private func observeNotices(_ scope: AccountNotice.Scope, through center: NotificationDelivery, _ read: @escaping @MainActor @Sendable () -> [AccountNotice]?) async {
+        var delivered: [AccountNotice]?
+        func acknowledge() async throws(HostingError) {
+            try await openings[scope]?.async.forEach { date async throws(HostingError) in
+                switch scope {
+                case .reset: try await center.removeDelivered(in: scope.rawValue, through: date)
+                case .signIn:
+                    delivered = nil
+                    try await center.schedule([], in: scope.rawValue)
+                    delivered = []
+                }
+                _ = openings[scope]?.popFirst()
+            }
+        }
+        let changes = Observations { [self] in (latestOpening?.id, read(), store.signInsCheckedAt) }
+        await changes.cancelOnGracefulShutdown().forEach { _ in
+            do throws(HostingError) {
+                try await acknowledge()
+                let now = store.now()
+                switch read()?.filter({ notice in notice.deliversAt.map { $0 > now } ?? true }) {
+                case let notices? where isRunning && openings[scope]?.isEmpty != false && delivered != notices:
+                    let keep: (@Sendable (String, Date) -> Bool)? =
+                        switch scope {
+                        case .reset: { [openedAt = latestOpening?.date] _, date in openedAt.map { date > $0 } ?? true }
+                        case .signIn: nil
+                        }
+                    delivered = nil
+                    delivered = try await center.schedule(notices.map(\.request), in: scope.rawValue, keepingDelivered: keep) ? notices : nil
+                case .some, nil: break
+                }
+            } catch { logger.log(level: error.errors.allSatisfy { $0.is(\.cancelled) } ? .debug : .error, "notices not delivered", error: error) }
+        }
+        await withTaskCancellationShield { do throws(HostingError) { try await acknowledge() } catch { logger.error("notice acknowledgement failed", error: error) } }
     }
 
     private var isRunning: Bool { !store.phase.is(\.stopping) && !Task.isCancelled && !Task.isShuttingDownGracefully }
@@ -156,18 +195,18 @@ internal import UserNotifications
     // --- [LOGIN_ITEM]
 
     func openAtLogin(_ isWanted: Bool) async {
+        defer { loginChanges.continuation.yield() }
         do throws(HostingError) {
             let change: @MainActor () async throws(HostingError) -> Void = isWanted ? requestLogin : LaunchdService.mainApp.unregister
             try await change()
             try AppIdentity.current.store(isWanted, forKey: Self.loginItemKey)
         } catch { logger.error("login item change refused", error: error) }
-        loginStatus = LaunchdService.mainApp.status
     }
 
     private func requestLogin() async throws(HostingError) {
         switch try await LaunchdService.mainApp.register() {
         case .awaitingApproval, .requestedApproval: LaunchdService.openSettings()
-        case .unchanged, .registered: break
+        case .unchanged, .registered: ()
         }
     }
 }
@@ -180,22 +219,20 @@ extension UsageEntry {
         let read: Date = shown.compactMap(\.usage?.observedAt).max() ?? .distantPast
         let resets: [Date] = shown.flatMap { model in model.currentUsage(at: read).map { usage in usage.windows.filter(usage.isCurrent).compactMap(\.resetsAt) } ?? [] }
         let changes: [Date] = Set(resets).union(shown.compactMap(\.knownSignInExpiry)).filter { change in change > read }.sorted()
-        let dates: [Date] = [read] + changes
-        return dates.map { date in Self(date: date, accounts: shown.map { model in Account(model, at: date) }) }
+        return ([read] + changes).map { date in Self(date: date, accounts: shown.map { model in Account(model, at: date) }) }
     }
 }
 
 extension UsageEntry.Account {
     fileprivate init(_ model: AccountModel, at date: Date) {
-        let usage = model.usage
         let current = model.currentUsage(at: date)
-        let windows = usage?.displayedWindows(at: model.usageIsStale ? usage?.observedAt ?? date : date) ?? []
+        let windows = model.usage.map { $0.displayedWindows(at: current == nil ? $0.observedAt : date) } ?? []
         self.init(
             id: model.id, service: model.provider.name, plan: model.account.identity.plan, needsSignIn: !model.isConnected(at: date), balance: current?.balance?.formattedRemaining(in: .current),
             meters: windows.map { window in
                 let fresh = current?.isCurrent(window) == true
                 return UsageEntry.Meter(
-                    id: window.kind.identifier, name: window.name, fraction: window.fraction, resetsAt: fresh ? window.resetsAt : nil, isCurrent: current?.isCurrent(window, at: date) == true)
+                    id: window.kind.identifier, name: window.name, fraction: window.fraction, resetsAt: fresh ? window.resetsAt : nil, isCurrent: fresh && !window.hasReset(at: date))
             })
     }
 }

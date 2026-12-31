@@ -147,12 +147,33 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
 
     // --- [HANDOFF]
 
+    @Test func cancellingASendCannotReleaseTheNextOneAheadOfAnIncomingReport() async throws {
+        let conversation = Conversation(with: unit(), ["10 02 40 03"])
+        try await conversation.open { connection in
+            let receipt = connection.beginReceipt()
+            func waiting() -> Bool { connection.state.withLock { state in state.capture.waiting?.isResolved == false } }
+            let first = Task { try await connection.send(command, until: conversation.fixture.clock.now + .seconds(1)) }
+            await conversation.fixture.reached(.seconds(1), when: waiting)
+            first.cancel()
+            await #expect(throws: DeviceError.cancelled) { try await first.value }
+            let second = Task { try await connection.send(command, until: conversation.fixture.clock.now + .seconds(2)) }
+            await conversation.fixture.reached(.seconds(2), when: waiting)
+            #expect(conversation.count == 0)
+            connection.deliver("10 02 A5", receipt: receipt)
+            let sent = try await second.value
+            #expect(sent.report == command)
+        }
+    }
+
     @Test(arguments: interruptions) func anInterruptionBeforeFinalAdmissionLeavesTheSameExchangeAvailable(
         error: DeviceError, interrupt: @escaping @Sendable (DeviceFixture, Task<Void, any Error>) async -> Void
     ) async throws {
         let (fixture, admission) = (DeviceFixture(), Hold())
         defer { admission.release.resolve() }
-        let conversation = Conversation(with: unit(), ["10 02 40 03 > 10 02 A5"], on: fixture) { _, _ in _ = try? await admission.wait() }
+        let conversation = Conversation(with: unit(), ["10 02 40 03 > 10 02 A5"], on: fixture) { _, _ in
+            admission.entered.resolve()
+            _ = await admission.release.wait()
+        }
         try await conversation.open { connection in
             let limit = fixture.clock.now + .milliseconds(40)
             let first = Task { _ = try await connection.exchange(command, matching: [success], until: limit) }
@@ -284,30 +305,22 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
         }
     }
 
-    @Test func aCallbackStillCopyingAtAFlushCannotTakeTheReplacementReservation() async throws {
-        let (fixture, copying, compared) = (DeviceFixture(), Hold(), Deferred<Void, Never>())
-        defer { copying.release.resolve() }
+    @Test(arguments: ["10 02 A5", "10 02 B5"]) func anEarlierReceiptCannotAnswerAReplacementExchange(packet: String) async throws {
+        let fixture = DeviceFixture()
         try await expire("A", on: fixture)
-        let late = Task {
-            try await fixture.open(unit("A"), id: 42) { connection in
-                let receipt = connection.beginReceipt()
-                try await copying.wait()
-                connection.deliver("10 02 A5", receipt: receipt)
-                compared.resolve()
+        try await fixture.open(unit("A"), id: 42) { copying in
+            let receipt = copying.beginReceipt()
+            try await fixture.open(unit("A"), id: 43) { other in other.deliver(packet) }
+            let setter = Exchange("10 02 40 03").then { connection in
+                copying.deliver(packet, receipt: receipt)
+                connection.deliver("10 02 A6")
+            }
+            try await Conversation(with: unit("A"), [setter], on: fixture).open { connection in
+                let event = try await connection.exchange(command, matching: [success, refusal], until: deadline)
+                #expect(event.connectionID == connection.id)
+                #expect(event.packet == wire("10 02 A6 @7"))
             }
         }
-        try await copying.entered.value()
-        fixture.registry.state.withLock { registry in registry.replies.removeAll() }
-        let setter = Exchange("10 02 40 03").then { connection in
-            copying.release.resolve()
-            _ = await compared.wait()
-            connection.deliver("10 02 A6")
-        }
-        try await Conversation(with: unit("A"), [setter], on: fixture).open(id: 43) { connection in
-            let event = try await connection.exchange(command, matching: [success, refusal], until: deadline)
-            #expect(event.packet == wire("10 02 A6 @7"))
-        }
-        try await late.value
     }
 
     @Test func repeatedSubmissionsShareOneRecordThatOneEchoCannotRetire() async throws {
@@ -316,7 +329,7 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
             #expect(targets == [connection.target, connection.target])
             connection.deliver("10 02 A5")
             await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [success], until: deadline) }
-            let records = connection.watch.registry.state.withLock { registry in registry.replies.count(where: { reservation in reservation.expectation.path == .interrupt }) }
+            let records = connection.watch.registry.state.withLock { registry in registry.replies.values.flatMap(\.values).count(where: { reservation in reservation.expectation.path == .interrupt }) }
             #expect(records == 1)
         }
     }

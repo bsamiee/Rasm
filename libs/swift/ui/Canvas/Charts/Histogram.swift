@@ -22,13 +22,15 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     public init(_ samples: [Double], binCount: Int? = nil, maximumBinCount: Int = 10_000) {
         let finite = samples.filter(\.isFinite)
         let limit = max(1, maximumBinCount)
-        let thresholds = Self.thresholds(over: finite, binCount: binCount.map { count in min(max(1, count), limit) }, limit: limit)
-        let count = max(0, thresholds.count - 1)
-        let counts = finite.reduce(into: [Int](repeating: 0, count: count)) { (counts: inout [Int], sample: Double) in
-            let above: Int = thresholds.partitioningIndex { threshold in threshold > sample }
-            counts[min(count - 1, max(0, above - 1))] += 1
+        let requested = binCount.map { count in min(max(1, count), limit) }
+        let thresholds = Self.thresholds(over: finite, binCount: requested.flatMap { count in count < Int.max / MemoryLayout<Bin>.stride ? count : nil }, limit: limit)
+        let last = thresholds.count - 2
+        let slots = finite.lazy.map { sample -> (Int, Int) in
+            let above = thresholds.partitioningIndex { threshold in threshold > sample }
+            return (min(last, max(0, above - 1)), 1)
         }
-        bins = zip(thresholds.adjacentPairs(), counts).map { ends, count in Bin(range: ends.0..<ends.1, count: count) }
+        let counts = Dictionary(slots, uniquingKeysWith: +)
+        bins = thresholds.adjacentPairs().enumerated().map { index, ends in Bin(range: ends.0..<ends.1, count: counts[index, default: 0]) }
         excludedCount = samples.count - finite.count
     }
 
@@ -45,13 +47,13 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     private static func thresholds(over samples: [Double], binCount: Int?, limit: Int) -> [Double] {
         samples.minAndMax().map { low, high in
             let largest = Double.greatestFiniteMagnitude
-            let padding = low == high ? max(0.5, abs(low) * 0.05) : 0
-            let (lower, upper) = (max(-largest, low - padding), min(largest, high + padding))
+            let domain = (low...high).widened
+            let (lower, upper) = (domain.lowerBound, domain.upperBound)
             let count = Double(samples.count)
             let isWithinReach = (high - low) / count > max(low.ulp, high.ulp, Double.leastNormalMagnitude.squareRoot()) && max(abs(low), abs(high)) < (largest / (4 * count)).squareRoot()
             let round = binCount == nil && isWithinReach ? NumberBins(data: samples, minimumStride: (high - low) / Double(limit)).thresholds : []
             switch (round.first, round.last) {
-            case (let first?, let last?): return Array(chain(chain([min(lower, first)], round), [max(upper, last)]).uniqued())
+            case (let first?, let last?) where round.count > 1 && round.count - 1 <= limit: return [min(lower, first)] + round.dropFirst().dropLast() + [max(upper, last)]
             default:
                 let parts = binCount ?? (low == high ? 1 : min(limit, Int(count.squareRoot().rounded(.up))))
                 let even = (0...parts).map { part -> Double in
@@ -96,7 +98,8 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     @Init(.ignore) @Environment(\.chartDescription) private var description
     @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
     @Init(.ignore) @Environment(\.locale) private var locale
-    @Init(.ignore) @Environment(\.theme) private var theme
+    @Init(.ignore) @Environment(\.theme.colors.accent) private var accent
+    @Init(.ignore) @Environment(\.chartStyle) private var style
 
     @Init(.ignore) @State private var pinned: Range<Double>? = nil
 
@@ -107,7 +110,7 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
 
     public var body: some View {
         switch data.bins {
-        case []: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.bar")
+        case []: style.empty(symbol: "chart.bar")
         default: chart.chartInspection(readings, selection: selected).accessibilityChartDescriptor(speech).chartExport(title, table: table) { chart }
         }
     }
@@ -118,18 +121,18 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Histogram", bundle: .module) }
 
     private var selected: Binding<Int?> {
-        let stored = selection ?? $pinned
-        return Binding(
-            get: { [data] in stored.wrappedValue.flatMap { range in data.bins.firstIndex { bin in bin.range == range } } },
-            set: { [data] index in stored.wrappedValue = index.map { index in data.bins[index].range } })
+        (selection ?? $pinned).chartPosition(
+            reading: { [data] range in data.bins.firstIndex { bin in bin.range == range } }, storing: { [data] index in data.bins.indices.contains(index) ? data.bins[index].range : nil })
     }
 
     private var chart: some View {
         let (valueTitle, countTitle) = (Text(values.title), Text(counts.title))
         let label: ((AxisValue) -> String?)? = values.text.map { [locale] text in { tick in tick.as(Double.self).map { value in text(value, locale) } } }
+        let countLabel: ((AxisValue) -> String?)? = counts.text.map { [locale] text in { tick in tick.as(Int.self).map { value in text(value, locale) } } }
         return Chart {
-            BarPlot(data.bins, xStart: .value(valueTitle, \.range.lowerBound), xEnd: .value(valueTitle, \.range.upperBound), y: .value(countTitle, \.count)).foregroundStyle(theme.colors.accent)
-        }.modifier(ChartAppearance(series: [Int](), xLabel: label))
+            BarPlot(data.bins, xStart: .value(valueTitle, \.range.lowerBound), xEnd: .value(valueTitle, \.range.upperBound), y: .value(countTitle, \.count)).foregroundStyle(
+                style.histogramColor ?? accent)
+        }.modifier(ChartAppearance(series: [Int](), xLabel: label, yLabel: countLabel))
     }
 
     private var table: @Sendable () -> [[String]] {
@@ -144,10 +147,11 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
         let highest = data.bins.max { lhs, rhs in lhs.count < rhs.count }
         let summary = highest.map { bin in LocalizedStringResource("Most in \(readings.label(of: bin, in: locale)): \(readings.text(of: bin.count, in: locale))", bundle: .module) }
         return ChartSpeech(
-            title: title.resolved(in: locale), valueTitle: count, valueRange: 0...Double(highest?.count ?? 1), valueText: { [locale] value in value.formatted(.number.locale(locale)) },
-            layoutDirection: layoutDirection,
+            title: title.resolved(in: locale), valueTitle: count, valueRange: 0...Double(highest?.count ?? 1),
+            valueText: { [locale] value in Int(exactly: value).map { readings.text(of: $0, in: locale) } ?? value.formatted(.number.locale(locale)) }, layoutDirection: layoutDirection,
             content: { [data, locale, description, title = values.title] in
-                let labels = data.bins.map { bin in readings.label(of: bin, in: locale) }
+                let names = data.bins.map { bin in readings.label(of: bin, in: locale) }
+                let labels = Set(names).count == names.count ? names : names.enumerated().map { index, name in ChartSpeech.numbered(name, at: index, in: locale) }
                 let points = zip(labels, data.bins).map { label, bin in AXDataPoint(x: label, y: Double(bin.count)) }
                 let axis = AXCategoricalDataAxisDescriptor(title: title.resolved(in: locale), categoryOrder: labels)
                 return (axis, [AXDataSeriesDescriptor(name: count, isContinuous: false, dataPoints: points)], (description?.summary ?? summary)?.resolved(in: locale))

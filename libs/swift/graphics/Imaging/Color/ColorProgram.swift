@@ -85,10 +85,12 @@ public struct ImageColorProgram: Sendable {
         try RenderingError.require(steps.count <= most, .capacity(steps.count, limit: most))
         try RenderingError.require(none: steps.flatMap(\.refusals))
         let starts = steps.reductions(0) { start, step in start + step.bytes.count }
+        let length = starts.last ?? 0
+        try RenderingError.require(length <= Int(UInt32.max), .capacity(length, limit: Int(UInt32.max)))
         let placed = zip(starts, steps).flatMap { start, step in step.reads.map { read in (offset: start + read.offset, texture: read.texture) } }
         textures = placed.map { place, texture in imaging_color_texture(offset: UInt32(place), solid: texture.textureType == .type3D ? 1 : 0) }
         reads = placed.map(\.texture)
-        bytes = steps.reduce(into: Data(capacity: starts.last ?? 0)) { bytes, step in bytes += step.bytes }
+        bytes = steps.reduce(into: Data(capacity: length)) { bytes, step in bytes += step.bytes }
         (count, self.alpha) = (steps.count, (alpha, outputAlpha ?? alpha))
     }
 
@@ -103,7 +105,7 @@ public struct ImageColorProgram: Sendable {
             unsafe bytes.withUnsafeBytes { bytes in
                 textures.withUnsafeBufferPointer { textures in
                     let work = unsafe imaging_color_work(
-                        steps: bytes.baseAddress, bytes: bytes.count, functions: nil, textures: textures.baseAddress, step_count: UInt32(clamping: count), texture_count: UInt32(textures.count),
+                        steps: bytes.baseAddress, bytes: bytes.count, functions: nil, textures: textures.baseAddress, step_count: UInt32(count), texture_count: UInt32(textures.count),
                         given: alpha.given, taken: alpha.taken, drawn: isDrawn ? 1 : 0, slices: UInt32(slices), extent: extent, left: 0, top: 0, width: 0, height: 0,
                         part: .init(origin: origin, whole: whole))
                     return withUnsafePointer(to: work) { work in unsafe imaging_color_plan(work, request, storage, size, refusal) }

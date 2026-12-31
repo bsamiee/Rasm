@@ -1,5 +1,7 @@
 internal import Algorithms
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency public import CoreGraphics
 internal import Desktop
@@ -145,31 +147,37 @@ extension InputRoute {
     static func withActivation<Value>(
         _ activation: WindowActivation?, on host: Host, onActivated: (WindowActivation, Bool) async throws(AutomationError) -> Void = { _, _ in }, _ body: () async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Result<Value, AutomationError>, closed: AutomationError?) {
-        let transients = { (activation: WindowActivation) throws(AutomationError) in try host.windows().transients(of: activation.pid, activation.receiver) }
-        let opened = try [activation].compactMap(\.self).filter { target throws(AutomationError) in try host.front() != target.pid }
-        let before = opened.map { target in Result { () throws(AutomationError) in try transients(target) } }.first
+        let opened = try activation.flatMap { target throws(AutomationError) -> (target: WindowActivation, before: Set<CGWindowID>)? in
+            try host.front() == target.pid ? nil : (target, host.windows().transients(of: target.pid, target.receiver))
+        }
         try AutomationError.checkCancellation()
         try activation.map { target throws(AutomationError) in try host.requireCurrent(target.window, of: target.process) }
-        try opened.forEach { target throws(AutomationError) in
-            do throws(AutomationError) { try host.activate(target, true) } catch {
-                throw AutomationError.unansweredMayHaveRun.adding([error, AutomationError.failure { () throws(AutomationError) in try host.activate(target, false) }])
+        func close() -> AutomationError? {
+            withTaskCancellationShield {
+                AutomationError.failure { () throws(AutomationError) in
+                    switch opened {
+                    case (let target, _)? where host.hasExited(target.process): ()
+                    case (let target, _)? where try host.front() == target.pid: ()
+                    case (let target, let prior)? where try host.windows().transients(of: target.pid, target.receiver).isSubset(of: prior):
+                        try host.requireCurrent(target.window, of: target.process)
+                        try host.activate(target, false)
+                    default: ()
+                    }
+                }
             }
+        }
+        do throws(AutomationError) { try opened.map { scope throws(AutomationError) in try host.activate(scope.target, true) } } catch {
+            throw AutomationError.unansweredMayHaveRun.adding([error, close()])
         }
         let value = await Result { () async throws(AutomationError) -> Value in
             switch activation {
-            case let target?: try await onActivated(target, !opened.isEmpty)
+            case let target?: try await onActivated(target, opened != nil)
             case nil: ()
             }
             try AutomationError.checkCancellation()
             return try await body()
         }
-        let closing = AutomationError.failure { () throws(AutomationError) in
-            try opened.filter { target throws(AutomationError) in
-                let isBehind = try host.hasExited(target.process) ? false : host.front() != target.pid
-                return try isBehind ? transients(target).isSubset(of: before?.get() ?? []) : false
-            }.forEach { target throws(AutomationError) in try host.activate(target, false) }
-        }
-        return (value, closing)
+        return (value, close())
     }
 
     // --- [DELIVERY]
@@ -183,16 +191,16 @@ extension InputRoute {
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let (timeline, dwell, isHolding) = (input.events, input.dwellAfterLastEvent, !input.partials.isEmpty)
         var owed: PendingReleases? = input.owed
-        let points = timeline.filter { sample in !Self.keyed.contains(sample.event.type) }.map(\.event.location)
+        let pointers = timeline.indices.lazy.filter { !Self.keyed.contains(timeline[$0].event.type) }
         let base = Self.issued.wrappingAdd(Int64(timeline.count * 2 + 2), ordering: .relaxed).oldValue
         let stamp = { @Sendable (index: Int) in base + Int64(index) + 1 }
-        let pointed = timeline.firstIndex { sample in !Self.keyed.contains(sample.event.type) }
+        let pointed = pointers.first
         let keyboard = timeline.firstIndex { sample in Self.keyed.contains(sample.event.type) }
         let primary = keyboard ?? timeline.startIndex
         var posted = 0
         let ran = await Result { () async throws(AutomationError) in
             try timeline.forEach { sample throws(AutomationError) in try requireFree(sample.transition, on: host) }
-            let target = try aimed(at: expected, pointing: points, landing: landing, isTyping: keyboard != nil, isHolding: isHolding, on: host)
+            let target = try aimed(at: expected, pointing: pointers.map { timeline[$0].event.location }, landing: landing, isTyping: keyboard != nil, isHolding: isHolding, on: host)
             let codes = Set(held.filter { key in key.window == target.window.id && key.receiver == target.process }.map(\.code))
             try AutomationError.require(!timeline.contains { sample in sample.transition?.control.code.map(codes.contains) == true }, .refused)
             let isRouted = activation.map { $0.receiver == target.process.pid && ($0.pid == process || $0.pid == target.process.pid) } != false
@@ -207,49 +215,43 @@ extension InputRoute {
                     try AutomationError.checkCancellation()
                     try requireFree(transition, on: host)
                     let terminal = try owed?.terminal(after: transition, posting: event, stamp: stamp(timeline.count + 1 + index))
-                    try target.deliver(event, stamped: stamp(posted), holding: !points.isEmpty && transition?.isRelease != true, on: host)
+                    try target.deliver(event, stamped: stamp(posted), holding: pointed != nil && transition?.is(\.release) != true, on: host)
                     posted += 1
                     owed?.commit(transition, event, owing: terminal)
                 }
-                func submit(_ index: Int, _ sample: InputTimeline.TimedEvent) async throws(AutomationError) {
-                    try await Self.pace(clock, until: start.advanced(by: sample.offset))
-                    try AutomationError.checkCancellation()
-                    switch (index, sample.transition) {
-                    case (primary, _):
-                        try await beforePrimaryInput()
-                        start = clock.now.advanced(by: .zero - sample.offset)
-                    case (_, .press(.key)), (_, .update(.key)): try await beforeStroke()
-                    default: ()
-                    }
-                    switch sample.transition {
-                    case .release?: ()
-                    case _ where sample.offset > .zero: try await host.requireAwake()
-                    default: ()
-                    }
-                    try (index == pointed ? lead : nil).map { move throws(AutomationError) in try send(move, at: index) }
-                    try send(sample.event, sample.transition, at: index)
-                }
-                var stopped: AutomationError?
                 do throws(AutomationError) {
-                    for (index, sample) in timeline.indexed() { try await submit(index, sample) }
+                    try await timeline.indexed().async.forEach { index, sample async throws(AutomationError) in
+                        try await Self.pace(clock, until: start.advanced(by: sample.offset))
+                        try AutomationError.checkCancellation()
+                        switch (index, sample.transition) {
+                        case (primary, _):
+                            try await beforePrimaryInput()
+                            start = clock.now.advanced(by: .zero - sample.offset)
+                        case (_, .press(.key)), (_, .update(.key)): try await beforeStroke()
+                        default: ()
+                        }
+                        switch sample.transition {
+                        case .release?: ()
+                        case _ where sample.offset > .zero: try await host.requireAwake()
+                        default: ()
+                        }
+                        try (index == pointed ? lead : nil).map { move throws(AutomationError) in try send(move, at: index) }
+                        try send(sample.event, sample.transition, at: index)
+                    }
                     try AutomationError.checkCancellation()
                     try await Self.pace(clock, until: clock.now.advanced(by: dwell))
                     try AutomationError.checkCancellation()
-                } catch { stopped = error }
-                switch stopped {
-                case let error?: return (.failure(error), posted == 0 ? [] : withTaskCancellationShield { owed?.drain(delivering: deliver) ?? [] })
-                case nil:
-                    let leftover = original == nil ? [] : withTaskCancellationShield { owed?.drain(delivering: deliver) ?? [] }
-                    onPosted(owed?.isEmpty == false ? Release(owed.take(), delivering: deliver) : nil, target.window, target.process)
-                    let proving = (0..<posted).last.map { (userData: stamp(0)...stamp($0), stateID: Int64(source.sourceStateID.rawValue)) }
-                    return (await Result { () async throws(AutomationError) -> Proof in try await verify(proving) }, leftover)
-                }
+                } catch { return (.failure(error), posted == 0 ? [] : withTaskCancellationShield { owed?.drain(delivering: deliver) ?? [] }) }
+                let leftover = isHolding ? [] : withTaskCancellationShield { owed?.drain(delivering: deliver) ?? [] }
+                onPosted(owed?.isEmpty == false ? Release(owed.take(), delivering: deliver) : nil, target.window, target.process)
+                let proving = (0..<posted).last.map { (userData: stamp(0)...stamp($0), stateID: Int64(source.sourceStateID.rawValue)) }
+                return (await Result { () async throws(AutomationError) -> Proof in try await verify(proving) }, leftover)
             }
         }
         let unposted = posted == 0 ? owed.take() : nil
         original?.restore(unposted)
         let activated = try ran.get()
-        let restored = AutomationError([activated.closed] + ((try? activated.value.get().restored) ?? []))
+        let restored = AutomationError([activated.closed] + (activated.value.success?.restored ?? []))
         let proof = activated.value.flatMap(\.proof)
         switch (posted, proof) {
         case (0, .failure(let failure)): throw failure.adding([restored])
@@ -284,7 +286,7 @@ extension InputRoute {
     }
 
     private func aimed(
-        at expected: (window: WindowRecord, process: ProcessInstance)?, pointing points: [CGPoint], landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, isTyping: Bool, isHolding: Bool,
+        at expected: (window: WindowRecord, process: ProcessInstance)?, pointing points: some Collection<CGPoint>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, isTyping: Bool, isHolding: Bool,
         on host: Host
     ) throws(AutomationError) -> Target {
         let number = try AutomationError.require(number, or: .refused)
@@ -306,19 +308,12 @@ extension InputRoute {
             return reported?.version
         }
         let direct: UInt32? = try described.ownerConnection == 0 ? nil : served(host.identity(described.ownerConnection))
-        let owned: UInt32? =
-            switch direct {
-            case let direct?: direct
-            case nil: try served(host.owner(receiver))
-            }
-        let version: UInt32? =
-            switch owned {
-            case let owned?: owned
-            case nil:
-                try host.windows().first { row in row.ownerPID == receiver && row.ownerConnection != 0 }.flatMap { row throws(AutomationError) -> UInt32? in
+        let version = try AutomationError.catching {
+            try direct ?? served(host.owner(receiver))
+                ?? host.windows().first { row in row.ownerPID == receiver && row.ownerConnection != 0 }.flatMap { row throws(AutomationError) -> UInt32? in
                     try served(host.identity(row.ownerConnection))
                 }
-            }
+        }
         try AutomationError.require(!isTyping || version != nil, .absent)
         let field = try AutomationError.require(CGEventField.windowNumber, or: .absent)
         let stamps: [(CGEventField, Int64)] = [
@@ -333,9 +328,12 @@ extension InputRoute.Target {
     fileprivate func deliver(_ event: CGEvent, stamped stamp: Int64, holding bounds: Bool, on host: InputRoute.Host) throws(AutomationError) {
         try host.requireCurrent(window, of: process, holding: bounds)
         event.timestamp = DispatchTime.now().uptimeNanoseconds
-        ([(.eventSourceUserData, stamp)] + stamps).forEach { field, value in event.setIntegerValueField(field, value: value) }
-        let positioned = InputRoute.keyed.contains(event.type) ? [] : [CGPoint(x: event.location.x - window.bounds.minX, y: event.location.y - window.bounds.minY)]
-        positioned.forEach { location in ServerConnection.setEventWindowLocation(event, location) }
+        event.setIntegerValueField(.eventSourceUserData, value: stamp)
+        stamps.forEach { field, value in event.setIntegerValueField(field, value: value) }
+        switch event.type {
+        case _ where InputRoute.keyed.contains(event.type): ()
+        default: ServerConnection.setEventWindowLocation(event, CGPoint(x: event.location.x - window.bounds.minX, y: event.location.y - window.bounds.minY))
+        }
         try AutomationError.require(version.map { version in host.authenticate(event, process.pid, version) } != false, .refused)
         host.post(event, process.pid)
     }

@@ -19,12 +19,10 @@ public struct Sinowealth: HIDConnection.Peripheral {
     }
 
     struct Session: HIDConnection.Session {
-        init(_: HIDConnection.Descriptor) {}
-
-        static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
+        static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
             let isConfigured = [4, 6].contains { descriptor.wireLength(.feature, id: HIDReportID(rawValue: $0)) != nil }
             let isFramed = descriptor.wireLength(.feature, id: HIDReportID(rawValue: 5)) == 6
-            return descriptor.vendorID == 0x258A && [0x0036, 0x0051].contains(descriptor.productID) && isConfigured && isFramed && descriptor.supports(.genericDesktop(.keyboard))
+            return isConfigured && isFramed && collections.contains { $0.matches(descriptor) } ? Self() : nil
         }
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
@@ -39,10 +37,10 @@ public struct Sinowealth: HIDConnection.Peripheral {
     public let target: HIDConnection.Target
     let connection: HIDConnection
 
-    public static var collections: [HIDDiscovery.ReportCollection] { [0x0036, 0x0051].map { .init(vendorID: 0x258A, productID: $0, usage: .genericDesktop(.keyboard)) } }
+    public static let collections: [HIDDiscovery.ReportCollection] = [UInt32(0x0036), 0x0051].map { .init(vendorID: 0x258A, productID: $0, usage: .genericDesktop(.keyboard)) }
 
     public func activeProfile(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Profile {
-        try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in try await turn.activeProfile() }
+        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.activeProfile() }
     }
 
     public func selectProfile(_ slot: UInt8, expecting profile: Profile, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Profile, UInt8> {
@@ -58,7 +56,7 @@ public struct Sinowealth: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowealth { try peripheral(Sinowealth.self) } }
+extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowealth { try Sinowealth(target: recognized(Sinowealth.Session.self).target, connection: self) } }
 
 extension HIDConnection.Turn {
     fileprivate func activeProfile() async throws(DeviceError) -> Sinowealth.Profile {

@@ -2,6 +2,7 @@ public import Color
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
+internal import Encoding
 internal import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
@@ -53,18 +54,16 @@ public struct ImagePalette: Equatable, Sendable {
     }
 
     public static func extract(from image: CIImage, count: Int = 5, sampling: Sampling = .init(), using renderer: Renderer? = nil) async throws(RenderingError) -> Self? {
+        try RenderingError.require(count > 0, .parameters)
+        let count = try RenderingError.require(UInt32(exactly: count), or: .unmet(.capacity(count, limit: Int(UInt32.max))))
         switch image.extent {
         case let bounds where bounds.hasFinitePixels:
-            let renderer =
-                switch renderer {
-                case let renderer?: renderer
-                case nil: try Renderer.shared
-                }
+            let renderer = try renderer.orShared()
             let (fitted, width, height) = try image.fitted(longestSide: sampling.longestSide)
             let picture = try await renderer.imageContext(color: PixelContract(prefersDisplayP3: false)).picture(of: fitted, width: width, height: height, fit: .stretched)
             var pixels = imaging_measured(.channels)
             pixels.coverage = 1
-            let palette = imaging_palette(count: UInt32(clamping: count), turns: sampling.turns, perceived: sampling.isPerceptual ? 1 : 0, gamut: shading_color_gamut(.sRGB)).held
+            let palette = imaging_palette(count: count, turns: sampling.turns, perceived: sampling.isPerceptual ? 1 : 0, gamut: shading_color_gamut(.sRGB)).held
             let found = try await PictureMeasurement(rows: [pixels], palette: palette).answers(of: picture.texture, using: renderer).palette
             let swatches = found.map { color, share, _ in Swatch(linearRGB: color, weight: share) }
             return Self(swatches.sorted { left, right in left.dominance > right.dominance }, minimumDeltaE: sampling.minimumDeltaE)

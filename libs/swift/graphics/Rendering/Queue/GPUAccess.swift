@@ -35,7 +35,7 @@ package final class GPUAccess: Sendable {
         state.withLock { held in
             held.overdue[ObjectIdentifier(schedule)] = overdue
             held.refusal = held.refusal ?? (fault?.reason == .refused ? fault?.failure : nil)
-            held.offenses = Array((held.offenses + (isNew ? [now] : [])).sorted().suffix(tolerance + 1))
+            held.offenses = isNew ? Array((held.offenses + [now]).sorted().suffix(tolerance + 1)) : held.offenses
         }
     }
 }

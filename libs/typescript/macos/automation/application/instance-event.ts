@@ -7,6 +7,7 @@ import { InterfaceElement } from '#/interface/element';
 const container = { container: InterfaceElement.Ref, ...Struct.pick(InterfaceElement.cases.container.fields, ['kind', 'title']) };
 const control = { control: InterfaceElement.Ref, ...Struct.pick(InterfaceElement.cases.control.fields, ['kind']) };
 const Answer = Schema.Struct({ ref: InterfaceElement.Ref, label: Schema.optionalKey(Schema.String) });
+
 class InstanceEvent extends Schema.Opaque<InstanceEvent>()(
     Schema.Struct({
         instance: Instance.fields.instance,

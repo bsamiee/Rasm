@@ -39,6 +39,41 @@ internal import Testing
         expectNoDifference(results, [.success(1), .failure(Refusal("source"))])
     }
 
+    @Test(arguments: [Refusal.cancelled, Refusal("source")]) func eachCancelledIteratorThrowsItsSourceFailureOnce(failure: Refusal) async throws {
+        let pulls = Recorded<Bool>()
+        let stream = ThrowingStream<Int, Refusal>(pulling: {
+            pulls.append(Task.isCancelled)
+            return .failure(failure)
+        })
+        try await Task {
+            var first = stream.makeAsyncIterator()
+            var second = stream.makeAsyncIterator()
+            Task.cancelCurrent()
+            await #expect(throws: failure) { try await first.next() }
+            #expect(try await first.next() == nil)
+            await #expect(throws: failure) { try await second.next() }
+            #expect(try await second.next() == nil)
+        }.value
+        expectNoDifference(pulls.elements, [true, true])
+    }
+
+    @Test(arguments: [false, true]) func aBroadcastReaderKeepsTheFirstOfCancellationAndFailure(cancelFirst: Bool) async {
+        let source = ThrowingStream<Int, Refusal>.Broadcast()
+        let stream = source.stream()
+        let executor = ManualExecutor()
+        let reader = Task(executorPreference: executor) {
+            var iterator = stream.makeAsyncIterator()
+            return await Result { () async throws(Refusal) in try await iterator.next() }
+        }
+        executor.runUntilIdle()
+        let failure = Refusal("source")
+        let actions: [() -> Void] = [reader.cancel, { source.finish(throwing: failure) }]
+        (cancelFirst ? actions : Array(actions.reversed())).forEach { action in action() }
+        executor.release()
+        #expect(await reader.value == (cancelFirst ? .success(nil) : .failure(failure)))
+        #expect(await Array(source.stream().results()) == [.failure(failure)])
+    }
+
     @Test func cancellingTheReaderOfAnUnfoldedStreamReachesItsSource() async {
         let cancelled = Deferred<Void, Never>()
         let stream = ThrowingStream<Int, Refusal>(unfolding: { await Deferred<Int, Never>().outcome()?.get() }, onCancel: { cancelled.resolve() })

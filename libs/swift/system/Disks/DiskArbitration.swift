@@ -58,9 +58,9 @@ extension Disk {
         case eject(Disk)
 
         struct Inquiry {
-            var media: (String) throws(Errno) -> [[String: Any]] = { name throws(Errno) in try Disk.media(named: name) }
+            var media: (String) throws(Errno) -> [[String: Any]] = Disk.media(named:)
             var processes: (ProcessInstance.Scope) throws(Errno) -> [ProcessInstance] = { scope throws(Errno) in try ProcessInstance.all(in: scope) }
-            var current: () throws(Errno) -> ProcessInstance = { () throws(Errno) in try ProcessInstance.current() }
+            var current: () throws(Errno) -> ProcessInstance = ProcessInstance.current
             var name: (ProcessInstance) -> String? = { process in try? process.read { ProcessInstance.name(of: process.pid) } }
         }
 
@@ -90,29 +90,29 @@ extension Disk.Approval.Inquiry {
             case .unmount(let disk): [.opening(try Errno.require(disk.volume.path?.mountPoint, or: .invalidArgument), isVolume: true, countingWatchers: false)]
             case .eject(let disk): try deviceNodes(of: disk).map { node in .opening(node, countingWatchers: false) }
             }
-        return try scopes.map(processes).reduce(into: IdentifiedArray<ProcessInstance, ProcessInstance>(id: \.self)) { found, holders in found.append(contentsOf: holders) }.elements
+        return IdentifiedArray(try scopes.map(processes).joined(), id: \.self, uniquingIDsWith: { first, _ in first }).elements
     }
 
     func refusal(for approval: Disk.Approval) -> Disk.Refusal? {
         do throws(Errno) {
             let holders = try holders(of: approval)
             let held: Set<ProcessInstance> = holders.isEmpty ? [] : Set(try processes(.group(of: current()))).intersection(holders)
-            let names = Set(held.compactMap(name)).sorted()
+            let names = Set(held.compactMap(name).filter { !$0.isEmpty }).sorted()
             return held.isEmpty ? nil : Disk.Refusal(kDAReturnBusy, explanation: names.isEmpty ? nil : names.joined(separator: ", "))
         } catch { return Disk.Refusal(kDAReturnError, explanation: error.description) }
     }
 
     private func deviceNodes(of disk: Disk) throws(Errno) -> [FilePath] {
-        let name = disk.id.description
+        let name = try Errno.require(disk.media.deviceNode, or: .noSuchAddressOrDevice)
+        try Errno.require(!name.isEmpty && disk.id == .device(name) && disk.media.major != nil && disk.media.minor != nil, .noSuchAddressOrDevice)
         let entries = try media(name)
-        let root = entries.first ?? [:]
-        let isSame =
-            (root[kIOBSDNameKey] as? String, root[kIOBSDMajorKey] as? Int, root[kIOBSDMinorKey] as? Int) == (name, disk.media.major, disk.media.minor)
-            && disk.media.uuid.map { uuid in root[kIOMediaUUIDKey] as? String == uuid.uuidString } ?? true
-        try Errno.require(isSame, .noSuchAddressOrDevice)
-        let parts = Set(entries.compactMap { entry in entry[kIOBSDNameKey] as? String }).subtracting([name]).sorted()
+        let root = try Errno.require(entries.first, or: .noSuchAddressOrDevice)
+        let uuid = (root[kIOMediaUUIDKey] as? String).flatMap(UUID.init(uuidString:))
+        let numbers = (root[kIOBSDMajorKey].flatMap { decodedProperty($0, as: Int.self) }, root[kIOBSDMinorKey].flatMap { decodedProperty($0, as: Int.self) })
+        try Errno.require(root[kIOBSDNameKey] as? String == name && numbers == (disk.media.major, disk.media.minor) && (disk.media.uuid == nil || disk.media.uuid == uuid), .noSuchAddressOrDevice)
+        let parts = try entries.map { entry throws(Errno) in try Errno.require((entry[kIOBSDNameKey] as? String).flatMap { $0.isEmpty ? nil : $0 }, or: .ioError) }
         let devices = FilePath(_PATH_DEV)
-        return ([name] + parts).flatMap { name in [devices.appending(name), devices.appending("r\(name)")] }
+        return IdentifiedArray(parts, id: \.self, uniquingIDsWith: { first, _ in first }).flatMap { name in [devices.appending(name), devices.appending("r\(name)")] }
     }
 }
 
@@ -127,10 +127,13 @@ extension Disk.Arbitration {
 
     func appeared(_ handle: Handle) -> Disk.Change { disk(handle).map(Disk.Change.appeared) ?? .unreadable(Disk.ID(node: node(handle), mountedAt: nil)) }
 
-    func changed(_ handle: Handle, keys: [String], isObserved: Bool) -> Disk.Change {
+    func changed(_ handle: Handle, keys: [String]?, isObserved: Bool) -> Disk.Change {
         let node = node(handle)
-        var fields = Disk.Fields(values: description(handle) ?? [:], observed: isObserved ? Set(keys) : [])
-        return Disk(node: node, &fields).map { disk in .changed(disk, fields: keys.compactMap { key in fields.paths[key] }) } ?? .unreadable(Disk.ID(node: node, mountedAt: nil))
+        var fields = Disk.Fields(values: description(handle) ?? [:], observed: Set(keys ?? []), paths: isObserved ? [:] : nil)
+        return switch (keys, Disk(node: node, &fields)) {
+        case (let keys?, let disk?): .changed(disk, fields: fields.paths.map { paths in keys.compactMap { paths[$0] } } ?? [])
+        default: .unreadable(Disk.ID(node: node, mountedAt: fields.values[kDADiskDescriptionVolumePathKey as String] as? URL))
+        }
     }
 
     func disappeared(_ handle: Handle) -> Disk.Change {
@@ -172,14 +175,14 @@ private actor Session {
         unschedule = { schedule(native, nil) }
     }
 
+    isolated deinit { unschedule.take()?() }
+
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     nonisolated func close() {
         retire()
-        queue.async { [self] in assumeIsolated { session in session.stop() } }
+        queue.async { [self] in assumeIsolated { session in session.unschedule.take()?() } }
     }
-
-    private func stop() { unschedule.take()?() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -203,7 +206,15 @@ extension Disk {
 
     func wholeDisk<Native, Handle>(through arbitration: Arbitration<Native, Handle>) throws(DiskError) -> Disk? {
         let native = try DiskError.require(arbitration.create(), or: .unavailable)
-        return try arbitration.whole(arbitration.confirmed(self, in: native)).map { handle throws(DiskError) -> Disk in try arbitration.disk(handle, of: id) }
+        return try arbitration.whole(arbitration.confirmed(self, in: native)).map { handle throws(DiskError) -> Disk in
+            let whole = try arbitration.disk(handle, of: id)
+            try DiskError.require(whole.media.isWhole == true, .unreadable(id))
+            switch whole.id {
+            case id: try confirm(whole)
+            default: break
+            }
+            return whole
+        }
     }
 
     // --- [OBSERVATION]
@@ -217,17 +228,24 @@ extension Disk {
     ) throws(DiskError) -> AsyncStream<[Disk]> {
         let connections = Mutex(Connections())
         let (lists, list) = AsyncStream<[Disk]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (opening, first) = AsyncStream<[Disk]>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let receive = { @Sendable (change: Change) in
             let (volumes, reported): (Set<ID>?, [Change]) =
                 switch change {
                 case .disappeared(nil):
-                    mounted().map { (urls: [URL]) -> (Set<ID>?, [Change]) in (Set(urls.compactMap { url in ID(node: nil, mountedAt: url) }), [change]) } ?? (nil, [change, .enumerationFailed])
+                    mounted().flatMap { urls -> (Set<ID>?, [Change])? in
+                        let ids = urls.compactMap { url in ID(node: nil, mountedAt: url) }
+                        return ids.count == urls.count ? (Set(ids), [change]) : nil
+                    } ?? (nil, [change, .enumerationFailed])
                 case .appeared, .changed, .disappeared, .listed, .unreadable, .enumerationFailed: (nil, [change])
                 }
             reported.forEach { change in observe?(change) }
-            switch connections.withLock({ connections in connections.apply(change, mounted: volumes) }) {
-            case let disks?: list.yield(disks)
-            case nil: ()
+            switch (change, connections.withLock({ connections in connections.apply(change, mounted: volumes) })) {
+            case (.listed, let disks?):
+                first.yield(disks)
+                first.finish()
+            case (_, let disks?): list.yield(disks)
+            case (_, nil): break
             }
         }
         let registration = observers.register((isObserved: observe != nil, receive: receive))
@@ -241,7 +259,20 @@ extension Disk {
             }
         }.get()
         list.onTermination = { _ in session?.close() }
-        return lists
+        let turns = AsyncLock()
+        return AsyncStream(
+            unfolding: {
+                try? await turns.withLock {
+                    switch await opening.first(where: { _ in true }) {
+                    case let disks?: disks
+                    case nil: await lists.first { _ in true }
+                    }
+                }
+            },
+            onCancel: {
+                first.finish()
+                list.finish()
+            })
     }
 
     static func report(in context: UnsafeMutableRawPointer?, _ read: (Bool) -> Change) {
@@ -286,9 +317,11 @@ extension Disk {
         try await withTaskCancellationHandler { () async throws(DiskError) in
             let session = await withTaskExecutorPreference(queue) { () -> Session? in
                 do throws(DiskError) {
+                    try DiskError.checkCancellation()
                     return try arbitration.open(on: queue, retiring: registration.cancel) { native throws(DiskError) in
+                        try DiskError.checkCancellation()
                         let handle = try arbitration.confirmed(self, in: native)
-                        let claimed = unsafe isClaimable.exchange(false, ordering: .relaxed) ? submit : nil
+                        let claimed = unsafe isClaimable.exchange(false, ordering: .acquiringAndReleasing) ? submit : nil
                         unsafe claimed?(handle, registration.context)
                         return !outcome.isResolved
                     }
@@ -300,7 +333,7 @@ extension Disk {
             defer { session?.close() }
             try await outcome.wait().get()
         } onCancel: {
-            _ = isClaimable.exchange(false, ordering: .relaxed)
+            _ = isClaimable.exchange(false, ordering: .acquiringAndReleasing)
             outcome.resolve(with: .failure(.cancelled))
             registration.cancel()
         }
@@ -341,18 +374,25 @@ extension Disk {
             var copied: Unmanaged<CFMutableDictionary>?
             return unsafe IORegistryEntryCreateCFProperties(entry, &copied, kCFAllocatorDefault, 0) == KERN_SUCCESS ? copied?.takeRetainedValue() as? [String: Any] : nil
         }
-        let root = unsafe IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, name))
+        let matching = try unsafe Errno.require(IOBSDNameMatching(kIOMainPortDefault, 0, name), or: .noMemory)
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, matching)
         try Errno.require(root != IO_OBJECT_NULL, .noSuchAddressOrDevice)
         defer { _ = IOObjectRelease(root) }
+        try unsafe Errno.require(IOObjectConformsTo(root, kIOMediaClass) != 0, .noSuchAddressOrDevice)
+        let primary = try Errno.require(properties(of: root), or: .ioError)
         var iterator: io_iterator_t = IO_OBJECT_NULL
         let status = unsafe IORegistryEntryCreateIterator(root, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator)
         try Errno.require(status == KERN_SUCCESS, status == kIOReturnNoMemory ? .noMemory : .ioError)
         defer { _ = IOObjectRelease(iterator) }
-        let parts = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { entry in entry != IO_OBJECT_NULL }.compactMap { entry -> [String: Any]? in
+        let children = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { entry in entry != IO_OBJECT_NULL }
+        var media = [primary]
+        try children.forEach { entry throws(Errno) in
             defer { _ = IOObjectRelease(entry) }
-            return unsafe IOObjectConformsTo(entry, kIOMediaClass) == 0 ? nil : properties(of: entry)
+            switch unsafe IOObjectConformsTo(entry, kIOMediaClass) {
+            case 0: break
+            default: media.append(try Errno.require(properties(of: entry), or: .ioError))
+            }
         }
-        let media = [properties(of: root)].compactMap(\.self) + parts
         try Errno.require(IOIteratorIsValid(iterator) != 0, .ioError)
         return media
     }
@@ -365,8 +405,7 @@ extension Disk {
             observe: { session, context in
                 unsafe DARegisterDiskListCompleteCallback(session, { context in unsafe Disk.report(in: context) { _ in .listed } }, context)
                 unsafe DARegisterDiskDescriptionChangedCallback(
-                    session, nil, nil, { disk, keys, context in unsafe Disk.report(in: context) { isObserved in Disk.system.changed(disk, keys: keys as? [String] ?? [], isObserved: isObserved) } },
-                    context)
+                    session, nil, nil, { disk, keys, context in unsafe Disk.report(in: context) { isObserved in Disk.system.changed(disk, keys: keys as? [String], isObserved: isObserved) } }, context)
                 unsafe DARegisterDiskDisappearedCallback(session, nil, { disk, context in unsafe Disk.report(in: context) { _ in Disk.system.disappeared(disk) } }, context)
                 unsafe DARegisterDiskAppearedCallback(session, nil, { disk, context in unsafe Disk.report(in: context) { _ in Disk.system.appeared(disk) } }, context)
             },

@@ -7,12 +7,14 @@ import { sdk } from '@rasm/darwin/sdk';
 import { Array, Context, Effect, Equal, Layer, Option, Record, Result, Struct } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Item = Record.ReadonlyRecord<string, PropertyList>;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SERVICE = 'org.example.demo';
 const { errSecAuthFailed, errSecDuplicateItem, errSecItemNotFound, errSecSuccess } = sdk.enumerations.OSStatus;
-
-type Item = Record.ReadonlyRecord<string, PropertyList>;
 
 const fixture = Effect.fnUntraced(function* (initial: readonly Item[] = [], refusal?: number) {
     const heap = new Map<bigint, PropertyList>();

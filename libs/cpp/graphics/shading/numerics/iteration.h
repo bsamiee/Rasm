@@ -23,7 +23,7 @@ struct Steps {
     constexpr Steps() = default;
 
     explicit constexpr Steps(const uint wanted)
-        : count(wanted < Most           ? wanted
+        : count(wanted <= Most          ? wanted
                 : wanted <= 0x7FFFFFFFU ? Most
                                         : 0U) {}
 
@@ -65,6 +65,15 @@ template <uint Most, typename State, typename Step, typename... Continue>
 template <uint Most, typename Body>
 [[gnu::always_inline]] static inline auto each(const Steps<Most> steps, const Body body) -> uint {
     return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
+}
+
+template <uint Width, typename State, typename Step>
+[[gnu::always_inline]] static inline auto fold_chunks(const uint count, const State start, const Step step) -> State {
+    constexpr uint most = (~0U - 1U) / Width + 1U;
+    return fold(Steps<most>(count / Width + uint(count % Width != 0U)), start, [&](const uint chunk, const State held) {
+        const uint first = chunk * Width;
+        return step(first, Steps<Width>(metal::min(count - first, Width)), held);
+    });
 }
 
 template <uint Most, typename State, typename Source, typename Next, typename Step, typename... Continue>

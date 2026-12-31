@@ -32,7 +32,8 @@ typedef struct SLOT(picture) field_picture_slot {
     uint64_t texture;
     uint64_t path;
 #else
-    void* _Nullable texture MEANING("Texture on the device of the caller, who keeps it alive. Where its mip levels end before the width of a pixel, up to 16 places over the pixel are averaged");
+    void* _Nullable texture MEANING("Borrowed texture on the caller's device, or an opaque picture identity during graph lowering alone. The caller keeps it alive. Where its mip levels end before "
+                                    "the width of a pixel, up to 16 places over the pixel are averaged");
     const char* _Nullable path MEANING("Path a design names the picture by");
 #endif
     field_picture_content content;

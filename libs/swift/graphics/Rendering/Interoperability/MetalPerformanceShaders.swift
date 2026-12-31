@@ -75,21 +75,10 @@ extension FrameRing {
         try await recoverFromFault()
         let revision = historyRevision
         try await GPUSubmission.awaitSuccess(of: producers)
-        let done = Deferred<Void, RenderingError>()
-        let descriptor = MPSGraphExecutableExecutionDescriptor()
-        descriptor.completionHandler = { _, error in
-            switch error {
-            case let error?: done.resolve(with: .failure(.renderFailed(error as NSError)))
-            case nil: done.resolve()
-            }
-        }
-        let outputs = try await turn.withLock { () async throws(RenderingError) in
-            try requireHistory(revision)
+        return try await execute(at: revision) { finish in
+            let descriptor = MPSGraphExecutableExecutionDescriptor()
+            descriptor.completionHandler = { completed, error in withExtendedLifetime((executable, inputs, results, completed, owners)) { finish(error as NSError?) } }
             return executable.runAsync(on: commandQueue, inputs: inputs, results: results, executionDescriptor: descriptor)
         }
-        defer { extendLifetime((self, executable, descriptor, inputs, results, outputs, owners)) }
-        try await done.wait().get()
-        try requireHistory(revision)
-        return outputs
     }
 }

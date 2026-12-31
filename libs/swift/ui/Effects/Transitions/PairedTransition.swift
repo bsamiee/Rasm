@@ -4,6 +4,7 @@ public import Foundation
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit
+internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
@@ -115,11 +116,30 @@ extension PictureTransition where Geometry: LayerGeometry {
     fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) throws(RenderingError) -> InlinePass {
         let extent = SIMD2<Float>(stage.extent)
         let (record, field) = try posed(in: stage)
-        let data = RecordRows([record.scene]).bytes + Geometry(of: record).bytes
+        let geometry = Geometry(of: record).bytes
+        let capacity = Int(Int32.max) - MemoryLayout<effect_transition_scene>.stride
+        try RenderingError.require(geometry.count <= capacity, .capacity(geometry.count, limit: capacity))
+        let data = RecordRows([record.scene]).bytes + geometry
         let whole = CGSize(width: CGFloat(extent.x.rounded(.up)), height: CGFloat(extent.y.rounded(.up)))
-        let stacked = [field, destination].compactMap { image in image.map(DrawnPicture.image) }
-        let cells = stacked.indices.map { index in CGRect(origin: CGPoint(x: 0, y: CGFloat(index) * whole.height), size: whole) }
-        let image = field == nil ? destination ?? EffectDraw.blank : DrawnPicture.sheet(of: stacked, in: cells)
+        let image: Image =
+            switch (field, destination) {
+            case (nil, _): destination ?? EffectDraw.blank
+            case (let field?, nil): Image(size: whole, colorMode: .extendedLinear) { context in context.draw(field, in: CGRect(origin: .zero, size: whole)) }
+            case (let field?, let destination?):
+                Image(size: CGSize(width: whole.width, height: 2 * whole.height), colorMode: .extendedLinear) { [fit = record.scene.frame.fit, surround = record.scene.frame.surround] context in
+                    let cell = CGRect(origin: CGPoint(x: 0, y: whole.height), size: whole)
+                    context.draw(field, in: CGRect(origin: .zero, size: whole))
+                    context.clip(to: Path(cell))
+                    let resolved = context.resolve(destination)
+                    let source = resolved.size.width > 0 && resolved.size.height > 0 ? resolved.size : whole
+                    let scale = shading_picture_fitted_scale(fit, packed_float2(whole), packed_float2(source))
+                    let rect = cell.insetBy(dx: cell.width * (1 - 1 / CGFloat(scale.x)) / 2, dy: cell.height * (1 - 1 / CGFloat(scale.y)) / 2)
+                    let straight = surround.w > 0 ? surround / surround.w : .zero
+                    let outside = Color(.sRGBLinear, red: Double(straight.x), green: Double(straight.y), blue: Double(straight.z), opacity: Double(surround.w))
+                    context.fill(Path(cell).subtracting(Path(rect)), with: .color(outside))
+                    context.draw(resolved, in: rect)
+                }
+            }
         let pictured: Float =
             switch (destination, share) {
             case (.some, _): 1
@@ -136,7 +156,7 @@ extension PictureTransition where Geometry: LayerGeometry {
 extension TransitionFieldGrid {
     static func arguments(_ motion: Self?, _ guide: Self?, image: Image, layout: Shader.Argument) -> [Shader.Argument] {
         let grids = [motion, guide].flatMap { grid -> [Shader.Argument] in
-            let values = (grid?.samples ?? []).withUnsafeBytes { bytes in unsafe Array(bytes.bindMemory(to: Float.self)) }
+            let values = (grid?.samples ?? []).flatMap { sample in [sample.x, sample.y, sample.z, sample.w] }
             return [.floatArray(values), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
         }
         return grids + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.image(image), layout]

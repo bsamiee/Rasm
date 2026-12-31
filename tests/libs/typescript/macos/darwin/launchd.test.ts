@@ -137,7 +137,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
         Effect.fnUntraced(function* ({ options, flags }) {
             const fs = yield* FileSystem.FileSystem;
             const folder = yield* fs.makeTempDirectoryScoped();
-            yield* fs.writeFileString(join(folder, 'launchctl'), `#!/bin/sh\nprintf '%s' "$*" >"$0.arguments"\necho 700\n`, { mode: 0o755 });
+            yield* fs.writeFileString(join(folder, 'launchctl'), `#!/usr/bin/env bash\nprintf '%s' "$*" >"$0.arguments"\nprintf '700\\n'\n`, { mode: 0o755 });
             vi.stubEnv('PATH', `${folder}:${process.env['PATH']}`);
             const { launchd } = yield* launchJob(undefined, (pid) => (pid === 700 ? Stream.make(instance('/usr/libexec/xpcproxy'), instance('/usr/local/bin/demo')) : Stream.empty));
             const running = yield* launchd.start(JOB.Label, options);

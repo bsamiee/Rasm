@@ -67,8 +67,8 @@ internal import ShadingLayout
             let back = try ages.map { age throws(RenderingError) in
                 try RenderingError.require(Int(exactly: (age * clock.stepsPerSecond).rounded()).flatMap { ticks in ticks >= 0 ? ticks : nil }, or: .unmet(.parameters))
             }
-            let (room, limit) = (min(back.last ?? 0, Int(Int32.max)) + 2, picture.device.recommendedMaxWorkingSetSize)
-            let bytes = Double(room) * Double(picture.width * picture.height * MemoryLayout<SIMD4<Float16>>.stride)
+            let (room, limit) = (Int(try Int32(whole: back.max() ?? 0, at: "echo.age")) + 2, picture.device.recommendedMaxWorkingSetSize)
+            let bytes = Double(room) * Double(picture.width) * Double(picture.height) * Double(MemoryLayout<SIMD4<Float16>>.stride)
             try RenderingError.require(bytes <= Double(limit), .workingSet(bytes: Int(min(bytes, 0x1p62)), limit: Int(clamping: limit)))
             let run = try textures.session.evolve(
                 Self.self, for: .init(room, clock, encoding.encoding.primaries.rawValue), over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true,

@@ -24,12 +24,7 @@ private protocol PictureReceiver {
 }
 
 private actor ClipWriter {
-    private enum Phase {
-        case writing
-        case finishing
-        case stopped
-    }
-
+    nonisolated let ending = Deferred<Void, RenderingError>()
     nonisolated let bytesPerGroup: Int
     private nonisolated let format: ClipEncoding.Format
     private nonisolated let queue: ImagingQueue
@@ -38,15 +33,13 @@ private actor ClipWriter {
     private let writer: AVAssetWriter
     private let pictures: any PictureReceiver
     private let sound: (samples: ClipSamples, receiver: AVAssetWriterInput.SampleBufferReceiver)?
-    private var phase = Phase.writing
+    private var finishing = false
     private var levels: SIMD2<Float>?
-    private var failure: RenderingError?
 
     init(_ format: ClipEncoding.Format, to file: URL, over timeline: ImageTimeline, sounds: [ClipSound], by queue: ImagingQueue, within memory: PixelBudget) async throws(RenderingError) {
         let encoding = format.encoding
         let settings = try format.settings(over: timeline)
         let mix = try await ClipSound.mix(sounds, over: timeline, in: file.deletingLastPathComponent())
-        let hearing = mix.map { mix in encoding.sound.settings(mix.format) }
         let writer = try RenderingError.bridging(as: RenderingError.unwritten) { try AVAssetWriter(outputURL: file, fileType: format.file) }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         (input.mediaTimeScale, writer.movieTimeScale) = (ImageTimeline.ticksPerSecond, ImageTimeline.ticksPerSecond)
@@ -60,50 +53,64 @@ private actor ClipWriter {
             case nil: writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: buffers)
             case .some: writer.inputTaggedPixelBufferGroupReceiver(for: input, pixelBufferAttributes: buffers)
             }
-        sound = try hearing.flatMap { hearing throws(RenderingError) in
+        let audio = try mix.map { mix throws(RenderingError) in
+            let hearing = encoding.sound.settings(mix.format)
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: hearing)
             try RenderingError.require(
                 writer.canApply(outputSettings: hearing, forMediaType: .audio) && writer.canAdd(input), .unfit, at: "sound", stating: "A \(file.pathExtension) file holds no sound with these settings")
-            let samples = try mix?.samples(until: timeline.shown(timeline.count))
-            return samples.map { samples in (samples, writer.inputReceiver(for: input)) }
+            return (mix, writer.inputReceiver(for: input))
         }
-        let (pool, bytes) = try RenderingError.bridging(as: RenderingError.unwritten) {
+        let (pool, bytes, sound) = try RenderingError.bridging(as: RenderingError.unwritten) {
             try writer.start()
             do {
                 let pool = try RenderingError.require(pictures.pixelBufferPool, or: .unwritten(writer.error as NSError?))
-                return (pool, try pool.makeMutablePixelBuffer().planeProperties.reduce(0) { total, plane in total + plane.bytesPerRow * plane.size.height })
+                let bytes = try pool.makeMutablePixelBuffer().planeProperties.byteCount
+                try RenderingError.checkCancellation()
+                let sound = try audio.map { mix, receiver in (try mix.samples(until: timeline.shown(timeline.count)), receiver) }
+                return (pool, bytes, sound)
             } catch {
                 writer.cancelWriting()
                 throw error
             }
         }
         writer.startSession(atSourceTime: .zero)
+        self.sound = sound
         (self.format, self.queue, self.memory, self.pool, self.writer, self.pictures) = (format, queue, memory, pool, writer, pictures)
         let coded = CMVideoDimensions(width: Int32(format.size.width), height: Int32(format.size.height))
-        bytesPerGroup = max(bytes * encoding.eyes.count, encoding.decodedBytes(at: coded))
-    }
-
-    private func requireWriting() throws(RenderingError) {
-        try failure?.raise()
-        try RenderingError.checkCancellation()
+        bytesPerGroup = max(Int(clamping: bytes * Int128(encoding.eyes.count)), encoding.decodedBytes(at: coded))
     }
 
     // --- [SAMPLES]
 
-    func append(_ frames: [ImageFrame]) async throws(RenderingError) {
+    func append(_ frames: [ImageFrame], within remaining: Int) async throws(RenderingError) {
         let eyes = format.encoding.eyes
         let isGroup = frames.count == eyes.count && Set(frames.map(\.eye)) == Set(eyes) && frames.allSatisfy { frame in frame.index == frames[0].index && frame.timeline == frames[0].timeline }
         try RenderingError.require(isGroup, .parameters)
-        try requireWriting()
-        let grant = try await memory.reserve(bytesPerGroup)
+        try ending.requireWriting()
+        let (views, grant) = try await converted(frames, within: remaining)
         defer { extendLifetime(grant) }
-        let views = try await frames.concurrentMap { [self] frame async throws(RenderingError) in try await coded(frame, holding: grant) }
-        try requireWriting()
-        levels = views.compactMap(\.levels).reduce(levels) { brightest, levels in pointwiseMax(brightest ?? levels, levels) }
+        try ending.requireWriting()
         try await answering { try await pictures.append(views, at: frames[0].timeline.shown(frames[0].index)) }
+        levels = views.compactMap(\.levels).reduce(levels) { brightest, levels in pointwiseMax(brightest ?? levels, levels) }
     }
 
-    private nonisolated func coded(_ frame: ImageFrame, holding grant: Reservation) async throws(RenderingError) -> CodedView {
+    private func converted(_ frames: [ImageFrame], within remaining: Int) async throws(RenderingError) -> ([CodedView], Reservation) {
+        func group(charging bytes: Int) async throws(RenderingError) -> ([CodedView], Reservation) {
+            let grant = try await memory.reserve(bytes)
+            try ending.requireWriting()
+            let views = try await frames.concurrentMap { [self] frame async throws(RenderingError) in try await coded(frame, within: bytes / frames.count, holding: grant) }
+            return (views, grant)
+        }
+        do throws(RenderingError) { return try await group(charging: bytesPerGroup) } catch .unmet(.capacity(let required, let allowed))
+            where allowed == bytesPerGroup / frames.count && required > allowed
+        {
+            let bytes = Int(clamping: Int128(required) * Int128(frames.count))
+            try RenderingError.require(bytes <= remaining, .capacity(bytes, limit: remaining))
+            return try await group(charging: bytes)
+        }
+    }
+
+    private nonisolated func coded(_ frame: ImageFrame, within bytes: Int, holding grant: Reservation) async throws(RenderingError) -> CodedView {
         let picture = try queue.picture(rendered: frame.texture).image()
         let mapped = try format.encoding.highlights.map { mapping throws(RenderingError) in try queue.colorContract.mapHighlights(picture, using: mapping) } ?? picture
         let area = CGRect(origin: .zero, size: CGSize(format.size))
@@ -118,15 +125,20 @@ private actor ClipWriter {
             defer { extendLifetime(grant) }
             return try RenderingError.bridging(as: RenderingError.renderFailed) {
                 var buffer = try pool.makeMutablePixelBuffer()
+                let actual = Int(clamping: buffer.planeProperties.byteCount)
+                try RenderingError.require(actual <= bytes, .capacity(actual, limit: bytes))
                 buffer.attachments.removeAll()
                 buffer.attachments.update(from: format.tags)
                 let levels = try buffer.withUnsafeBuffer { pixels -> SIMD2<Float>? in
                     let destination = CIRenderDestination(pixelBuffer: pixels)
                     (destination.isFlipped, destination.alphaMode, destination.isDithered) = (true, alpha, !format.encoding.codec.isDeep)
                     _ = try context.startTask(toRender: image, from: area, to: destination, at: .zero).waitUntilCompleted()
-                    let measured = format.range.isMeasured ? context.calculateHDRStats(for: CIImage(cvPixelBuffer: pixels)) : nil
-                    try RenderingError.require(measured != nil || !format.range.isMeasured, .renderFailed(nil))
-                    return measured.map { picture in SIMD2(picture.contentHeadroom, picture.contentAverageLightLevel) * referenceWhite }
+                    return try (format.range.isMeasured ? pixels : nil).map { pixels throws(RenderingError) in
+                        context.calculateHDRStats(for: pixels)
+                        let picture = CIImage(cvPixelBuffer: pixels)
+                        try RenderingError.require(picture.contentHeadroom >= 1, .renderFailed(nil))
+                        return SIMD2(picture.contentHeadroom, picture.contentAverageLightLevel) * referenceWhite
+                    }
                 }
                 return CodedView(eye: frame.eye, pixels: CVReadOnlyPixelBuffer(buffer), levels: levels)
             }
@@ -136,54 +148,57 @@ private actor ClipWriter {
     func play() async {
         do throws(RenderingError) {
             try await answering {
-                while let sample = try await sound?.samples.next() { try await sound?.receiver.append(sample) }
+                while let sample = try await sound?.samples.next() {
+                    try ending.requireWriting()
+                    try await sound?.receiver.append(sample)
+                }
+                try ending.requireWriting()
                 sound?.receiver.finish()
             }
-        } catch { await stop(for: error) }
+        } catch { ending.resolve(with: .failure(error)) }
     }
 
     private func answering(_ body: () async throws(any Error) -> Void) async throws(RenderingError) {
-        do { try await body() } catch { throw failure ?? (Task.isCancelled ? .cancelled : error as? RenderingError ?? .unwritten(error as NSError)) }
-        try requireWriting()
+        do { try await body() } catch {
+            try ending.requireWriting()
+            throw error as? RenderingError ?? .unwritten(error as NSError)
+        }
+        try ending.requireWriting()
     }
 
     // --- [ENDING]
 
-    func close(after drawn: Result<Void, RenderingError>) async {
+    func close(after drawn: Result<Void, RenderingError>) {
         switch drawn {
-        case .success: pictures.finish()
-        case .failure(let error): await stop(for: error)
+        case .success where !ending.isResolved: pictures.finish()
+        case .success: ()
+        case .failure(let error): ending.resolve(with: .failure(error))
         }
     }
 
-    func stopWhenCancelled() async {
-        _ = await Deferred<Void, Never>().outcome()
-        await stop(for: .cancelled)
-    }
-
-    private func stop(for reason: RenderingError) async {
-        failure = failure ?? reason
-        switch phase {
-        case .writing:
-            phase = .stopped
-            writer.cancelWriting()
+    func watch() async {
+        switch await ending.outcome() {
+        case .success?: ()
+        case .failure?, nil:
+            ending.resolve(with: .failure(.cancelled))
+            let active = finishing ? nil : writer
+            active?.cancelWriting()
             await sound?.samples.cancel()
-        case .finishing, .stopped: ()
         }
     }
 
     func finish(at end: CMTime) async throws(RenderingError) {
-        try failure?.raise()
-        phase = .finishing
+        try ending.requireWriting()
+        finishing = true
         writer.endSession(atSourceTime: end)
         await writer.finishWriting()
-        try requireWriting()
+        try ending.requireWriting()
         try RenderingError.require(writer.status == .completed, .unwritten(writer.error as NSError?))
         switch try format.range.isMeasured ? format.range.content(by: levels) : nil {
         case let content?: try await describe(content)
         case nil: ()
         }
-        try requireWriting()
+        try ending.requireWriting()
     }
 
     private func describe(_ content: Data) async throws(RenderingError) {
@@ -201,10 +216,12 @@ private actor ClipWriter {
                 }
             }
             try movie.writeHeader(to: url, fileType: type, options: .addMovieHeaderToDestination)
-            let written = try await AVURLAsset(url: url).loadTracks(withMediaType: .video).async.map { track in try await track.load(.formatDescriptions) }
-            return try await written.allSatisfy { descriptions in
-                descriptions.allSatisfy { description in description.extensions[.contentLightLevelInfo]?.propertyListRepresentation as? Data == content }
+            let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+            let kept = try await tracks.async.allSatisfy { track in
+                let descriptions = try await track.load(.formatDescriptions)
+                return !descriptions.isEmpty && descriptions.allSatisfy { description in description.extensions[.contentLightLevelInfo]?.propertyListRepresentation as? Data == content }
             }
+            return !tracks.isEmpty && kept
         }
         try RenderingError.require(isKept, .unfit, at: "range", stating: "This file keeps no statement of its light")
     }
@@ -244,16 +261,22 @@ extension ImagingQueue {
         try await ProcessInfo.processInfo.withActivity(options: .userInitiated, reason: url.lastPathComponent) { () async throws(RenderingError) in
             try await writeFile(at: url) { file async throws(RenderingError) in
                 let writer = try await ClipWriter(format, to: file, over: timeline, sounds: sounds, by: self, within: memory)
-                async let _: Void = writer.stopWhenCancelled()
-                async let played: Void = writer.play()
-                let drawn = await Result { () async throws(RenderingError) in
-                    try await write(timeline, width: width, height: height, eyes: encoding.eyes, converting: writer.bytesPerGroup, within: memory, pace: pace, progress: progress, draw: draw) {
-                        frames async throws(RenderingError) in try await writer.append(frames)
+                async let watching: Void = writer.watch()
+                let result = await Result { () async throws(RenderingError) in
+                    async let played: Void = writer.play()
+                    let drawn = await Result { () async throws(RenderingError) in
+                        try await write(
+                            timeline, width: width, height: height, eyes: encoding.eyes, converting: writer.bytesPerGroup, within: memory, pace: pace, progress: progress, ending: writer.ending,
+                            draw: draw
+                        ) { frames, remaining async throws(RenderingError) in try await writer.append(frames, within: remaining) }
                     }
+                    await writer.close(after: drawn)
+                    await played
+                    try await writer.finish(at: timeline.shown(timeline.count))
                 }
-                await writer.close(after: drawn)
-                await played
-                try await writer.finish(at: timeline.shown(timeline.count))
+                writer.ending.resolve(with: result)
+                await watching
+                try writer.ending.requireWriting()
             }
         }
     }

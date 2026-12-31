@@ -167,9 +167,9 @@ static_assert(sizeof(imaging_correlation_filter) == 16U && sizeof(imaging_correl
 typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_role : uint32_t { imaging_correlation_role_picture, imaging_correlation_role_answer } imaging_correlation_role;
 
 typedef struct imaging_correlation {
-    const imaging_correlation_filter* _Nonnull filters;
+    const imaging_correlation_filter* _Nonnull COUNTED_BY(filter_count) filters;
     size_t filter_count PARAMETER(parameter_unit_one, 1, imaging_convolution_tap_limit, "Filters in the list");
-    const float* _Nonnull weights MEANING("Taps row by row, filter after filter");
+    const float* _Nonnull COUNTED_BY(weight_count) weights MEANING("Taps row by row, filter after filter");
     size_t weight_count;
     imaging_correlation_joining joining;
     float gain PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Factor on the answer") USUAL(0.0F, 1.0F);
@@ -200,17 +200,14 @@ static_assert(sizeof(imaging_detail) == 20U && alignof(imaging_detail) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_convolution_plan(
-    const imaging_convolution* _Nonnull convolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_convolution_plan(const imaging_convolution* _Nonnull convolution, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] size_t imaging_deconvolution_plan(
-    const imaging_deconvolution* _Nonnull deconvolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_deconvolution_plan(const imaging_deconvolution* _Nonnull deconvolution, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that weigh the neighbors of each pixel by the taps of filters. A lone filter whose rows are multiples of one row runs along rows, then along columns") size_t
-imaging_correlation_plan(const imaging_correlation* _Nonnull correlation, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_correlation_plan(const imaging_correlation* _Nonnull correlation, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that lays what a picture holds beyond its reference over an estimate") size_t imaging_detail_plan(
-    const imaging_detail* _Nonnull detail, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that lays what a picture holds beyond its reference over an estimate") size_t imaging_detail_plan(const imaging_detail* _Nonnull detail, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

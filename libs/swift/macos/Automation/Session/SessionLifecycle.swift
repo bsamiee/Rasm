@@ -39,19 +39,18 @@ extension ApplicationSession {
         ) async throws(AutomationError) -> InstanceState? {
             let end = expiry.map { limit in min(settlement, clock.now.advanced(by: ContinuousClock.now.duration(to: limit))) } ?? settlement
             let settled = await Task.withDeadline(at: end, clock: clock) {
-                await messages.reductions((state: InstanceState?.none, prompted: false)) { watch, message in (message.state, watch.prompted || message.event?.change.prompting != nil) }.first {
-                    watch in
-                    switch (watch.state, self) {
-                    case (.exited(let termination), _): !termination.reportPending
-                    case (.failed, .forcing): false
-                    case (.failed, _): true
-                    case (.running(let activity), .asking), (.running(let activity), .saving), (.running(let activity), .discarding): watch.prompted || activity.prompting
-                    case (.running, .forcing), (nil, _): false
+                await messages.reductions((state: InstanceState?.none, prompted: false)) { watch, message in (message.state ?? watch.state, watch.prompted || message.event?.change.prompting != nil) }
+                    .first { watch in
+                        switch watch.state {
+                        case .exited(let termination): !termination.reportPending
+                        case .failed: self != .forcing
+                        case .running(let activity): self != .forcing && (watch.prompted || activity.prompting)
+                        case nil: false
+                        }
                     }
-                }
             }
             return switch settled??.state {
-            case .failed(let failure) where self != .forcing: throw failure
+            case .failed(let failure): throw failure
             case let state: state
             }
         }
@@ -124,9 +123,13 @@ extension ApplicationSession {
         return (try hold.value.mapError { $0.adding([hold.released]) }.get(), hold.released)
     }
 
-    private func declaredCommands(for mode: QuitMode, by expiry: ContinuousClock.Instant) async throws(AutomationError) -> [ScriptingDictionary.Command] {
+    @concurrent private nonisolated func declaredCommands(for mode: QuitMode, by expiry: ContinuousClock.Instant) async throws(AutomationError) -> [ScriptingDictionary.Command] {
         try await AutomationError.catching {
-            let installed = try (mode == .forcing ? nil : instance.bundleURL).map { try Installation(at: $0) }
+            let installed: Installation? =
+                switch mode == .forcing ? nil : instance.bundleURL {
+                case let url?: try await Installation.read(at: url)
+                case nil: nil
+                }
             switch installed {
             case let app? where try app.isScriptable:
                 do throws(ApplicationError) { return try await policy.dictionaries.dictionary(of: instance, in: app, by: expiry).commands } catch
@@ -166,8 +169,7 @@ extension ApplicationSession {
             await self.follow(windows: windows, started: started)
         } against: {
             _ = await stop.first { _ in true }
-            await self.stopObserving()
-            return .success(())
+            return await self.stopUnlessReporting()
         }
         await withTaskCancellationShield { await close() }
     }
@@ -177,23 +179,26 @@ extension ApplicationSession {
             let clock = SuspendingClock()
             let process = instance.process
             let exit = Deferred<ProcessExit, Errno>()
-            group.addImmediateTask {
-                switch await Result(catching: process.waitForExit) {
-                case .failure(let error) where !Task.isCancelled && !process.hasExited: self.send(.failure(.system(error)))
-                case let ended: exit.resolve(with: ended)
-                }
-            }
+            group.addImmediateTask { _ = exit.resolve(with: await Result(catching: process.waitForExit)) }
             let lifetime = InstanceState.lifetime(
                 exits: [exit].async.compactMap { await $0.outcome() }, terminated: [instance].async.map { await $0.wait(for: \.isTerminated, equals: true) },
                 reportLookup: { CrashReport.reports(since: process.startDate, limit: 1) { $0.kind == .crash && $0.isWritten(by: process) }.reports.first }, clock: clock,
                 reportBackoff: policy.timing.crashReportBackoff)
-            let observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in
-                instance.application.observe(property) { [channels] _, _ in channels.wake([.update]) }
+            let invalidate = await MainActor.run { [instance, channels] () -> @MainActor @Sendable () -> Void in
+                let observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in
+                    instance.application.observe(property) { _, change in
+                        switch change.kind {
+                        case .setting where !change.isPrior: channels.wake([.update])
+                        default: ()
+                        }
+                    }
+                }
+                return { observations.forEach { $0.invalidate() } }
             }
-            do throws(WindowServerError) { windowNotifications = try connection.notifications(for: windows) } catch { send(.failure(AutomationError(error))) }
+            do throws(WindowServerError) { observation.windows = try connection.notifications(for: windows) } catch { send(.failure(AutomationError(error))) }
             defer {
-                windowNotifications.take()?.cancel()
-                observations.forEach { $0.invalidate() }
+                observation.windows.take()?.cancel()
+                await invalidate()
                 group.cancelAll()
             }
             refresh()
@@ -201,7 +206,7 @@ extension ApplicationSession {
             channels.wake([.update])
             let readers: [@Sendable () async -> Void] = [
                 { await self.channels.updates.stream.forEach(resting: self.policy.timing.observationRest, clock: clock, until: { await self.demands() }) { _ in _ = await self.update() } },
-                { [windowNotifications] in
+                { [windowNotifications = observation.windows] in
                     do throws(WindowServerError) { try await windowNotifications?.forEach { notice in await self.note(notice) } } catch { await self.send(.failure(AutomationError(error))) }
                 }, { await self.channels.windowUpdates.stream.forEach { _ in await self.refresh() } }, started
             ]
@@ -209,20 +214,23 @@ extension ApplicationSession {
             await lifetime.prefix(while: { _ in !Task.isCancelled }).forEach { next in
                 stopObserving()
                 group.cancelAll()
+                report(next.failed)
                 publish(next)
             }
         }
     }
 
-    private func demands() -> AsyncStream<Void> { channels.demanded.stream(initial: steps > 0 || quitSent ? [()] : []) }
+    private func demands() -> AsyncStream<Void> { channels.demanded.stream(initial: steps > 0 || quitSent ? [()] : [], bufferingPolicy: .bufferingNewest(1)) }
+
+    private func stopUnlessReporting() -> Result<Void, Never>? { state.exited?.reportPending == true ? nil : .success(stopObserving()) }
 
     private func stopObserving() {
         closed = true
         sampling?.task.cancel()
         let announcements = channels.finish()
-        let held = [observer.take()?.success].compactMap(\.self)
+        let held = [observation.subscriptions.take()?.success].compactMap(\.self)
         held.forEach { $0.observer.invalidate() }
-        retired += held
+        observation.retired += held
         announcements.forEach(emit)
     }
 
@@ -230,7 +238,7 @@ extension ApplicationSession {
         _ = await channels.stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
         channels.stepped.finish()
         arrangement = ArrangementState()
-        await Subscriptions.retire(exchange(&retired, with: [])).forEach { failure in send(.failure(failure)) }
+        await Subscriptions.retire(exchange(&observation.retired, with: [])).forEach { failure in send(.failure(failure)) }
         await sampling?.task.value
         defer { channels.live.finish() }
         switch state.exited {
@@ -243,10 +251,10 @@ extension ApplicationSession {
 
     // --- [OBSERVATION]
 
-    var tracking: ObservationMode { steps > 0 ? .active : mode }
+    var tracking: ObservationMode { steps > 0 ? .active : observation.mode }
 
     func watch(_ next: ObservationMode) async {
-        mode = closed ? mode : next
+        observation.mode = closed ? observation.mode : next
         await register()
         switch tracking {
         case .passive: await relinquish()
@@ -258,62 +266,61 @@ extension ApplicationSession {
         do throws(AutomationError) {
             try await registering.withLock { () async throws(AutomationError) in
                 try requireOpen()
-                let launched = !registrationReady && instance.isFinishedLaunching
-                switch (registrationReady, instance.isFinishedLaunching) {
-                case (false, true): restartCapabilities()
-                default: ()
-                }
-                await readCapabilities(launched: launched)
+                let launched = !observation.registrationReady && instance.isFinishedLaunching
+                await readCapabilities(launchAttributes: launched ? restartCapabilities() : [])
                 try requireOpen()
                 let asked = accessibility.currentInstant()
-                let previous = observer?.success
-                let held = previous.flatMap { $0.ended.isResolved ? nil : $0 }
+                let previous = observation.subscriptions?.success
+                let held = previous.flatMap { $0.observer.ending == nil ? $0 : nil }
                 var session: Subscriptions =
                     switch held {
                     case let held?: held
                     case nil: try await subscribe(startingAt: asked)
                     }
                 let displaced = held == nil ? (closed ? session : previous) : nil
-                observer = closed ? observer : .success(session)
+                observation.subscriptions = closed ? observation.subscriptions : .success(session)
                 await Subscriptions.retire([displaced].compactMap(\.self)).forEach { failure in send(.failure(failure)) }
                 try requireOpen()
-                let wanted = sessionNotifications.filter { name in
+                let wanted =
                     switch tracking {
-                    case .active: name != .eventProcessed || receiptSupport == .success(true)
-                    case .passive: passiveSessionNotifications.contains(name) || name == .uiElementDestroyed
+                    case .active where observation.receiptSupport == .success(true): sessionNotifications
+                    case .active: sessionNotifications.filter { $0 != .eventProcessed }
+                    case .passive: sessionNotifications.filter { passiveSessionNotifications.contains($0) || $0 == .uiElementDestroyed }
                     }
-                }
                 let failures = await session.update(wanted, retryUnsupported: launched, startingAt: held == nil ? asked : nil)
-                let isCurrent = !closed && observer?.success?.observer === session.observer
-                observer = isCurrent ? .success(session) : observer
+                let isCurrent = !closed && observation.subscriptions?.success?.observer === session.observer
+                observation.subscriptions = isCurrent ? .success(session) : observation.subscriptions
                 try requireOpen()
-                registrationReady = registrationReady || (isCurrent && launched && !session.ended.isResolved)
-                failures.filter { _ in isCurrent }.forEach { failure in report(AutomationError(failure)) }
+                observation.registrationReady = observation.registrationReady || (isCurrent && launched && session.observer.ending == nil)
+                (isCurrent ? failures : []).forEach { failure in report(AutomationError(failure)) }
             }
         } catch {
             let failure = closed || Task.isCancelled || error == .system(.noSuchProcess) ? nil : error
-            observer = failure.map(Result.failure) ?? observer
+            let previous = failure.flatMap { _ in observation.subscriptions?.success }
+            observation.subscriptions = failure.map(Result.failure) ?? observation.subscriptions
             report(failure)
+            await Subscriptions.retire([previous].compactMap(\.self)).forEach { failure in send(.failure(failure)) }
         }
     }
 
     private func subscribe(startingAt asked: ContinuousClock.Instant) async throws(AutomationError) -> Subscriptions {
         try await AutomationError.catching {
-            try await Subscriptions(accessibility.worker(for: instance.process), of: instance.process, on: applicationElement, startingAt: asked, ending: { [channels] in channels.wake([.update]) }) {
+            try await Subscriptions(accessibility, of: instance.process, on: applicationElement, startingAt: asked, ending: { [channels] in channels.wake([.update]) }) {
                 [channels, accessibility] notice in channels.receive(notice, at: accessibility.currentInstant())
             }
         }
     }
 
-    private func restartCapabilities() {
+    private func restartCapabilities() -> [NSAccessibility.Attribute] {
         accessibility.resetCircuit(for: instance.process)
-        receiptSupport = nil
+        observation.receiptSupport = nil
         AccessibilitySwitch.Kind.allCases.forEach { switches[$0]?.launched() }
+        return [.preferredLanguage]
     }
 
-    private func readCapabilities(launched: Bool) async {
-        let wantsReceipts = tracking == .active && receiptSupport?.success == nil
-        let requested: [NSAccessibility.Attribute] = (launched ? [.preferredLanguage] : []) + (wantsReceipts ? [.supportsEventProcessedNotification] : [])
+    private func readCapabilities(launchAttributes: [NSAccessibility.Attribute]) async {
+        let wantsReceipts = tracking == .active && observation.receiptSupport?.success == nil
+        let requested = launchAttributes + (wantsReceipts ? [.supportsEventProcessedNotification] : [])
         let asked = accessibility.currentInstant()
         let answer: Result<AXUIElement.Attributes, AccessibilityError>? =
             requested.isEmpty
@@ -322,7 +329,7 @@ extension ApplicationSession {
         let accepted = AutomationError.failure { () throws(AutomationError) in try requireOpen(since: asked) } == nil ? answer : nil
         language = accepted?.success?.values.text(.preferredLanguage).map { Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: $0)) } ?? language
         let support = accepted?.flatMap { read in Result { () throws(AccessibilityError) in try EventReceipt.supported(read[.supportsEventProcessedNotification]?.observation ?? .missing) } }
-        receiptSupport = wantsReceipts && tracking == .active ? support ?? receiptSupport : receiptSupport
+        observation.receiptSupport = wantsReceipts && tracking == .active ? support ?? observation.receiptSupport : observation.receiptSupport
         report(accepted?.failure.flatMap { failure in failure.isAbsent ? nil : AutomationError(failure) })
     }
 
@@ -375,7 +382,7 @@ extension ApplicationSession {
             let shown = windows(listed, blocking: blocking)
             let after = shown.keyed(by: \.number)
             let numbers = Set(after.keys)
-            do throws(WindowServerError) { try windowNotifications?.watch(numbers) } catch { send(.failure(AutomationError(error))) }
+            do throws(WindowServerError) { try observation.windows?.watch(numbers) } catch { send(.failure(AutomationError(error))) }
             let created = numbers.subtracting(before.keys)
             let destroyed = Set(before.keys).subtracting(numbers)
             let turned: [InstanceState.Window] = shown.filter { row in before[row.number].map { held in held.onScreen != row.onScreen && (row.spaces.isEmpty || held.hidden != row.hidden) } == true }
@@ -395,7 +402,7 @@ extension ApplicationSession {
             }
             reconciliation.stepWindows.formUnion(steps > 0 ? appeared : [])
             let covering: Set<CGWindowID> =
-                switch mode {
+                switch observation.mode {
                 case .active where ordered || !appeared.isEmpty:
                     try AutomationError.catching { try ProcessSerial.frontProcess() }.map { front in
                         let stack = desktop.filter { row in row.onScreen && !row.desktop && row.layer == CGWindowLevelForKey(.normalWindow) }
@@ -405,7 +412,7 @@ extension ApplicationSession {
                 }
             let isCovering = !covering.isSubset(of: reconciliation.lowered) && covering.isDisjoint(with: reconciliation.stepWindows)
             reconciliation.lowered = isCovering ? covering : reconciliation.lowered.intersection(covering)
-            _ = isCovering && instance.application.unhide()
+            _ = isCovering && instance.isAlive && instance.application.unhide()
         } catch { report(closed || Task.isCancelled ? nil : error) }
     }
 
@@ -430,21 +437,21 @@ extension ApplicationSession {
         return isAccepted
     }
 
-    func update(reconciling: Bool = true) async -> InstanceState {
+    func update(reconciling requested: Bool = true) async -> InstanceState {
         do throws(AutomationError) {
-            return if !reconciling { await updateActivity(reconciling: false) } else {
+            return if requested {
                 try await updating.withLock { () async throws(AutomationError) in
                     try requireOpen()
-                    self.reconciling += 1
+                    reconciling += 1
                     channels.wake([.interruption])
                     defer {
-                        self.reconciling -= 1
+                        reconciling -= 1
                         channels.absorbing.yield(absorbed)
                     }
                     collectNotifications()
                     return await updateActivity(reconciling: true)
                 }
-            }
+            } else { await updateActivity(reconciling: false) }
         } catch { return state }
     }
 
@@ -476,11 +483,8 @@ extension ApplicationSession {
         let pending = reconciliation.deferredNotifications
         let isIdle = instance.activationPolicy == .prohibited && pending.isEmpty
         reconciliation.windowsChanged = reconciliation.windowsChanged && !(reconciling && isIdle)
-        do throws(AutomationError) {
-            let left = reconciling && !isIdle ? try await reconcile(pending) : pending
-            reconciliation.deferredNotifications = left
-            channels.wake(reconciling && !left.isEmpty ? [.update] : [])
-        } catch where error.isUnanswered { try requireOpen() }
+        do throws(AutomationError) { reconciliation.deferredNotifications = reconciling && !isIdle ? try await reconcile(pending) : pending } catch where error.isUnanswered { try requireOpen() }
+        channels.wake(reconciling && !reconciliation.deferredNotifications.isEmpty ? [.update] : [])
         await demandAssistance()
         try requireOpen()
         return try activity(pending: pendingInputAge(), thread: thread)
@@ -498,7 +502,7 @@ extension ApplicationSession {
             }
         emit(change)
         send(.state(next))
-        let stalls = mode == .active && sampling == nil && previous.running?.status.unresponsive == nil && next.running?.status.unresponsive != nil
+        let stalls = observation.mode == .active && sampling == nil && previous.running?.status.unresponsive == nil && next.running?.status.unresponsive != nil
         sampling = stalls ? (accessibility.currentInstant(), Task { await sampleStall() }) : sampling
     }
 
@@ -572,9 +576,11 @@ extension RunningApplication {
                 }
             case .success?: nil
             case .failure(let error)? where mode == .asking && error.permitsTermination:
-                AutomationError.failure { () throws(AutomationError) in
-                    try requireTime()
-                    try AutomationError.require(isAlive && application.terminate(), error)
+                await MainActor.run {
+                    AutomationError.failure { () throws(AutomationError) in
+                        try requireTime()
+                        try AutomationError.require(isAlive && application.terminate(), error)
+                    }
                 }
             case .failure(let error)?: error
             }

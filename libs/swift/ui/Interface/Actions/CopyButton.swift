@@ -33,11 +33,15 @@ public struct CopyButton: View {
             Label {
                 title
             } icon: {
-                SystemSymbol(copied == nil ? symbols.copy : symbols.copied).resolved.image
+                SystemSymbol(copied == nil ? symbols.copy : symbols.copied).resolved.image.accessibilityHidden(true)
             }
         }.help(title).accessibilityValue(Text(.copied), isEnabled: copied != nil).task(id: copied) { [shown = copied] in
-            try? await clock.sleep(for: shown == nil ? .zero : feedbackDuration)
-            copied = copied == shown ? nil : copied
+            switch shown {
+            case let shown?:
+                try? await clock.sleep(for: feedbackDuration)
+                copied = !Task.isCancelled && copied == shown ? nil : copied
+            case nil: ()
+            }
         }.onDisappear { copied = nil }
     }
 }

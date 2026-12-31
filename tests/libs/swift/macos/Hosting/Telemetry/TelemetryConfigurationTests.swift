@@ -99,6 +99,7 @@ struct TelemetryConfigurationTests {
     @Test func lendsItsPreferencesToTheExportersUnderTheEnvironmentAndTakesThemBack() async {
         await #expect(processExitsWith: .success) {
             let keys = ["OTEL_ABSENT", "OTEL_STATED", "OTEL_EMPTY"]
+            unsafe unsetenv("OTEL_ABSENT")
             unsafe setenv("OTEL_STATED", "environment", 1)
             unsafe setenv("OTEL_EMPTY", "", 1)
             let preferences = Dictionary(uniqueKeysWithValues: keys.map { key in (AbsoluteConfigKey([key]), ConfigValue(.string("preference"), isSecret: false)) })
@@ -106,6 +107,12 @@ struct TelemetryConfigurationTests {
             func read() -> [String?] { keys.map { key in ProcessInfo.processInfo.environment[key] } }
             let lent = settings.lending(read)
             expectNoDifference(lent, ["preference", "environment", ""])
+            expectNoDifference(read(), [nil, "environment", ""])
+            let refused = settings.lending { () -> Result<Void, Refusal> in
+                expectNoDifference(read(), ["preference", "environment", ""])
+                return .failure(Refusal("factory"))
+            }
+            #expect(throws: Refusal("factory")) { try refused.get() }
             expectNoDifference(read(), [nil, "environment", ""])
         }
     }

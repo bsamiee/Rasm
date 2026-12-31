@@ -1,10 +1,11 @@
+internal import Concurrency
 internal import Encoding
 internal import Foundation
 internal import VisionRecognition
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DomainError enum DarwinExportsError: RepresentativeError {
+@DomainError enum DarwinExportsError: CancellableError, RepresentativeError {
     case malformed(DecodingError)
     case unsupported([String])
     case cancelled

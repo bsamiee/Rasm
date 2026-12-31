@@ -29,8 +29,8 @@ extension NSHostingView {
     func update<Hosted: View>(_ content: Hosted, environment: EnvironmentValues, transaction: Transaction) where Content == HostedContent<Hosted> {
         rootView.update(content, environment: environment, transaction: transaction)
         switch transaction.animation {
-        case .some: layoutSubtreeIfNeeded()
-        case nil: ()
+        case .some where !transaction.disablesAnimations: layoutSubtreeIfNeeded()
+        case .some, nil: ()
         }
     }
 }

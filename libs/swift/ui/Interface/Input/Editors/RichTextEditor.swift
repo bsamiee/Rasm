@@ -23,23 +23,16 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
     public var symbolName: String { traits.symbolName }
     public var label: LocalizedStringResource { traits.label }
 
-    var shortcut: KeyboardShortcut? {
-        switch self {
-        case .bold: KeyboardShortcut("b")
-        case .italic: KeyboardShortcut("i")
-        case .underline: KeyboardShortcut("u")
-        case .strikethrough, .inlineCode, .clearFormatting: nil
-        }
-    }
+    var shortcut: KeyboardShortcut? { traits.shortcut }
 
-    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, mark: Mark) {
+    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, shortcut: KeyboardShortcut?, mark: Mark) {
         switch self {
-        case .bold: ("bold", LocalizedStringResource.bold, .intent(.stronglyEmphasized))
-        case .italic: ("italic", LocalizedStringResource.italic, .intent(.emphasized))
-        case .underline: ("underline", LocalizedStringResource.underline, .line(\.underlineStyle, native: \.appKit.underlineStyle))
-        case .strikethrough: ("strikethrough", LocalizedStringResource.strikethrough, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
-        case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource.inlineCode, .intent(.code))
-        case .clearFormatting: ("eraser", LocalizedStringResource.clearFormatting, .clear)
+        case .bold: ("bold", .bold, KeyboardShortcut("b"), .intent(.stronglyEmphasized))
+        case .italic: ("italic", .italic, KeyboardShortcut("i"), .intent(.emphasized))
+        case .underline: ("underline", .underline, KeyboardShortcut("u"), .line(\.underlineStyle, native: \.appKit.underlineStyle))
+        case .strikethrough: ("strikethrough", .strikethrough, nil, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
+        case .inlineCode: ("chevron.left.forwardslash.chevron.right", .inlineCode, nil, .intent(.code))
+        case .clearFormatting: ("eraser", .clearFormatting, nil, .clear)
         }
     }
 }
@@ -69,7 +62,7 @@ public struct RichTextEditor: View {
         self.selection = selection
         self.prompt = prompt
         self.formattingBar = formattingBar
-        self.commands = commands
+        self.commands = Array(commands.uniqued())
     }
 
     private var limits: (least: CGFloat, most: CGFloat?) {
@@ -85,13 +78,13 @@ public struct RichTextEditor: View {
 
             TextEditor(text: text, selection: selection ?? $localSelection).attributedTextFormattingDefinition(RichTextFormatting(commands: commands)).scrollContentBackground(.hidden).font(
                 theme.typography.body
-            ).focused($isEditorFocused).onFieldKey(Set(commands.compactMap(\.shortcut?.key))) { press in
-                press.phase == .down && press.heldModifiers == .command && commands.first { command in command.shortcut?.key == press.key }.map(apply) != nil
+            ).focused($isEditorFocused).onFieldKey(formattingBar == .hidden ? Set(commands.compactMap(\.shortcut?.key)) : [], phases: .down) { press in
+                isEditorFocused && press.heldModifiers == .command && commands.first { command in command.shortcut?.key == press.key }.map(apply) != nil
             }.frame(minHeight: limits.least, maxHeight: limits.most).overlay(alignment: .topLeading) {
                 (text.wrappedValue.characters.isEmpty ? prompt : nil).map { prompt in
                     prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true)
                 }
-            }.fieldFrame().accessibilityLabel(Text(title))
+            }.fieldFrame().accessibilityLabel(Text(title)).accessibilityHint((text.wrappedValue.characters.isEmpty ? prompt : nil) ?? Text(verbatim: ""))
         }.windowFocusScope()
     }
 
@@ -103,12 +96,11 @@ public struct RichTextEditor: View {
         formatted.apply(command, in: &selected)
         text.wrappedValue = formatted
         let accepted = text.wrappedValue
-        selection.wrappedValue =
-            switch accepted {
-            case formatted: selected
-            case original: selection.wrappedValue
-            default: selected.caret(from: formatted, in: accepted)
-            }
+        switch accepted {
+        case formatted where accepted.utf8.elementsEqual(formatted.utf8): selection.wrappedValue = selected
+        case original where accepted.utf8.elementsEqual(original.utf8): ()
+        default: selection.wrappedValue = selected.caret(from: formatted, in: accepted)
+        }
     }
 }
 
@@ -121,33 +113,32 @@ struct RichTextCommandBar: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
+    @Environment(\.editorBehavior.commandBarSurface) private var surface
 
     @FocusState private var focused: RichTextCommand?
 
     var body: some View {
-        switch visibility {
-        case .automatic, .visible: bar
-        case .hidden: EmptyView()
-        }
+        let shown = visibility == .visible || visibility == .automatic && (isEditorFocused || focused != nil)
+        return shown && !commands.isEmpty ? bar : nil
     }
 
     private var bar: some View {
         let shape = theme.surfaceShape(.control)
         let active = active()
         return HStack(spacing: theme.spacing.xxs) {
-            ForEach(Array(commands.uniqued()), id: \.self) { command in
+            ForEach(commands, id: \.self) { command in
                 let isActive = active.contains(command)
                 Button {
                     apply(command)
                 } label: {
                     Image(systemName: command.symbolName).font(theme.typography.callout).foregroundStyle(theme.colors[isActive ? .accent : .primary]).frame(
-                        width: metrics.commandButtonWidth, height: metrics.commandButtonHeight
-                    ).surface(isActive ? .wash(.selected) : .opaque(.canvas), in: shape)
+                        minWidth: metrics.commandButtonWidth, minHeight: metrics.commandButtonHeight
+                    ).contentShape(.rect).surface(isActive ? .wash(.selected) : nil, in: shape).accessibilityHidden(true)
                 }.buttonStyle(.plain).focused($focused, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focused == command).accessibilityLabel(Text(command.label))
                     .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(isEditorFocused || focused != nil ? command.shortcut : nil)
             }
             Spacer(minLength: 0)
-        }.padding(theme.spacing.xxs).surface(.control(), in: shape).padding(.bottom, theme.spacing.xs)
+        }.padding(theme.spacing.xxs).surface(surface, in: shape).padding(.bottom, theme.spacing.xs)
     }
 }
 
@@ -163,10 +154,10 @@ public struct RichTextFormatting: AttributedTextFormattingDefinition, Sendable {
     public init(commands: some Sequence<RichTextCommand> = RichTextCommand.allCases) { self.commands = Set(commands) }
 
     private var emphasis: InlinePresentationIntent {
-        commands.reduce(into: []) { allowed, command in
+        commands.reduce([]) { allowed, command in
             switch command.traits.mark {
-            case .intent(let intent): allowed.formUnion(intent)
-            case .line, .clear: break
+            case .intent(let intent): allowed.union(intent)
+            case .line, .clear: allowed
             }
         }
     }
@@ -193,7 +184,7 @@ extension AttributedTextSelection {
             RichTextCommand.allCases.filter { command in
                 switch command.traits.mark {
                 case .intent(let intent): runs.allSatisfy { run in run.inlinePresentationIntent?.contains(intent) ?? false }
-                case .line(let line, _): runs.allSatisfy { run in run[keyPath: line] != nil }
+                case .line(let line, let native): runs.allSatisfy { run in run[keyPath: line] != nil || run[keyPath: native]?.isEmpty == false }
                 case .clear: false
                 }
             })
@@ -219,6 +210,7 @@ extension AttributedString {
                 let current = attributes.inlinePresentationIntent ?? []
                 attributes.inlinePresentationIntent = isOn ? current.union(intent) : current.subtracting(intent)
                 attributes.swiftUI.font = nil
+                attributes[NativeFont<String>.self] = nil
             case .line(let line, let native):
                 attributes[keyPath: line] = isOn ? .single : nil
                 attributes[keyPath: native] = nil

@@ -40,7 +40,7 @@ public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, PictureSequence {
     }
 
     private struct Place {
-        let turn: Int
+        let turn: Int128
         let cut: Int
         let offset: Duration
         let isEnd: Bool
@@ -122,14 +122,12 @@ extension ClipEdit {
 
     private func place(at time: Duration) -> Place {
         let (turns, rest) = time.attoseconds.quotientAndRemainder(dividingBy: length.attoseconds)
-        let whole = Int(turns) - (rest < 0 ? 1 : 0)
-        let turn = ending == .hold ? 0 : time.isNear(length * (whole + 1)) ? whole + 1 : whole
-        let base = length * turn
-        let shown = max(time, base)
-        let found = spans.partitioningIndex { span in base + span.upperBound > shown && !shown.isNear(base + span.upperBound) }
+        let turn = ending == .hold ? 0 : turns - (rest < 0 ? 1 : 0)
+        let shown = ending == .hold ? max(time, .zero) : Duration(attoseconds: rest < 0 ? rest + length.attoseconds : rest)
+        let found = spans.partitioningIndex { span in span.upperBound > shown }
         let isEnd = found == spans.count
         let cut = isEnd ? spans.lastIndex { span in !span.isEmpty } ?? 0 : found
-        return Place(turn: turn, cut: cut, offset: isEnd ? spans[cut].upperBound - spans[cut].lowerBound : max(.zero, shown - base - spans[cut].lowerBound), isEnd: isEnd)
+        return Place(turn: turn, cut: cut, offset: min(shown, length) - spans[cut].lowerBound, isEnd: isEnd)
     }
 
     private func requirePlayable() throws(RenderingError) {

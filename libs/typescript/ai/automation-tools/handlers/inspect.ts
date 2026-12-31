@@ -11,9 +11,10 @@ import type { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, type Duration, Effect, HashMap, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
-import type { ApplicationInterface } from '#/application-interface';
+import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { diagnostics } from '#/handlers/diagnostics';
+import { references } from '#/references';
 import { Target } from '#/target';
 import { AutomationTools } from '#/tools';
 
@@ -25,8 +26,7 @@ type Node = ReturnType<InterfaceOutline['find']>[number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sameElements = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
-const sameState = Option.makeEquivalence(Schema.toEquivalence(Instance.State));
+// --- [QUERIES]
 
 const inspectionRoot = (target: ApplicationInterface, address: InspectParameters['in']) => {
     const { cases } = InterfaceQuery.fields.root.schema;
@@ -77,9 +77,13 @@ const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface,
     );
 });
 
-// --- [WAITING]
+// --- [CHANGES]
+
+const sameElements = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
+const sameState = Option.makeEquivalence(Schema.toEquivalence(Instance.State));
 
 const isShown = ({ tree }: InterfaceOutline) => tree.sequence > 0 || InterfaceOutline.contentContainers(tree).length > 0;
+
 const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, bound: Duration.Duration) {
     const client = yield* AutomationClient;
     const { instance } = target.watched;
@@ -100,9 +104,9 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
             ),
         );
     const displaced = client.connections.pipe(
-        Stream.mapEffect(() => target.ensureAttached),
-        Stream.runDrain,
-        Effect.andThen(Effect.never),
+        Stream.filter((connection) => connection !== target.connection),
+        Stream.runHead,
+        Effect.andThen(AutomationError.of({ _tag: 'ended' }, instance)),
     );
     const change = yield* Effect.gen(function* () {
         const empty = { event: Option.none<InstanceEvent>(), changed: false };
@@ -119,6 +123,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
                 Stream.map(() => Option.none<InstanceEvent>()),
             ),
         ).pipe(
+            Stream.tap(() => target.ensureAttached),
             Stream.runForEach((wake) => Ref.update(pending, ({ event, changed }) => ({ event: Option.isSome(wake) && !Option.exists(event, (previous) => previous.sequence > wake.value.sequence) ? wake : event, changed: changed || Option.isNone(wake) })).pipe(Effect.andThen(Queue.offer(wakes, undefined)))),
             Effect.forkScoped({ startImmediately: true }),
         );
@@ -131,6 +136,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
         );
         return yield* Stream.concat(Stream.succeed(Option.none()), changes).pipe(Stream.filterMapEffect(attempt), Stream.runHead);
     }).pipe(Effect.scoped, Effect.raceFirst(displaced), Effect.timeoutOption(bound));
+    yield* target.ensureAttached;
     return yield* Option.match(Option.flatten(change), {
         onSome: Effect.succeed,
         onNone: () =>
@@ -144,6 +150,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
 // --- [SCOPES]
 
 const isClosedOpener = (read: InterfaceOutline, node: Node) => node.live && node.element._tag === 'control' && node.element.opens !== undefined && !read.isOpen(node.element.opens);
+
 const readSubject = Effect.fnUntraced(function* (target: ApplicationInterface, { in: given, from = 0, wait }: TreeParameters) {
     const container = Predicate.isNumber(given) ? yield* target.element(given) : given;
     const before = yield* target.current();
@@ -177,7 +184,7 @@ const readSubject = Effect.fnUntraced(function* (target: ApplicationInterface, {
     return yield* Option.match(cached, { onNone: () => whole, onSome: Effect.succeed });
 });
 
-// --- [RESULTS]
+// --- [TREES]
 
 const remember = Effect.fnUntraced(function* (target: ApplicationInterface, read: InterfaceOutline, nodes: readonly Extract<Node, { readonly live: false }>[]) {
     const refs = yield* target.intern(Array.dedupe(nodes.map(({ element: { locator } }) => locator)));
@@ -227,11 +234,24 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, p
     };
 });
 
+// --- [EXECUTION]
+
 const inspectInterface = Effect.fnUntraced(function* (parameters: InspectParameters): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
     const { current, hostState } = yield* Target;
     const target = yield* current;
     const result = yield* AutomationTools.isSemanticRead(parameters) ? inspectTree(target, parameters) : inspectNative(target, parameters);
-    return { ...result, ...(yield* hostState([target.watched.instance])) };
+    const host = yield* hostState([target.watched.instance]);
+    yield* target.ensureAttached;
+    const answer: Tool.Success<(typeof AutomationTools)['tools']['inspect']> = { ...result, ...host };
+    const refs = [
+        ...[...(answer.tree?.elements ?? []), ...(answer.items ?? [])].flatMap(references.element),
+        ...Array.fromNullishOr(answer.remembered).flatMap((remembered) => Record.values(remembered).flat().map(Struct.get('ref'))),
+        ...Array.fromNullishOr(answer.next?.in),
+        ...Array.fromNullishOr(answer.event).flatMap(references.change),
+        ...(answer.partialCollections ?? []).map(Struct.get('ref')),
+    ];
+    yield* ApplicationInterface.issue(target.watched.instance, refs, { target });
+    return answer;
 }, Effect.scoped);
 
 const inspect = (options: Parameters<typeof diagnostics>[0]) => {

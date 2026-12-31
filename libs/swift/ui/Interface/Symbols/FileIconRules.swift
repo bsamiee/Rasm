@@ -60,14 +60,14 @@ public enum SymbolSource: Equatable, Sendable {
     case contentType(UTType, isExpanded: Bool = false)
 
     var placeholder: Artwork {
-        let expanded: Bool?
         switch self {
-        case .artwork(let artwork): return artwork
-        case .file(let url, _, let isExpanded): expanded = url.hasDirectoryPath ? isExpanded : nil
-        case .contentType(let type, let isExpanded): expanded = type.conforms(to: .directory) ? isExpanded : nil
+        case .artwork(let artwork): artwork
+        case .file(let url, _, let expanded): .symbol(Self.placeholder(directory: url.hasDirectoryPath, expanded: expanded))
+        case .contentType(let type, let expanded): .symbol(Self.placeholder(directory: type.conforms(to: .directory), expanded: expanded))
         }
-        return .symbol(SystemSymbol(expanded.map { $0 ? "folder.fill" : "folder" } ?? "doc"))
     }
+
+    private static func placeholder(directory: Bool, expanded: Bool) -> SystemSymbol { SystemSymbol(directory ? expanded ? "folder.fill" : "folder" : "doc") }
 
     public static func system(_ name: String, variableValue: Double? = nil, fallback: ImageResource? = nil) -> Self {
         .artwork(.symbol(SystemSymbol(name, variableValue: variableValue, fallback: fallback)))
@@ -82,29 +82,34 @@ public enum SymbolSource: Equatable, Sendable {
         case .file(let url, let representation, let isExpanded):
             await [url].withSecurityScope {
                 let type = url.currentContentType()
-                let named = representation == .icon ? rules.artwork(for: type ?? Self.namedType(of: url), named: url.lastPathComponent, isExpanded: isExpanded) : nil
-                let drawn = named == nil ? await Self.thumbnail(of: url, type: type, as: representation, size: size, scale: scale) : nil
+                let fallback = type ?? Self.namedType(of: url)
+                let named = representation == .icon ? rules.artwork(for: fallback, named: url.lastPathComponent, isExpanded: isExpanded) : nil
+                let drawn = named == nil && !Task.isCancelled ? await Self.thumbnail(of: url, type: type, as: representation, size: size, scale: scale) : nil
                 let thumbnail = drawn.map { image in Artwork.image(Image(decorative: image, scale: scale)) }
-                return Task.isCancelled ? nil : named ?? thumbnail ?? .image(Image(nsImage: NSWorkspace.shared.icon(for: type ?? Self.namedType(of: url))))
+                return Task.isCancelled ? nil : named ?? thumbnail ?? .image(Image(nsImage: NSWorkspace.shared.icon(for: fallback)))
             }
         }
     }
 
     private static func namedType(of url: URL) -> UTType { url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item }
 
-    private static func thumbnail(of url: URL, type: UTType?, as representation: Representation, size: CGFloat, scale: CGFloat) async -> CGImage? {
+    @MainActor private static func thumbnail(of url: URL, type: UTType?, as representation: Representation, size: CGFloat, scale: CGFloat) async -> CGImage? {
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: representation == .icon ? .icon : .all)
         request.iconMode = representation == .icon
         request.contentType = type
-        do { return try await drawing(request).value() } catch {
+        let drawn = request.image()
+        do { return try await drawn.value() } catch {
             QLThumbnailGenerator.shared.cancel(request)
+            _ = await drawn.wait()
             return nil
         }
     }
+}
 
-    private static func drawing(_ request: QLThumbnailGenerator.Request) -> Deferred<CGImage?, Never> {
+extension QLThumbnailGenerator.Request {
+    @MainActor fileprivate func image() -> Deferred<CGImage?, Never> {
         let drawn = Deferred<CGImage?, Never>()
-        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in drawn.resolve(representation?.cgImage) }
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: self) { representation, _ in drawn.resolve(representation?.cgImage) }
         return drawn
     }
 }

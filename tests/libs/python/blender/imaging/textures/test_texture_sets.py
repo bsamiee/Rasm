@@ -151,10 +151,13 @@ def test_a_color_is_clear_where_no_other_file_says_how_clear(listing: Listing, t
     [
         ('{"suffix": "color", "channels": ["color.0", "color.1", "color.2", "wear"], "color": true}', 1.0),
         ('{"suffix": "color", "channels": ["color.0", "color.1", "color.2"], "color": true}', 1.0),
+        ('{"suffix": "color", "channels": ["color.9"], "color": true}', 0.25),
+        ('{"suffix": "color", "channels": ["joined_roughness.1"]}', 0.25),
         ('{"suffix": "color", "channels": ["color.10"], "color": true}', 0.25),
+        ('{"suffix": "color", "channels": ["color.x"], "color": true}', 0.25),
         ("rgba", 0.25),
     ],
-    ids=["wear", "nothing", "a lane nobody has", "no layout"],
+    ids=["wear", "unused", "outside color", "outside scalar", "two digits", "nondecimal index", "no layout"],
 )
 def test_a_declared_layout_says_what_a_fourth_channel_holds(listing: Listing, tmp_path: Path, layout: str, opacity: float) -> None:
     """Take alpha for the opacity where the text of a file tells no layout, and keep that text."""
@@ -162,6 +165,52 @@ def test_a_declared_layout_says_what_a_fourth_channel_holds(listing: Listing, tm
     textures = settled(TextureSet.read((path,), listing=listing))
     assert textures.fields == {path: {"material:texture": layout}}
     numpy.testing.assert_allclose(settled(textures.maps(listing=listing))["geometry_opacity"], [[[opacity]]], atol=1e-4)
+
+
+def test_stated_opacity_and_pitch_survive_inferred_alpha_and_an_unknown_size(listing: Listing, tmp_path: Path) -> None:
+    """Keep the stated opacity ahead of the picture's alpha and use the texel pitch when no surface size is available."""
+    fields = {"material:texel": '{"geometry_opacity":[0.625]}', "material:texel-meters": "0.002"}
+    path = _picture(tmp_path / "leaf_color.png", numpy.full((3, 5, 4), (0.5, 0.5, 0.5, 0.25)), fields)
+    textures = settled(TextureSet.read((path,), listing=listing))
+    assert textures.size == pytest.approx((0.01, 0.006))
+    maps = settled(msgspec.structs.replace(textures, size=None).maps(listing=listing))
+    assert (maps.extent, maps.pitch, maps["geometry_opacity"].item()) == ((3, 5), 0.002, 0.625)
+
+
+def test_samples_and_components_override_individual_lanes_of_a_whole_conductor(listing: Listing, tmp_path: Path) -> None:
+    """Take red from the picture, metalness from its component, and green and blue from the stated conductor ahead of the shared color."""
+    fields = {"material:texel": '{"conductor":[0.125,0.25,0.5,0.875]}', "material:components": '{"conductor.0":0.625,"base_metalness.0":0.375}'}
+    file = TextureFile(suffix="metal", channels=("conductor.0", "color.1", "color.2"), depth="uint16")
+    red = numpy.array([0.8, 0.6, 0.4, 0.2], numpy.float32)
+    maps = _maps((_declared(tmp_path, file, (red, 0.4, 0.6), fields),), listing)
+    expected = numpy.stack(numpy.broadcast_arrays(red, 0.25, 0.5, 0.375), axis=-1)
+    numpy.testing.assert_allclose(maps["conductor"], numpy.broadcast_to(expected, (4, 4, 4)), atol=1e-5)
+    numpy.testing.assert_array_equal(maps["base_metalness"], 0.375)
+
+
+def test_shared_color_is_corrected_for_interior_haze_only_on_the_body(listing: Listing, tmp_path: Path) -> None:
+    """Recover the body through a haze that transmits three quarters of red, seven eighths of green and all blue."""
+    fields = {"material:texel": '{"haze":[0,0.5,1,0.5],"haze_within":[0.5]}'}
+    file = TextureFile(suffix="shared", channels=("color.0", "color.1", "color.2"), depth="uint16")
+    maps = _maps((_declared(tmp_path, file, (0.3, 0.525, 0.8), fields),), listing)
+    numpy.testing.assert_allclose(maps["base_color"], [[[0.4, 0.6, 0.8, 1.0]]], atol=2e-5)
+    numpy.testing.assert_allclose(maps["conductor"][..., :3], [[[0.3, 0.525, 0.8]]], atol=1e-5)
+
+
+@pytest.mark.parametrize("fields, luminance", [({}, 203.0), ({"material:emission_luminance": "0"}, 0.0), ({"material:emission_luminance": "42"}, 42.0)], ids=["absent", "zero", "positive"])
+def test_only_missing_luminance_uses_the_default_white(listing: Listing, tmp_path: Path, fields: Mapping[str, str], luminance: float) -> None:
+    """Read zero as an explicit luminance beside a nonzero emission color."""
+    file = TextureFile(suffix="glow", channels=("emission_color.0", "emission_color.1", "emission_color.2"))
+    maps = _maps((_declared(tmp_path, file, (0.2, 0.4, 0.6), fields),), listing)
+    numpy.testing.assert_allclose(maps["emission_color"], [[[0.2, 0.4, 0.6, luminance]]], atol=1e-5)
+
+
+@pytest.mark.parametrize("value", ["dark", "null", "-1", "1e39"], ids=["malformed", "null", "negative", "overflow"])
+def test_malformed_luminance_identifies_the_field(listing: Listing, tmp_path: Path, value: str) -> None:
+    """Report invalid luminance when reading the surface from a recognized picture."""
+    path = _picture(tmp_path / "wall_color.png", numpy.ones((4, 4, 3)), {"material:emission_luminance": value})
+    textures = settled(TextureSet.read((path,), listing=listing))
+    refused(textures.maps(listing=listing), Reason.INVALID, subject="material:emission_luminance", cause=msgspec.DecodeError)
 
 
 @pytest.mark.parametrize("step", [1, -1], ids=["in order", "reversed"])
@@ -240,12 +289,15 @@ def test_a_cut_read_again_holds_what_its_set_states(listing: Listing, tmp_path: 
     assert (again.size, maps.repeats) == (pytest.approx((0.048, 0.048)), (False, False))
 
 
-def test_a_cut_keeps_what_names_alone_told(listing: Listing, tmp_path: Path) -> None:
-    """Hold the clearness of a color and the weight of a sheen no file declares, in the pieces and in their files opened again."""
+@pytest.mark.parametrize("fields", [{}, {"material:texture": '{"suffix":"color","channels":["color.9"]}'}], ids=["absent", "malformed"])
+def test_a_cut_keeps_what_names_alone_told(listing: Listing, tmp_path: Path, fields: Mapping[str, str]) -> None:
+    """Keep inferred alpha and sheen through a cut without replacing the original layout text."""
     lanes = {"leaf_color": (0.5, 0.5, 0.5, 0.25), "leaf_sheen": tuple(1.055 * part ** (1 / 2.4) - 0.055 for part in (0.1, 0.2, 0.4))}
-    paths = [_picture(tmp_path / f"{name}.png", numpy.full((4, 4, len(values)), values)) for name, values in lanes.items()]
+    paths = [_picture(tmp_path / f"{name}.png", numpy.full((4, 4, len(values)), values), fields) for name, values in lanes.items()]
     (part,) = settled(TextureSet.read(paths, listing=listing).bind(lambda whole: whole.cut({tmp_path / "part": Window(0, 0, 2, 2)})))
-    for maps in (settled(part.maps(listing=listing)), _maps(part.files, listing)):
+    for piece in (part, settled(TextureSet.read(part.files, listing=listing))):
+        assert {piece.fields[path].get("material:texture") for path in piece.files} == {fields.get("material:texture")}
+        maps = settled(piece.maps(listing=listing))
         numpy.testing.assert_allclose((*maps["geometry_opacity"][0, 0], *maps["fuzz_color"][0, 0]), (0.25, 0.25, 0.5, 1.0, 0.4), atol=1e-3)
 
 

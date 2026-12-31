@@ -33,7 +33,8 @@ internal import MemberwiseInit
     }
 
     package static func fromLaunchNotification(_ userInfo: [AnyHashable: Any]?) -> Self? {
-        switch (userInfo?["NSApplicationProcessSerialNumberHigh"] as? UInt32, userInfo?["NSApplicationProcessSerialNumberLow"] as? UInt32) {
+        let parts: (UInt32?, UInt32?) = (ServerTransport.integer(userInfo?["NSApplicationProcessSerialNumberHigh"]), ServerTransport.integer(userInfo?["NSApplicationProcessSerialNumberLow"]))
+        return switch parts {
         case (let high?, let low?): Self(ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low))
         case (nil, _), (_, nil): nil
         }
@@ -168,7 +169,7 @@ internal import MemberwiseInit
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InlineArray where Element == UInt8 {
-    fileprivate mutating func store<Value: BitwiseCopyable>(_ value: Value, at offset: Int) {
+    mutating func store<Value: BitwiseCopyable>(_ value: Value, at offset: Int) {
         withUnsafeMutableBytes(of: &self) { buffer in unsafe buffer.storeBytes(of: value, toByteOffset: offset, as: Value.self) }
     }
 }

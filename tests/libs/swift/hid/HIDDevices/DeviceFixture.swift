@@ -40,7 +40,10 @@ func wire(_ text: String, answering request: Data = Data(), length: Int = 0) -> 
     return Data(values) + Data(repeating: 0, count: max(0, length - values.count))
 }
 
-func report(_ text: String, _ type: HIDReportType = .input) -> HIDReport { HIDReport(type: type, id: HIDReportID(rawValue: wire(text)[0]), payload: wire(text).dropFirst()) }
+func report(_ text: String, _ type: HIDReportType = .input) -> HIDReport {
+    let bytes = wire(text)
+    return HIDReport(type: type, id: HIDReportID(rawValue: bytes[0]), payload: bytes.dropFirst())
+}
 
 func hex(_ bytes: Data) -> String { bytes.map { byte in unsafe String(format: "%02X", byte) }.joined(separator: " ") }
 
@@ -113,7 +116,7 @@ struct DeviceFixture: Sendable {
         return try await body()
     }
 
-    func reached(_ delay: Duration) async { _ = await sleeps.first { call in call.input == delay } }
+    func reached(_ delay: Duration, when waiting: () -> Bool = { true }) async { _ = await sleeps.first { call in call.input == delay && waiting() } }
 
     func discovery(onCancel: @escaping @Sendable () -> Void = {}) -> HIDDiscovery { HIDDiscovery(registry: registry, clock: clock, cancel: onCancel) }
 
@@ -265,7 +268,7 @@ extension HIDConnection {
 
 extension HIDConnection.Event {
     var packet: Data? { if case .report(let report, _, _) = input { Data(report.wireBytes) } else { nil } }
-    var notification: HIDPP.Event? { if case .report(_, _, let event) = input { event as? HIDPP.Event } else { nil } }
+    var notification: HIDPP.Event? { if case .report(_, _, let event) = input { event } else { nil } }
 }
 
 extension HIDConnection.Edit {
@@ -279,7 +282,7 @@ extension HIDConnection.Edit {
     @discardableResult func confirmed<Field: HIDConnection.Setting>(_ fields: [Field]..., sourceLocation: SourceLocation = #Testing::sourceLocation) throws -> (prior: Value, now: Value) {
         let (prior, _, writes, stopped, readback) = try #require(attempt, sourceLocation: sourceLocation)
         #expect(stopped == nil, sourceLocation: sourceLocation)
-        #expect(writes.map { write in write.fields.compactMap { field in field as? Field } } == fields, sourceLocation: sourceLocation)
+        #expect(writes.map(\.fields) as? [[Field]] == fields, sourceLocation: sourceLocation)
         return (prior, try readback.get())
     }
 }

@@ -108,8 +108,7 @@ static inline packed_float4x4 imaging_camera_turned(const shading_camera_lens le
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Passes that expose a picture while the camera and what it sees move") size_t imaging_motion_blur_plan(
-    const imaging_motion_blur_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that expose a picture while the camera and what it sees move") size_t imaging_motion_blur_plan(const imaging_motion_blur_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

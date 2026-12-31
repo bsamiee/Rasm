@@ -39,6 +39,7 @@ const usageFields = {
         Schema.Finite,
     ),
 };
+
 const ResourceUsage = Schema.Struct({
     ...usageFields,
     ...Struct.Record(['footprint', 'peakFootprint', 'intervalPeakFootprint', 'resident', 'wired', 'virtual', 'neuralFootprint', 'peakNeuralFootprint', 'intervalPeakNeuralFootprint', 'conclaveFootprint'], Schema.ByteSizeFromNumber),
@@ -47,6 +48,7 @@ const ResourceUsage = Schema.Struct({
     runsReslide: Schema.Boolean,
     ...Struct.Record(['threads', 'runningThreads', 'priority', 'descriptors'], Schema.Int),
 });
+
 const CrashReport = Schema.Struct({
     url: Schema.URL,
     kind: Schema.Literals(['crash', 'hang', 'diag', 'spin']),
@@ -62,7 +64,9 @@ const CrashReport = Schema.Struct({
     virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
     ...Struct.Record(['faultingThread', 'lastExceptionBacktrace'], Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey)),
 });
+
 const SpaceType = Schema.Struct({ source: Schema.Literals(['direct', 'iterator', 'dictionary']), code: Schema.Finite.check(Schema.isUint32()), kind: Schema.Literals(['desktop', 'fullscreen', 'system', 'unmanaged', 'tiled', 'unknown']) });
+
 const Window = Schema.Struct({
     number: InterfaceElement.WindowNumber,
     title: Schema.optionalKey(Schema.String),
@@ -76,13 +80,16 @@ const Window = Schema.Struct({
     prompting: omitDefault(Schema.Boolean, false),
     presented: Schema.Boolean,
 });
+
 const terminationFields = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(CrashReport) };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...terminationFields }, signal: { signal: Schema.Int, ...terminationFields }, unread: { failure: AutomationError.Json, ...terminationFields } });
+
 const Status = Schema.TaggedUnion({
     launching: {},
     responding: {},
     unresponsive: { thread: Schema.optionalKey(Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced'])), threadFailure: Schema.optionalKey(AutomationError.Json), source: Schema.Literals(['windowServer', 'accessibility']) },
 });
+
 const State = Schema.TaggedUnion({
     running: {
         active: Schema.Boolean,
@@ -95,7 +102,7 @@ const State = Schema.TaggedUnion({
     failed: { failure: AutomationError.Json },
     exited: { termination: Termination },
 });
-const isStarted = Schema.is(InterfaceElement.Unsigned);
+
 const process = Schema.String.check(
     Schema.makeFilter(
         (identity) => {
@@ -105,6 +112,7 @@ const process = Schema.String.check(
         { expected: 'process ID and start generation separated by @' },
     ),
 ).pipe(Schema.brand('ProcessInstance'));
+
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
         instance: process,
@@ -126,7 +134,9 @@ class Instance extends Schema.Opaque<Instance>()(
     static readonly QuitMode = Schema.Literals(['asking', 'saving', 'discarding', 'forcing']);
     static readonly ObservationMode = Schema.Literals(['passive', 'active']);
     static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string; readonly referenceScope: string } => instance.language !== undefined && instance.referenceScope !== undefined, { expected: 'instance with language and reference scope' }));
+
     static readonly windows = State.matchOrElse({ running: Struct.get('windows') }, Array.empty);
+
     static readonly frontWindow = (state: typeof State.Type) => {
         const presentedWindows = Instance.windows(state).filter(({ presented, kind }) => presented && kind !== 'menu');
         return Option.orElse(
@@ -134,8 +144,13 @@ class Instance extends Schema.Opaque<Instance>()(
             () => Array.head(presentedWindows),
         );
     };
+
     static readonly isRunning = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isStarted = Schema.is(InterfaceElement.Unsigned);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

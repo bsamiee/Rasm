@@ -235,10 +235,10 @@ typedef struct SUBJECT(form) imaging_paint_step {
         imaging_paint_limit_media,
         "Medium it is painted in, counted from 1. 0 goes on in that of the step before. Paint of another palette lies over the dry painting, out of reach of its water");
     float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step. Past the time it takes to dry, it is dry. A glaze is dry already");
-    imaging_paint_wash wash;
-    imaging_paint_brush brush;
-    imaging_paint_spray spray;
-    imaging_paint_rub rub;
+    imaging_paint_wash wash ACTIVE_WHEN(kind, imaging_paint_step_kind_wash);
+    imaging_paint_brush brush ACTIVE_WHEN(kind, imaging_paint_step_kind_brush);
+    imaging_paint_spray spray ACTIVE_WHEN(kind, imaging_paint_step_kind_spray);
+    imaging_paint_rub rub ACTIVE_WHEN(kind, imaging_paint_step_kind_rub);
 } imaging_paint_step;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_map : uint32_t {
@@ -297,16 +297,15 @@ typedef struct SUBJECT(form) imaging_paint_work {
     uint32_t before PARAMETER(parameter_unit_one, 0, imaging_paint_limit_media, "Medium that painting was left in, counted from 1. 0 counts as 1");
     float interval SUPPLIED("Seconds since the frame before, for strokes that stay on what moves");
     shading_motion_field motion SUPPLIED("What the picture of motion holds");
-    const imaging_paint_medium* _Nullable media MEANING("Paints it is made with, the first one for steps that name none");
+    const imaging_paint_medium* _Nullable COUNTED_BY(medium_count) media MEANING("Paints it is made with, the first one for steps that name none");
     uint32_t medium_count;
-    const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");
+    const imaging_paint_step* _Nullable COUNTED_BY(step_count) steps MEANING("What is done to the sheet, in order");
     uint32_t step_count;
 } imaging_paint_work;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_paint_plan(
-    const imaging_paint_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_paint_plan(const imaging_paint_work* _Nonnull work, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

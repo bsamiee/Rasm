@@ -25,28 +25,39 @@ private struct RefusingButtons: View {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct ActionsTests {
-    @Test func aCancelledActionKeepsItsPlaceUntilItHasEnded() async {
+    @Test(.timeLimit(.minutes(1)), arguments: [(ActionConcurrencyPolicy.ignoreWhileRunning, false), (.cancelWhileRunning, false), (.restartLatest, true)])
+    func aReplacementOwnsTheResultEvenWhileTheCancelledActionFinishes(policy: ActionConcurrencyPolicy, replaces: Bool) async {
         let (answers, answer) = AsyncStream<Void>.makeStream()
         let (ends, end) = AsyncStream<Void>.makeStream()
         let upload = Task { await answers.first { @Sendable _ in true } }
         let run = ActionRun()
-        var toldToStop: [Bool] = []
-        let start = { @MainActor in
-            run.start(
-                action: { _ in
-                    _ = await upload.value
-                    toldToStop.append(Task.isCancelled)
-                }, onCompletion: { (_: Result<Void, Never>?) in end.yield() })
-        }
-        let first = start()
-        run.cancel()
+        var results: [String] = []
+        var cancelled = false
+        run.start(
+            action: { _ in
+                _ = await upload.value
+                cancelled = Task.isCancelled
+                (replaces ? end : nil)?.yield()
+            },
+            onCompletion: { (result: Result<Void, Never>?) in
+                results.append(result == nil ? "cancelled" : "old")
+                end.yield()
+            })
+        let cancel = policy == .ignoreWhileRunning ? run.cancel() : false
+        #expect(cancel == (policy == .ignoreWhileRunning))
+        let start = { @MainActor in run.start(policy, action: { _ in }, onCompletion: { (_: Result<Void, Never>?) in results.append("new") }) }
         let overlapping = start()
-        #expect((first, overlapping) == (true, false))
+        #expect(overlapping == replaces)
+        #expect(run.isRunning != replaces)
+        #expect(results == (replaces ? ["new"] : []))
         answer.yield()
         _ = await ends.first { @Sendable _ in true }
-        #expect(toldToStop == [true])
+        #expect(cancelled)
+        #expect(!run.isRunning)
+        #expect(results == (replaces ? ["new"] : ["cancelled"]))
         let next = start()
         #expect(next)
+        #expect(results == (replaces ? ["new", "new"] : ["cancelled", "new"]))
     }
 
     @Test func anActionThatNeverWaitsIsDoneWithItsClick() {
@@ -85,13 +96,13 @@ private struct RefusingButtons: View {
         #expect(progress.determinateFraction == drawn)
     }
 
-    @Test func aPaceRestsBeforeTheEndOfWorkThatTakesLonger() async {
+    @Test(arguments: [(0.85, 100, 0.85, 6800), (0.65, 4, 0.75, 6000), (2, 5, 1, 8000)]) func aPaceStopsAtTheNearestWholeStep(through: Double, steps: Int, completed: Double, milliseconds: Int) async {
         let progress = ProgressManager(totalCount: nil)
         let clock = HeldClock()
         let started = clock.now
-        await progress.advance(over: .seconds(8), clock: clock)
-        #expect(progress.determinateFraction == 0.85)
-        #expect(started.duration(to: clock.now) == .milliseconds(6800))
+        await progress.advance(over: .seconds(8), through: through, steps: steps, clock: clock)
+        #expect(progress.determinateFraction == completed)
+        #expect(started.duration(to: clock.now) == .milliseconds(milliseconds))
     }
 
     @Test(arguments: ["form", "button", "group"]) func theNearestHandlerAloneHearsAFailedAction(handler: String) {

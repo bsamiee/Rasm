@@ -28,6 +28,7 @@ private final class Desktop: Sendable {
         var ended: Set<Int32> = []
         var creation = CGError.success
         var change = CGError.success
+        var backends: [skylight_space_backend] = []
         var lingers = false
     }
 
@@ -42,7 +43,7 @@ private final class Desktop: Sendable {
             }, membership: { [self] id, _ in state.withLock { $0.spaces[id] } },
             spaceExists: { [self] id, _ in state.withLock { held in held.created.contains { $0.id == id } && (held.lingers || !held.destroyed.contains(id)) } },
             owns: { [self] space in state.withLock { $0.created.contains(space) } },
-            create: { [self] _ throws(WindowServerError) in
+            create: { [self] _, _ throws(WindowServerError) in
                 try state.withLock { held throws(WindowServerError) in
                     try WindowServerError.check(held.creation)
                     let space = ParkedWindowEntry.ParkingSpace(id: .init(rawValue: 900 + UInt64(held.created.count)), token: UUID(), bridged: false)
@@ -56,13 +57,14 @@ private final class Desktop: Sendable {
                     held.destroyed.append(space.id)
                 }
             },
-            change: { [self] id, space, _ throws(WindowServerError) in
+            change: { [self] id, space, _, backend throws(WindowServerError) in
                 try state.withLock { held throws(WindowServerError) in
+                    held.backends.append(backend)
                     try WindowServerError.checkSubmission(held.change)
                     held.spaces[id] = [space]
                 }
             }, frame: { [self] id, _ in state.withLock { $0.frames[id] } },
-            write: { [self] id, _, frame in
+            write: { [self] id, _, frame, _ in
                 state.withLock { $0.frames[id] = frame }
                 return frame
             }, now: { .testEpoch }, isManaged: { id in id == 5 })
@@ -110,24 +112,25 @@ private final class Desktop: Sendable {
     @Test func eachStepIsWrittenDownBeforeItsEffect() async throws {
         let journal = try TemporaryFolder.current.url.appending(component: "spaces-journal.json")
         let phases = Recorded<[String]>()
-        @Sendable func record() {
-            let entries = (try? JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: journal)))?.array ?? []
+        @Sendable func record() throws(WindowServerError) {
+            let entries = try WindowServerError.catching { try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: journal)) }.array ?? []
             phases.append(entries.flatMap { entry in Array((entry["phase"]?.object ?? [:]).keys) })
         }
         var client = desktop.client()
         let (change, destroy) = (client.change, client.destroy)
-        client.change = { id, space, membership throws(WindowServerError) in
-            record()
-            try change(id, space, membership)
+        client.change = { id, space, membership, backend throws(WindowServerError) in
+            try record()
+            try change(id, space, membership, backend)
         }
         client.destroy = { space throws(WindowServerError) in
-            record()
+            try record()
             try destroy(space)
         }
         let registry = try UnmanagedSpaceRegistry(client: client, stateDirectory: TemporaryFolder.current.path)
         _ = try await registry.park(windowID: 77, displayBounds: display)
         try await registry.shutdown()
         expectNoDifference(phases.elements, [["parking"], ["restoring"], ["cleanupPending"]])
+        expectNoDifference(desktop.state.withLock(\.backends), [.fallback, .fallback])
     }
 
     @Test func aRefusedMoveLeavesTheWindowAndRemovesItsEmptySpace() async throws {

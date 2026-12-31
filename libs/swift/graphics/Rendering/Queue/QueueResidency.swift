@@ -77,11 +77,11 @@ public final class QueueResidency: Sendable {
         private var charges: [ObjectIdentifier: (count: Int, bytes: Int)] = [:]
         private(set) var bytes = 0
 
-        func size(with roots: [any MTLAllocation]) -> Int { roots.reduce(bytes) { total, root in total + (charges[ObjectIdentifier(root)] == nil ? root.allocatedSize : 0) } }
+        func size(with roots: [any MTLAllocation]) -> Int { roots.reduce(bytes) { total, root in total + (charges[ObjectIdentifier(root)] == nil ? root.allocationBytes : 0) } }
 
         mutating func charge(_ roots: some Sequence<any MTLAllocation>) {
             roots.forEach { root in
-                let held = charges[ObjectIdentifier(root)] ?? (0, root.allocatedSize)
+                let held = charges[ObjectIdentifier(root)] ?? (0, root.allocationBytes)
                 charges[ObjectIdentifier(root)] = (held.count + 1, held.bytes)
                 bytes += held.count == 0 ? held.bytes : 0
             }
@@ -117,12 +117,19 @@ public final class QueueResidency: Sendable {
 
     // --- [SUBMISSIONS]
 
-    public func hold(_ retentions: SubmissionRetentions) throws(RenderingError) -> any MTLResidencySet { try hold(retentions, recycling: false) }
+    public func hold(_ retentions: SubmissionRetentions) throws(RenderingError) -> any MTLResidencySet {
+        let allocations = retentions.allocations + retentions.resources
+        try RenderingError.require(allocations.allSatisfy { allocation in allocation.owningDevice.map { device in device === queue.device } ?? true }, .sameDevice)
+        var normalized = retentions
+        normalized.allocations = Self.roots(of: allocations)
+        normalized.resources = Array(allocations.uniqued(on: ObjectIdentifier.init))
+        return try hold(normalized, recycling: false)
+    }
 
     func hold(_ retentions: SubmissionRetentions, recycling: Bool) throws(RenderingError) -> any MTLResidencySet {
         try state.withLock { held throws(RenderingError) in
-            let size = queue.device.currentAllocatedSize <= memoryLimit ? 0 : held.size(with: retentions.allocations)
-            let own = size <= memoryLimit ? 0 : retentions.allocations.reduce(0) { total, root in total + root.allocatedSize }
+            let size = held.size(with: retentions.allocations)
+            let own = size <= memoryLimit ? 0 : retentions.allocations.reduce(0) { total, root in total + root.allocationBytes }
             try RenderingError.require(own <= memoryLimit, .capacity(own, limit: memoryLimit))
             try RenderingError.require(size <= memoryLimit, .workingSet(bytes: size, limit: memoryLimit))
             let set =
@@ -142,6 +149,8 @@ public final class QueueResidency: Sendable {
     }
 
     public func release(_ submitted: any MTLResidencySet) { release(submitted, recycling: false) }
+
+    func releaseIdleMemory() { extendLifetime(state.withLock { held in exchange(&held.emptySets, with: []) }) }
 
     func release(_ submitted: any MTLResidencySet, recycling: Bool) {
         state.withLock { held in
@@ -166,18 +175,20 @@ public final class QueueResidency: Sendable {
     public func removePersistent(_ allocations: some Collection<any MTLAllocation>) { updatePersistent(removing: allocations) }
 
     package func updatePersistent(adding allocations: some Collection<any MTLAllocation> = [], removing released: some Collection<any MTLAllocation> = [], owner: ObjectIdentifier? = nil) {
+        let incoming = Self.roots(of: allocations)
+        let staying: Set<ObjectIdentifier> = released.isEmpty ? [] : Set(incoming.map(ObjectIdentifier.init))
+        let outgoing = Self.roots(of: released).filter { root in !staying.contains(ObjectIdentifier(root)) }
         state.withLock { held in
-            let added = Self.roots(of: allocations).filter { allocation in
+            let added = incoming.filter { allocation in
                 let id = ObjectIdentifier(allocation)
                 let isNew = held.owners[id] == nil
                 held.owners[id, default: []].insert(owner)
                 return isNew
             }
-            let removed = Self.roots(of: released).filter { allocation in
+            let removed = outgoing.filter { allocation in
                 let id = ObjectIdentifier(allocation)
-                let isLast = held.owners[id]?.subtracting([owner]).isEmpty == true
-                held.owners[id] = isLast ? nil : held.owners[id]?.subtracting([owner])
-                return isLast
+                held.owners[id]?.remove(owner)
+                return held.owners[id]?.isEmpty == true && held.owners.removeValue(forKey: id) != nil
             }
             held.persistentSet.addAllocations(added)
             held.persistentSet.removeAllocations(removed)

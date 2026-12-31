@@ -33,11 +33,14 @@ struct HiddenWindows: Sendable {
     init(capacity: Int) { (numbers, missed) = (BoundedCache(capacity: capacity), BoundedCache(capacity: capacity)) }
 
     mutating func lookup(_ id: CGWindowID, at now: ContinuousClock.Instant) -> Lookup {
-        switch (numbers[id], missed[id]) {
-        case (let number?, _): .known(number)
-        case (nil, let miss?) where miss.retry.map({ now < $0 }) == true: .resting
-        case (nil, let miss?): .unknown(from: miss.next)
-        case (nil, nil): .unknown(from: firstUncached)
+        switch numbers[id] {
+        case let number?: .known(number)
+        case nil:
+            switch missed[id] {
+            case let miss? where miss.retry.map({ now < $0 }) == true: .resting
+            case let miss?: .unknown(from: miss.next)
+            case nil: .unknown(from: firstUncached)
+            }
         }
     }
 

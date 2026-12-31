@@ -116,9 +116,10 @@ extension CrashReport {
             defer { extendLifetime(input) }
             let stat = try input.descriptor.stat()
             let opened = stat.revision
+            let size = try Errno.require(Int(exactly: stat.size), or: .overflow)
             let length: Int
             switch stat.type {
-            case .regular where revision == nil || revision == opened: length = kind == .crash || kind == .diag ? Int(stat.size) : min(stat.preferredIOBlockSize, Int(stat.size))
+            case .regular where revision == nil || revision == opened: length = kind == .crash || kind == .diag ? size : min(stat.preferredIOBlockSize, size)
             default: return nil
             }
             let data = try input.descriptor.readData(fromAbsoluteOffset: 0, length: length)
@@ -140,10 +141,12 @@ extension CrashReport {
 
     public func isWritten(by process: ProcessInstance) -> Bool { pid == process.pid && (launchRange?.contains(.microseconds(process.started)) ?? (kind != .crash && process.startDate <= date)) }
 
-    public func isWritten(by bundle: Bundle) -> Bool {
-        let isIdentified = bundleIdentifier == bundle.bundleIdentifier
-        switch (executable.map { path in FilePath(path) }, bundle.executablePath.map { path in FilePath(path) }) {
-        case (let reported?, let installed?) where reported.isAbsolute:
+    public func isWritten(by bundle: Bundle) -> Bool { isWritten(by: bundle.executableURL, identifier: bundle.bundleIdentifier) }
+
+    package func isWritten(by executableURL: URL?, identifier: String?) -> Bool {
+        let isIdentified = bundleIdentifier == identifier
+        switch (executable.map { path in FilePath(path) }, executableURL.flatMap { url in FilePath(url) }) {
+        case (let reported?, let installed?) where reported.isAbsolute && installed.isAbsolute:
             let (written, components) = (reported.components, installed.components)
             switch written.firstIndex(of: "*") {
             case nil: return written.elementsEqual(components) && (bundleIdentifier == nil || isIdentified)
@@ -186,7 +189,8 @@ extension CrashReport {
     // --- [STREAM]
 
     public static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable {
-        let folder = FilePath((try? directory.canonical()) ?? directory)
+        let directory = (try? directory.canonical()) ?? directory
+        let folder = FilePath(directory)
         let seen = Mutex<[String: Stat.Revision]>([:])
         return FileEvent.events(of: [directory]).flatMap { batch in
             let isFull = batch.needsRescan || batch.events.isEmpty || batch.events.contains { event in event.path == folder }
@@ -235,10 +239,10 @@ private enum AnalyticsReport {
                 let width: Duration = fraction.reduce(Duration.seconds(1)) { width, _ in width / 10 }
                 let whole: Date? = text.replacing(".\(fraction)", with: "").wholeMatch(of: Date.ISO8601FormatStyle(dateTimeSeparator: .space))?.output
                 switch (whole, Int("0\(fraction)")) {
-                case (let whole?, let count?):
+                case (let whole?, let count?) where width > .zero:
                     let start = Duration.seconds(whole.timeIntervalSince1970) + width * count
                     range = start..<start + width
-                case (nil, _), (_, nil): throw .dataCorrupted(.init(codingPath: path, debugDescription: "\(text) is no timestamp"))
+                default: throw .dataCorrupted(.init(codingPath: path, debugDescription: "\(text) is no timestamp"))
                 }
             }
 

@@ -14,16 +14,19 @@ import { Array, Cause, Context, Effect, Fiber, HashSet, Layer, Logger, Number, O
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(AutomationRpcs.Event));
 const location = Schema.decodeSync(ApplicationCatalog.Location);
 const readLocation = Schema.decodeUnknownResult(ApplicationCatalog.Location);
+
 const warning = (log: Logger.Options<unknown>) => ({ severity: log.logLevel, message: log.message, failure: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('message'))) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const application = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
+
 const installed = (name: string, identifier: string, options: Partial<Pick<Installation, 'bundleName' | 'activationPolicy' | 'claim'>> & { readonly folder?: string; readonly bundleFile?: string } = {}) =>
     Installation.make({ url: new URL(`file:///Applications/${options.folder === undefined ? '' : `${options.folder}/`}${options.bundleFile ?? name}.app/`), identifier, name, ...Struct.pick(options, ['bundleName', 'activationPolicy', 'claim']), activationPolicy: options.activationPolicy ?? 'regular' });
 
-const application = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
-const running = ({ identifier, url }: Installation, instance: string) => Instance.make({ instance: Instance.fields.instance.make(instance), identifier, url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) });
 const listing = (installations: readonly Installation[], unreadable: readonly AutomationError[] = []): typeof Installation.Listing.Type => ({ installations, unreadable });
+const running = ({ identifier, url }: Installation, instance: string) => Instance.make({ instance: Instance.fields.instance.make(instance), identifier, url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) });
+
 const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
     initial: typeof Installation.Listing.Type | undefined,
     {
@@ -316,9 +319,7 @@ describe(ApplicationCatalog, () => {
             const repeated = AutomationError.of({ _tag: 'absent' }, 'broken-a');
             const second = AutomationError.of({ _tag: 'absent' }, 'broken-b');
             const { offer, logs } = yield* openCatalog(listing([editor], [first]));
-
             assert.deepStrictEqual(warning(yield* Queue.take(logs)), { severity: 'Warn', message: ['application bundle left out of listing'], failure: Option.some('broken-a absent') });
-
             yield* offer(listing([palette], [repeated, second]));
             assert.deepStrictEqual(warning(yield* Queue.take(logs)), { severity: 'Warn', message: ['application bundle left out of listing'], failure: Option.some('broken-b absent') });
         }),

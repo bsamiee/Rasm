@@ -24,7 +24,7 @@ extension CGSize {
 }
 
 extension CGRect {
-    var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
+    var hasFinitePixels: Bool { size.width > 0 && size.height > 0 && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
     package func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
         try RenderingError.require(hasFinitePixels, .region)
@@ -44,6 +44,15 @@ extension CGRect {
 }
 
 extension CIImage {
+    static func composite(_ images: ArraySlice<CIImage>) -> CIImage {
+        let middle = images.startIndex + images.count / 2
+        return switch images.count {
+        case 0: .empty()
+        case 1: images[images.startIndex]
+        default: composite(images[..<middle]).composited(over: composite(images[middle...]))
+        }
+    }
+
     package func fitted(longestSide: Int) throws(RenderingError) -> (image: CIImage, width: Int, height: Int) {
         let bounds = try extent.finitePixelExtent().integral
         let (width, height) = try bounds.size.fittedPixels(longestSide: longestSide)
@@ -82,14 +91,15 @@ extension CIContext {
     func rows(upTo most: Int, of image: CIImage, format: CIFormat, within memory: PixelBudget = .memory, configure: (CIRenderDestination) throws(RenderingError) -> Void) throws(RenderingError) -> Int
     {
         let (region, width, height) = try image.extent.finitePixelExtent()
-        let (rows, stride) = (min(most, height), width * (try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))))
+        let stride = try memory.admit(width: width, height: 1, bytesPerPixel: RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters)))
+        let rows = max(1, min(most, height, memory.bytes / stride))
         let bytes = UnsafeMutableRawPointer.allocate(byteCount: rows * stride, alignment: MemoryLayout<SIMD4<Float>>.alignment)
         defer { unsafe bytes.deallocate() }
         let destination = unsafe CIRenderDestination(bitmapData: bytes, width: width, height: rows, bytesPerRow: stride, format: format)
         try configure(destination)
         let strip = CGRect(x: region.minX, y: region.maxY - CGFloat(rows), width: region.width, height: CGFloat(rows))
         let megabytes = (try? estimateRender(image, from: strip, to: destination, at: .zero))?.plannedPeakMemory ?? 0
-        return max(1, min(rows, Int(clamping: Int128(rows) * Int128(memory.bytes) / Int128(max(1, megabytes * 1_000_000)))))
+        return max(1, min(rows, Int(clamping: Int128(rows) * Int128(memory.bytes) / max(1, Int128(megabytes) * 1_000_000))))
     }
 
     func samples<Sample: BitwiseCopyable & Sendable>(
@@ -97,8 +107,8 @@ extension CIContext {
         configure: @escaping @Sendable (CIRenderDestination) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> [Sample] {
         let (region, width, height) = try bounds.finitePixelExtent()
-        let stride = count * MemoryLayout<Sample>.stride
-        try RenderingError.require(format.bytesPerPixel == stride, .parameters)
+        let stride = try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))
+        try RenderingError.require(Int128(count) * Int128(MemoryLayout<Sample>.stride) == Int128(stride), .parameters)
         let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: stride), unless: held)
         return try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
             defer { extendLifetime(reservation) }

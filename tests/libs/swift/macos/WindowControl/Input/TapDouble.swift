@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
@@ -11,6 +12,17 @@ internal import Testing
 @testable internal import WindowControl
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+extension Broadcast where Element == InputEvent {
+    func delivered(isolation _: isolated (any Actor)? = #isolation, during work: () throws -> Void) async rethrows -> [InputEvent] {
+        let events = stream()
+        do {
+            defer { finish() }
+            try work()
+        }
+        return await Array(events)
+    }
+}
 
 final class TapDouble: Sendable {
     struct Installed: Sendable {
@@ -26,6 +38,7 @@ final class TapDouble: Sendable {
     let taps = Mutex<[Installed]>([])
     let switches = Recorded<Bool>()
     let replays = Recorded<CGEventType>()
+    let flagReads = Recorded<CGEventFlags>()
     let events = Broadcast<InputEvent>()
     let heldFlags = Mutex<CGEventFlags>([])
     let whileStarting = Mutex<(@Sendable () -> Void)?>(nil)
@@ -54,34 +67,47 @@ final class TapDouble: Sendable {
                     stop: { [self] in taps.withLock { taps in taps[index].isStopped = true } },
                     setEnabled: { [self] isEnabled in
                         taps.withLock { taps in taps[index].isEnabled = isEnabled }
-                        [isEnabled].filter { _ in options == .defaultTap }.forEach(switches.append)
+                        (options == .defaultTap ? switches : nil)?.append(isEnabled)
                     }, isEnabled: { [self] in taps.withLock { taps in taps[index].isEnabled } },
                     replay: { [self] packet in
                         let kind = CGEvent(withDataAllocator: nil, data: packet as CFData)?.type
-                        [kind].compactMap(\.self).forEach(replays.append)
-                        return kind != nil
+                        return kind.map { kind in
+                            replays.append(kind)
+                            return true
+                        } ?? false
                     })
-            }, heldFlags: { [self] in heldFlags.withLock(\.self) },
-            uptime: { [self] in
-                defer { clock.advance(by: hold.withLock { hold in exchange(&hold, with: .zero) }) }
-                return now
-            })
+            },
+            heldFlags: { [self] in
+                let flags = heldFlags.withLock(\.self)
+                flagReads.append(flags)
+                return flags
+            }, uptime: { [self] in now })
     }
 
     static func started(_ policy: EventTapPolicy = EventTapPolicy(drag: nil)) throws -> (double: TapDouble, router: EventTapRouter) {
         let double = TapDouble()
-        let router = EventTapRouter(broadcast: double.events, policy: policy, clock: double.clock, client: double.client)
+        let router = EventTapRouter(
+            broadcast: double.events, policy: policy,
+            acceptsHeldKeys: {
+                double.clock.advance(by: double.hold.withLock { held in exchange(&held, with: .zero) })
+                return true
+            }, clock: double.clock, client: double.client)
         try router.start(secureInputActive: false)
         return (double, router)
+    }
+
+    func disable(_ options: CGEventTapOptions? = nil) {
+        taps.withLock { taps in taps.indices.filter { index in options == nil || taps[index].options == options }.forEach { index in taps[index].isEnabled = false } }
     }
 
     func installed(_ options: CGEventTapOptions) -> Installed? { taps.withLock { taps in taps.last { tap in tap.options == options } } }
 
     @discardableResult func deliver(
-        _ event: CGEvent, as kind: CGEventType? = nil, after pause: Duration = .milliseconds(1), holding length: Duration = .zero, to options: CGEventTapOptions = .defaultTap
+        _ event: CGEvent, as kind: CGEventType? = nil, after pause: Duration = .milliseconds(1), holding length: Duration = .zero, to options: CGEventTapOptions = .defaultTap,
+        stamped time: Duration? = nil
     ) -> Bool {
         clock.advance(by: pause)
-        event.timestamp = CGEventTimestamp(now / .nanoseconds(1))
+        event.timestamp = CGEventTimestamp((time ?? now) / .nanoseconds(1))
         hold.withLock { hold in hold = length }
         let kind = kind ?? event.type
         return installed(options).map { tap in tap.receives(kind) && tap.handler(kind, event) } == true

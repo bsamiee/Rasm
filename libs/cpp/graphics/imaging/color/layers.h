@@ -64,11 +64,11 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_layers_role : uin
 } imaging_layers_role;
 
 typedef struct imaging_layers {
-    const imaging_layer* _Nullable layers
+    const imaging_layer* _Nullable COUNTED_BY(layer_count) layers
         MEANING("From the lowest to the highest. A picture has its number among those its layers name in place of a handle, and fields the number of a chain below, both "
                 "counted from 1. 0 for none");
     size_t layer_count;
-    const void* _Nonnull const* _Nullable fields MEANING("Chains as field_graph_lower writes them with imaging_key_type as the first added type. A picture without a slot is the canvas beneath a "
+    const void* _Nonnull const* _Nullable COUNTED_BY(field_count) fields MEANING("Chains as field_graph_lower writes them with imaging_key_type as the first added type. A picture without a slot is the canvas beneath a "
                                                          "layer, and the frame of a piece counts pixels of the layer from the middle of its crop");
     size_t field_count;
     imaging_canvas canvas MEANING("Lengths and time those fields are read in");
@@ -77,8 +77,7 @@ typedef struct imaging_layers {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that lays every layer of a stack in one draw") size_t imaging_layers_plan(
-    const imaging_layers* stack, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that lays every layer of a stack in one draw") size_t imaging_layers_plan(const imaging_layers* stack, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

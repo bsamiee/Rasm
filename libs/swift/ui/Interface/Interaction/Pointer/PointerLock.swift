@@ -36,6 +36,7 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
         var mouseMoves: MouseMoveDelivery?
         var pacer: FramePacer?
         var localMonitor: EventMonitor?
+        var escape: EventMonitor?
         var windowObservation: WindowObservation?
         var applicationObservation: NotificationCenter.ObservationToken?
         var availabilityTask: Task<Void, Never>?
@@ -58,7 +59,7 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
             case _ where window != nil && (event.window ?? NSApp?.keyWindow) !== window: (.windowResigned, false, .zero)
             case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: (nil, false, CGVector(dx: event.deltaX, dy: event.deltaY))
             case .flagsChanged where event.modifierFlags.contains(.command), .keyDown where event.modifierFlags.contains(.command): (.commandModifier, false, .zero)
-            case .keyDown where event.keyCode == Key.Special.escape.codes.key: (.escapeKey, true, .zero)
+            case .keyDown where event.keyCode == Key.Special.escape.codes.key && event.isUnmodified: (.escapeKey, true, .zero)
             case .rightMouseDown: (.rightClick, true, .zero)
             default: (nil, false, .zero)
             }
@@ -70,6 +71,7 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
         func stop() {
             pacer.take()?.stop()
             localMonitor.take()?.cancel()
+            escape.take()?.cancel()
             windowObservation = nil
             applicationObservation = nil
             availabilityTask.take()?.cancel()
@@ -101,18 +103,20 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
         let isClaimed = !activity.isPaused && active.interruption == nil && session == nil && driver.coordinator?.claim(self) != false
         let refusal = activity.isPaused ? .activityPaused : active.interruption ?? (isClaimed ? observeSession(for: active) : .cursorInUse)
         let association = refusal == nil ? driver.associateCursor(false) : .success
-        let failure = refusal ?? (association == .success ? nil : .associationFailed(association))
-        (failure == nil ? driver.hideCursor : nil)?()
-        session = failure == nil ? active : session
-        _ = failure == nil ? driver.readDelta?() : nil
-        (failure == nil && driver.events == .appKit ? attachInput : nil)?(active, activity)
-        failure.map { reason in
+        switch refusal ?? (association == .success ? nil : .associationFailed(association)) {
+        case let reason?:
             active.stop()
             (isClaimed ? driver.coordinator : nil)?.release(self)
             lastReleaseReason = reason
             onRelease?(reason)
+            return false
+        case nil:
+            driver.hideCursor()
+            session = active
+            _ = driver.readDelta?()
+            (driver.events == .appKit ? attachInput : nil)?(active, activity)
+            return session === active
         }
-        return failure == nil && isLocked
     }
 
     public func updateActivity(_ activity: RenderActivity) {
@@ -152,10 +156,13 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
     private func installMonitors(for window: NSWindow?, session active: Session) {
         let controls: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .rightMouseDown]
         let motion: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-        let monitor = EventMonitor.local(matching: driver.readDelta == nil ? controls.union(motion) : controls) { [weak self] event in self?.handleEvent(event) == true ? nil : event }
+        let receive: @MainActor (NSEvent) -> Bool = { [weak self, weak active] event in active != nil && self?.session === active && self?.handleEvent(event) == true }
+        active.escape = window.map { EventMonitor.escape(in: $0, since: ProcessInfo.processInfo.systemUptime, for: .pointerLock, cancel: receive) }
+        active.localMonitor = EventMonitor.local(matching: driver.readDelta == nil ? controls.union(motion) : controls) { [weak active] event in
+            let isRouted = active?.escape != nil && event.type == .keyDown && event.keyCode == Key.Special.escape.codes.key && event.isUnmodified
+            return !isRouted && receive(event) ? nil : event
+        }
         let release: @MainActor (PointerLockReleaseReason) -> Void = { [weak self, weak active] reason in self?.end(active, reason: reason) }
-        active.localMonitor = monitor
-        (window as? SurfacePanelWindow)?.registerEscapeMonitor(monitor, for: .pointerLock) { event in event.keyCode == Key.Special.escape.codes.key }
         active.applicationObservation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { _ in release(.applicationResigned) }
         active.windowObservation = window.map { window in
             WindowObservation(
@@ -197,7 +204,7 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
     private func step(_ active: Session, at tick: FrameTick) {
         active.interruption.map { end(active, reason: $0) }
         let accumulated = active.takeMotion()
-        let measured = driver.readDelta.map { read in read() }.map { CGVector(dx: CGFloat($0.x), dy: CGFloat($0.y)) }
+        let measured = (session === active ? driver.readDelta : nil).map { read in read() }.map { CGVector(dx: CGFloat($0.x), dy: CGFloat($0.y)) }
         let delta = session === active ? measured ?? accumulated : .zero
         (delta == .zero ? nil : active.onDelta)?(delta, tick)
     }
@@ -259,10 +266,13 @@ struct PointerLockDriver: Sendable {
     func release(_ owner: PointerLock) { activeOwner = activeOwner === owner ? nil : activeOwner }
 }
 
-private struct PointerLockModifier: ViewModifier {
+private struct PointerLockModifier<Outline: Shape>: ViewModifier {
     @Binding var isLocked: Bool
 
     let hint: Text?
+    let alignment: Alignment
+    let surface: SurfaceStyle.Tier?
+    let outline: Outline
     let onDelta: @MainActor (CGVector, FrameTick) -> Void
     let onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?
 
@@ -285,9 +295,9 @@ private struct PointerLockModifier: ViewModifier {
             Color.clear.observeWindow(onEvent: { event, _ in ([.becameKey, .changedOcclusion, .deminiaturized, .activeSpaceChanged, .didEndSheet].contains(event) ? sync : nil)?() }).allowsHitTesting(
                 false
             ).accessibilityHidden(true)
-        }.overlay(alignment: .top) {
+        }.suppressesPointerHover(lock.isLocked).overlay(alignment: alignment) {
             (lock.isLocked ? hint : nil).map { hint in
-                hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.panel, in: Capsule())
+                hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(surface, in: outline)
                     .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scale(theme.motion.scaleFadeFactor).combined(with: .opacity).respectingPolicy())
             }
         }.motionAnimation(.micro, value: lock.isLocked).onChange(of: wantsLock, initial: true) { sync() }.onChange(of: renderActivity) { _, activity in lock.updateActivity(activity) }.onDisappear {
@@ -315,6 +325,7 @@ private struct PointerLockModifier: ViewModifier {
 
 extension View {
     public func pointerLock(
-        isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
-    ) -> some View { modifier(PointerLockModifier(isLocked: isLocked, hint: hint, onDelta: onDelta, onRelease: onRelease)) }
+        isLocked: Binding<Bool>, hint: Text? = nil, alignment: Alignment = .top, surface: SurfaceStyle.Tier? = .panel, in outline: some Shape = Capsule(),
+        onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
+    ) -> some View { modifier(PointerLockModifier(isLocked: isLocked, hint: hint, alignment: alignment, surface: surface, outline: outline, onDelta: onDelta, onRelease: onRelease)) }
 }

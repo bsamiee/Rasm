@@ -38,8 +38,10 @@ struct LocalizationTests {
     }
 
     @Test(.temporaryFolder) func twoScriptsOfOneLanguageReadApart() throws {
-        let names = try bundle(in: ["zh-Hans", "zh-Hant"]).offeredLanguages.map(\.nativeName)
-        expectNoDifference(Set(names).count, 2)
+        let languages = try bundle(in: ["zh-Hans", "zh-Hant"]).offeredLanguages.sorted { lhs, rhs in lhs.identifier < rhs.identifier }
+        expectNoDifference(languages.map(\.identifier), ["zh-Hans", "zh-Hant"])
+        expectNoDifference(languages.map(\.nativeName), try languages.map { language in try #require(language.localizedString(forIdentifier: language.identifier)) })
+        #expect(languages.first?.nativeName != languages.last?.nativeName)
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func anOpenSearchTakesTheLanguageTheMachineChangesTo() async throws {

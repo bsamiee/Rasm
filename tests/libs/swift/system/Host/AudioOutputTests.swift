@@ -27,6 +27,7 @@ private final class FakeAudio: Sendable {
     static let mode = AudioDevice.ListeningMode.address(on: 1)
     static let modes = AudioHardware.Address(0x6C73_6D73, of: 1)
 
+    let missing = Deferred<Void, Never>()
     let removed: AsyncStream<AudioHardware.Address>
     private let removal: AsyncStream<AudioHardware.Address>.Continuation
     private let state: Mutex<State>
@@ -58,19 +59,26 @@ private final class FakeAudio: Sendable {
                     let applied = try await apply(address, word)
                     self.set(applied, at: address)
                     return withUnsafeBytes(of: applied) { bytes in unsafe Data(bytes) }
-                },
+                }, resolveProperty: { $0 }, dependencies: { _, _ in [] },
                 listen: { address, _, changed in
                     let id = self.state.withLock { held in
                         held.issued += 1
                         held.listeners[held.issued] = (address, changed)
                         return held.issued
                     }
-                    return Registration {
+                    return {
                         self.state.withLock { held in held.listeners[id] = nil }
                         self.removal.yield(address)
                     }
-                }, resolve: { uid in self.state.withLock { held in held.uids.first { device in device.value == uid }?.key } },
-                identify: { objectID throws(HostError) in (try self.uid(of: objectID), "Headphones") }, channels: { _, direction in direction == .output ? [1] : [] },
+                },
+                resolve: { uid in
+                    switch self.state.withLock({ held in held.uids.first { device in device.value == uid }?.key }) {
+                    case let objectID?: return objectID
+                    case nil:
+                        self.missing.resolve()
+                        return nil
+                    }
+                }, identify: { objectID throws(HostError) in (try self.uid(of: objectID), "Headphones") }, channels: { _, direction in direction == .output ? [1] : [] },
                 describe: { objectID, controls throws(HostError) in
                     AudioDevice(
                         objectID: objectID, uid: try self.uid(of: objectID), name: "Headphones", modelUID: "", transportType: kAudioDeviceTransportTypeBluetooth, isAlive: true, isHidden: false,
@@ -79,10 +87,9 @@ private final class FakeAudio: Sendable {
     }
 
     private func change(_ address: AudioHardware.Address, _ edit: (inout State) -> Void) {
-        let everything = AudioHardware.Address(everythingOn: address.objectID)
         state.withLock { held in
             edit(&held)
-            return held.listeners.values.filter { listener in [address, everything].contains(listener.address) }
+            return held.listeners.values.filter { listener in listener.address == address }
         }.forEach { listener in listener.changed() }
     }
 
@@ -105,7 +112,6 @@ extension AudioSystem {
 }
 
 private func output(_ volume: Float?, muted isMuted: Bool?) -> AudioOutput { AudioOutput(id: 1, uid: "A", name: "Headphones", volume: volume, isMuted: isMuted) }
-private func failure<Value>(of work: () async throws(HostError) -> Value) async -> HostError? { await HostError.failure { () async throws(HostError) in _ = try await work() } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -128,27 +134,12 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
         expectNoDifference(try steps.reduce(output(volume, muted: nil)) { output, step in try output.adjusted(by: .step(step)) }.volume, volume)
     }
 
-    @Test func pressesDuringASlowWriteArriveAsOneWrite() async {
+    @Test func eachPressStartsFromThePreviousWriteReadBackFromTheDevice() async {
         let audio = FakeAudio(volume: 0.25)
-        let (entered, drained) = (Deferred<Void, Never>(), Deferred<Void, Never>())
-        let presses = (0...4).async.compactMap { @Sendable press -> AudioOutput.Request? in
-            switch press {
-            case 0: return .step(0.25)
-            case 4:
-                drained.resolve()
-                return nil
-            default:
-                _ = await entered.wait()
-                return .step(0.125)
-            }
-        }
-        let system = audio.system { _, word in
-            entered.resolve()
-            _ = await drained.wait()
-            return word
-        }
-        await AudioOutput.apply(presses, through: system) { failure in Issue.record(failure) }
-        expectNoDifference(audio.writes, [0.5, 0.875].map { level in [1, Float(level).bitPattern] })
+        let system = audio.system { _, word in word == Float(0.5).bitPattern ? Float(0.625).bitPattern : word }
+        let presses: [AudioOutput.Request] = [.step(0.25), .step(0.125), .step(0.125), .step(-0.125)]
+        await AudioOutput.apply(presses.async, through: system) { failure in Issue.record(failure) }
+        expectNoDifference(audio.writes, [0.5, 0.75, 0.875, 0.75].map { level in [1, Float(level).bitPattern] })
     }
 
     @Test func reportsARequestThatIsNoNumberAndAppliesItsNeighbor() async {
@@ -173,15 +164,14 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
             (address == FakeAudio.volume(of: 1) ? audio : nil)?.set(2, at: AudioDevice.Route.output.address)
             return word
         }
-        let refused = await failure { () async throws(HostError) in try await system.apply(.level(0.75)) }
-        expectNoDifference(refused, .partialAudio(uid: "A", applied: [.volume(0.75)], cause: .superseded(.audioRoute(.output))))
+        await #expect(throws: HostError.partialAudio(uid: "A", applied: [.volume(0.75)], cause: .superseded(.audioRoute(.output)))) { try await system.apply(.level(0.75)) }
         try await system.apply(.setMuted(false))
         expectNoDifference(audio.writes, [[1, Float(0.75).bitPattern], [2, 0]])
     }
 
     @Test func aMuteTheDeviceDidNotTakeCarriesItsReading() async throws {
         let system = FakeAudio().system { _, _ in 0 }
-        let refused = await failure { () async throws(HostError) in try await system.apply(.setMuted(true), to: headphones) }
+        let refused = await #expect(throws: HostError.self) { try await system.apply(.setMuted(true), to: headphones) }
         let unconfirmed = try #require(refused?[case: \.unconfirmedAudio])
         expectNoDifference(unconfirmed.attempted, .muted(true))
         expectNoDifference(unconfirmed.readBack, .success(.muted(false)))
@@ -191,8 +181,7 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
     // --- [EDITS]
 
     @Test func anEditPutsBackEachValueItChanged() async throws {
-        let audio = FakeAudio()
-        let system = audio.system()
+        let system = FakeAudio().system()
         let edit = try await system.beginEdit(on: system.output(1))
         let silenced = try await edit.apply(.level(0))
         expectNoDifference(silenced.isMuted, true)
@@ -208,18 +197,20 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
         let edit = try await system.beginEdit(on: system.output(1))
         _ = try await edit.apply(.level(0.75))
         audio.set(Float(0.25).bitPattern, at: FakeAudio.volume(of: 1))
-        let refused = await failure { () async throws(HostError) in try await edit.restore() }
-        expectNoDifference(refused, .superseded(.audioOutput))
+        await #expect(throws: HostError.superseded(.audioOutput)) { try await edit.restore() }
         expectNoDifference(try system.output(1).volume, 0.25)
     }
 
     // --- [SELECTION]
 
+    private let clock = HeldClock.stopped
+    private var deadline: HeldClock.Instant { clock.now.advanced(by: .seconds(5)) }
+
     @Test func aSelectionWaitsForItsDeviceAndEndsOnceItIsTheDefault() async throws {
         let audio = FakeAudio()
         let system = audio.system()
-        let clock = HeldClock.stopped
-        async let selected = system.select("B", for: .output, until: clock.now.advanced(by: .seconds(5)), clock: clock)
+        async let selected = system.select("B", for: .output, until: deadline, clock: clock)
+        try await audio.missing.value()
         audio.connect("B", as: 2)
         let device = try await selected
         expectNoDifference(device.objectID, 2)
@@ -227,39 +218,32 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
     }
 
     @Test func aLaterSelectionReplacesTheOneStillWaiting() async throws {
-        let system = FakeAudio([1: "A", 2: "B"]).system()
-        let clock = HeldClock.stopped
-        let deadline = clock.now.advanced(by: .seconds(5))
-        let waiting = Task.immediate { await failure { () async throws(HostError) in try await system.select("missing", for: .output, until: deadline, clock: clock) } }
+        let audio = FakeAudio([1: "A", 2: "B"])
+        let system = audio.system()
+        async let waiting = Result { () async throws(HostError) in try await system.select("missing", for: .output, until: deadline, clock: clock).uid }
+        try await audio.missing.value()
         let device = try await system.select("B", for: .output, until: deadline, clock: clock)
-        let replaced = await waiting.value
-        #expect((device.uid, replaced) == ("B", .superseded(.audioRoute(.output))))
+        let replaced = await waiting
+        expectNoDifference(device.uid, "B")
+        expectNoDifference(replaced, .failure(.selection(route: .output, uid: "missing", submitted: false, last: nil, cause: .superseded(.audioRoute(.output)))))
     }
 
-    @Test func aSelectionWithoutTimeLeavesTheOneStillWaiting() async {
+    @Test func aSelectionWithoutTimeLeavesTheOneStillWaiting() async throws {
         let audio = FakeAudio()
         let system = audio.system()
-        let clock = HeldClock.stopped
-        let deadline = clock.now.advanced(by: .seconds(5))
-        let waiting = Task.immediate { await Result { () async throws(HostError) in try await system.select("B", for: .output, until: deadline, clock: clock).objectID } }
-        let expired = await failure { () async throws(HostError) in try await system.select("A", for: .output, until: clock.now, clock: clock) }
+        async let waiting = Result { () async throws(HostError) in try await system.select("B", for: .output, until: deadline, clock: clock).objectID }
+        try await audio.missing.value()
+        await #expect(throws: HostError.timedOut(.audioRoute(.output))) { try await system.select("A", for: .output, until: clock.now, clock: clock) }
         audio.connect("B", as: 2)
-        let selected = await waiting.value
-        expectNoDifference(expired, .timedOut(.audioRoute(.output)))
+        let selected = await waiting
         expectNoDifference(selected, .success(2))
     }
 
-    @Test func aRefusedSelectionKeepsItsRefusalBesideTheDeviceInUse() async throws {
+    @Test func aRefusedSelectionKeepsItsRefusalBesideTheDeviceInUse() async {
         let system = FakeAudio([1: "A", 2: "B"]).system { _, _ in throw AudioHardwareError(kAudioHardwareIllegalOperationError) }
-        let clock = HeldClock.stopped
-        let refused = await failure { () async throws(HostError) in try await system.select("B", for: .output, until: clock.now.advanced(by: .seconds(5)), clock: clock) }
-        expectNoDifference(
-            refused,
-            .unconfirmedAudio(
-                property: .audioRoute(.output), attempted: .defaultDevice(2), readBack: .success(.defaultDevice(1)),
-                cause: .audio(.audioRoute(.output), AudioStatus(kAudioHardwareIllegalOperationError))))
-        let expired = await failure { () async throws(HostError) in try await system.select("B", for: .output, until: clock.now, clock: clock) }
-        expectNoDifference(expired, .timedOut(.audioRoute(.output)))
+        let refusal = HostError.selection(route: .output, uid: "B", submitted: true, last: .success("A"), cause: .audio(.audioRoute(.output), AudioStatus(kAudioHardwareIllegalOperationError)))
+        await #expect(throws: refusal) { try await system.select("B", for: .output, until: deadline, clock: clock) }
+        await #expect(throws: HostError.timedOut(.audioRoute(.output))) { try await system.select("B", for: .output, until: clock.now, clock: clock) }
     }
 
     // --- [LISTENING_MODES]
@@ -276,36 +260,66 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
         expectNoDifference(try AudioDevice.Listening(current: .success(.off), capabilities: .success(capabilities), isSettable: .success(false)).requestableModes, [])
     }
 
-    @Test func aModeSettlesForItsIntervalAndIsNotSentAgain() async throws {
-        let audio = FakeAudio(adding: [FakeAudio.mode: 2, FakeAudio.modes: 7])
-        let system = audio.system()
-        let device = try #require(try system.allDevices().first)
-        let clock = HeldClock { duration in try await (duration == .milliseconds(20) ? nil : Deferred<Void, Never>())?.value() }
-        func request(_ mode: AudioDevice.ListeningMode) async throws(HostError) -> [AudioDevice.ListeningMode] {
-            let change = try await system.setListeningMode(mode, on: device, confirmingFor: .milliseconds(20), until: clock.now.advanced(by: .seconds(5)), clock: clock)
-            return [change.previous, change.current]
-        }
-        let changed = try await request(.adaptive)
-        let repeated = try await request(.adaptive)
-        expectNoDifference([changed, repeated], [[.noiseCancellation, .adaptive], [.adaptive, .adaptive]])
-        #expect(await failure { () async throws(HostError) in try await request(.off) }?.is(\.unsupported) == true)
-        expectNoDifference(audio.writes, [[1, 4]])
-    }
+    struct ListeningModes {
+        private let audio: FakeAudio
+        private let system: AudioSystem
+        private let device: AudioDevice
 
-    @Test func aModeThatStraysWithinItsIntervalIsUnconfirmed() async throws {
-        let audio = FakeAudio(adding: [FakeAudio.mode: 2, FakeAudio.modes: 7])
-        let system = audio.system()
-        let device = try #require(try system.allDevices().first)
-        let clock = HeldClock { duration in
-            (duration == .milliseconds(20) ? audio : nil)?.set(2, at: FakeAudio.mode)
-            try await Task.waitForCancellation()
+        init() throws {
+            audio = FakeAudio(adding: [FakeAudio.mode: 2, FakeAudio.modes: 7])
+            system = audio.system()
+            let devices = try system.allDevices()
+            device = try #require(devices.first)
         }
-        let strayed = await failure { () async throws(HostError) in
-            try await system.setListeningMode(.adaptive, on: device, confirmingFor: .milliseconds(20), until: clock.now.advanced(by: .seconds(5)), clock: clock)
+
+        @Test func aModeSettlesForItsIntervalAndIsNotSentAgain() async throws {
+            let clock = HeldClock { duration in
+                switch duration {
+                case .milliseconds(20): return
+                default: try await Task.waitForCancellation()
+                }
+            }
+            func request(_ mode: AudioDevice.ListeningMode) async throws(HostError) -> [AudioDevice.ListeningMode] {
+                let change = try await system.setListeningMode(mode, on: device, confirmingFor: .milliseconds(20), until: clock.now.advanced(by: .seconds(5)), clock: clock)
+                return [change.previous, change.current]
+            }
+            let changed = try await request(.adaptive)
+            let repeated = try await request(.adaptive)
+            expectNoDifference([changed, repeated], [[.noiseCancellation, .adaptive], [.adaptive, .adaptive]])
+            await #expect(throws: HostError.unsupported(device.target.query(FakeAudio.mode))) { try await request(.off) }
+            expectNoDifference(audio.writes, [[1, 4]])
         }
-        let unconfirmed = try #require(strayed?[case: \.unconfirmedAudio])
-        expectNoDifference(unconfirmed.readBack, .success(.listeningMode(.noiseCancellation)))
-        #expect(unconfirmed.cause.is(\.superseded))
+
+        @Test(arguments: [Duration.milliseconds(49), .milliseconds(50)]) func aModeNeedsTimeToSettleBeforeItsDeadline(remaining: Duration) async {
+            let clock = HeldClock.stopped
+            await #expect(throws: HostError.timedOut(device.target.query(FakeAudio.mode))) {
+                try await system.setListeningMode(.adaptive, on: device, confirmingFor: .milliseconds(50), until: clock.now.advanced(by: remaining), clock: clock)
+            }
+            #expect(audio.writes.isEmpty)
+            #expect(audio.listening.isEmpty)
+        }
+
+        @Test func aReusedHardwareIdentifierDoesNotRetargetAPreviousSelection() throws {
+            audio.connect("B", as: 1)
+            #expect(throws: HostError.absent(.audioDevices)) { try system.listening(on: device) }
+            let replacement = try #require(try system.allDevices().first)
+            expectNoDifference(replacement.uid, "B")
+            expectNoDifference(try system.listening(on: replacement)?.current, .success(.noiseCancellation))
+            #expect(audio.writes.isEmpty)
+        }
+
+        @Test func aModeThatStraysWithinItsIntervalIsUnconfirmed() async throws {
+            let clock = HeldClock { [audio] duration in
+                (duration == .milliseconds(20) ? audio : nil)?.set(2, at: FakeAudio.mode)
+                try await Task.waitForCancellation()
+            }
+            let strayed = await #expect(throws: HostError.self) {
+                try await system.setListeningMode(.adaptive, on: device, confirmingFor: .milliseconds(20), until: clock.now.advanced(by: .seconds(5)), clock: clock)
+            }
+            let unconfirmed = try #require(strayed?[case: \.unconfirmedAudio])
+            expectNoDifference(unconfirmed.readBack, .success(.listeningMode(.noiseCancellation)))
+            #expect(unconfirmed.cause.is(\.superseded))
+        }
     }
 
     // --- [READINGS]
@@ -313,7 +327,6 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
     @Test func followsTheOutputInUseAndRemovesEveryListenerWithItsReader() async throws {
         let audio = FakeAudio([1: "A", 2: "B"])
         let system = audio.system()
-        let installed: Set<AudioHardware.Address>
         do {
             var outputs = system.outputChanges().makeAsyncIterator()
             let opening = await outputs.next(isolation: #isolation)
@@ -323,8 +336,8 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
             let replaced = await outputs.next(isolation: #isolation)
             let other = AudioOutput(id: 2, uid: "B", name: "Headphones", volume: 0.5, isMuted: false)
             expectNoDifference([opening, raised, replaced], [.success(output(0.5, muted: false)), .success(output(0.75, muted: false)), .success(other)])
-            installed = audio.listening
-            expectNoDifference([1, 2].map { objectID in installed.contains(AudioHardware.Address(everythingOn: objectID)) }, [false, true])
+            let installed = audio.listening
+            expectNoDifference([1, 2].map { objectID in installed.contains(FakeAudio.volume(of: objectID)) }, [false, true])
         }
         #expect(await audio.removed.contains { _ in audio.listening.isEmpty })
     }
@@ -340,7 +353,7 @@ private func failure<Value>(of work: () async throws(HostError) -> Value) async 
                 }
             })
         let system = AudioSystem(hardware)
-        expectNoDifference(try system.processes().value.map(\.id), [7])
+        expectNoDifference(try system.processes().map(\.id), [7])
         #expect(throws: HostError.audio(.audioProcesses, AudioStatus(kAudioHardwareBadObjectError))) { try system.processes() }
     }
 }

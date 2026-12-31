@@ -12,9 +12,8 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
     public init(_ ids: some BidirectionalCollection<ID>, anchor: ID? = nil, focus: ID? = nil, count: ClosedRange<Int> = 0...Int.max) {
         self.count = count.clamped(to: 0...Int.max)
         self.ids = Set(ids.lazy.uniqued().prefix(self.count.upperBound))
-        let only = self.ids.count == 1 ? self.ids.first : nil
-        self.anchor = anchor ?? only
-        self.focus = focus ?? only
+        self.anchor = anchor ?? (self.ids.isEmpty ? nil : ids.first)
+        self.focus = focus ?? (self.ids.count == 1 ? self.ids.first : nil)
     }
 
     public init(count: ClosedRange<Int> = 0...Int.max) { self.init(EmptyCollection(), count: count) }
@@ -75,9 +74,14 @@ extension Binding {
     ) -> Binding<SelectionModel<ID>> where Value == Set<ID> {
         Binding<SelectionModel<ID>>(
             get: { SelectionModel(wrappedValue, in: order, anchor: anchor.wrappedValue, focus: focus.wrappedValue, count: count) },
-            set: { model in
-                (anchor.wrappedValue, focus.wrappedValue) = (model.anchor, model.focus)
-                commit(model.ids)
+            set: { model, transaction in
+                self.transaction(transaction).commit(model.ids)
+                switch wrappedValue {
+                case model.ids:
+                    anchor.transaction(transaction).commit(model.anchor)
+                    focus.transaction(transaction).commit(model.focus)
+                default: break
+                }
             })
     }
 }

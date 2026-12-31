@@ -62,6 +62,7 @@ extension ProcessExit {
     }
 
     static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
+        try Errno.require(pid > 0, .noSuchProcess)
         let owner = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { kqueue() }))
         try owner.descriptor.preventInheritance()
         let (queue, notes) = (owner.descriptor.rawValue, NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL))
@@ -136,6 +137,7 @@ extension TerminationStatus {
     init(waitStatus status: Int32) { self = status & _WSTOPPED == 0 ? .exited(status >> 8 & 0xff) : .signaled(status & _WSTOPPED) }
 
     static func unreaped(_ pid: pid_t, options: Int32 = 0) throws(Errno) -> Self? {
+        try Errno.require(pid > 0, .noSuchProcess)
         var info = unsafe siginfo_t()
         _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT | options) }
         return switch (unsafe info.si_pid, unsafe info.si_code) {
@@ -147,13 +149,19 @@ extension TerminationStatus {
 
     static func pending(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
 
-    static func observe(_ child: ProcessIdentifier, finishing pipes: [ChunkReader]) -> (exit: Deferred<Self, Errno>, end: @Sendable () async -> Void) {
+    static func observe(_ child: ProcessIdentifier, finishing pipes: [ChunkReader], reportingExitSeparately: Bool = false) -> (exit: Deferred<Self, Errno>, end: @Sendable () async -> Void) {
         let exit = Deferred<Self, Errno>()
         let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
-        source.setEventHandler {
-            let status = Result { () throws(Errno) in try Errno.require(unreaped(child.value), or: .noChildProcess) }
-            pipes.forEach { pipe in pipe.finish(throwing: status.failure) }
+        @Sendable func finish(_ status: Result<Self, Errno>) {
+            pipes.forEach { pipe in pipe.finish(throwing: reportingExitSeparately ? nil : status.failure) }
             exit.resolve(with: status)
+        }
+        source.setRegistrationHandler { do throws(Errno) { try pending(for: child).map { status in finish(.success(status)) } } catch { finish(.failure(error)) } }
+        source.setEventHandler {
+            switch exit.result {
+            case nil: finish(Result { () throws(Errno) in try Errno.require(unreaped(child.value), or: .noChildProcess) })
+            case .some: ()
+            }
         }
         return (exit, monitor(source))
     }

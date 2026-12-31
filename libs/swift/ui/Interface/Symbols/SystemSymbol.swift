@@ -22,7 +22,7 @@ public struct SystemSymbol: Hashable, Sendable {
     public var spokenName: String? { image?.accessibilityDescription }
     public var isAvailable: Bool { Self.availability.value(forKey: name) { NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil } }
 
-    var image: NSImage? { variableImage ?? (isAvailable ? NSImage(systemSymbolName: name, accessibilityDescription: nil) : nil) }
+    var image: NSImage? { variableImage ?? NSImage(systemSymbolName: name, accessibilityDescription: nil) }
 
     var resolved: (image: Image, isSymbol: Bool) {
         switch variableImage {

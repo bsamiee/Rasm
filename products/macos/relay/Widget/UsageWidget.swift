@@ -66,48 +66,45 @@ extension UsageEntry.Meter {
     }
 }
 
-private struct MeterView: View {
+private struct AccountView: View {
     @Environment(\.locale) private var locale
-    let meter: UsageEntry.Meter
-    let state: UsageEntry.Meter.State
+    let account: UsageEntry.Account
+    let date: Date
+    let compact: Bool
 
-    var body: some View {
+    private func gauge(_ meter: UsageEntry.Meter) -> some View {
         let percentage = meter.fraction.formattedUse(in: locale)
         let reading: (value: Double, label: Text, reset: Date?, tint: Color, opacity: Double) =
-            switch state {
+            switch meter.state(at: date) {
             case .current: (meter.fraction, Text(percentage), meter.resetsAt, UsageEntry.Meter.tint(for: meter.fraction), 1)
             case .previous: (meter.fraction, Text("Previous \(percentage)"), nil, .secondary, 0.5)
             case .reset: (0, Text("Reset"), nil, .secondary, 0.5)
             }
-        Gauge(value: min(reading.value, 1)) {
+        return Gauge(value: min(reading.value, 1)) {
             HStack(spacing: 4) {
-                Text(meter.name)
+                Text(meter.name).layoutPriority(1)
                 Spacer(minLength: 0)
                 reading.reset.map { reset in
                     Text(reset, style: .relative).foregroundStyle(.secondary).multilineTextAlignment(.trailing).accessibilityLabel(Text("Resets in \(reset, style: .relative)"))
                 }
-                reading.label.monospacedDigit()
+                reading.label.monospacedDigit().fixedSize()
             }.font(.caption).lineLimit(1)
         }.gaugeStyle(.accessoryLinearCapacity).tint(reading.tint).opacity(reading.opacity).widgetAccentable()
     }
-}
-
-private struct AccountView: View {
-    let account: UsageEntry.Account
-    let date: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Text(account.service).font(.headline)
+                Text(account.service).font(.headline).layoutPriority(1)
                 account.plan.map { plan in Text(plan).font(.caption).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
-                account.balance.map { balance in Text(balance).font(.caption).monospacedDigit() }
+                account.balance.map { balance in Text(balance).font(.caption).monospacedDigit().fixedSize() }
             }.lineLimit(1)
             switch account.meters {
             case _ where account.needsSignIn: Label("Sign-in required", systemImage: "person.crop.circle.badge.exclamationmark").font(.caption).foregroundStyle(.secondary)
             case [] where account.balance == nil: Text("Usage unavailable").font(.caption).foregroundStyle(.secondary)
-            case let meters: ForEach(meters) { meter in MeterView(meter: meter, state: meter.state(at: date)) }
+            case let meters where compact: (account.highest(at: date) ?? meters.first).map(gauge)
+            case let meters: ForEach(meters, content: gauge)
             }
         }.accessibilityElement(children: .combine)
     }
@@ -117,20 +114,28 @@ private struct UsageView: View {
     @Environment(\.widgetFamily) private var family
     let entry: UsageEntry
 
-    private var shown: [UsageEntry.Account] {
-        switch family {
-        case .systemSmall: (entry.highest?.account ?? entry.accounts.first).map { account in [account] } ?? []
-        default: entry.accounts
-        }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let shown = family == .systemSmall ? (entry.highest?.account ?? entry.accounts.first).map { [$0] } ?? [] : entry.accounts
+        Group {
             switch shown {
             case []: Label("Open Relay to show usage", systemImage: "gauge.with.dots.needle.0percent").font(.callout).foregroundStyle(.secondary)
-            case let accounts: ForEach(accounts) { account in AccountView(account: account, date: entry.date) }
+            case let entries:
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading) { ForEach(entries) { account in AccountView(account: account, date: entry.date, compact: false) } }
+                    grid(entries, compact: false)
+                    grid(entries, compact: true)
+                }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).containerBackground(.background, for: .widget)
+    }
+
+    private func grid(_ accounts: [UsageEntry.Account], compact: Bool) -> some View {
+        let columns = 2
+        return Grid(alignment: .topLeading) {
+            ForEach(accounts.indices.filter { $0.isMultiple(of: columns) }, id: \.self) { start in
+                GridRow { ForEach(accounts[start...].prefix(columns)) { account in AccountView(account: account, date: entry.date, compact: compact) } }
+            }
+        }
     }
 }
 

@@ -153,21 +153,21 @@ extension CGRect {
             let (rect, limit) = (facing(side), bounds.facing(side))
             return CGRect(x: limit.maxX - peek, y: rect.minY, width: rect.width, height: rect.height).applying(side.outward.inverted())
         }
-        let edges = chain([edge], Direction.allCases.lazy.filter { $0 != edge })
-        let candidates = edges.lazy.map { side -> (frame: CGRect, area: Double) in
-            let frame = place(side)
-            let area: Double = others.reduce(0) { total, other in total + (frame.overlapArea(with: other) ?? 0) }
-            return (frame, area)
+        let requested = place(edge)
+        let covered = { (frame: CGRect) in others.reduce(0.0) { area, other in area + (frame.overlapArea(with: other) ?? 0) } }
+        let area = covered(requested)
+        return area == 0 ? requested : Direction.allCases.lazy.filter { $0 != edge }.reduce((frame: requested, area: area)) { best, side in
+            let candidate = place(side)
+            let overlap = covered(candidate)
+            return overlap < best.area ? (candidate, overlap) : best
         }
-        let leastCovered = candidates.min { first, second in first.area < second.area }
-        return leastCovered?.frame ?? place(edge)
+        .frame
     }
 
     package func facing(_ direction: Direction) -> CGRect { applying(direction.outward) }
 
-    func overlap(_ other: CGRect, across direction: Direction) -> (shared: CGFloat, shorter: CGFloat) {
-        let (lhs, rhs) = (facing(direction), other.facing(direction))
-        return (min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY), min(lhs.height, rhs.height))
+    func verticalOverlap(with other: CGRect) -> (shared: CGFloat, shorter: CGFloat) {
+        (min(maxY, other.maxY) - max(minY, other.minY), min(height, other.height))
     }
 
     func overlapArea(with other: CGRect) -> Double? {

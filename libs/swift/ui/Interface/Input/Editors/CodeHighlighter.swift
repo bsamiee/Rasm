@@ -41,11 +41,11 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
         private(set) var runs: [CodeSyntaxSpan] = []
 
         mutating func advance(to end: Int, opening next: CodeSyntaxSpan? = nil) {
-            let expired = Array(active.suffix { span in span.range.upperBound <= end }.reversed())
-            active.removeLast(expired.count)
-            (expired + active.suffix(1)).forEach { span in extend(span.role, to: min(span.range.upperBound, end)) }
+            let expired = active.suffix { span in span.range.upperBound <= end }.count
+            active.suffix(expired + 1).reversed().forEach { span in extend(span.role, to: min(span.range.upperBound, end)) }
+            active.removeLast(expired)
             place = end
-            active += next.map { span in [span] } ?? []
+            next.map { span in active.append(span) }
         }
 
         private mutating func extend(_ role: SyntaxRole, to end: Int) {

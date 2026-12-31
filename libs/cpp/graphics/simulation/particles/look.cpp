@@ -46,7 +46,7 @@ auto shown(const simulation_particle_drawing& drawing) -> std::expected<Shown, s
     const auto looks = data::outcomes::borrowed(drawing.looks, drawing.look_count);
     const auto& size = drawing.sight.domain.size;
     const field_graph graph{.fields = drawing.fields, .field_count = drawing.field_count, .extent = {size.x, size.y}, .time = static_cast<float>(drawing.time), .shutter = drawing.sight.shutter};
-    Shown made{.record = {.sight = drawing.sight, .time = graph.time, .looks = static_cast<std::uint32_t>(looks.size())}};
+    Shown made{.record = {.sight = drawing.sight, .time = graph.time}};
     const auto listed = [&](const auto& entry) {
         const auto& [index, look] = entry;
         const auto number = static_cast<std::size_t>(index);
@@ -54,8 +54,11 @@ auto shown(const simulation_particle_drawing& drawing) -> std::expected<Shown, s
             std::span{made.record.first}[number] = static_cast<std::uint32_t>(first);
         });
     };
-    return within("looks", static_cast<double>(looks.size()), 1.0, simulation_particle_source_limit)
-        .and_then([&] { return data::outcomes::each(std::views::enumerate(looks), listed); })
+    return within("looks", looks.size(), 1U, simulation_particle_source_limit)
+        .and_then([&] {
+            made.record.looks = static_cast<std::uint32_t>(looks.size());
+            return data::outcomes::each(std::views::enumerate(looks), listed);
+        })
         .transform([&] {
             made.pictures = pictures_in(made.rows);
             return std::move(made);

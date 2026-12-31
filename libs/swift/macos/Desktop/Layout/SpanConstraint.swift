@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,6 +17,21 @@ public struct SpanConstraint: Hashable, Sendable {
     }
 
     fileprivate func clamped(_ length: Double) -> Double { Swift.min(Swift.max(length, min), max) }
+
+    fileprivate struct Level: Comparable {
+        let exponent: Int
+        let significand: Double
+
+        init(_ bound: Double, over weight: Double) {
+            let ratio = bound.significand / weight.significand
+            exponent = bound == 0 ? .min : bound.exponent - weight.exponent + ratio.exponent
+            significand = ratio.significand
+        }
+
+        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.exponent, lhs.significand) < (rhs.exponent, rhs.significand) }
+
+        func scaled(by weight: Double) -> Double { significand == 0 || weight == 0 ? 0 : Double(sign: .plus, exponent: exponent + weight.exponent, significand: significand * weight.significand) }
+    }
 }
 
 @TaggedCodable public enum ProportionalSize: Hashable, Sendable {
@@ -46,26 +62,38 @@ extension [SpanConstraint] {
             case (_, nil): constraint
             }
         }
-        return spans.filled(to: usable, fixing: [Double?](repeating: nil, count: count))
+        return spans.filled(to: usable)
     }
 
-    private func filled(to usable: Double, fixing fixed: [Double?]) -> [Double] {
-        let remaining = Swift.max(0, usable - fixed.reduce(0) { total, length in total + (length ?? 0) })
-        let shares = zip(self, fixed).map { span, length in length == nil ? span.weight : 0 }.distributing(remaining)
-        let changes = indices.map { index in fixed[index] == nil ? self[index].clamped(shares[index]) - shares[index] : 0 }
-        let excess = changes.reduce(0, +)
-        let next = indices.map { index in fixed[index] ?? (excess == 0 || changes[index] != 0 && changes[index].sign == excess.sign ? self[index].clamped(shares[index]) : nil) }
-        return next.contains(nil) ? filled(to: usable, fixing: next) : next.compactMap(\.self)
+    private func filled(to usable: Double) -> [Double] {
+        let minima = lazy.map { span in SpanConstraint.Level(span.min, over: span.weight) }
+        let maxima = lazy.filter(\.max.isFinite).map { span in SpanConstraint.Level(span.max, over: span.weight) }
+        let levels = chain(minima, maxima).sorted()
+        let pivot = levels.partitioningIndex { level in
+            let totals = lazy.reductions(0.0) { total, span in total + span.clamped(level.scaled(by: span.weight)) }
+            return totals.contains { $0 >= usable }
+        }
+        let (lower, upper) = (levels.element(at: pivot - 1), levels.element(at: pivot))
+        let fixed = map { span -> Double? in
+            switch (lower, upper) {
+            case (_, let high?) where SpanConstraint.Level(span.min, over: span.weight) >= high: span.min
+            case (let low?, _) where span.max.isFinite && SpanConstraint.Level(span.max, over: span.weight) <= low: span.max
+            default: nil
+            }
+        }
+        let remaining = fixed.reduce(usable) { total, length in total - (length ?? 0) }
+        let shares = zip(self, fixed).map { span, length in length == nil ? span.weight : 0 }.distributing(Swift.max(0, remaining))
+        return indices.map { index in fixed[index] ?? self[index].clamped(shares[index]) }
     }
 }
 
 extension [Double] {
     func distributing(_ total: Double) -> [Double] {
-        let largest = self.max() ?? 1
-        let share = total / reduce(0) { sum, weight in sum + weight / largest }
-        return map { weight in
-            let ratio = weight.significand / largest.significand
-            return weight > 0 && share > 0 ? Double(sign: .plus, exponent: weight.exponent - largest.exponent + ratio.exponent + share.exponent, significand: ratio.significand * share.significand) : 0
+        switch self.max() {
+        case let largest? where largest > 0 && total > 0:
+            let share = total / reduce(0) { sum, weight in sum + weight / largest }
+            return map { weight in SpanConstraint.Level(weight, over: largest).scaled(by: share) }
+        default: return Self(repeating: 0, count: count)
         }
     }
 }

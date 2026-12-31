@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import process from 'node:process';
 import { Effect, Formatter, Predicate, Record, Schema, Stream, Struct } from 'effect';
@@ -7,16 +7,21 @@ import { Workspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeLaunches = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ action: Schema.String, args: Schema.Array(Schema.String), origin: Schema.optionalKey(Schema.String), env: Schema.Record(Schema.String, Schema.String) }))));
+
+const packaged = (target: string, folder: string) => `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:${folder}"/>`;
+
 const plistNode = (value: unknown): Xml.Element =>
     Predicate.isReadonlyObject(value) ? { name: 'dict', attributes: {}, children: Record.toEntries(value).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) } : { name: 'string', attributes: {}, children: [Predicate.isString(value) ? value : Formatter.formatJson(value)] };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const decodeLaunches = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ action: Schema.String, args: Schema.Array(Schema.String), origin: Schema.optionalKey(Schema.String), env: Schema.Record(Schema.String, Schema.String) }))));
-
-const packaged = (target: string, folder: string) => `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:${folder}"/>`;
-
 const test = Workspace.it
+    .extend('swift', ({ workspace, scratch }) => {
+        const folder = scratch('swift-');
+        workspace.commands({ swift: `printf '%s\\n' "$*" >> '${folder}/calls.log'\nPATH="\${PATH#*:}" exec swift "$@"` }, { folder });
+        return { upgrade: () => appendFileSync(join(folder, 'swift'), '\n'), calls: () => readFileSync(join(folder, 'calls.log'), 'utf-8').trimEnd().split('\n') };
+    })
     .extend(
         'plist',
         { scope: 'file' },
@@ -78,32 +83,38 @@ const test = Workspace.it
                 ].join(''),
             }),
     )
-    .extend('recordXcode', ({ workspace }) => (attempts: readonly { readonly failures?: readonly object[]; readonly restart?: boolean; readonly missing?: boolean; readonly status?: number; readonly attachments?: Readonly<Record<string, string>> }[], variables: readonly string[] = []) => {
-        const path = (name: string) => join(workspace.root, name);
-        workspace
-            .write({
-                'script.json': Formatter.formatJson({ attempts, variables }),
-                'launches.json': '[]',
-                'runner.mjs': `
+    .extend(
+        'recordXcode',
+        ({ workspace }) =>
+            (
+                attempts: readonly { readonly failures?: readonly object[]; readonly details?: object; readonly totalTestCount?: number; readonly skippedTests?: number; readonly restart?: boolean; readonly missing?: boolean; readonly status?: number; readonly attachments?: Readonly<Record<string, string>> }[],
+                { identifiers = [], errors = [], variables = [] }: { readonly identifiers?: readonly string[]; readonly errors?: readonly string[]; readonly variables?: readonly string[] } = {},
+            ) => {
+                const path = (name: string) => join(workspace.root, name);
+                workspace
+                    .write({
+                        'script.json': Formatter.formatJson({ attempts, variables, enumeration: { errors, values: [{ enabledTests: identifiers.map((identifier) => ({ identifier })) }] } }),
+                        'launches.json': '[]',
+                        'runner.mjs': `
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 
 const args = process.argv.slice(2);
 const option = (flag) => args.find((_, index) => args[index - 1] === flag);
-const { attempts, variables } = JSON.parse(readFileSync('script.json', 'utf-8'));
+const { attempts, variables, enumeration } = JSON.parse(readFileSync('script.json', 'utf-8'));
 const launches = JSON.parse(readFileSync('launches.json', 'utf-8'));
-const action = args[0] === 'xcresulttool' ? args[3] : args[0];
+const action = args[0] === 'xcresulttool' ? args[3] : args.includes('-enumerate-tests') ? 'enumerate' : args[0];
 const products = option('-testProductsPath');
 const origin = products === undefined || action === 'build-for-testing' ? undefined : readFileSync(join(products, 'origin'), 'utf-8');
 const env = Object.fromEntries(variables.map((name) => [name, process.env[name]]));
 writeFileSync('launches.json', JSON.stringify([...launches, { action, args, origin, env }]));
 const execute = () => {
     const index = launches.filter((launch) => launch.action === 'test-without-building').length;
-    const { failures = [], restart, missing, status = 0, attachments } = attempts[index] ?? { missing: true, status: 91 };
+    const { failures = [], details, totalTestCount = 1, skippedTests = 0, restart, missing, status = 0, attachments } = attempts[index] ?? { missing: true, status: 91 };
     const bundle = option('-resultBundlePath');
     restart && console.log('Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.');
-    const files = { 'summary.json': JSON.stringify({ testFailures: failures }), ...attachments };
+    const files = { 'summary.json': JSON.stringify({ testFailures: failures, totalTestCount, skippedTests }), ...(details && { 'test-details.json': JSON.stringify(details) }), ...attachments };
     missing || mkdirSync(bundle, { recursive: true });
     missing || Object.entries(files).forEach(([file, contents]) => writeFileSync(join(bundle, file), contents));
     process.exitCode = status;
@@ -114,19 +125,22 @@ const actions = {
         writeFileSync(join(products, 'origin'), products);
     },
     'test-without-building': execute,
-    summary: () => process.stdout.write(readFileSync(join(option('--path'), 'summary.json'), 'utf-8')),
+    enumerate: () => writeFileSync(option('-test-enumeration-output-path'), JSON.stringify(enumeration)),
+    summary: () => process.stdout.write(readFileSync(join(option('--path'), 'summary.json'))),
+    'test-details': () => process.stdout.write(readFileSync(join(option('--path'), 'test-details.json'))),
 };
 actions[action]();
 `,
-            })
-            .commands(Struct.Record(['xcodebuild', 'xcrun'], `exec '${process.execPath}' '${path('runner.mjs')}' "$@"`));
-        const launches = () => decodeLaunches(readFileSync(path('launches.json'), 'utf-8'));
-        const runs = () =>
-            launches()
-                .filter(({ action }) => action === 'test-without-building')
-                .map(({ args }) => args.slice(1, args.indexOf('-resultBundlePath')));
-        return { launches, runs, path };
-    })
+                    })
+                    .commands(Struct.Record(['xcodebuild', 'xcrun'], `exec '${process.execPath}' '${path('runner.mjs')}' "$@"`));
+                const launches = () => decodeLaunches(readFileSync(path('launches.json'), 'utf-8'));
+                const runs = () =>
+                    launches()
+                        .filter(({ action }) => action === 'test-without-building')
+                        .map(({ args }) => args.slice(1, args.indexOf('-resultBundlePath')));
+                return { launches, runs, path };
+            },
+    )
     .extend('xcode', { scope: 'file' }, ({ plist, swiftpm, application, scheme }) => ({
         '.gitignore': '.build\n',
         ...swiftpm({
@@ -176,6 +190,46 @@ actions[action]();
         'packages/signer/Sources/Signer/Info.plist': plist({ CFBundleShortVersionString: '1.0.0' }),
         'packages/signer/Sources/Signer/Signer.entitlements': plist({}),
     }))
+    .extend('layouts', { scope: 'file' }, ({ swiftpm }) =>
+        swiftpm({
+            'Package.swift': `let layouts: [Target.Dependency] = ["InkABI", "ShapeABI"]
+let package = Package(name: "Studio", targets: [
+    .systemLibrary(name: "InkABI", path: "libs/cpp/ink"),
+    .systemLibrary(name: "ShapeABI", path: "libs/cpp/shape"),
+    .systemLibrary(name: "ParametersLayout", path: "libs/cpp/parameters"),
+    .plugin(name: "PresetsPlugin", capability: .buildTool()),
+    .plugin(name: "InterfaceDigestPlugin", capability: .buildTool()),
+    .executableTarget(name: "Colors", dependencies: layouts, swiftSettings: [.define("PRESETS_Ink")], plugins: ["PresetsPlugin"]),
+    .executableTarget(name: "Shapes", dependencies: layouts, swiftSettings: [.define("INTERFACE_DIGEST_ShapeABI")], plugins: ["InterfaceDigestPlugin"]),
+    .executableTarget(name: "Manual", dependencies: layouts, cSettings: [.define("PRESETS_Ink")],
+        swiftSettings: [.define("PRESETS_ShapeABI"), .define("INTERFACE_DIGEST_Ink"), .define("PRESETS_ink"), .define("INTERFACE_DIGEST_shapeABI"), .define("INTERFACE_DIGEST_ShapeABI", .when(configuration: .debug))],
+        plugins: ["PresetsPlugin", "InterfaceDigestPlugin"])
+])
+`,
+            ...Struct.Record(['Sources/Colors/main.swift', 'Sources/Shapes/main.swift', 'Sources/Manual/main.swift'], 'import Ink\nimport Shape\n'),
+            ...Struct.Record(['Plugins/PresetsPlugin/Plugin.swift', 'Plugins/InterfaceDigestPlugin/Plugin.swift'], 'import PackagePlugin\n'),
+            '.config/cmake/digest.cmake': 'set(algorithm SHA256)\n',
+            '.config/cmake/package.cmake': 'include(digest.cmake)\n',
+            'libs/cpp/ink/module.modulemap': 'module Ink { header "ink.h" use Palette use ParametersLayout export * }\n',
+            'libs/cpp/shape/module.modulemap': 'module Shape { header "shape.h" use Geometry export * }\n',
+            'libs/cpp/palette/module.modulemap': 'module Palette { header "palette.h" export * }\n',
+            'libs/cpp/palette/palette.h': 'struct color { float r; };\n',
+            'libs/cpp/palette/colors.json': '{}\n',
+            'libs/cpp/geometry/module.modulemap': 'module Geometry { header "geometry.h" export * }\n',
+            'libs/cpp/geometry/geometry.h': 'struct point { float x; };\n',
+            'libs/cpp/parameters/module.modulemap': 'module ParametersLayout { header "parameters.h" export * }\n',
+            'libs/cpp/parameters/parameters.h': 'struct parameter { int count; };\n',
+            'libs/cpp/parameters/listing/outputs.jq': '.records\n',
+            ...Record.fromEntries(
+                ['ink', 'shape'].flatMap((name) => [
+                    [`libs/cpp/${name}/project.json`, Formatter.formatJson({ name })],
+                    [`libs/cpp/${name}/CMakeLists.txt`, `add_library(${name} SHARED ${name}.c)\ntarget_sources(${name} PUBLIC FILE_SET HEADERS FILES ${name}.h)\n`],
+                    [`libs/cpp/${name}/${name}.h`, `int ${name}(void);\n`],
+                    [`libs/cpp/${name}/${name}.c`, `int ${name}(void) { return 1; }\n`],
+                ]),
+            ),
+        }),
+    )
     .extend('benchmarks', { scope: 'file' }, ({ swiftpm }) => ({
         '.gitignore': '.cache/\n.nx/\nnode_modules/\nswift-args.log\n',
         ...swiftpm({

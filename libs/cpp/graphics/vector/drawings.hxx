@@ -26,7 +26,6 @@ extern "C" {
 
 enum : uint32_t {
     vector_block_alignment = 16U,
-    vector_item_limit = 1U << 24U,
     vector_instance_limit MEANING("Items as often as their copies place them") = 1U << 28U,
     vector_nesting_limit = 1U << 8U,
     vector_pixel_steps MEANING("Places along a pixel that the ends of arcs lie on, so neighbors meet") = 1U << 11U,

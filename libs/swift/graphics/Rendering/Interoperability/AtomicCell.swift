@@ -5,20 +5,17 @@ private import SchedulingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe package final class AtomicCell<Value: BitwiseCopyable & Sendable>: Sendable {
-    private let place: UInt
+    private nonisolated(unsafe) let storage: UnsafeMutablePointer<Value>
 
-    init(_ value: Value) {
-        let cell = UnsafeMutablePointer<Value>.allocate(capacity: 1)
-        unsafe cell.initialize(to: value)
-        place = UInt(bitPattern: cell)
+    package init(_ value: Value) {
+        storage = .allocate(capacity: 1)
+        unsafe storage.initialize(to: value)
     }
 
     deinit {
         unsafe storage.deinitialize(count: 1)
         unsafe storage.deallocate()
     }
-
-    @unsafe private var storage: UnsafeMutablePointer<Value> { unsafe UnsafeMutablePointer(bitPattern: place).unsafelyUnwrapped }
 
     @safe package func withValue<Answer>(_ work: (UnsafeMutablePointer<Value>) throws(RenderingError) -> Answer) throws(RenderingError) -> Answer {
         defer { extendLifetime(self) }
@@ -27,9 +24,8 @@ private import SchedulingLayout
 }
 
 extension AtomicCell where Value == UInt32 {
-    @safe package static func stopping<Answer>(_ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Answer) async throws(RenderingError) -> Answer {
+    @safe package static func stopping<Answer>(signal: AtomicCell<UInt32> = .init(0), _ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Answer) async throws(RenderingError) -> Answer {
         try RenderingError.checkCancellation()
-        let signal = AtomicCell(0)
         return try await withTaskCancellationHandler { () async throws(RenderingError) in
             try await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated)) { () throws(RenderingError) in
                 try RenderingError.checkCancellation()
@@ -40,7 +36,7 @@ extension AtomicCell where Value == UInt32 {
         }
     }
 
-    func cancel() {
+    package func cancel() {
         unsafe scheduling_request_cancellation(storage)
         extendLifetime(self)
     }

@@ -22,12 +22,12 @@ public struct FramePacing: Equatable, Sendable {
     private var delay: TimeInterval
 
     public init(limits: Limits = .init(), interval: TimeInterval = 1.0 / 60) {
-        let longest = max(0, limits.longestRest)
+        let longest = max(0, limits.longestRest < Double(Int64.max) ? limits.longestRest : Limits().longestRest)
         let rest = min(max(0, limits.rest), longest)
         self.limits = Limits(
             share: min(max(0.1, limits.share), 1), slowestRate: max(0.1, limits.slowestRate), overruns: max(1, limits.overruns), spareFrames: max(1, limits.spareFrames), rest: rest,
             longestRest: longest)
-        self.interval = max(1.0 / 1000, interval)
+        self.interval = max(1.0 / 1000, interval.isFinite ? interval : 1 / self.limits.slowestRate)
         delay = rest
     }
 

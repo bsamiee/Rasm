@@ -31,6 +31,8 @@ public import WidgetKit
         public let needsSignIn: Bool
         public let balance: String?
         public let meters: [Meter]
+
+        func highest(at date: Date) -> Meter? { needsSignIn ? nil : meters.lazy.filter { $0.state(at: date) == .current }.max { first, second in first.fraction < second.fraction } }
     }
 
     static let sample = Self(
@@ -48,11 +50,7 @@ public import WidgetKit
     public let accounts: [Account]
 
     var highest: (account: Account, meter: Meter)? {
-        let current = accounts.lazy.filter { !$0.needsSignIn }.flatMap { account in
-            let meters = account.meters.lazy.filter { $0.state(at: date) == .current }
-            return meters.map { meter in (account: account, meter: meter) }
-        }
-        return current.max { first, second in first.meter.fraction < second.meter.fraction }
+        accounts.lazy.compactMap { account in account.highest(at: date).map { (account: account, meter: $0) } }.max { first, second in first.meter.fraction < second.meter.fraction }
     }
 }
 

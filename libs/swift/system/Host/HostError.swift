@@ -10,6 +10,8 @@ public import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @CaseDescription public enum HostQuery: Hashable, Sendable {
+    case accessoryPowerSources
+    case advisoryField(String)
     case audioDevices
     case audioOutput
     case audioProcesses
@@ -28,6 +30,7 @@ public import System
     case sleepAssertion(String)
     case sysctl(String)
     case systemLoad
+    case vmStatistics
 }
 
 extension HostQuery {
@@ -35,7 +38,7 @@ extension HostQuery {
 
     func decode<Value>(_ answer: Any?) throws(HostError) -> Value {
         let answer = try require(answer)
-        return try HostError.require(answer as? Value, or: .mistyped(self, CFGetTypeID(answer as CFTypeRef)))
+        return try HostError.require(decodedProperty(answer, as: Value.self), or: .mistyped(self, CFGetTypeID(answer as CFTypeRef)))
     }
 
     func check(_ status: kern_return_t) throws(HostError) { try HostError.require(status == KERN_SUCCESS, .mach(self, MachStatus(status))) }
@@ -59,6 +62,7 @@ extension HostQuery {
     case timedOut(HostQuery)
     case cancelled
     indirect case bluetoothLink(address: String, requested: Bool, status: MachStatus, readBack: Result<BluetoothDevice, HostError>)
+    indirect case selection(route: AudioDevice.Route, uid: String, submitted: Bool, last: Result<String?, HostError>?, cause: HostError)
     indirect case partialAudio(uid: String, applied: [AudioDevice.Change], cause: HostError)
     indirect case unconfirmedAudio(property: HostQuery, attempted: AudioDevice.Change, readBack: Result<AudioDevice.Change, HostError>, cause: HostError)
     case aggregate([HostError])

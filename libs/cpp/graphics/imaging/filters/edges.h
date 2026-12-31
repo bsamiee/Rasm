@@ -127,9 +127,9 @@ typedef struct imaging_contour_stroke {
 } imaging_contour_stroke;
 
 typedef struct imaging_contours {
-    const imaging_contour_stroke* _Nonnull strokes MEANING("Each keeps what it marks from those after it, and lies over them");
+    const imaging_contour_stroke* _Nonnull COUNTED_BY(stroke_count) strokes MEANING("Each keeps what it marks from those after it, and lies over them");
     size_t stroke_count;
-    const imaging_contour_mark* _Nonnull marks;
+    const imaging_contour_mark* _Nonnull COUNTED_BY(mark_count) marks;
     size_t mark_count;
     imaging_contour_sheet sheet;
 } imaging_contours;
@@ -193,20 +193,15 @@ static_assert(sizeof(imaging_adaptive_sharpen) == 28U && alignof(imaging_adaptiv
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
-    const imaging_edge_trace* _Nonnull trace, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(const imaging_edge_trace* _Nonnull trace, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(
-    const imaging_coherent_lines* _Nonnull lines, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(const imaging_coherent_lines* _Nonnull lines, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t
-    imaging_contours_plan(const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t imaging_contours_plan(const imaging_contours* _Nonnull contours, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that marks where the light of a picture changes fast") size_t imaging_edge_matte_plan(
-    const imaging_edge_matte* _Nonnull edge, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that marks where the light of a picture changes fast") size_t imaging_edge_matte_plan(const imaging_edge_matte* _Nonnull edge, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that raises the contrast of fine detail, least where it is strong already") size_t imaging_sharpening_plan(
-    const imaging_adaptive_sharpen* _Nonnull sharpening, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that raises the contrast of fine detail, least where it is strong already") size_t imaging_sharpening_plan(const imaging_adaptive_sharpen* _Nonnull sharpening, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

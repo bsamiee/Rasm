@@ -17,9 +17,11 @@ const resolveNode = (outline: InterfaceOutline, address: number | string) => Eff
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const stats = (first = '2026-01-01T00:00:00Z') => ({ seen: 1, absent: { openings: 0, chance: 1, last: first }, first, last: first, lastOpened: first });
-const remembered = (text: string, { first, ...facts }: { readonly first?: string; readonly route?: unknown } = {}) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(first), ...facts });
+const remembered = (text: string, first?: string) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(first) });
+
 const entry = (title: string, controls: Readonly<Record<string, unknown>>, { openers = [], kind = 'window' }: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly kind?: string } = {}) =>
     decodeEntry({ container: { title, kind, modal: false, readings: [], stats: stats(), openers: openers.map((opener) => ({ ...opener, stats: stats() })) }, controls });
+
 const container = (ref: number, locator: string, options: { readonly title: string; readonly children: readonly InterfaceElement[] }) => InterfaceElement.cases.container.make({ ref, locator, kind: 'window', ...options });
 const control = (ref: number, locator: string, { text, ...options }: { readonly text: string } & Partial<typeof InterfaceElement.cases.control.Type>) => InterfaceElement.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
@@ -80,7 +82,7 @@ it.effect(
 it.effect(
     'keeps the second remembered control with an otherwise identical label path addressable by suffix',
     Effect.fnUntraced(function* () {
-        const outline = index([], mapOf({ closed: entry('Gallery', { first: remembered('Paint'), second: remembered('Paint', { first: '2026-01-02T00:00:00Z' }) }) }));
+        const outline = index([], mapOf({ closed: entry('Gallery', { first: remembered('Paint'), second: remembered('Paint', '2026-01-02T00:00:00Z') }) }));
         const first = yield* resolveNode(outline, 'Gallery > Paint');
         const second = yield* resolveNode(outline, 'Gallery > Paint #2');
         assert.deepStrictEqual([locatorOf(first.element), locatorOf(second.element), second.path], ['first', 'second', Option.some('Gallery > Paint #2')]);
@@ -119,7 +121,6 @@ it.prop('opens the way to a remembered control by the nearest of its recorded op
     const firstWindow = container(100, '0', { title: 'Window 0', children: opening(0).map((link, position) => control(position + 1, link, { text: link })) });
     const outline = index([firstWindow], map);
     const chain = outline.openers(Result.getOrThrow(outline.resolve('Goal'))).pipe(Result.map(Array.map(({ element }) => locatorOf(element)?.split('-') ?? [])), Result.getSuccess);
-
     const links = Graph.directed<number, null>((graph) => {
         windows.forEach((position) => {
             Graph.addNode(graph, position);
@@ -240,7 +241,7 @@ it.effect(
 describe('InterfaceOutline.press', () => {
     const outline = index(
         [container(1, 'main', { title: 'Canvas', children: [control(2, 'file', { text: 'File', children: [control(3, 'save', { text: 'Export' })] }), control(11, 'preferences', { text: 'Preferences' })] })],
-        mapOf({ main: entry('Canvas', { preferences: remembered('Preferences') }), dialog: entry('Settings', { width: remembered('Width', { route: { passed: 'window', failed: [] } }) }, { openers: [{ container: 'main', control: 'preferences' }] }) }),
+        mapOf({ main: entry('Canvas', { preferences: remembered('Preferences') }), dialog: entry('Settings', { width: { ...remembered('Width'), routes: [[null, { passed: 'window', failed: [] }]] } }, { openers: [{ container: 'main', control: 'preferences' }] }) }),
     );
 
     it.effect.each([
@@ -282,9 +283,14 @@ it.effect(
     Effect.fnUntraced(function* () {
         const layers = container(2, 'layers', { title: 'Layers', children: [control(3, 'eye', { text: 'Visibility' })] });
         const first = index([]).merge({ sequence: 5, elements: [container(1, 'main', { title: 'Canvas', children: [] }), layers] }, { _tag: 'application' });
-        const newer = first.merge({ sequence: 9, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }, { _tag: 'container', ref: 1 });
-        const late = newer.merge({ sequence: 7, elements: [container(1, 'main', { title: 'Canvas', children: [layers] })] }, { _tag: 'application' });
-        const node = yield* resolveNode(late, 'Layers > Visibility');
+        const newer = first.outline.merge({ sequence: 9, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }, { _tag: 'container', ref: 1 });
+        const { accepted, acceptedPointer, outline } = newer.outline.merge({ sequence: 7, elements: [container(1, 'main', { title: 'Canvas', children: [layers] })] }, { _tag: 'application' });
+        assert.isFalse(acceptedPointer);
+        assert.deepStrictEqual(
+            accepted.map(({ ref }) => ref),
+            [2],
+        );
+        const node = yield* resolveNode(outline, 'Layers > Visibility');
         assert.deepStrictEqual([node.live, locatorOf(node.element)], [true, 'eye']);
     }),
 );
@@ -294,15 +300,14 @@ it.each([{ cause: { _tag: 'application' } }, { cause: { _tag: 'container', ref: 
     const draw = control(4, 'draw', { text: 'Draw' });
     const outward = container(1, 'main', { title: 'Canvas', children: [draw, container(2, 'layers', { title: 'Layers', children: [eye] })] });
     const inward = container(2, 'layers', { title: 'Layers', children: [eye, container(1, 'main', { title: 'Canvas', children: [draw] })] });
-    const turned = index([])
-        .merge({ sequence: 5, elements: [outward] }, { _tag: 'application' })
-        .merge({ sequence: 6, elements: [inward] }, cause);
+    const first = index([]).merge({ sequence: 5, elements: [outward] }, { _tag: 'application' });
+    const { outline } = first.outline.merge({ sequence: 6, elements: [inward] }, cause);
     assert.deepStrictEqual(
-        turned.tree.elements.map(({ ref }) => ref),
+        outline.tree.elements.map(({ ref }) => ref),
         [2],
     );
     assert.deepStrictEqual(
-        turned.nodes.map(({ element }) => element.ref),
+        outline.nodes.map(({ element }) => element.ref),
         [2, 3, 1, 4],
     );
 });
@@ -312,12 +317,12 @@ it.effect(
     Effect.fnUntraced(function* () {
         const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] });
         const layers = container(3, 'layers', { title: 'Layers', children: [control(4, 'eye', { text: 'Visibility' })] });
-        const closed = index([])
-            .merge({ sequence: 5, elements: [main] }, { _tag: 'application' })
-            .close({ sequence: 9, ref: 1, facts: ['closed'] });
-        const paged = closed.merge({ sequence: 7, elements: [main, layers] }, { _tag: 'application' }).close({ sequence: 6, ref: 1, facts: ['closed earlier'] });
+        const opened = index([]).merge({ sequence: 5, elements: [main] }, { _tag: 'application' });
+        const closed = opened.outline.close({ sequence: 9, ref: 1, facts: ['closed'] });
+        const { outline, accepted } = closed.merge({ sequence: 7, elements: [main, layers] }, { _tag: 'application' });
+        const paged = outline.close({ sequence: 6, ref: 1, facts: ['closed earlier'] });
         assert.deepStrictEqual(
-            paged.nodes.map(({ element }) => element.ref),
+            paged.narrow(accepted).nodes.map(({ element }) => element.ref),
             [3, 4],
         );
         const refusal = yield* Effect.flip(resolveNode(paged, 2));

@@ -37,16 +37,13 @@ public struct HIDReport: Equatable, Sendable {
         }
 
         func intersects(_ other: Self) -> Bool {
-            id == other.id && length == other.length
-                && (0..<length).allSatisfy { position in
-                    let (mine, theirs) = (significant(at: position), other.significant(at: position))
-                    return (mine.byte ^ theirs.byte) & mine.mask & theirs.mask == 0
+            let start = max(offset, other.offset)
+            let end = min(offset + bytes.count, other.offset + other.bytes.count)
+            return id == other.id && length == other.length
+                && (start..<max(start, end)).allSatisfy { position in
+                    let (left, right) = (position - offset, position - other.offset)
+                    return (bytes[left] ^ other.bytes[right]) & mask[left] & other.mask[right] == 0
                 }
-        }
-
-        private func significant(at position: Int) -> (byte: UInt8, mask: UInt8) {
-            let index = position - offset
-            return bytes.indices.contains(index) ? (bytes[index], mask[index]) : (0, 0)
         }
     }
 

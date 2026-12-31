@@ -54,8 +54,7 @@ static_assert(sizeof(imaging_kuwahara) == 32U && alignof(imaging_kuwahara) == 4U
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_kuwahara_plan(
-    const imaging_kuwahara* _Nonnull kuwahara, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_kuwahara_plan(const imaging_kuwahara* _Nonnull kuwahara, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

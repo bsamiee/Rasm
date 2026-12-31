@@ -35,7 +35,8 @@ struct DesktopInputs {
     var tap: EventTapRouter?
     var multitouch: MultitouchRecognizer?
     var keyboards: DeviceWatch?
-    var layouts: [KeyboardLayout]?
+    var layouts: [KeyboardLayout]? { didSet { shortcuts = SystemWindowCommand.switcherShortcuts(on: layouts ?? []) } }
+    private var shortcuts: OrderedDictionary<SystemShortcut, SystemWindowCommand> = [:]
     var registrations: [SystemShortcut: GlobalHotKey.Availability] = [:]
     var shortcutError: WindowControlError?
     var tapError: WindowControlError?
@@ -58,11 +59,7 @@ struct DesktopInputs {
     }
 
     func project(_ state: DesktopState) {
-        let prior = tap?.desktop
-        switch prior.map({ prior in TapContext.Desktop(state, reusing: prior) }) {
-        case prior, nil: ()
-        case let desktop?: tap?.update { context in context.desktop = desktop }
-        }
+        tap?.project(state, shortcuts: shortcuts)
         tap?.followPointer(state.readsPointer)
     }
 
@@ -117,7 +114,7 @@ extension WindowController {
             return try WindowControlError.require(self?.stop.isResolved == false ? self : nil, or: .windowServer(.notOpen))
         }
         let events = Broadcast<InputEvent>()
-        let hotkeys = await HotkeyRegistrar(broadcast: events, journal: stateDirectory.map(Self.systemOverrides), recovery: recovery)
+        let hotkeys = await HotkeyRegistrar(broadcast: events, journal: stateDirectory.map(Self.systemOverrides), recovery: recovery, clock: clock)
         inputs.registrar = hotkeys
         let session = try await withDesktop { () async throws(WindowControlError) in try await liveSession() }
         let watch = try WindowControlError.catching { try WindowSubscription(session.connection.notifications(for: Set(WindowServerNotification.allCases))) }
@@ -136,6 +133,7 @@ extension WindowController {
         let trackpads = await MultitouchDevice.discovery()
         defer { trackpads.cancel() }
         let (keyboardWatch, trackpadWatch) = (DeviceWatch(keyboards), DeviceWatch(trackpads))
+        let refresh: @Sendable () async -> DeviceRefreshPolicy = { await self.state.settings.input.deviceRefresh }
         let missing = await access(to: .accessibility)
         try WindowControlError.checkCancellation()
         inputs.isOnConsole = LoginSession.isOnConsole != false
@@ -183,20 +181,21 @@ extension WindowController {
             }
             group.addTask {
                 await WindowControlError.failure { () async throws(WindowControlError) in
-                    try await self.installInputs()
+                    try await self.installInputs(observing: trackpadWatch)
                     let events = merge(native, topology.map(DesktopEvent.init), local).coalesced(by: \.coalescingKey, limit: capacity).cancelOnGracefulShutdown()
                     await events.forEach { event in await self.receive(event, from: session, watch: watch.id) }
                 }
             }
             group.addTask {
                 await self.follow("trackpads") { () async throws(any Error) in
-                    try await trackpadWatch.follow(clock: self.clock, applying: { change in coordinator.devicesChanged(change) }, refreshing: { await self.refreshTrackpads() })
+                    defer { coordinator.stop() }
+                    try await trackpadWatch.follow(clock: self.clock, policy: refresh, applying: { change in coordinator.devicesChanged(change) }, refreshing: { await self.refreshTrackpads() })
                 }
             }
             group.addTask {
                 await self.follow("keyboards") { () async throws(any Error) in
                     try await keyboardWatch.follow(
-                        clock: self.clock, applying: { change in await self.keyboardChanged(change, for: hotkeys) },
+                        clock: self.clock, policy: refresh, applying: { change in await self.keyboardChanged(change, for: hotkeys) },
                         refreshing: {
                             await self.remapHyperKey()
                             return true
@@ -223,7 +222,8 @@ extension WindowController {
             let first = await group.next()
             observer.end(watch)
             group.cancelAll()
-            return first.flatMap(\.self)
+            let failures = await group.reduce(into: [first.flatMap(\.self)]) { failures, failure in failures.append(failure == .cancelled ? nil : failure) }
+            return WindowControlError(failures)
         }
         try failure?.raise()
     }
@@ -267,10 +267,15 @@ extension WindowController {
         }
     }
 
-    private func installInputs() async throws(WindowControlError) {
+    private func installInputs(observing trackpads: DeviceWatch) async throws(WindowControlError) {
+        await trackpads.caughtUp()
         await inputs.keyboards?.caughtUp()
+        try WindowControlError.checkCancellation()
+        let layouts = await KeyboardLayout.layouts()
         try await withDesktop { () async throws(WindowControlError) in
+            inputs.layouts = layouts
             do throws(WindowControlError) { state.bindings = try await configureHotKeys(state.settings) ?? state.bindings } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
+            inputs.project(state)
             await access(to: .listenEvent)
             try WindowControlError.checkCancellation()
             inputs.isInstalled = true
@@ -295,7 +300,10 @@ extension WindowController {
     @discardableResult private func openEventTap() async -> WindowControlError? {
         inputs.renewOpening()
         let opening = inputs.opening
-        let isSecured = await CGEventSource.isSecureInputEnabled
+        return openEventTap(opening, secureInputActive: await CGEventSource.isSecureInputEnabled)
+    }
+
+    private func openEventTap(_ opening: DesktopInputs.Opening?, secureInputActive isSecured: Bool) -> WindowControlError? {
         switch opening {
         case let opening? where opening == inputs.opening && !stop.isResolved && !Task.isCancelled:
             do throws(WindowControlError) { try inputs.startTap(secureInputActive: isSecured) } catch {
@@ -322,7 +330,7 @@ extension WindowController {
             case (true, false, nil):
                 await GlobalHotKey.retryUnavailable()
                 logger.info("Restored desktop event tap")
-            default: return
+            default: ()
             }
         }
     }
@@ -333,9 +341,10 @@ extension WindowController {
         case .secureInputChanged(let enabled) where isCurrent:
             inputs.renewOpening()
             inputs.tap?.update { context in context.secureInputActive = enabled }
+            _ = openEventTap(inputs.awaitsTap ? inputs.opening : nil, secureInputActive: enabled)
         case .missionControlChanged(let active) where isCurrent: inputs.tap?.update { context in context.missionControlActive = active }
         case .window(let id, .moved) where isCurrent: await hud.followBorder(of: id)
-        default: return
+        default: ()
         }
     }
 
@@ -366,12 +375,11 @@ extension WindowController {
 
     private func updateConsole() async {
         switch LoginSession.isOnConsole != false {
-        case inputs.isOnConsole: return
-        case _ where stop.isResolved: return
-        case let current:
+        case let current where current != inputs.isOnConsole && !stop.isResolved:
             inputs.isOnConsole = current
             await admitEventTap(where: .onConsole, isMet: current)
             await remapHyperKey()
+        default: ()
         }
     }
 
@@ -395,7 +403,7 @@ extension WindowController {
                 try await hotkeys?.setKeyboardServicePresent(WindowControlError.catching { try UserKeyMappings.hasKeyboardService })
                 try await hotkeys?.remap(state.settings.input.hyperKey, onConsole: inputs.isOnConsole, whileCurrent: isCurrent)
             }
-        } catch .cancelled { return } catch { logger.warning("The hyper key could not follow the keyboards or the login session", error: error) }
+        } catch .cancelled {} catch { logger.warning("The hyper key could not follow the keyboards or the login session", error: error) }
     }
 
     // --- [TRACKPADS]

@@ -16,11 +16,12 @@ public struct AccelerationTable: Equatable, Sendable {
 
     public init(parsing bytes: borrowing RawSpan) throws(PointerError) {
         var offset = 0
-        var selector = Int32.min
+        var previous: Int32?
         scale = Double(try bytes.word(at: &offset, as: Int32.self)) / Double.fixedPointScale
         _ = try bytes.word(at: &offset, as: UInt32.self, or: .signature, where: Self.signatures.contains)
         rows = try (0..<bytes.word(at: &offset, as: UInt16.self, or: .empty) { count in count > 0 }).map { _ throws(PointerError) in
-            selector = try bytes.word(at: &offset, or: .order) { index in index > selector }
+            let selector = try bytes.word(at: &offset, as: Int32.self, or: .order) { index in previous.map { index > $0 } ?? true }
+            previous = selector
             var x = Int32.zero
             let points: [SIMD2<Double>] = try (0..<bytes.word(at: &offset, as: UInt16.self, or: .empty) { count in count > 0 }).map { _ throws(PointerError) in
                 x = try bytes.word(at: &offset, or: .order) { knot in knot > x }
@@ -39,14 +40,27 @@ public struct AccelerationTable: Equatable, Sendable {
         switch upper.index {
         case lower.index:
             try PointerError.require(upper.index > -1, .unsupportedDomain)
-            return upper.points.map { point in point * SIMD2(1, (index + 1) / (upper.index + 1)) }
+            let multiplier = (index + 1) / (upper.index + 1)
+            return try upper.points.map { point throws(PointerError) in SIMD2(point.x, try (point.y * multiplier).finite) }
         default:
-            let (low, high) = (AccelerationCurve(through: lower.points), AccelerationCurve(through: upper.points))
             let fraction = (index - lower.index) / (upper.index - lower.index)
-            return Set(chain(lower.points, upper.points).map(\.x)).sorted().map { x in
-                let (start, end) = (low(x), high(x))
-                return SIMD2(x, min(start, end) + abs(end - start) * fraction)
+            func ordinate(_ x: Double, on points: [SIMD2<Double>], at index: Int) -> Double {
+                let end = min(index, points.count - 1)
+                let previous = end == 0 ? SIMD2<Double>.zero : points[end - 1]
+                let delta = points[end] - previous
+                return previous.y + (x - previous.x) * (delta.y / delta.x)
             }
+            let knots = sequence(state: (low: 0, high: 0)) { cursor -> SIMD2<Double>? in
+                let left = cursor.low < lower.points.count ? lower.points[cursor.low].x : Double.infinity
+                let right = cursor.high < upper.points.count ? upper.points[cursor.high].x : Double.infinity
+                let x = min(left, right)
+                let start = ordinate(x, on: lower.points, at: cursor.low)
+                let end = ordinate(x, on: upper.points, at: cursor.high)
+                cursor.low += left == x ? 1 : 0
+                cursor.high += right == x ? 1 : 0
+                return x.isFinite ? SIMD2(x, min(start, end) + abs(end - start) * fraction) : nil
+            }
+            return Array(knots)
         }
     }
 }
@@ -57,7 +71,7 @@ extension RawSpan {
     fileprivate func word<Word: FixedWidthInteger & ConvertibleFromBytes>(
         at offset: inout Int, as _: Word.Type = Word.self, or fault: PointerError.TableFault = .truncated, where isValid: (Word) -> Bool = { _ in true }
     ) throws(PointerError) -> Word {
-        let word = try PointerError.require(loadUnaligned(fromByteOffset: offset, as: Word.self), or: .malformedTable(offset: offset, .truncated)).bigEndian
+        let word = try Word(bigEndian: PointerError.require(loadUnaligned(fromByteOffset: offset, as: Word.self), or: .malformedTable(offset: offset, .truncated)))
         try PointerError.require(isValid(word), .malformedTable(offset: offset, fault))
         offset += MemoryLayout<Word>.size
         return word

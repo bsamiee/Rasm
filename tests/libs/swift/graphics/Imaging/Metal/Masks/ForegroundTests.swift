@@ -37,7 +37,7 @@ private let halvings = 1
         return try PictureWindows(over: SIMD2(side, side), reading: reach, side: 2 * ((reach.margin?.max() ?? 0) + reach.step - 1) + max(side / 4, reach.step)).windows()
     }
 
-    private func parted(gathers: [PictureWindows.Window], draws: [PictureWindows.Window]) async throws -> Raster<SIMD4<Float>> {
+    private func parted(gathers: [PictureWindows.Window], draws: [PictureWindows.Window], at time: Double = 0) async throws -> Raster<SIMD4<Float>> {
         let device = renderer.device
         let output = try device.output(.rgba32, side, side)
         let parts = try ForegroundWindows(size: SIMD2(side, side), halved: halvings, keepingCoverage: false) { size, format throws(RenderingError) in
@@ -60,20 +60,27 @@ private let halvings = 1
             try draws.forEach { window throws(RenderingError) in
                 let part = try cut(window, into: &graph)
                 let drawn = try device.texture(width: window.size.x, height: window.size.y, format: .rgba32Float)
-                try parts.draw(foreground, of: part.picture, matte: part.matte, before: nil, from: window.origin, to: drawn, into: &graph)
+                try parts.draw(foreground, of: part.picture, matte: part.matte, before: nil, from: window.origin, at: time, to: drawn, into: &graph)
                 try graph.encode([.copy(from: drawn, region: window.shown, to: output, at: window.place)])
             }
         }.completion()
         return try output.raster(.rgba32)
     }
 
+    @Test(arguments: [false, true]) func aCutRequiresACorrespondingGather(atAnotherTime: Bool) async throws {
+        let whole = try PictureWindows(over: SIMD2(side, side), reading: .zero).windows()
+        await #expect(throws: RenderingError.unmet(.requiredInput)) { try await parted(gathers: atAnotherTime ? whole : [], draws: whole, at: atAnotherTime ? 1 : 0) }
+    }
+
     @Test func aSubjectCutWindowByWindowIsTheOneCutWhole() async throws {
         let (gathers, draws) = try (windows(gathering: true), windows(gathering: false))
         let entire = try PictureWindows(over: SIMD2(side, side), reading: .zero).windows()
-        try #require(gathers.count > 1 && draws.count > 1 && entire.count == 1)
+        try #require(gathers.count > 1)
+        try #require(draws.count > 1)
+        try #require(entire.count == 1)
         let (whole, tiled) = try await (parted(gathers: entire, draws: entire), parted(gathers: gathers, draws: draws))
-        let apart = zip(tiled.values, whole.values).map { tiled, whole in max((tiled - whole).max(), (whole - tiled).max()) }.max() ?? .infinity
-        #expect(apart < 1 / 255)
-        #expect(whole[side / 2, side / 2].w > 0.99 && whole[2, 2].w < 0.01)
+        try tiled.expect(matches: whole, within: (Float(1) / 255).nextDown)
+        #expect(whole[side / 2, side / 2].w > 0.99)
+        #expect(whole[2, 2].w < 0.01)
     }
 }

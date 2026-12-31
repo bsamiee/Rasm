@@ -10,6 +10,10 @@ import { Array, Cause, Effect, Formatter, Option, Order, Ref, Result, Stream, St
 import { RpcTest } from 'effect/rpc';
 import { Spy, TestConsole } from 'effect/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { Toolbar } = InterfaceDescription;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const searchFacts = (failure: unknown) => {
@@ -19,16 +23,24 @@ const searchFacts = (failure: unknown) => {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { Toolbar } = InterfaceDescription;
-const PANEL = [['panel', 'options']] as const;
+const HOLDING = ['rectangle-2'];
 const MENU = [['menu', 'document']] as const;
 const FILE = Array.append(MENU, ['action', 'new'] as const);
-const HOLDING = ['rectangle-2'];
+const PANEL = [['panel', 'options']] as const;
+
 const TOOLS = [
     { id: 'select', label: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Select a shape' },
     { id: 'pen', label: 'Pen', shortcut: { key: 'p', modifiers: [] }, help: 'Draw a path' },
     { id: 'hand', label: 'Hand', shortcut: { key: 'h', modifiers: [] }, help: 'Pan the view' },
 ] as const;
+
+const recordingSource = (root: typeof InterfaceDescription.LocatorPath.Type, kind: InterfaceDescription['containers'][number]['kind'], operated: Ref.Ref<readonly (typeof InterfaceDescription.Operation.Type)[]>) =>
+    new InterfaceSource({
+        roots: Effect.succeed([root]),
+        describe: ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) => Effect.succeed(InterfaceDescription.make({ containers: [{ locator: within ?? root, kind, controls: [] }] })),
+        operate: (operation: typeof InterfaceDescription.Operation.Type) => Ref.update(operated, Array.append(operation)),
+    });
+
 const toolbarSource = Effect.fnUntraced(function* (script: readonly (typeof TOOLS)[number][] = []) {
     const current = yield* Ref.make<(typeof TOOLS)[number]>(TOOLS[0]);
     return {
@@ -46,13 +58,6 @@ const toolbarSource = Effect.fnUntraced(function* (script: readonly (typeof TOOL
         }),
     };
 });
-
-const recordingSource = (root: typeof InterfaceDescription.LocatorPath.Type, kind: InterfaceDescription['containers'][number]['kind'], operated: Ref.Ref<readonly (typeof InterfaceDescription.Operation.Type)[]>) =>
-    new InterfaceSource({
-        roots: Effect.succeed([root]),
-        describe: ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) => Effect.succeed(InterfaceDescription.make({ containers: [{ locator: within ?? root, kind, controls: [] }] })),
-        operate: (operation: typeof InterfaceDescription.Operation.Type) => Ref.update(operated, Array.append(operation)),
-    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

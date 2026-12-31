@@ -1,5 +1,6 @@
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 internal import SchedulingLayout
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +17,7 @@ struct RenderAttachments: Sendable {
         let colors = descriptor.colors
         let formats = colors.map { $0?.texture?.pixelFormat ?? .invalid }
         colorFormats = formats.lastIndex { $0 != .invalid }.map { Array(formats[...$0]) } ?? []
-        let attachments = descriptor.attachments
+        let attachments = colors.compactMap(\.self) + descriptor.aspects
         let targets = attachments.compactMap(\.texture)
         let samples = targets.first?.sampleCount ?? descriptor.defaultRasterSampleCount
         try RenderingError.require(targets.allSatisfy { $0.device === device }, .sameDevice)
@@ -29,15 +30,19 @@ struct RenderAttachments: Sendable {
         extent = smallest.replacing(with: stated, where: stated .> .zero)
         let layers = max(1, descriptor.renderTargetArrayLength)
         let outputs = try attachments.map { attachment throws(RenderingError) in try attachment.usages(stages: stages, layers: layers) }
-        let visibility = descriptor.visibilityResultBuffer.map { buffer in
-            PassResourceUsage(resource: buffer, access: descriptor.visibilityResultType == .accumulate ? .readWrite(stages: .fragment) : .write(stages: .fragment))
+        let visibility = try descriptor.visibilityResultBuffer.map { buffer throws(RenderingError) in
+            try RenderingError.require(buffer.device === device, .sameDevice)
+            return PassResourceUsage(resource: buffer, access: descriptor.visibilityResultType == .accumulate ? .readWrite(stages: .fragment) : .write(stages: .fragment))
         }
         visibilityLength = descriptor.visibilityResultBuffer?.length ?? 0
         usages = outputs.flatMap(\.self) + [visibility].compactMap(\.self)
         let conflicts = usages.indices.contains { index in
             usages[..<index].contains { earlier in
-                let isCombined = earlier.resource === usages[index].resource && (earlier.resource as? any MTLTexture)?.pixelFormat == .depth32Float_stencil8
-                return !isCombined && StorageIdentity.overlaps(earlier.storageRegions, usages[index].storageRegions)
+                let later = usages[index]
+                let sharedAspects =
+                    earlier.storageRegions == later.storageRegions && (earlier.resource as? any MTLTexture)?.pixelFormat.layout.has_depth == true
+                    && (later.resource as? any MTLTexture)?.pixelFormat.layout.has_stencil == true
+                return !sharedAspects && StorageIdentity.overlaps(earlier.storageRegions, later.storageRegions)
             }
         }
         try RenderingError.require(!conflicts, .disjointStorage)
@@ -47,11 +52,23 @@ struct RenderAttachments: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTL4RenderPassDescriptor {
+    public static func color(
+        _ target: any MTLTexture, load: MTLLoadAction, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), resolvingTo resolve: (any MTLTexture)? = nil
+    ) -> sending MTL4RenderPassDescriptor {
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.colorAttachments[0]?.texture = target
+        descriptor.colorAttachments[0]?.resolveTexture = resolve
+        descriptor.colorAttachments[0]?.loadAction = load
+        descriptor.colorAttachments[0]?.storeAction = resolve == nil ? .store : .multisampleResolve
+        descriptor.colorAttachments[0]?.clearColor = clear
+        return descriptor
+    }
+
     fileprivate var colors: [MTLRenderPassAttachmentDescriptor?] { (0..<Int(scheduling_color_limit)).map { index in colorAttachments[index] } }
-    fileprivate var attachments: [MTLRenderPassAttachmentDescriptor] { colors.compactMap(\.self) + [depthAttachment, stencilAttachment].compactMap(\.self) }
+    fileprivate var aspects: [MTLRenderPassAttachmentDescriptor] { [depthAttachment, stencilAttachment].compactMap(\.self) }
 
     func continueDrawing(isFirst: Bool, isLast: Bool) throws(RenderingError) {
-        let held = isFirst && isLast ? [] : attachments.filter { attachment in attachment.texture != nil }
+        let held = isFirst && isLast ? [] : (colors.compactMap(\.self) + aspects).filter { attachment in attachment.texture != nil }
         try RenderingError.require(held.allSatisfy { attachment in attachment.texture?.storageMode != .memoryless }, .encoderStages(RenderPassScope.awaitableStages))
         held.forEach { attachment in
             attachment.loadAction = isFirst ? attachment.loadAction : .load
@@ -73,7 +90,15 @@ extension MTLRenderPassAttachmentDescriptor {
         case (let source?, let target):
             let keeps = loadAction == .load || (storeAction != .dontCare && storeAction != .multisampleResolve)
             try RenderingError.require(storeAction != .unknown, .parameters)
-            try RenderingError.require([source, target].compactMap(\.self).allSatisfy { target in target.storageMode == .memoryless || target.allows(.renderTarget) }, .textureUsage(.renderTarget))
+            let layout = source.pixelFormat.layout
+            let accepts =
+                switch self {
+                case is MTLRenderPassDepthAttachmentDescriptor: layout.has_depth
+                case is MTLRenderPassStencilAttachmentDescriptor: layout.has_stencil
+                default: !layout.has_depth && !layout.has_stencil
+                }
+            try RenderingError.require(accepts, .pixelFormat(source.pixelFormat))
+            try RenderingError.require([source, target].compactMap(\.self).allSatisfy { target in target.allows(.renderTarget) }, .textureUsage(.renderTarget))
             try RenderingError.require(source.storageMode != .memoryless || !keeps, .storageMode(.private))
             let drawn = try PassResourceUsage(
                 subresource: source, access: loadAction == .load ? .readWrite(stages: stages) : .write(stages: stages), level: level, slice: slice, depthPlane: depthPlane, layers: layers)

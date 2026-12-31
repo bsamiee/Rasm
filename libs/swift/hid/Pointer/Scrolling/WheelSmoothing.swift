@@ -12,7 +12,10 @@ public struct WheelSmoothing: Equatable, Sendable {
         self.easing = easing
     }
 
-    public init(duration: Duration, midpointShare: Double) throws(PointerError) { try self.init(duration: duration, easing: log1p(-midpointShare) / log(0.5)) }
+    public init(duration: Duration, midpointShare: Double) throws(PointerError) {
+        try (Double.leastNonzeroMagnitude..<1).check(midpointShare)
+        try self.init(duration: duration, easing: log1p(-midpointShare) / log(0.5))
+    }
 
     public func fraction(at elapsed: Duration) -> Double {
         switch elapsed {

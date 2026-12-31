@@ -77,7 +77,7 @@ extension HIDPP {
 extension HIDPP.Device {
     public func hosts(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Hosts {
         try await turn(until: deadline) { turn async throws(DeviceError) in
-            let selection = try await turn.query(turn.require(0x1814), 0)
+            let selection = try await turn.query(0x1814)
             let (feature, count) = (selection.feature, selection[0])
             let information = await Result(catching: turn.hostInformation)
             let software = await Result { () async throws(DeviceError) in try await turn.query(feature, 2, isLong: count > 3).bytes(0..<Int(count)) }
@@ -94,15 +94,24 @@ extension HIDPP.Device {
         try DeviceError.require(host.target == target, .staleTarget)
         try DeviceError.require(host.index < host.selection[0] && known?.paired != false, .unsupportedRoute)
         return try await turn(until: deadline) { turn async throws(DeviceError) in
-            let selection = try await turn.query(turn.require(0x1814), 0)
-            let information = await Result(catching: turn.hostInformation)
-            let details = await turn.outcome(when: information.failure == nil) { () async throws(DeviceError) in try await turn.hostDetails(host.index, information: information.get()) }
-            let (current, live) = (try? information.get(), try? details?.get())
-            let isListed = current.map { [$0.count, $0.current] == Array(host.selection.bytes(0..<2)) } ?? (host.information.failure != nil)
+            let selection = try await turn.query(0x1814)
+            let current: HIDPP.Hosts.Information? =
+                switch await Result(catching: turn.hostInformation) {
+                case .success(let info): info
+                case .failure(.missingFeature(0x1815)): nil
+                case .failure(let error): throw error
+                }
+            let live: HIDPP.Host.Details? =
+                switch current {
+                case let information?: try await turn.hostDetails(host.index, information: information)
+                case nil: nil
+                }
+            let isListed = current.map { $0.count == host.selection[0] && $0.current == host.selection[1] } ?? (host.information.failure != nil)
             try DeviceError.require(selection.bytes(0..<2) == host.selection.bytes(0..<2) && isListed, .conflict)
             try DeviceError.require(live?.paired != false && (known?.paired == nil || live?.paired == known?.paired), .conflict)
             try await turn.verifyOccupant(target)
-            return try await turn.issue(selection.feature, 1, [host.index, 0, 0], for: .init(operation: .send, fields: [HIDPP.Field.host])).submission
+            let command = HIDPP.Command(feature: selection.feature, function: 1, arguments: [host.index, 0, 0])
+            return try await turn.issue(command, for: .init(operation: .send, fields: [HIDPP.Field.host])).submission
         }
     }
 
@@ -119,7 +128,7 @@ extension HIDPP.Device {
 }
 
 extension HIDConnection.Turn {
-    fileprivate func hostInformation() async throws(DeviceError) -> HIDPP.Hosts.Information { .init(reading: try await query(require(0x1815), 0, isLong: true)) }
+    fileprivate func hostInformation() async throws(DeviceError) -> HIDPP.Hosts.Information { .init(reading: try await query(0x1815, isLong: true)) }
 
     fileprivate func hostDetails(_ index: UInt8, information: HIDPP.Hosts.Information) async throws(DeviceError) -> HIDPP.Host.Details {
         try DeviceError.require(index < information.count || index == 0xFF, .unsupportedRoute)

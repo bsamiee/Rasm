@@ -81,7 +81,7 @@ static_assert(sizeof(effect_lightning_drawing) == 240U && alignof(effect_lightni
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) effect_lightning {
-    const field_branch_station* _Nullable way MEANING("Places the bolt runs through, first the start and last the target. Two throw it at a target, those of a stroke run it along that stroke. It "
+    const field_branch_station* _Nullable COUNTED_BY(way_count) way MEANING("Places the bolt runs through, first the start and last the target. Two throw it at a target, those of a stroke run it along that stroke. It "
                                                       "strays between them, more the farther apart they lie");
     size_t way_count;
     effect_lightning_channel channel;
@@ -111,13 +111,12 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_lightning_role :
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]] MEANING("Writes all a shader needs to draw the bolt in one block, an effect_lightning_drawing with its tree and rows behind it. Gives the bytes it takes, 0 for a bolt without a way")
-size_t effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable block, size_t size);
+size_t effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable SIZED_BY(size) block __attribute__((noescape)), size_t size);
 
 [[gnu::nothrow]] MEANING("Tubes that light a scene as the bolt does now, in as few or many as fit: the channel in even lengths, then its largest forks. Gives how many it wrote") size_t
-effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, shading_light* _Nullable lamps, size_t capacity);
+effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, shading_light* _Nullable COUNTED_BY(capacity) lamps __attribute__((noescape)), size_t capacity);
 
-[[gnu::nothrow]] size_t effect_lightning_plan(
-    const effect_lightning* _Nonnull lightning, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t effect_lightning_plan(const effect_lightning* _Nonnull lightning, SCHEDULING_OUTPUT);
 
 #endif
 

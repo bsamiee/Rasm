@@ -2,9 +2,11 @@ import { Array, Context, Effect, Layer, PlatformError, Predicate, Schema, Stream
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { dispatch_source_memorypressure_flags_t, dispatch_source_proc_flags_t, notify_status } = sdk.enumerations;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Source = Schema.TaggedUnion({ MemoryPressure: { levels: Schema.Array(Schema.Literals(Struct.keys(dispatch_source_memorypressure_flags_t))) }, Process: { pid: Schema.Int, events: Schema.Array(Schema.Literals(Struct.keys(dispatch_source_proc_flags_t))) } });
 
@@ -114,6 +116,7 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
     }),
 }) {
     static readonly Source = Source;
+
     static readonly layerNoDeps = Layer.effect(this, this.make);
     static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
 }

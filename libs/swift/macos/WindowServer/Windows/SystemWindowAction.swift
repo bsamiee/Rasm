@@ -62,7 +62,7 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
             let bar = try application.element(.menuBar).required(or: .absent)
             let item = try menuItem(NSStringFromSelector(route.selector), under: [bar], visited: [bar], depth: menuDepth, through: worker)
             switch route.direct {
-            case .attribute(.fullScreen, let requested)? where try element.value(.fullScreen).required(or: .absent).flag.required() == requested: return
+            case .attribute(.fullScreen, let requested)? where try element.value(.fullScreen).required(or: .absent).flag.required() == requested: ()
             default:
                 let focused = try windowID.map { _ throws(AccessibilityError) in try application.element(.focusedWindow)?.associatedWindow(for: worker.pid) }.flatMap(\.self)
                 try AccessibilityError.require(self == .minimizeAll ? windowID == nil : focused == windowID && windowID != nil, .absent)

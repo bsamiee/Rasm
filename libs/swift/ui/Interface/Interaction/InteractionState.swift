@@ -98,6 +98,7 @@ private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: Vi
 
     @State private var isHovered = false
     @State private var sampledPress = false
+    @FocusState private var isFocused: Bool
 
     func body(content: Content) -> some View {
         let held: SurfaceInteraction.Phase =
@@ -112,16 +113,17 @@ private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: Vi
         let isRead = onStateChange != nil
         var state = stated
         (state.pointer, state.focus) = (isPointed && isHovered && held == .idle ? .hovered : held, assistive.modality(isFocused: false))
-        return assistive.observe(content).modifier(
+        return assistive.observe(content.focused($isFocused)).modifier(
             SurfaceInteractionScope(shape: shape, phase: held, dwell: dwell, followsPress: isPressed == nil, onHover: isRead ? hover : nil, onPress: isRead && isPressed == nil ? press : nil)
         ).pointerStyle(isPointed ? pointerStyle : nil).selectionCue(stated.selection == .selected, in: shape).background { [state] in
-            onStateChange.map { InteractionStateReporter(stated: state, report: $0).windowFocusScope() }
+            onStateChange.map { InteractionStateReporter(stated: state, hasFocus: isFocused, report: $0).windowFocusScope() }
         }
     }
 }
 
 private struct InteractionStateReporter<Failure: Sendable>: View {
     let stated: InteractionState<Failure>
+    let hasFocus: Bool
     let report: @MainActor (InteractionState<Failure>) -> Void
 
     @Environment(\.isEnabled) private var isEnabled
@@ -131,7 +133,7 @@ private struct InteractionStateReporter<Failure: Sendable>: View {
 
     var body: some View {
         var state = stated
-        (state.isEnabled, state.appearsActive, state.focus) = (isEnabled, appearsActive, stated.focus ?? (isFocused ? focusModality : nil))
+        (state.isEnabled, state.appearsActive, state.focus) = (isEnabled, appearsActive, stated.focus ?? (hasFocus || isFocused ? focusModality : nil))
         return Color.clear.onChange(of: state.outcome, initial: true) { [state] in report(state) }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -187,8 +189,7 @@ private struct SelectionCue<Outline: View>: View {
 extension View {
     public func interactiveControl<Failure: Sendable>(
         execution: ExecutionState<Failure>, selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate,
-        isPressed: Bool? = nil, isDragging: Bool = false, in shape: some Shape = RoundedRectangle(cornerRadius: CornerRadii.regular.control),
-        onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
+        isPressed: Bool? = nil, isDragging: Bool = false, in shape: some Shape = ConcentricRectangle(), onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
     ) -> some View {
         modifier(
             InteractiveControlModifier(
@@ -198,7 +199,7 @@ extension View {
 
     public func interactiveControl(
         selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil,
-        isDragging: Bool = false, in shape: some Shape = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
+        isDragging: Bool = false, in shape: some Shape = ConcentricRectangle(), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
     ) -> some View {
         interactiveControl(
             execution: ExecutionState<Never>.idle, selection: selection, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape,

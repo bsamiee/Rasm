@@ -41,10 +41,11 @@ const installExecutor = executor(
         ),
         dryRun: executor.dryRun,
     }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
-    function* ({ commands, symbols, products, dryRun, __unparsed__: words }, { root }) {
+    function* ({ commands, symbols, products, dryRun, __unparsed__: words }, context) {
+        const { root } = context;
         yield* dryRun ? Cause.done([...commands.map(({ command }) => `would run: ${CommandLine.display([...command, ...words])}`), ...products.map(({ command, name }) => `would build and install ${name}: ${CommandLine.display([...command, ...words])}`)].join('\n')) : Effect.void;
         const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
-        const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
+        const shell = { cwd: root, context, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const builtProducts = yield* Effect.forEach(
             products,
             Effect.fnUntraced(function* ({ command, name, executable, sign }) {

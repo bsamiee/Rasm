@@ -41,7 +41,7 @@ struct NotchScene: Equatable, Sendable {
     var geometry = NotchGeometry()
     var sizes: [NotchSlot: CGSize] = [:]
     var peek: CGSize?
-    var openSize: CGSize?
+    var openSize: CGSize? { didSet { openSize = openSize.flatMap { $0.isPositiveFinite ? $0 : nil } } }
     var bleed: CGFloat = 0
     var style = SurfaceStyle.Notch()
     var spacing = SpacingScale.regular.sm
@@ -104,7 +104,7 @@ struct NotchScene: Equatable, Sendable {
     }
 
     func frame(in stage: NotchStage) -> CGRect {
-        lazy var closed = (isFolded ? nil : strip).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) } ?? geometry.collapsedFrame()
+        lazy var closed = (isFolded ? nil : strip).map { geometry.hanging(from: $0.minX, to: $0.maxX, height: barHeight) } ?? geometry.sized(openSize ?? geometry.expandedSize).collapsedFrame()
         switch stage {
         case .closed: return closed
         case .peeking:
@@ -112,7 +112,7 @@ struct NotchScene: Equatable, Sendable {
             return geometry.hanging(from: closed.midX - half, to: closed.midX + half, height: barHeight + (peek?.height ?? 0) + spacing)
         case .open:
             let natural = sizes[.body].flatMap { $0.isPositiveFinite ? CGSize(width: $0.width + 2 * margin, height: barHeight + $0.height + 2 * spacing) : nil }
-            let open = geometry.sized(openSize.flatMap { $0.isPositiveFinite ? $0 : nil } ?? natural ?? geometry.expandedSize).expandedFrame(bleed: bleed)
+            let open = geometry.sized(openSize ?? natural ?? geometry.expandedSize).expandedFrame(bleed: bleed)
             return strip.map { geometry.hanging(from: min(open.minX, $0.minX), to: max(open.maxX, $0.maxX), height: open.height) } ?? open
         }
     }

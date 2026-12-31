@@ -107,7 +107,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
 
     public func appearance(at rank: Int) -> GlyphField.Appearance {
         let held = record(of: profile).held
-        let shown = effect_text_shown(held, held.time(of: rank))
+        let shown = held.shown(at: held.time(of: rank))
         let way: SIMD2<Float> = (1 - shown) * across
         return GlyphField.Appearance(shown: shown, shift: held.rise * way, blur: held.blur * way, grain: held.grain, softness: held.softness)
     }
@@ -142,7 +142,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
             let rank = characters.first.flatMap { character in ranks[character] } ?? last
             return Piece(slice: slice, rank: rank, time: policy == .disabled ? cut : held.time(of: rank))
         }
-        let isSettled = pieces.allSatisfy { piece in effect_text_shown(held, piece.time) == 1 }
+        let isSettled = pieces.allSatisfy { piece in held.shown(at: piece.time) == 1 }
         let picture = look.change.picture
         let joined = (isSettled ? [] : pieces).chunked { first, second in first.time == second.time && (picture == nil || first.rank == second.rank) }
         let pixel = context.environment.pixelLength
@@ -162,7 +162,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let settled: [Text.Layout.Line] = isSettled ? Array(layout) : []
         settled.forEach { line in context.draw(line) }
         letters.forEach { letter in
-            switch effect_text_shown(held, letter.time) {
+            switch held.shown(at: letter.time) {
             case 0: break
             case 1: letter.slices.forEach { slice in context.draw(slice) }
             case let shown: draw(letter, shown: shown, look: fault == nil ? look : .fade, played: played?.success, pixel: Float(pixel), in: context)
@@ -172,12 +172,18 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass {
         let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
-        let within = 0..<Float(axis == .vertical ? frame.bounds.width : frame.bounds.height)
+        let within = 0..<max(0, Float(axis == .vertical ? frame.bounds.width : frame.bounds.height))
         let seen = lines.map { line in Line(line, spanning: line.span.clamped(to: within)) }.filter { line in !line.span.isEmpty }
         do throws(RenderingError) {
-            let played = try (seen.isEmpty ? nil : look.change.picture).map { picture throws(RenderingError) in try resolved(picture, over: seen, in: frame) }
-            let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.pixelSize.width))
-            return seen.isEmpty ? .disabled : .layer(shader, maxSampleOffset: reach)
+            let size = seen.reduce(Int128(MemoryLayout<effect_text_transition>.stride)) { size, line in
+                size + Int128(MemoryLayout<effect_text_line>.stride) + Int128(line.slots.count) * Int128(MemoryLayout<effect_text_slot>.stride)
+            }
+            try RenderingError.require(size <= Int32.max, .capacity(Int(clamping: size), limit: Int(Int32.max)))
+            return try seen.first.map { _ throws(RenderingError) in
+                let played = try look.change.picture.map { picture throws(RenderingError) in try resolved(picture, over: seen, in: frame) }
+                let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.pixelSpan))
+                return InlinePass.layer(shader, maxSampleOffset: reach)
+            } ?? .disabled
         } catch { return .unsupported(error) }
     }
 
@@ -233,8 +239,8 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let rows = zip(lines, firsts.adjacentPairs()).map { line, ends in
             effect_text_line(start: line.span.lowerBound, end: line.span.upperBound, side: played?.side ?? line.span.length, first: UInt32(ends.0), last: UInt32(ends.1))
         }
-        let slots = lines.flatMap(\.slots).map { slot in
-            effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, time: record.time(of: slot.rank), seed: UInt32(truncatingIfNeeded: slot.rank))
+        let slots = lines.flatMap { line in
+            line.slots.map { slot in effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, time: record.time(of: slot.rank), seed: UInt32(truncatingIfNeeded: slot.rank)) }
         }
         let reach = (abs(record.rise) + record.blur) * across + (played?.reach ?? .zero)
         let text = RecordRows([record]) + RecordRows(rows) + RecordRows(slots)

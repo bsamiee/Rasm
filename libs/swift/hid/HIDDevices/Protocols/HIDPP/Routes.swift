@@ -1,5 +1,4 @@
 private import Algorithms
-internal import Concurrency
 internal import CoreHID
 private import Encoding
 internal import Foundation
@@ -21,28 +20,18 @@ extension HIDPP {
         let input: [UInt8]
         let receiver: Receiver.Kind?
         var devices: [HIDConnection.Target: Directory] = [:]
-        var claims = Claims()
         private(set) var positions: [UInt8: Position] = [:]
         private let output: [UInt8]
         private let isBluetooth: Bool
         private var serial: Data?
         private var directDevice: HIDConnection.Target?
 
-        init(_ descriptor: HIDConnection.Descriptor) {
-            (input, output) = (Self.reports(.input, in: descriptor), Self.reports(.output, in: descriptor))
-            receiver = Receiver.Kind(descriptor.productID)
-            isBluetooth = HIDPP.usages.contains { $0.page == 0xFF43 && descriptor.supports($0) }
-        }
-
-        var restorations: [Deferred<Void, Never>] { claims.restorations }
-
-        static func recognizes(_ descriptor: HIDConnection.Descriptor) -> Bool {
-            let isRouted = [HIDReportType.input, .output].allSatisfy { !reports($0, in: descriptor).isEmpty }
-            return descriptor.vendorID == 0x046D && isRouted && HIDPP.usages.contains(where: descriptor.supports)
-        }
-
-        private static func reports(_ type: HIDReportType, in descriptor: HIDConnection.Descriptor) -> [UInt8] {
-            [0x10, 0x11].filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0)) == HIDPP.length($0) }
+        static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
+            func reports(_ type: HIDReportType) -> [UInt8] { [0x10, 0x11].filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0)) == HIDPP.length($0) } }
+            let (input, output) = (reports(.input), reports(.output))
+            let usages = HIDPP.collections.filter { $0.matches(descriptor) }
+            return input.isEmpty || output.isEmpty || usages.isEmpty ? nil :
+                Self(input: input, receiver: Receiver.Kind(descriptor.productID), output: output, isBluetooth: usages.contains { $0.usage?.page == 0xFF43 })
         }
 
         func accepts(_ target: HIDConnection.Target) -> Bool { target == directDevice || target.position.flatMap { positions[$0] }.map { $0.target == target || $0.device == target } == true }
@@ -107,17 +96,24 @@ extension HIDPP {
 
         mutating func expire(_ target: HIDConnection.Target, endpoint: HIDConnection.Target) -> Set<HIDConnection.Target> {
             let isDirect = target == directDevice
-            let expired = isDirect ? [target, endpoint] : target.position.map { accepts(target) ? expire($0) : [] } ?? []
-            directDevice = isDirect ? nil : directDevice
-            devices = devices.filter { !expired.contains($0.key) }
-            return expired
+            switch target {
+            case endpoint:
+                let expired = Set(positions.values.map(\.target)).union(devices.keys).union([endpoint])
+                (positions, devices, directDevice, serial) = ([:], [:], nil, nil)
+                return expired
+            case _ where isDirect:
+                directDevice = nil
+                devices[target] = nil
+                return [target, endpoint]
+            default: return target.position.map { accepts(target) ? expire($0) : [] } ?? []
+            }
         }
 
         private mutating func expire(_ index: UInt8) -> Set<HIDConnection.Target> {
             let old = positions[index]
             let expired = Set([old?.target, old?.device].compactMap(\.self))
             positions[index] = old.map { vacancy(index, on: $0.target.connectionID) }
-            devices = devices.filter { !expired.contains($0.key) }
+            expired.forEach { devices[$0] = nil }
             return expired
         }
 
@@ -155,10 +151,12 @@ extension HIDPP {
 
         // --- [REQUESTS]
 
-        func request(_ feature: Feature, _ function: UInt8, _ arguments: [UInt8], tag: UInt8) throws(DeviceError) -> HIDReport {
-            let id = try DeviceError.require(output.first { HIDPP.length($0) - 4 >= arguments.count }, or: .unsupportedReport)
-            let header: [UInt8] = feature.isRegister ? [0xFF, feature.index, function] : [feature.target.address ?? 0xFF, feature.index, function << 4 | tag]
-            return HIDReport(.output, id: id, length: HIDPP.length(id), payload: header + arguments)
+        func request(_ command: Command, tag: UInt8) throws(DeviceError) -> HIDReport {
+            let id = try DeviceError.require(output.first { HIDPP.length($0) - 4 >= command.arguments.count }, or: .unsupportedReport)
+            let feature = command.feature
+            let function = feature.isRegister ? command.function : command.function << 4 | tag
+            let address: UInt8 = feature.isRegister ? 0xFF : feature.target.address ?? 0xFF
+            return HIDReport(.output, id: id, length: HIDPP.length(id), payload: [address, feature.index, function] + command.arguments)
         }
 
         func authorize(_ request: HIDReport, isExplicit: Bool, on turn: HIDConnection.Turn) async throws(DeviceError) {
@@ -205,19 +203,26 @@ extension HIDPP {
 
         // --- [CLAIMS]
 
-        mutating func admit(_ request: HIDReport, for purpose: HIDConnection.Purpose, to target: HIDConnection.Target, restoring: Bool) throws(DeviceError) {
-            let isMessage = HIDPP.isMessage(request)
-            let command: (index: UInt8, function: UInt8)? = isMessage ? (request[2], receiver != nil && request[2] >= 0x80 ? request[3] : request[3] >> 4) : nil
-            let device = occupant(of: target)
-            let rewritesProfile = command.map { devices[device]?.byIndex[$0.index]?.id == 0x8100 && [1, 3, 6, 7, 8, 0x0C].contains($0.function) } == true
-            devices[device]?.profileRevision += rewritesProfile ? 1 : 0
-            try claims.admit(command, claim: purpose.claim, to: target, restoring: restoring)
+        fileprivate func command(_ request: HIDReport, to target: HIDConnection.Target) -> (index: UInt8, function: UInt8, device: HIDConnection.Target) {
+            (request[2], isRegister(request) ? request[3] : request[3] >> 4, occupant(of: target))
         }
+    }
+}
 
-        mutating func end(_ target: HIDConnection.Target?, error: DeviceError?, closing: Bool, at now: ContinuousClock.Instant) -> (@Sendable (HIDConnection) async -> Void)? {
-            claims.release(nil, target: target, error: error, closing: closing, now: now)?.restoration
+extension HIDConnection.State {
+    mutating func admit(_ request: HIDReport, for purpose: HIDConnection.Purpose, to target: HIDConnection.Target, restoring: Bool) throws(DeviceError) {
+        switch session {
+        case var owner as HIDPP.Session where HIDPP.isMessage(request):
+            let command = owner.command(request, to: target)
+            try claims.admit(command, request: request, claim: purpose.claim, restoring: restoring)
+            let profile = owner.devices[command.device]?.byIndex[command.index]?.id == 0x8100
+            switch (profile, command.function) {
+            case (true, 1), (true, 3), (true, 6...8), (true, 0x0C):
+                owner.devices[command.device]?.profileRevision += 1
+                session = owner
+            default: ()
+            }
+        default: ()
         }
-
-        mutating func failure() -> DeviceError? { claims.transfer() }
     }
 }

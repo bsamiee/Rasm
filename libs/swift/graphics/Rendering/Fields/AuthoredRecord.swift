@@ -104,8 +104,9 @@ public struct AuthoredRecord: Equatable, Sendable {
 
     public init<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], storage: RecordStorage<Record>? = nil) {
         let (layout, values) = (storage?.layout ?? RecordLayout(of: Record.self), Span(ofOne: record))
-        let supplied = Set(members.map(\.part.offset))
-        self.init(name: String(describing: Record.self), layout: layout, stating: Data(layout.bytes(copying: values)), members.map(\.part), refusals: layout.unowned(in: values, supplying: supplied))
+        let parts = members.map(\.part)
+        let supplied = Set(parts.compactMap { part in part.row == nil && (part.slot != nil || part.picture != nil) ? part.offset : nil })
+        self.init(name: String(describing: Record.self), layout: layout, stating: layout.owned(values), parts, refusals: layout.unowned(in: values, supplying: supplied))
     }
 
     init(name: String, layout: RecordLayout, stating bytes: Data, _ members: [Member], refusals: [RenderingError.Refusal] = []) {
@@ -154,7 +155,7 @@ public struct RecordRows: Equatable, Sendable {
 
     public init<Row: BitwiseCopyable>(_ rows: [Row], storage: RecordStorage<Row>? = nil) {
         let layout = storage?.layout ?? RecordLayout(of: Row.self)
-        self.init(Data(layout.bytes(copying: rows.span)), of: layout, named: String(describing: Row.self), refusals: layout.unowned(in: rows.span))
+        self.init(layout.owned(rows.span), of: layout, named: String(describing: Row.self), refusals: layout.unowned(in: rows.span))
     }
 
     init(_ rows: Data, of layout: RecordLayout, named name: String, refusals: [RenderingError.Refusal] = []) {
@@ -219,7 +220,13 @@ extension FieldMember: Codable {
 
 extension RecordLayout {
     func lanes<Record, Value>(at member: KeyPath<Record, Value>) -> ArraySlice<Field> {
-        MemoryLayout<Record>.place(of: member).map { start in lanes(in: start..<(start + MemoryLayout<Value>.size)) } ?? []
+        let value = RecordLayout(measuring: Value.self)
+        return MemoryLayout<Record>.place(of: member).map { start in
+            let lanes = self.lanes(in: start..<(start + MemoryLayout<Value>.size))
+            let matches =
+                !value.isRecord && value.refusal == nil && lanes.count == value.fields.count && zip(lanes, value.fields).allSatisfy { lane, member in lane.holds(member, at: start + member.offset) }
+            return matches ? lanes : []
+        } ?? []
     }
 
     func member(over lanes: some Collection<Field>, following: Following) -> AuthoredRecord.Member? {

@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import CoreVideo
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
@@ -39,16 +40,6 @@ private func isCancellation(_ error: RecognitionError) -> Bool {
     }
 }
 
-private func pairOfPictures() throws -> Data {
-    let data = NSMutableData()
-    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 2, nil))
-    CGImageDestinationAddImage(destination, try CGImage.drawn(width: 320, height: 240), nil)
-    let primary: [CFString: Any] = [kCGImagePropertyPrimaryImage: true, kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue]
-    CGImageDestinationAddImage(destination, try CGImage.drawn(width: 600, height: 800), primary as CFDictionary)
-    try #require(CGImageDestinationFinalize(destination))
-    return data as Data
-}
-
 private func thousandths(_ point: CGPoint) -> CGPoint {
     let (x, y): (CGFloat, CGFloat) = ((point.x * 1_000).rounded(), (point.y * 1_000).rounded())
     return CGPoint(x: x / 1_000, y: y / 1_000)
@@ -56,21 +47,29 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryFolder) struct RecognitionSourceTests {
+@Suite(.timeLimit(.minutes(1))) struct RecognitionSourceTests {
 
     // --- [PICTURES]
 
-    @Test(
-        arguments: [false, true],
-        [(nil, .right, CGSize(width: 800, height: 600)), (.up, .up, CGSize(width: 600, height: 800))] as [(stated: CGImagePropertyOrientation?, applied: CGImagePropertyOrientation, size: CGSize)])
-    func thePrimaryPictureTurnsAsItSaysUnlessTheCallerSaysOtherwise(isFile: Bool, turn: (stated: CGImagePropertyOrientation?, applied: CGImagePropertyOrientation, size: CGSize)) async throws {
-        let bytes = try pairOfPictures()
+    @Test(.temporaryFolder, arguments: [(nil, .right, CGSize(width: 800, height: 600)), (.up, .up, CGSize(width: 600, height: 800))] as [(CGImagePropertyOrientation?, CGImagePropertyOrientation, CGSize)])
+    func thePrimaryPictureTurnsAsItSaysUnlessTheCallerSaysOtherwise(stated: CGImagePropertyOrientation?, applied: CGImagePropertyOrientation, expected: CGSize) async throws {
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 2, nil))
+        CGImageDestinationAddImage(destination, try CGImage.drawn(width: 320, height: 240), nil)
+        let primary: [CFString: Any] = [kCGImagePropertyPrimaryImage: true, kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue]
+        CGImageDestinationAddImage(destination, try CGImage.drawn(width: 600, height: 800), primary as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination))
+        let bytes = data as Data
         let file = try TemporaryFolder.current.url.appending(component: "pair.heic")
         try bytes.write(to: file)
-        let source: RecognitionSource = isFile ? .file(file) : .data(bytes)
-        let (size, orientation) = try await source.withImage(orientation: turn.stated) { _, size, orientation in (size, orientation) }
-        expectNoDifference(orientation, turn.applied)
-        expectNoDifference(size, turn.size)
+        func read(_ source: RecognitionSource) async throws -> CGSize {
+            try await source.withImage(orientation: stated) { _, size, orientation in
+                expectNoDifference(orientation, applied)
+                return size
+            }
+        }
+        let sizes = try await [read(.file(file)), read(.data(bytes))]
+        expectNoDifference(sizes, [expected, expected])
     }
 
     @Test(
@@ -83,17 +82,38 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
         expectNoDifference(applied, orientation)
     }
 
-    @Test func aMissingFileAndUnreadableBytesFailApart() async throws {
-        func status(of source: RecognitionSource) async throws -> CGImageSourceStatus?? {
+    @Test func pixelsStayAliveThroughTheSuspendedRequestAndLeaveWithIt() async throws {
+        let format = CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA)
+        var pixels: CVReadOnlyPixelBuffer? = try CVReadOnlyPixelBuffer(CVMutablePixelBuffer(.init(pixelFormatType: format, size: .init(width: 16, height: 32))))
+        weak var held = pixels
+        let (calls, suspend) = Call<CGSize, Void>.held()
+        let responder = Task {
+            let call = try #require(await calls.first { _ in true })
+            expectNoDifference(call.input, CGSize(width: 32, height: 16))
+            call.answer()
+        }
+        defer { responder.cancel() }
+        try await RecognitionSource.pixels(#require(pixels.take())).withImage(orientation: .right) { _, size, applied in
+            try await suspend(size)
+            #expect(held != nil)
+            expectNoDifference(applied, .right)
+        }
+        try await responder.value
+        #expect(held == nil)
+    }
+
+    @Test(.temporaryFolder) func aMissingFileAndUnreadableBytesFailApart() async throws {
+        func status(of source: RecognitionSource) async throws -> CGImageSourceStatus? {
             let refusal = try await #require(throws: RecognitionError.self) { try await source.withImage(orientation: nil) { _, _, _ in } }
             return switch refusal {
             case .decodeFailed(let status): status
-            default: nil
+            case .cancelled, .vision: throw refusal
             }
         }
         let missing = try await status(of: .file(TemporaryFolder.current.url.appending(component: "missing.heic")))
-        expectNoDifference(missing, .some(nil))
-        #expect(try await status(of: .data(Data("no picture".utf8)))?.map { status in status != .statusComplete } == true)
+        expectNoDifference(missing, nil)
+        let reason = try #require(await status(of: .data(Data("no picture".utf8))))
+        #expect(reason != .statusComplete)
     }
 
     // --- [FAILURES]
@@ -102,36 +122,30 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
         expectNoDifference(isCancellation(RecognitionError(classifying: error)), isCancelled)
     }
 
-    @Test func aRequestCancelledWhileItRanDiscardsItsAnswer() async throws {
+    @Test(arguments: [0, 1]) func cancellationBeforeOrDuringRecognitionDiscardsTheAnswer(expectedCalls: Int) async throws {
         let source = RecognitionSource.image(try CGImage.drawn(width: 4, height: 4))
-        let refusal = try await #require(throws: RecognitionError.self) {
-            try await Task {
-                try await source.withImage(orientation: nil) { _, _, _ in
-                    Task.cancelCurrent()
-                    return 7
-                }
-            }.value
+        try await confirmation(expectedCount: expectedCalls) { entered in
+            let refusal = try await #require(throws: RecognitionError.self) {
+                try await Task {
+                    switch expectedCalls {
+                    case 0: Task.cancelCurrent()
+                    default: ()
+                    }
+                    return try await source.withImage(orientation: nil) { _, _, _ in
+                        entered()
+                        Task.cancelCurrent()
+                        return 7
+                    }
+                }.value
+            }
+            #expect(isCancellation(refusal), "\(refusal)")
         }
-        #expect(isCancellation(refusal), "\(refusal)")
-    }
-
-    @Test func aTaskCancelledBeforehandNeverReachesVision() async throws {
-        let source = RecognitionSource.image(try CGImage.drawn(width: 4, height: 4))
-        let entered = Recorded<Bool>()
-        let refusal = try await #require(throws: RecognitionError.self) {
-            try await Task {
-                Task.cancelCurrent()
-                try await source.withImage(orientation: nil) { _, _, _ in entered.append(true) }
-            }.value
-        }
-        #expect(isCancellation(refusal), "\(refusal)")
-        expectNoDifference(entered.elements, [])
     }
 
     @Test func noObservationsGiveNoLinesUnlessTheTaskWasCancelled() async throws {
         let output = RecognitionSource.Output(request: RecognizeTextRequest(), observations: [], imageSize: CGSize(width: 4, height: 4), orientation: .up)
         let lines = try await output.lines()
-        expectNoDifference(lines, [])
+        #expect(lines.isEmpty)
         let refusal = try await #require(throws: RecognitionError.self) {
             try await Task {
                 Task.cancelCurrent()

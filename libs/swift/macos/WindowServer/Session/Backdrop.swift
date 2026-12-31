@@ -12,9 +12,7 @@ public import SwiftUI
         let type: String
         let values: [String: NSNumber]
 
-        func describes(_ filter: CAFilter) -> Bool {
-            filter.type == type && values.allSatisfy { key, value in layerFilterNumber(filter, for: key) == value } && (type != ca_filter_variable_blur() || layerFilterHasMask(filter))
-        }
+        func describes(_ filter: CAFilter) -> Bool { layerFilterMatches(filter, type: type, numbers: values) }
 
         func filter(reusing current: CAFilter?, refitting: Bool, mask: () -> CGImage?) -> CAFilter? {
             let isMasked = type == ca_filter_variable_blur()

@@ -108,10 +108,11 @@ public final class CaptureTurns: Sendable {
             let now = elapsed()
             let expired = now >= deadline
             let refusal = expired ? held.interrupt(turn, at: now) : nil
-            switch outcome {
-            case .failure where expired: break
-            case .success, .failure: held.cooldown = nil
-            }
+            held.cooldown =
+                switch outcome {
+                case .failure where expired: held.cooldown
+                case .success, .failure: nil
+                }
             return (refusal, held.leave(turn))
         }
         refusal?.send()
@@ -192,6 +193,7 @@ public final class CaptureTurns: Sendable {
                 switch held.phase {
                 case .permission(let pending)? where pending === answer && now < deadline:
                     (held.phase, held.checkedAt) = (nil, now)
+                    held.cooldown = missing == nil ? held.cooldown : nil
                     return (Reply(recipients: [answer], outcome: outcome), nil)
                 default:
                     let refusal = held.interrupt(answer, at: now)

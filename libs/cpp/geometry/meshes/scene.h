@@ -37,7 +37,7 @@ typedef struct mesh_edge {
     uint32_t faces MEANING("Triangles the surface passes between there, the greatest value at a free edge. Where more meet, each pair with air between has an edge of its own")[2];
 } mesh_edge;
 
-typedef struct REFERENCE mesh_shape mesh_shape;
+typedef struct REFERENCE SENDABLE mesh_shape mesh_shape;
 
 typedef struct mesh_placement {
     const mesh_shape* shape;
@@ -60,8 +60,8 @@ typedef struct mesh_window {
     uint32_t height;
 } mesh_window;
 
-typedef struct REFERENCE mesh_scene mesh_scene;
-typedef struct REFERENCE mesh_atlas mesh_atlas;
+typedef struct REFERENCE SENDABLE mesh_scene mesh_scene;
+typedef struct REFERENCE SENDABLE mesh_atlas mesh_atlas;
 
 typedef struct mesh_places {
     const mesh_scene* _Nullable scene MEANING("Bodies around the places. Null with an atlas for its shape by itself, as it was prepared, where a measure asks nothing of what stands around it");
@@ -93,7 +93,7 @@ static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeo
                          "ones cost nothing. What only some measures need, as the tree rays are traced in, is prepared by the first call that needs it. Refused gives the index of the mesh whose "
                          "rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and reads in share how much of it is done, from 0 to 1, both as "
                          "atomic values") mesh_status
-mesh_shapes_create(const mesh_body* _Nullable bodies, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes);
+mesh_shapes_create(const mesh_body* _Nullable COUNTED_BY(count) bodies [[clang::noescape]], size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes);
 
 [[gnu::nothrow]] MEANING("Edges between places, and the three edges of each triangle, from each corner to the next. Both live as long as the shape") mesh_status mesh_shape_edges_read(
     const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides);
@@ -107,7 +107,7 @@ mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancell
 // --- [SCENES]
 
 [[gnu::nothrow]] MEANING("Places a measured body among those that shelter it, shed water onto it or touch it. Moving one body needs only a new scene of the same shapes") mesh_status mesh_scene_create(
-    const mesh_placement* _Nullable placements, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_scene* _Nullable* _Nonnull scene);
+    const mesh_placement* _Nullable COUNTED_BY(count) placements [[clang::noescape]], size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_scene* _Nullable* _Nonnull scene);
 
 [[gnu::nothrow]] void mesh_scene_destroy(mesh_scene* _Nullable scene);
 
@@ -116,7 +116,7 @@ mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancell
 [[gnu::nothrow]]
 MEANING("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach. The greatest index stands for any body and for no exception") mesh_status
 mesh_sites_find(const mesh_scene* scene,
-    const packed_float3* _Nullable points,
+    const packed_float3* _Nullable COUNTED_BY(count) points [[clang::noescape]],
     size_t count,
     uint32_t body,
     uint32_t except,

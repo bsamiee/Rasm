@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,20 +13,16 @@ public struct AudioOutput: Equatable, Identifiable, Sendable {
     public final class Edit: Sendable {
         public let original: AudioOutput
         let values: [AudioHardware.Address: AudioDevice.Change]
-        let confirmed: Mutex<(revision: Int, values: [AudioHardware.Address: AudioDevice.Change])?>
-        let target: AudioSystem.Target
+        var target: AudioSystem.Target { original.target }
         private let system: AudioSystem
 
-        init(original: AudioOutput, values: [AudioHardware.Address: AudioDevice.Change], revision: Int, target: AudioSystem.Target, system: AudioSystem) {
-            (self.original, self.values, self.target, self.system) = (original, values, target, system)
-            confirmed = Mutex((revision, values))
-        }
+        init(original: AudioOutput, values: [AudioHardware.Address: AudioDevice.Change], system: AudioSystem) { (self.original, self.values, self.system) = (original, values, system) }
+
+        deinit { system.close(self) }
 
         public func apply(_ request: Request) async throws(HostError) -> AudioOutput { try await system.apply(request, during: self) }
         public func commit() async throws(HostError) { try await system.commit(self) }
         public func restore() async throws(HostError) { try await system.restore(self) }
-
-        func close() { confirmed.withLock { confirmed in confirmed = nil } }
     }
 
     public let id: UInt32
@@ -38,6 +33,8 @@ public struct AudioOutput: Equatable, Identifiable, Sendable {
 }
 
 extension AudioOutput {
+    var target: AudioSystem.Target { AudioSystem.Target(uid: uid, objectID: id) }
+
     public init(uid: String) throws(HostError) { self = try AudioSystem.shared.output(uid: uid) }
 
     // --- [READINGS]
@@ -48,9 +45,7 @@ extension AudioOutput {
 
     // --- [REQUESTS]
 
-    public func apply(_ request: Request) async throws(HostError) -> Self {
-        try await AudioSystem.shared.adjust(.device(AudioSystem.Target(uid: uid, objectID: id))) { output throws(HostError) in try output.adjusted(by: request) }
-    }
+    public func apply(_ request: Request) async throws(HostError) -> Self { try await AudioSystem.shared.adjust(.device(target)) { output throws(HostError) in try output.adjusted(by: request) } }
 
     public func beginEdit() async throws(HostError) -> Edit { try await AudioSystem.shared.beginEdit(on: self) }
 
@@ -71,25 +66,13 @@ extension AudioOutput {
     }
 
     static func apply(_ requests: some AsyncSequence<Request, Never> & Sendable, through system: AudioSystem, onFailure: @escaping @Sendable (HostError) -> Void) async {
-        let queued = Mutex<[Request]>([])
-        let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        async let applied: Void = wakes.map { _ in queued.withLock { queued in exchange(&queued, with: []) } }.filter { requests in !requests.isEmpty }.forEach { requests in
+        let claim = AudioListeners.Claim(system.listeners)
+        await requests.prefix { _ in !Task.isCancelled }.forEach { request in
             do throws(HostError) {
-                _ = try await system.adjust(.route(.output)) { output in
-                    requests.reduce(output) { output, request in
-                        do throws(HostError) { return try output.adjusted(by: request) } catch {
-                            onFailure(error)
-                            return output
-                        }
-                    }
-                }
+                try await system.listeners.follow(claim, .restarts)
+                _ = try await system.adjust(.route(.output)) { output throws(HostError) in try output.adjusted(by: request) }
             } catch { onFailure(error) }
         }
-        await requests.forEach { request in
-            queued.withLock { queued in queued.append(request) }
-            wake.yield()
-        }
-        wake.finish()
-        await applied
+        do throws(HostError) { try await claim.close() } catch { onFailure(error) }
     }
 }

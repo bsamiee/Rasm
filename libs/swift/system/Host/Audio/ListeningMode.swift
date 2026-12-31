@@ -10,11 +10,7 @@ extension AudioDevice {
         case transparency = 3
         case adaptive = 4
 
-        fileprivate static let supportedModes: AudioObjectPropertySelector = 0x6C73_6D73
-
         fileprivate var mask: UInt32 { self == .off ? 0 : 1 << (rawValue - Self.noiseCancellation.rawValue) }
-
-        static func address(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6C73_746D, of: objectID) }
     }
 
     public struct Listening: Hashable, Sendable {
@@ -45,7 +41,9 @@ extension AudioDevice {
     public var listening: Listening? { get throws(HostError) { try AudioSystem.shared.listening(on: self) } }
 
     public func listeningChanges() -> some AsyncSequence<Result<Listening?, HostError>, Never> & Sendable {
-        AudioSystem.shared.observations(of: .devices) { system throws(HostError) in (try system.listening(on: self), [objectID]) }
+        AudioSystem.shared.observations(
+            of: .devices, reading: .listening(objectID), failed: { (value: Listening?) in value?.current?.failure != nil || value?.capabilities?.failure != nil || value?.isSettable?.failure != nil }
+        ) { system throws(HostError) in try system.listening(on: self) }
     }
 
     // --- [REQUESTS]
@@ -62,12 +60,16 @@ extension AudioDevice {
 extension AudioSystem {
     func listening(on device: AudioDevice) throws(HostError) -> AudioDevice.Listening? {
         try admit(device.target)
-        let (active, supported) = (AudioDevice.ListeningMode.address(on: device.objectID), AudioHardware.Address(AudioDevice.ListeningMode.supportedModes, of: device.objectID))
-        let channels = try device.channelCount(in: .output).get()
+        let candidate = device.isAlive && device.transportType == kAudioDeviceTransportTypeBluetooth
+        switch try candidate ? device.channelCount(in: .output).get() : 0 {
+        case 1...: break
+        default: return nil
+        }
+        let (active, supported) = (AudioDevice.ListeningMode.address(on: device.objectID), AudioDevice.ListeningMode.capabilities(on: device.objectID))
         let listening = AudioDevice.Listening(
             current: reading(active, of: device.target) { (word: UInt32, query) throws(HostError) -> AudioDevice.ListeningMode in
                 try HostError.require(AudioDevice.ListeningMode(rawValue: word), or: .unrecognized(query, String(word)))
             }, capabilities: reading(supported, of: device.target) { (mask: UInt32, _) in AudioDevice.Listening.Capabilities(mask: mask) }, isSettable: isSettable(active, of: device.target))
-        return device.transportType == kAudioDeviceTransportTypeBluetooth && channels > 0 && (listening.current != nil || listening.capabilities != nil) ? listening : nil
+        return listening.current != nil || listening.capabilities != nil ? listening : nil
     }
 }

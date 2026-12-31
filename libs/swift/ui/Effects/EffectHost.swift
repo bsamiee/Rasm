@@ -48,14 +48,17 @@ struct EffectPlay {
 }
 
 @MainActor @Observable private final class EffectPlayback {
-    private static let longestWait = Double(1 << 30)
-
     private(set) var clock = EffectClock()
     private(set) var events: [EffectEvent] = []
     private(set) var demand = EffectDemand()
     var scene = CGRect.zero
     var pointer = SurfaceInteraction.idle
-    let grids = FieldGrids()
+    @ObservationIgnored private var grids = FieldGrids()
+
+    func grids(for renderer: Renderer?) -> FieldGrids {
+        grids = grids.renderer === renderer ? grids : FieldGrids(renderer: renderer)
+        return grids
+    }
 
     @ObservationIgnored private var last: TimeInterval?
 
@@ -66,13 +69,16 @@ struct EffectPlay {
 
     func take(_ next: EffectDemand, ticking: Bool) {
         last = ticking ? last : nil
+        let steps = events.isEmpty ? 0 : max(demand.steps, next.steps)
         demand = next
-        demand.steps = events.isEmpty ? 0 : max(demand.steps, next.steps)
+        demand.steps = steps
     }
 
-    func run(_ isRunning: Bool) {
-        (clock, last) = (clock.running(isRunning, at: CACurrentMediaTime()), nil)
-        events = isRunning ? events : []
+    func run(_ isRunning: Bool) { (clock, last) = (clock.running(isRunning, at: CACurrentMediaTime()), nil) }
+
+    func disappear() {
+        run(false)
+        (events, pointer, demand) = ([], .idle, EffectDemand())
     }
 
     func point(_ sample: PointerSample, in unit: CGPoint) {
@@ -91,11 +97,24 @@ struct EffectPlay {
         events = clock.isRunning ? play.live(events + [EffectEvent(origin: UnitPoint(x: unit.x, y: unit.y), location: location, start: time)], at: time, in: scene.size) : events
     }
 
-    func wait(until moment: Double?, playing play: EffectPlay?) async throws(CancellationError) {
-        let delay = min(max(0, (moment ?? .infinity) - CACurrentMediaTime()), Self.longestWait)
-        do { try await SuspendingClock().sleep(for: .seconds(delay)) } catch { throw CancellationError() }
-        clock = moment.map(clock.reaching) ?? clock
-        events = play?.live(events, at: clock.time(at: CACurrentMediaTime()), in: scene.size) ?? []
+    struct Wake: Equatable {
+        let moment: Double
+        let events: [EffectEvent]
+        let size: CGSize
+        let recipe: EffectChain
+    }
+
+    func wait(until wake: Wake, playing play: EffectPlay?) async {
+        let (timer, started) = (SuspendingClock(), clock)
+        let reached =
+            switch timer.instant(atUptime: wake.moment) {
+            case let deadline?: (try? await timer.sleep(until: deadline)) != nil
+            case nil: false
+            }
+        let due = reached && !Task.isCancelled && clock == started && clock.isRunning && events == wake.events && scene.size == wake.size
+        let owner = due ? self : nil
+        owner?.clock = clock.reaching(wake.moment)
+        owner?.events = play?.live(events, at: clock.time(at: CACurrentMediaTime()), in: scene.size) ?? []
     }
 }
 
@@ -117,7 +136,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
     @Environment(\.sceneLighting?.space) private var space
     @Environment(\.effectFailures) private var failures
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.motion) private var motion
 
     @State private var appeared = false
     @State private var playback = EffectPlayback()
@@ -141,22 +160,22 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let isVisible = appeared && policy.scenePhase != .background && policy.isWindowVisible
-        let budget = policy.budget(isVisible: isVisible)
+        let (activity, budget) = policy.resolved(isVisible: isVisible)
         let isActive = isEnabled && budget.permitsShaders
         let runs = isActive && isVisible && policy.motion.permitsMotion && !budget.isPaused
-        let live = runs ? playback.events : []
+        let live = playback.events
         let margin = CGFloat(live.count) * (play?.margin ?? 0)
         let stated = play?.shown(live, movedBy: margin) ?? effect
         let chain = dimsFlashes ? stated.withoutFlashes : stated
         let clock = playback.clock.holding(policy.heldTime)
         let ticks = runs && playback.demand.ticks
         let readsPointer = !playback.demand.drivers.isDisjoint(with: [.hover, .drag])
-        let admitsInput = isActive && isVisible && !policy.effectiveActivity.isPaused && inputEnabled && inheritedChannel == nil
+        let admitsInput = isActive && isVisible && !activity.isPaused && inputEnabled && inheritedChannel == nil
         let tracksHover = admitsInput && !suppressesHover && playback.demand.drivers.contains(.hover)
         let tracksDrag = admitsInput && playback.demand.drivers.contains(.drag)
         let interaction = readsPointer ? inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? playback.pointer : .idle
-        let follow = interaction.isActive ? theme.motion.follow : theme.motion.release
-        let wakeup = runs ? playback.demand.boundary.flatMap(clock.moment(of:)) : nil
+        let follow = interaction.isActive ? motion.follow : motion.release
+        let wakeup = runs ? playback.demand.boundary.flatMap(clock.moment(of:)).map { moment in EffectPlayback.Wake(moment: moment, events: live, size: playback.scene.size, recipe: chain) } : nil
         let context = EffectContext(resolving: environment, authoredColors: chain.authoredColors).with { shown in shown.headroom = policy.headroom }
         let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timeline in
             let moment = CACurrentMediaTime()
@@ -172,8 +191,8 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 view.modifier(
                     ResolvedEffects(
                         interaction: interaction, environment: environment, failures: failures, chain: chain, context: shown, budget: budget, clock: clock,
-                        scene: playback.scene.insetBy(dx: -margin, dy: -margin), layer: layer?.offsetBy(dx: margin, dy: margin), grids: playback.grids, drivers: drivers, steps: playback.demand.steps,
-                        isShown: isActive && (play == nil || !live.isEmpty), runs: runs
+                        scene: playback.scene.insetBy(dx: -margin, dy: -margin), layer: layer?.offsetBy(dx: margin, dy: margin), grids: playback.grids(for: environment.effectRenderer),
+                        drivers: drivers, steps: playback.demand.steps, isShown: isActive && (play == nil || !live.isEmpty), runs: runs
                     ) { demand in playback.take(demand, ticking: runs && demand.ticks) })
             }.padding(-margin)
         }
@@ -189,9 +208,14 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             playback.hover(isTracking)
         }
         return followed.onAppear { appeared = true }.onDisappear {
-            (appeared, playback.pointer) = (false, .idle)
-            playback.run(false)
-        }.onChange(of: runs, initial: true) { _, runs in playback.run(runs) }.task(id: wakeup) { try? await playback.wait(until: wakeup, playing: play) }
+            appeared = false
+            playback.disappear()
+        }.onChange(of: runs, initial: true) { _, runs in playback.run(runs) }.task(id: wakeup) {
+            switch wakeup {
+            case let wake?: await playback.wait(until: wake, playing: play)
+            case nil: break
+            }
+        }
     }
 
     private func unit(of location: CGPoint) -> CGPoint {
@@ -238,7 +262,7 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
         let colors = chain.resolvesOverTime ? EffectContext(resolving: environment, authoredColors: sampled.authoredColors) : context
         let shown = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming, shown.headroom) = (context.time, interaction, context.frameTiming, context.headroom) }
         let frame = EffectFrame(size: scene.size, context: shown, budget: budget).viewed(in: scene, showing: layer, reading: grids.observed)
-        let resolution = EffectResolution(sampled, in: frame, drivers: drivers)
+        let resolution = EffectResolution(sampled: sampled, in: frame, drivers: drivers)
         let passes = resolution.passes.flatMap(\.steps)
         let padded = passes.map { step in isShown ? step : .disabled } + repeatElement(.disabled, count: max(0, steps - passes.count))
         content.modifier(InlinePasses(steps: padded[...], size: scene.size)).background { surfaces(.background, of: resolution, in: shown) }.overlay {
@@ -257,6 +281,8 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
 }
 
 private struct EffectSurface: View {
+    @Environment(\.effectExecution) private var execution
+
     private struct Drawn: Equatable, Sendable {
         let id: ResolvedEffectPass.ID
         let effect: any SurfaceEffect
@@ -278,10 +304,11 @@ private struct EffectSurface: View {
         switch pass.pass {
         case .surface(_, let configuration, let stated, let pipelines, let limit, let encode):
             let isDrawn = isShown && pass.mask?.isSettled != false
-            let program: MetalSurfaceProgram<Drawn> = .encoder { graph, drawing throws(RenderingError) in
+            let draw = { @Sendable (graph: inout PassGraph, drawing: SurfaceDrawing<Drawn>) throws(RenderingError) in
                 let scene = CGRect(origin: drawing.state.scene.origin, size: drawing.frame.bounds.size)
                 try encode(drawing.textures, drawing.frame.viewed(in: scene, showing: drawing.state.layer), &graph)
             }
+            let program: MetalSurfaceProgram<Drawn> = execution.map { policy in .encoder(on: policy, draw) } ?? .encoder(draw)
             let content = MetalSurfaceContent(
                 state: Drawn(id: pass.id, effect: pass.effect, scene: scene, layer: layer), program: program,
                 cadence: stated == .display && !isRunning && pass.effect.drivers.contains(.clock) ? .demand : stated)
@@ -319,20 +346,26 @@ private struct InlinePasses: ViewModifier {
 
 package struct EffectFailures: Sendable {
     fileprivate final class Mount: Sendable {
-        private let batches: AsyncStream<(source: EffectFailures, errors: [RenderingError])>
-        fileprivate let inbox: AsyncStream<(source: EffectFailures, errors: [RenderingError])>.Continuation
+        private let batches: AsyncStream<(action: @MainActor (RenderingError) -> Void, errors: [RenderingError])>
+        fileprivate let inbox: AsyncStream<(action: @MainActor (RenderingError) -> Void, errors: [RenderingError])>.Continuation
 
         init() { (batches, inbox) = AsyncStream.makeStream() }
 
-        @MainActor func deliver() async { await batches.forEach { source, errors in errors.lazy.prefix { _ in !Task.isCancelled }.forEach(source.action) } }
+        @MainActor func deliver() async { await batches.forEach { action, errors in errors.lazy.prefix { _ in !Task.isCancelled }.forEach(action) } }
     }
 
     fileprivate let mount: Mount
     fileprivate let action: @MainActor (RenderingError) -> Void
 
     package func found(_ refusals: [RenderingError]) {
-        let distinct = refusals.reduce(into: [RenderingError]()) { distinct, error in distinct += error == .cancelled || distinct.contains(error) ? [] : [error] }
-        mount.inbox.yield((self, distinct))
+        let distinct = refusals.indices.compactMap { index -> RenderingError? in
+            let error = refusals[index]
+            return error == .cancelled || refusals[..<index].contains(error) ? nil : error
+        }
+        switch distinct.first {
+        case .some: mount.inbox.yield((action, distinct))
+        case nil: break
+        }
     }
 }
 
@@ -342,13 +375,18 @@ private struct EffectFailureModifier: ViewModifier {
     let action: @MainActor (RenderingError) -> Void
 
     func body(content: Content) -> some View {
-        content.environment(\.effectFailures, EffectFailures(mount: mount, action: action)).task(id: ObjectIdentifier(mount)) { await mount.deliver() }.onDisappear { mount = EffectFailures.Mount() }
+        content.environment(\.effectFailures, EffectFailures(mount: mount, action: action)).task(id: ObjectIdentifier(mount)) { await mount.deliver() }.onDisappear {
+            mount.inbox.finish()
+            mount = EffectFailures.Mount()
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
+    @Entry public var effectRenderer: Renderer?
+    @Entry public var effectExecution: MetalSurfaceExecutionPolicy? = .sharedRunLoop()
     @Entry var sceneLighting: SceneLighting?
     @Entry package var effectFailures: EffectFailures?
 }
@@ -385,9 +423,7 @@ extension View {
         return background {
             Group {
                 switch (cropped, scale.isFinite && scale > 0, isEnabled) {
-                case (let image?, true, _):
-                    GeometryReader { proxy in Image(decorative: image, scale: scale).frame(width: proxy.size.width, height: proxy.size.height).clipped() }.surfaceEffect(
-                        chain, drivers: drivers, isEnabled: isEnabled)
+                case (let image?, true, _): Image(decorative: image, scale: scale).resizable().surfaceEffect(chain, drivers: drivers, isEnabled: isEnabled)
                 case (_, _, true): Rectangle().fill(fallback)
                 default: EmptyView()
                 }

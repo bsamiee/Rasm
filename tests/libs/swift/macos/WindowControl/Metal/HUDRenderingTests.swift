@@ -90,7 +90,8 @@ internal import simd
         let image = try await drawn(preview.groups(placing: bounds, in: bounds, ZonePreviewConfiguration(), appearance: appearance))
         let (chosen, middle, above) = (image[58, 32], image[32, 32], image[32, 5])
         #expect(chosen.y > 2 * chosen.x)
-        #expect(middle.x > 2 * middle.y && above.x > 2 * above.y)
+        #expect(middle.x > 2 * middle.y)
+        #expect(above.x > 2 * above.y)
     }
 
     // --- [PROXIES]
@@ -152,7 +153,8 @@ internal import simd
         let ramp = ColorGradient(colors: [SIMD3(1, 0, 0), SIMD3(0, 1, 0)].map { color in PerceptualColor(gamut: .sRGB, linear: color) }, interpolation: .linear)
         let configuration = FocusBorderConfiguration(style: .rotatingGradient, thickness: 4, hdrBoost: 0, cyclesPerSecond: 2, phaseInTurns: 0.25, colorRamp: ramp)
         let top = try await border(configuration, at: time, isStill: isStill)[32, 17]
-        #expect(isGreen ? top.y > 0.9 && top.x < 0.1 : top.x > 0.9 && top.y < 0.1)
+        #expect((isGreen ? top.y : top.x) > 0.9)
+        #expect((isGreen ? top.x : top.y) < 0.1)
     }
 
     @Test func aGlowFadesOutwardAndEndsWithinTheRoomABorderKeeps() async throws {

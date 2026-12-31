@@ -47,10 +47,7 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
     func body(content: Content) -> some View {
         content.contentShape(.rect).dropDestination(for: SplitDropPayload<Item>.self, isEnabled: isEnabled) { payloads, session in
             preview = nil
-            switch admitted(payloads.map(\.id), in: session) {
-            case let drop?: perform(drop.id, drop.edge)
-            case nil: ()
-            }
+            admitted(session).flatMap { drop in payloads.count == 1 && payloads.first?.id == drop.id ? drop : nil }.map { perform($0.id, $0.edge) }
         }.onDropSessionUpdated { session in
             let next: Drop? =
                 switch session.phase {
@@ -62,11 +59,10 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
         }.dropConfiguration { session in DropConfiguration(operation: admitted(session) == nil ? .cancel : .move) }.overlay { preview.map { highlight($0.edge) } }
     }
 
-    private func admitted(_ session: DropSession) -> Drop? { admitted(session.localSession?.draggedItemIDs(for: SplitDropPayload<Item>.ID.self) ?? [], in: session) }
-
-    private func admitted(_ ids: [SplitDropPayload<Item>.ID], in session: DropSession) -> Drop? {
+    private func admitted(_ session: DropSession) -> Drop? {
+        let ids = session.localSession?.draggedItemIDs(for: SplitDropPayload<Item>.ID.self) ?? []
         let bounds = CGRect(origin: .zero, size: session.size)
-        let item = ids.count == 1 && bounds.contains(session.location) ? ids.first : nil
+        let item = isEnabled && ids.count == 1 && bounds.contains(session.location) ? ids.first : nil
         return item.flatMap { id in
             let edge = Edge.nearest(to: session.location, in: bounds, band: metrics.band)?.physical(in: direction)
             return validate(id, edge) ? Drop(id: id, edge: edge) : nil
@@ -76,10 +72,9 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
     private func highlight(_ edge: Edge?) -> some View {
         let isAcross = edge.map(\.isHorizontal)
         let (width, height): (CGFloat, CGFloat) = (isAcross == true ? metrics.band : 1, isAcross == false ? metrics.band : 1)
-        return GeometryReader { proxy in
-            Rectangle().fill(theme.colors.accent.swiftUIColor.opacity(metrics.opacity(or: theme.controls.subtleOpacity))).frame(width: proxy.size.width * width, height: proxy.size.height * height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge?.unitPoint.alignment ?? .center)
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        return theme.surfaceShape(.control).fill(theme.colors.accent.swiftUIColor.opacity(metrics.opacity(or: theme.controls.subtleOpacity))).scaleEffect(
+            x: width, y: height, anchor: edge?.unitPoint ?? .center
+        ).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

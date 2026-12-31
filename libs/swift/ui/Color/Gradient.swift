@@ -1,21 +1,14 @@
 public import Color
-public import CoreFoundation
-internal import MemberwiseInit
+internal import CoreFoundation
 public import SwiftUI
 internal import simd
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GradientFill: Codable, Hashable, Sendable {
-    public enum Geometry: Codable, Hashable, Sendable {
-        case linear(angleDegrees: Double = 90)
-        case radial(center: CGPoint = CGPoint(x: 0.5, y: 0.5), startRadiusRatio: Double = 0, endRadiusRatio: Double = 1)
-        case angular(center: CGPoint = CGPoint(x: 0.5, y: 0.5), angleDegrees: Double = 90)
-        case mesh(ColorMesh)
+extension ColorGradient {
+    public func sampledStops(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> [SwiftUI.Gradient.Stop] {
+        approximated(in: .encoded(.sRGB), maximumDeltaE: maximumDeltaE).stops.map { stop in SwiftUI.Gradient.Stop(color: stop.color.swiftUIColor, location: CGFloat(stop.location)) }
     }
-
-    public var gradient: ColorGradient
-    public var geometry: Geometry = .linear()
 }
 
 extension GradientFill { public func shapeStyle(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> AnyShapeStyle { geometry.shapeStyle(stops: gradient.sampledStops(maximumDeltaE: maximumDeltaE)) } }
@@ -40,24 +33,16 @@ extension GradientFill.Geometry {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ColorGradient {
-    public func sampledStops(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> [SwiftUI.Gradient.Stop] {
-        approximated(in: .encoded(.sRGB), maximumDeltaE: maximumDeltaE).stops.map { stop in SwiftUI.Gradient.Stop(color: stop.color.swiftUIColor, location: CGFloat(stop.location)) }
-    }
-}
-
 extension MeshGradient {
     init(_ grid: ColorMesh) {
-        let vertices = grid.points.compactMap { point in
+        func vertex(_ point: ColorMesh.Point) -> BezierPoint? {
             point.handles.map { handles in
                 BezierPoint(
                     position: SIMD2(point.position), leadingControlPoint: SIMD2(handles.leading), topControlPoint: SIMD2(handles.top), trailingControlPoint: SIMD2(handles.trailing),
                     bottomControlPoint: SIMD2(handles.bottom))
             }
         }
-        let locations: Locations = vertices.count == grid.points.count ? .bezierPoints(vertices) : .points(grid.points.map { point in SIMD2<Float>(point.position) })
+        let locations: Locations = grid.points.first?.handles == nil ? .points(grid.points.map { point in SIMD2<Float>(point.position) }) : .bezierPoints(grid.points.compactMap(vertex))
         let colorSpace: SwiftUI.Gradient.ColorSpace =
             switch grid.interpolation {
             case .device: .device

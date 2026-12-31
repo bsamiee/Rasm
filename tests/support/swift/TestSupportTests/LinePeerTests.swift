@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Foundation
 internal import Network
+internal import System
 internal import TestSupport
 internal import Testing
 
@@ -28,6 +29,25 @@ internal import Testing
                 expectNoDifference(lines, ["accepted", nil])
             }
         }
+    }
+
+    @Test(.temporaryFolder) func aPipeRetainsEveryCoalescedLineAndTheUnfinishedPrefix() async throws {
+        let pipe = try NamedPipe("lines")
+        _ = try pipe.descriptor.writeAll("one\n\nsecond\nhalf".utf8)
+        let batch = try await [pipe.line(within: .seconds(5)), pipe.line(within: .seconds(5)), pipe.line(within: .seconds(5))]
+        expectNoDifference(batch, ["one", "", "second"])
+        pipe.send("way")
+        #expect(try await pipe.line(within: .seconds(5)) == "halfway")
+    }
+
+    @Test(.temporaryFolder) func aPipeReportsTheTruncatedTailExactlyOnce() async throws {
+        let pipe = try NamedPipe("truncated", .readOnly)
+        let writer = try FileDescriptor.open(pipe.path, .writeOnly, options: [.nonBlocking, .closeOnExec])
+        _ = try writer.closeAfter { try writer.writeAll("complete\ncut".utf8) }
+        #expect(try await pipe.line(within: .seconds(5)) == "complete")
+        let cut = try await #require(throws: LinePeer.Truncated.self) { try await pipe.line(within: .seconds(5)) }
+        #expect(cut.text == "cut")
+        #expect(try await pipe.line(within: .seconds(5)) == nil)
     }
 
     @Test func aSplitScalarAndCoalescedLinesPrecedeTheTruncatedTail() throws {

@@ -24,10 +24,10 @@ internal import simd
             }
         }
 
-        fileprivate var drivers: EffectDriver {
+        fileprivate var plane: WarpMap.Plane? {
             switch self {
-            case .line: []
-            case .motion(let vectors, _): vectors.plane.drivers
+            case .line: nil
+            case .motion(let vectors, _): vectors.plane
             }
         }
 
@@ -67,7 +67,8 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { path.drivers.union(share.drivers).union(hold > 0 ? .clock : []) }
+    public var drivers: EffectDriver { (path.plane?.drivers ?? []).union(share.drivers).union(hold > 0 ? .clock : []) }
+    public var authoredColors: [EffectColor] { (path.plane?.authoredColors ?? []) + share.authoredColors }
 
     private var window: PictureWindows.Reach { margin > 0 || hold > 0 ? .whole : PictureWindows.Reach(margin: .zero, step: path.step) }
 
@@ -80,9 +81,9 @@ internal import simd
         } ?? 0
     }
 
-    private func record(in frame: EffectFrame, share: Double = 1, encoding: shading_color_encoding) throws(RenderingError) -> imaging_spans {
+    private func record(in frame: EffectFrame, share: Double = 1, space: PixelColorSpace) throws(RenderingError) -> imaging_spans {
         imaging_spans(
-            measure: measure, encoding: encoding, light: imaging_light_weights(frame.context.luminance), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
+            measure: measure, encoding: space.displayEncoding, light: imaging_light_weights(space.gamut.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
             descending: isDescending ? 1 : 0, jitter: jitter, length: try longest(in: frame), raggedness: raggedness, angle: Float(path.angle.radians), share: Float(share),
             seed: shading_random_seed(seed: seed, stream: "pixel-sort"))
     }
@@ -91,8 +92,9 @@ internal import simd
         switch path {
         case .line:
             let (reach, extent): (SIMD2<Float>, SIMD2<Float>) = (imaging_sort_reach(record, 0), SIMD2<Float>(frame.pixels))
-            let run = min(reach.max(), reach.y > reach.x ? extent.y : extent.x)
-            return (reach / reach.max() * run + 1, run)
+            let longest = reach.max()
+            let run = min(longest, reach.y > reach.x ? extent.y : extent.x)
+            return (reach * (longest > 0 ? run / longest : 0) + 1, run)
         case .motion: return (imaging_sort_reach(record, 1) + 1, 0)
         }
     }
@@ -105,7 +107,7 @@ internal import simd
             case .success(let held): (held.rows, held.columns, nil)
             case .failure(let refusal): ([], 0, refusal)
             }
-        switch Result(catching: { () throws(RenderingError) in try record(in: frame, share: share.value, encoding: frame.context.destination.displayEncoding) }) {
+        switch Result(catching: { () throws(RenderingError) in try record(in: frame, share: share.value, space: frame.context.destination) }) {
         case .failure(let refusal): return EffectDraw.unchanged.refused(by: refusal)
         case .success(let record):
             let (pixels, run) = farthest(record.held, in: frame)
@@ -132,13 +134,13 @@ internal import simd
     public func laid(after earlier: Warp, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep {
         let draft = try earlier.draft(over: textures, in: frame, into: &graph)
         let moves = try graph.effectTexture(like: draft, format: .rg32Float, label: "Warp.Sort")
-        let record = try record(in: frame, encoding: frame.context.destination.stored(in: draft.pixelFormat).displayEncoding)
+        let record = try record(in: frame, space: frame.context.destination.stored(in: draft.pixelFormat))
         try graph.encode([.plan(try plan(record.held, of: draft, moves: moves, over: textures, in: frame, into: &graph))])
         return Warp.Laid(map: try map(moving: moves, in: frame), share: share)
     }
 
     private func map(moving moves: (any MTLTexture)? = nil, in frame: EffectFrame) throws(RenderingError) -> WarpMap {
-        let record = try record(in: frame, encoding: frame.context.destination.displayEncoding)
+        let record = try record(in: frame, space: frame.context.destination)
         return WarpMap(moving: moves, farthest: farthest(record.held, in: frame).pixels, measures: window, refusals: unsafe record.refusals + imaging_sort.refusals(of: hold, at: \.hold), in: frame)
     }
 
@@ -147,9 +149,9 @@ internal import simd
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) + window }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let primaries = frame.context.destination.stored(in: try textures.content().pixelFormat).displayEncoding.primaries
+        let space = frame.context.working(for: try textures.content())
         try textures.drawing(share: share, in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
-            let record = try record(in: frame, share: share.value, encoding: shading_color_encoding(primaries: primaries, transfer: .linear)).held
+            let record = try record(in: frame, share: share.value, space: space).held
             try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
                 [.plan(try plan(record, of: input, share: share.picture, picture: output, over: textures, in: frame, into: &graph))]
             }

@@ -108,16 +108,41 @@ struct RasterCacheTests {
         expectNoDifference(cache[1], kept)
     }
 
-    @Test func aPreparationReadersShareRunsOnceAndIsKeptAsTheMostCarefulAsked() async throws {
+    @Test(
+        arguments: [(.warning, .untilWarning, nil), (.warning, .untilCritical, 10), (.critical, .untilCritical, nil), (.critical, .pinned, 10)]
+            as [(MemoryPressure, RasterCache<Int, Int>.Keeping, Int?)]) func pressureDuringPreparationDetachesOnlyTheRastersItWouldEvict(
+            level: MemoryPressure, keeping: RasterCache<Int, Int>.Keeping, kept: Int?
+        ) async throws
+    {
         let (cache, picture) = (cache(.init()), HeldPicture())
+        let waiting = Task.immediate { try await cache.prepare(1, keeping: keeping, picture.prepared) }
+        _ = await picture.entered.wait()
+        #expect(cache.applyMemoryPressure(level) == 0)
+        picture.made.resolve(10)
+        let made = try await waiting.value
+        #expect(made == 10)
+        #expect(cache[1] == kept)
+    }
+
+    @Test(arguments: [(.pinned, 0, 10), (.untilCritical, 1, 20)] as [(RasterCache<Int, Int>.Keeping, Int, Int)]) func aDelayedReaderSharesTheFirstAnswerEvenAfterEviction(
+        keeping: RasterCache<Int, Int>.Keeping, evicted: Int, kept: Int
+    ) async throws {
+        let (cache, picture, executor) = (cache(.init()), HeldPicture(), ManualExecutor())
+        defer { executor.release() }
         let first = Task.immediate { try await cache.prepare(1, keeping: .untilWarning, picture.prepared) }
         _ = await picture.entered.wait()
-        let second = Task.immediate { try await cache.prepare(1, keeping: .pinned) { () async throws(RenderingError) in 20 } }
+        let second = Task(executorPreference: executor) { try await cache.prepare(1, keeping: keeping) { () async throws(RenderingError) in throw .unmet(.requiredInput) } }
+        executor.runUntilIdle()
         picture.made.resolve(10)
-        let shared = try await [first.value, second.value]
-        expectNoDifference(shared, [10, 10])
-        expectNoDifference(cache.applyMemoryPressure(.critical), 0)
-        expectNoDifference(cache[1], 10)
+        let published = try await first.value
+        #expect(published == 10)
+        #expect(cache.applyMemoryPressure(.critical) == evicted)
+        let replacement = try await cache.prepare(1) { () async throws(RenderingError) in 20 }
+        #expect(replacement == kept)
+        executor.release()
+        let delayed = try await second.value
+        #expect(delayed == 10)
+        #expect(cache[1] == kept)
     }
 
     // --- [CANCELLATION]

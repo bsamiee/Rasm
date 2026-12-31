@@ -24,7 +24,7 @@ public import SwiftUI
     public var grain: effect_background_grain = .hidden
 
     public var drivers: EffectDriver { direction.drivers.union(turnsPerSecond != 0 && points.contains { point in point.orbit != .zero } ? .clock : []) }
-    public var authoredColors: [EffectColor] { points.map(\.color) }
+    public var authoredColors: [EffectColor] { points.map(\.color) + direction.authoredColors }
 
     private var direction: Varying { Varying(1, follows: streak.map { Following($0, lane: .each) }) }
 

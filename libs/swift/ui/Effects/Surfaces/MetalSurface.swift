@@ -101,6 +101,7 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     public var cadence: EffectPass.Cadence = .display
     public var invalidation: MetalSurfaceInvalidation = .change()
     public var device: (any MTLDevice)? = nil
+    public var renderer: Renderer? = nil
 
     func change(after previous: Self) -> SurfaceDemand.Change {
         let isAnother: Bool = state != previous.state || invalidation != previous.invalidation
@@ -109,8 +110,11 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
 }
 
 extension MetalSurfaceContent where State == EmptySurfaceState {
-    public init(program: MetalSurfaceProgram<State>, cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update) {
-        self.init(state: EmptySurfaceState(), program: program, cadence: cadence, invalidation: invalidation)
+    public init(
+        program: MetalSurfaceProgram<State>, cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
+        device: (any MTLDevice)? = nil, renderer: Renderer? = nil
+    ) {
+        self.init(state: EmptySurfaceState(), program: program, cadence: cadence, invalidation: invalidation, device: device, renderer: renderer)
     }
 }
 
@@ -118,6 +122,7 @@ public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {
 
 @MemberwiseInit(.public) public struct SurfacePresentation<State: Sendable>: Sendable {
     public let state: State
+    public let device: any MTLDevice
     public let frame: EffectFrame
     public let target: TimeInterval
     public let presented: TimeInterval?
@@ -208,7 +213,11 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
 
     func updateNSView(_ view: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
-        view.isInView = showsSurfaces
+        var drawing = content
+        drawing.renderer = content.renderer ?? environment.effectRenderer.flatMap { renderer in content.device == nil || content.device === renderer.device ? renderer : nil }
+        let isVisible = showsSurfaces && policy.isWindowVisible && policy.scenePhase != .background
+        let (activity, budget) = policy.resolution(isVisible: isVisible)
+        view.isInView = isVisible
         view.clock = policy.heldTime.map { time in EffectClock().holding(time) } ?? given?.clock
         view.follow(environment.surfaceFrame)
         view.onPresentation = onPresentation
@@ -217,14 +226,11 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
             statusHandler?(status)
         }
         view.update(
-            content: content, configuration: configuration, context: given?.context ?? EffectContext(environment: environment, colors: colors), budget: policy.budget,
-            renderActivity: policy.effectiveActivity, pipelines: pipelines)
+            content: drawing, configuration: configuration, context: given?.context ?? EffectContext(environment: environment, colors: colors), budget: budget, renderActivity: activity,
+            pipelines: pipelines)
     }
 
-    static func dismantleNSView(_ view: MetalSurfaceView<State>, coordinator _: ()) {
-        view.follow(nil)
-        view.tearDown()
-    }
+    static func dismantleNSView(_ view: MetalSurfaceView<State>, coordinator _: ()) { view.tearDown() }
 }
 
 @MemberwiseInit(.package) package struct SurfaceFrame: Sendable {

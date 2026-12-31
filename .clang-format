@@ -24,7 +24,7 @@ IncludeCategories:
 AttributeMacros: [EQUATABLE, MEANING, MEMBER, PROPERTY, REFERENCE, SENDABLE, UCLASS, UENUM, UINTERFACE, USTRUCT]
 Macros: ["PRESET(record, look)=const record look", "PRESETS(record, look)=const record look[]"]
 StatementMacros: [GENERATED_BODY, UFUNCTION, UPROPERTY]
-WhitespaceSensitiveMacros: [AROUND, DERIVED, HELD, SEEN, SURFACE]
+WhitespaceSensitiveMacros: [AROUND, CF_SWIFT_NAME, DERIVED, HELD, NS_SWIFT_NAME, SEEN, SURFACE]
 
 # --- [SPACING]
 

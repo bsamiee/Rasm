@@ -45,7 +45,6 @@ struct BarrierTracker: Sendable {
 
         private(set) var waits: [Wait: MTLStages] = [:]
         private(set) var framework: MTLStages = []
-        private(set) var isBridged = false
 
         var isEmpty: Bool { waits.isEmpty && framework.isEmpty }
         var producers: MTLStages { waits.values.reduce(into: []) { stages, after in stages.formUnion(after) } }
@@ -56,7 +55,6 @@ struct BarrierTracker: Sendable {
 
         mutating func waitForFramework(before stages: MTLStages, isAlias: Bool = false) {
             framework.formUnion(stages)
-            isBridged = isBridged || isAlias && !stages.isEmpty
             include(after: isAlias ? .dispatch : [], before: stages, visibility: [.device, .resourceAlias])
         }
 
@@ -91,7 +89,8 @@ struct BarrierTracker: Sendable {
     private var mappings: [ObjectIdentifier: (texture: any MTLTexture, pages: VolumePages)] = [:]
     private var sweepsPast = 256
 
-    var followsFramework: Bool { history.values.contains { marks in marks.contains { mark in mark.isFramework && isPending(mark) } } }
+    private var frameworkSubmission: UInt64?
+    var followsFramework: Bool { frameworkSubmission.map { id in id == submission || id > completed } ?? false }
 
     // --- [SUBMISSIONS]
 
@@ -109,7 +108,10 @@ struct BarrierTracker: Sendable {
         (recorded, sweepsPast) = isDue ? (0, max(256, history.values.reduce(0) { total, marks in total + marks.count })) : (recorded, sweepsPast)
     }
 
-    mutating func discardHistory(when isStale: Bool = true) { history = isStale ? [:] : history }
+    mutating func discardHistory(when isStale: Bool = true) {
+        history = isStale ? [:] : history
+        frameworkSubmission = isStale ? nil : frameworkSubmission
+    }
 
     private func isPending(_ mark: Mark) -> Bool { mark.submission == submission || mark.submission > completed }
 
@@ -131,9 +133,13 @@ struct BarrierTracker: Sendable {
     }
 
     mutating func record(_ accesses: Accesses) { record(accesses, isFramework: false) }
-    mutating func recordFramework(_ usages: [PassResourceUsage]) { record(Accesses(usages), isFramework: true) }
+    mutating func recordFramework(_ usages: [PassResourceUsage]) {
+        frameworkSubmission = submission
+        record(Accesses(usages), isFramework: true)
+    }
 
     mutating func settleFramework() {
+        frameworkSubmission = nil
         history = history.mapValues { marks in
             marks.map { mark in mark.isFramework ? Mark(region: mark.region, access: mark.access.staged(in: .dispatch), submission: mark.submission, isFramework: false) : mark }
         }

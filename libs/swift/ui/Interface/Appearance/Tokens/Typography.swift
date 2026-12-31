@@ -1,5 +1,4 @@
-public import CoreFoundation
-public import CoreText
+internal import CoreText
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
@@ -7,7 +6,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Typography: Codable, Hashable, Sendable {
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct Typography: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case styles
         case scale
@@ -47,7 +46,10 @@ public struct Typography: Codable, Hashable, Sendable {
             }
         }
 
-        public var defaultPointSize: CGFloat { Font.system(textStyle).resolve(in: EnvironmentValues().fontResolutionContext).pointSize }
+        private static let baseline = EnvironmentValues().fontResolutionContext
+
+        public var defaultPointSize: CGFloat { pointSize(in: Self.baseline) }
+        public func pointSize(in context: Font.Context) -> CGFloat { Font.system(textStyle, design: design).resolve(in: context).pointSize }
         public var design: Font.Design? { self == .code ? .monospaced : nil }
     }
 
@@ -145,16 +147,11 @@ public struct Typography: Codable, Hashable, Sendable {
         }
     }
 
-    public var styles: [Role: Style]
+    public var styles: [Role: Style] = [:]
     public var scale: Scale?
-    var ownStackingScale: Double?
-    var ownLargeControlScale: Double?
-    var ownMinimumPointSize: CGFloat?
-
-    public init(styles: [Role: Style] = [:], scale: Scale? = nil, stackingScale: Double? = nil, largeControlScale: Double? = nil, minimumPointSize: CGFloat? = nil) {
-        (self.styles, self.scale) = (styles, scale)
-        (ownStackingScale, ownLargeControlScale, ownMinimumPointSize) = (stackingScale, largeControlScale, minimumPointSize)
-    }
+    @Init(.public, label: "stackingScale") var ownStackingScale: Double?
+    @Init(.public, label: "largeControlScale") var ownLargeControlScale: Double?
+    @Init(.public, label: "minimumPointSize") var ownMinimumPointSize: CGFloat?
 
     public init(from decoder: any Decoder) throws(any Error) {
         try decoder.rejectUnknownKeys(CodingKeys.self)
@@ -220,10 +217,10 @@ public struct Typography: Codable, Hashable, Sendable {
             case nil: inherited ?? system
             }
         let weighted = styles[role]?.weight.map { weight in selected.weight(weight.fontWeight) } ?? selected
-        return scale.map { weighted.scaled(by: factor(of: role, at: $0)) } ?? weighted
+        let factor = scale?.rawValue ?? 1
+        let adjusted = factor < 1 || ownMinimumPointSize != nil ? max(factor, minimumPointSize / role.defaultPointSize) : factor
+        return adjusted == 1 ? weighted : weighted.scaled(by: adjusted)
     }
-
-    func factor(of role: Role, at scale: Scale) -> Double { max(scale.rawValue, min(1, minimumPointSize / role.defaultPointSize)) }
 
     func controlSize(for size: ControlSize) -> ControlSize { size == .regular && (scale?.rawValue ?? 1) >= largeControlScale ? .large : size }
 

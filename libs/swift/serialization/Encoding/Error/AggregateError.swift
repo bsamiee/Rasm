@@ -17,8 +17,6 @@ extension AggregateError {
         }
     }
 
-    public var errors: [Self] { reason.aggregated?.compactMap { $0 as? Self } ?? [self] }
-
     fileprivate var constituents: [Self] {
         let failures = errors
         return failures.isEmpty ? [self] : failures
@@ -62,8 +60,15 @@ extension Sequence {
     }
 }
 
-extension Result where Success: ~Copyable, Failure: AggregateError {
-    package consuming func joined(with cleanup: Failure?) throws(Failure) -> Success {
+extension Result where Success: ~Copyable {
+    @_disfavoredOverload package consuming func joined<Cleanup: AggregateError & ClassifyingError>(with cleanup: Cleanup?) throws(any Error) -> Success {
+        switch cleanup {
+        case nil: try get()
+        case let cleanup?: try mapError { Cleanup($0) }.joined(with: cleanup)
+        }
+    }
+
+    package consuming func joined(with cleanup: Failure?) throws(Failure) -> Success where Failure: AggregateError {
         switch cleanup {
         case nil: return try get()
         case let cleanup?:

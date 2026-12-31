@@ -80,7 +80,10 @@ internal import simd
 
     private func drawn(_ rows: Data, in frame: EffectFrame) throws(RenderingError) -> EffectDraw {
         let (side, extent) = (max(frame.points(size), 1), frame.bounds.size)
-        let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform).concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
+        let tile = CGAffineTransform(scaleX: side, y: -side).concatenating(transform).concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height))
+        let determinant = tile.a * tile.d - tile.b * tile.c
+        try RenderingError.require(determinant.isFinite && determinant != 0, .invalid, at: "transform", stating: "The tile transform must be invertible")
+        let laid = tile.inverted()
         let header = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }
         let (near, repeats) = try header.nearest(SIMD2(laid.tx, laid.ty))
         var strap = pattern.strap
@@ -103,12 +106,16 @@ extension Ornament.Pattern {
 
     fileprivate var rows: Data {
         get throws(RenderingError) {
-            try Self.made.value(forKey: self) { () throws(RenderingError) in
-                let rows = unsafe field.made(by: field_ornament_made)
-                return try RenderingError.require(
-                    rows.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil },
-                    or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
+            let rows = try Self.made.withLock { cache throws(RenderingError) in
+                try cache.resolve(forKey: self) { () throws(RenderingError) in
+                    let rows = unsafe field.made(by: field_ornament_made)
+                    return try RenderingError.require(
+                        rows.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil },
+                        or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
+                }
             }
+            extendLifetime(rows.displaced)
+            return rows.value
         }
     }
 }
@@ -126,8 +133,8 @@ extension Ornament {
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
 
     func live(in frame: EffectFrame) -> [Pulse] {
-        let strength = pointerStrength * Float(frame.context.interaction.presence)
-        let pointed = frame.context.interaction.normalizedLocation
+        let strength = pointerStrength * Float(frame.context.decorativeInteraction.presence)
+        let pointed = frame.context.decorativeInteraction.normalizedLocation
         let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(rise), strength: strength)] : []
         return pointer + pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
     }

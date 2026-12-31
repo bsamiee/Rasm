@@ -1,5 +1,6 @@
 internal import Concurrency
 public import CoreGraphics
+internal import Encoding
 public import MaterialsLayout
 internal import MemberwiseInit
 internal import ParametersLayout
@@ -71,11 +72,11 @@ extension MaterialWall {
     @unsafe func record(in arena: RecordArena) throws(RenderingError) -> material_unit_object {
         let zones = try unsafe zones.map { zone throws(RenderingError) in try unsafe zone.record(in: arena) }
         return try unsafe material_unit_object(
-            lines: material_wall_line_rows(first: arena.buffer(lines), count: UInt32(lines.count), offset: 0), face: face, low: packed_float3(low), high: packed_float3(high), object: object,
-            choices: material_unit_choice_rows(first: arena.buffer(choices), count: UInt32(choices.count), offset: 0),
-            edges: material_set_corner_rows(first: arena.buffer(outline), count: UInt32(outline.count), offset: 0),
-            zones: material_zone_rows(first: arena.buffer(zones), count: UInt32(zones.count), offset: 0), left: left, right: right, shared: UInt32(whole: fewestPieces, at: "fewestPieces"), reserved: 0
-        )
+            lines: material_wall_line_rows(first: arena.buffer(lines), count: UInt32(whole: lines.count, at: "lines"), offset: 0), face: face, low: packed_float3(low), high: packed_float3(high),
+            object: object, choices: material_unit_choice_rows(first: arena.buffer(choices), count: UInt32(whole: choices.count, at: "choices"), offset: 0),
+            edges: material_set_corner_rows(first: arena.buffer(outline), count: UInt32(whole: outline.count, at: "outline"), offset: 0),
+            zones: material_zone_rows(first: arena.buffer(zones), count: UInt32(whole: zones.count, at: "zones"), offset: 0), left: left, right: right,
+            shared: UInt32(whole: fewestPieces, at: "fewestPieces"), reserved: 0)
     }
 }
 
@@ -93,11 +94,11 @@ extension MaterialWall.Zone {
     @unsafe fileprivate func record(in arena: RecordArena) throws(RenderingError) -> material_zone {
         var record = unsafe material_zone()
         unsafe record.name = name?.number ?? 0
-        unsafe record.curve = material_curve_corner_rows(first: arena.buffer(curve), count: UInt32(curve.count), offset: 0)
-        unsafe record.rings = material_ring_rows(first: arena.buffer(rings), count: UInt32(rings.count), offset: 0)
-        unsafe record.lots = material_lot_rows(first: arena.buffer(lots), count: UInt32(lots.count), offset: 0)
+        unsafe record.curve = try material_curve_corner_rows(first: arena.buffer(curve), count: UInt32(whole: curve.count, at: "curve"), offset: 0)
+        unsafe record.rings = try material_ring_rows(first: arena.buffer(rings), count: UInt32(whole: rings.count, at: "rings"), offset: 0)
+        unsafe record.lots = try material_lot_rows(first: arena.buffer(lots), count: UInt32(whole: lots.count, at: "lots"), offset: 0)
         unsafe (record.vault, record.aim_along) = (vault, aimAlong)
-        unsafe record.limits = material_zone_limit_rows(first: arena.buffer(limits), count: UInt32(limits.count), offset: 0)
+        unsafe record.limits = try material_zone_limit_rows(first: arena.buffer(limits), count: UInt32(whole: limits.count, at: "limits"), offset: 0)
         unsafe (record.place, record.step) = (packed_float2(x: place.x, y: place.y), packed_float2(x: step.x, y: step.y))
         unsafe (record.columns, record.rows) = try (UInt32(whole: columns, at: "columns"), UInt32(whole: rows, at: "rows"))
         unsafe (record.span, record.turn, record.jamb, record.aim) = (span, turn, jamb, aim)
@@ -160,7 +161,7 @@ public struct MaterialUnits: Sendable {
     private let names: [UInt32: MaterialName]
 
     public func name(_ number: UInt32) -> MaterialName? { names[number] }
-    public func outline(of unit: material_set_unit) -> ArraySlice<material_set_corner> { corners[Int(unit.first_corner)..<Int(unit.first_corner + unit.corner_count)] }
+    public func outline(of unit: material_set_unit) -> ArraySlice<material_set_corner> { corners.dropFirst(Int(unit.first_corner)).prefix(Int(unit.corner_count)) }
 }
 
 extension MaterialUnits {
@@ -190,10 +191,14 @@ extension MaterialUnits {
 }
 
 extension MaterialUnits.Request {
-    @unsafe fileprivate func record(in arena: RecordArena) -> material_unit_request {
-        unsafe material_unit_request(
-            regions: arena.buffer(regions), region_count: regions.count, node: step.map { step in step + 1 } ?? 0, tile: packed_float2(x: tile.width, y: tile.height), stretch: tile.stretch,
-            state: state, saw: saw, reserved: 0, beyond: arena.buffer(beyond), beyond_count: beyond.count)
+    @unsafe fileprivate func record(in arena: RecordArena) throws(RenderingError) -> material_unit_request {
+        let node = try step.map { step throws(RenderingError) in
+            try RenderingError.require((0..<Int.max).contains(step), .parameters)
+            return step + 1
+        }
+        return unsafe material_unit_request(
+            regions: arena.buffer(regions), region_count: regions.count, node: node ?? 0, tile: packed_float2(x: tile.width, y: tile.height), stretch: tile.stretch, state: state, saw: saw,
+            reserved: 0, beyond: arena.buffer(beyond), beyond_count: beyond.count)
     }
 }
 
@@ -254,39 +259,37 @@ extension MaterialDesign {
         unsafe (list.unit_count, list.corner_count, list.joint_count) = (Int(estimate.units), edges, edges)
         unsafe (list.zone_count, list.tally_count, list.order_count) = (max(zones.count, groups), lots, lots)
         return try unsafe asked(request, as: instance) { given, asked throws(RenderingError) in
-            func read(_ room: material_unit_list) throws(RenderingError) -> MaterialUnits {
+            func read() throws(RenderingError) -> MaterialUnits? {
                 try RenderingError.checkCancellation()
-                var list = unsafe room
-                let found = try RecordArena.with { rows throws(RenderingError) -> MaterialUnits? in
+                return try RecordArena.with { rows throws(RenderingError) in
                     unsafe list.reserve(in: rows)
                     try unsafe library.runtime.settled { error in unsafe library.runtime.design_units_read(handle, given, asked, &list, error) }
                     return unsafe list.fits ? MaterialUnits(list, on: walls) : nil
                 }
-                return switch found {
-                case let found?: found
-                case nil: try unsafe read(list)
-                }
             }
-            return try unsafe read(list)
+            return switch try read() {
+            case let units?: units
+            case nil: try RenderingError.require(read(), or: .refused(.init(.malformed, stating: "The unit counts changed while reading the layout")))
+            }
         }
     }
 
     @concurrent public func starts(_ request: MaterialUnits.Request = .init(), as instance: MaterialBake.Instance) async throws(RenderingError) -> [material_unit_start] {
         let landings = Int(material_landing.middle.rawValue) + 1
         return try unsafe asked(request, as: instance) { given, asked throws(RenderingError) in
-            func read(_ room: Int) throws(RenderingError) -> [material_unit_start] {
-                try RenderingError.checkCancellation()
-                var (starts, count) = ([material_unit_start](repeating: material_unit_start(), count: room), 0)
-                try unsafe library.runtime.settled { error in unsafe library.runtime.design_starts_read(handle, given, asked, &starts, room, &count, error) }
-                return try count <= room ? Array(starts.prefix(count)) : read(count)
-            }
-            return try read(landings * landings)
+            try RenderingError.checkCancellation()
+            let room = landings * landings
+            var (starts, count) = ([material_unit_start](repeating: material_unit_start(), count: room), 0)
+            try unsafe library.runtime.settled { error in unsafe library.runtime.design_starts_read(handle, given, asked, &starts, room, &count, error) }
+            try RenderingError.require((0...room).contains(count), .capacity(count, limit: room))
+            return Array(starts.prefix(count))
         }
     }
 
     private func asked<Answer>(
         _ request: MaterialUnits.Request, as instance: MaterialBake.Instance?, _ read: (UnsafePointer<material_instance>?, UnsafePointer<material_unit_request>) throws(RenderingError) -> Answer
     ) throws(RenderingError) -> Answer {
+        _ = try library.requiredDevice
         defer { extendLifetime((self, request, instance)) }
         return try RecordArena.with { arena throws(RenderingError) in try unsafe read(arena.lowered(instance, in: library), arena.value(request.record(in: arena))) }
     }

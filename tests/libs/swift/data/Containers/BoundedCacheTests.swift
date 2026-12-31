@@ -1,7 +1,6 @@
 internal import Containers
 internal import CustomDump
 internal import Dispatch
-internal import Foundation
 internal import PropertyBased
 internal import Synchronization
 internal import TestSupport
@@ -22,7 +21,7 @@ private final class Key: Hashable, Sendable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-private enum Release: CaseIterable {
+private enum Release: CaseIterable, Codable {
     case replacedKey
     case evictedKey
     case evictedValue
@@ -52,8 +51,8 @@ private struct Model {
     var cost: Int { entries.reduce(0) { total, entry in total + entry.item.cost } }
 
     mutating func insert(_ item: Item, forKey key: Int) -> [(key: Int, item: Item)] {
-        let replaced = entries.filter { $0.key == key }
-        let kept = entries.filter { $0.key != key } + [(key: key, item: item)]
+        let replaced = remove(key).map { [$0] } ?? []
+        let kept = entries + [(key: key, item: item)]
         let unpinned = kept.filter { !$0.item.isPinned }.map(\.key)
         let fitting = (0...unpinned.count).lazy.map { unpinned.prefix($0) }.first { victims in
             let remaining = kept.filter { !victims.contains($0.key) }
@@ -66,10 +65,13 @@ private struct Model {
     }
 
     mutating func read(_ key: Int) -> Item? {
-        let found = entries.filter { $0.key == key }
-        entries = entries.filter { $0.key != key } + found
-        return found.first?.item
+        remove(key).map { entry in
+            entries.append(entry)
+            return entry.item
+        }
     }
+
+    mutating func remove(_ key: Int) -> (key: Int, item: Item)? { entries.firstIndex { $0.key == key }.map { entries.remove(at: $0) } }
 
     mutating func removeAll(where predicate: (Item) -> Bool) -> [Int] {
         let removed = entries.filter { predicate($0.item) }.map(\.key)
@@ -78,7 +80,7 @@ private struct Model {
     }
 }
 
-private struct Admission: Sendable {
+private struct Admission: Sendable, Encodable {
     static let cases = [
         Self(key: "c", cost: 5, pinned: false, displaced: ["c5"], absent: ["c5"], count: 3, total: 10, next: 1, victim: "a"),
         Self(key: "a", cost: 5, pinned: false, displaced: ["a2", "a5"], absent: ["a2", "a5"], count: 2, total: 8, next: 3, victim: "b"),
@@ -126,31 +128,20 @@ struct BoundedCacheTests {
                 policies.append(value.id)
                 return (1, false)
             })
-        let (released, inspected, worker) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0), DispatchGroup())
-        let observed = Mutex<Bool?>(nil)
+        let worker = DispatchGroup()
+        let observed = Recorded<Bool?>()
+        let returned = Recorded<Bool>()
         let inspect: @Sendable () -> Void = {
-            released.signal()
-            #expect(inspected.wait(timeout: .now() + 5) == .success)
+            DispatchQueue.global().async(group: worker) { observed.append(cache.withLockIfAvailable { $0.peek(Key(7))?.id == 22 }) }
+            returned.append(worker.wait(timeout: .now() + 5) == .success)
         }
-        worker.enter()
-        Thread.detachNewThread {
-            defer { worker.leave() }
-            switch released.wait(timeout: .now() + 10) {
-            case .success:
-                observed.withLock { $0 = cache.withLockIfAvailable { $0.peek(Key(7))?.id == 22 } }
-                inspected.signal()
-            case .timedOut: ()
-            }
-        }
-        defer {
-            released.signal()
-            #expect(worker.wait(timeout: .now() + 5) == .success)
-        }
+        defer { #expect(worker.wait(timeout: .now() + 5) == .success) }
         switch release {
         case .replacedKey:
             cache.withLock { held in held[Key(7, onRelease: inspect)] = Key(11) }
             let change = cache.withLock { held in held.insert(Key(22), forKey: Key(7)) }
-            #expect(change.displaced.first?.value.id == 11 && change.absent.isEmpty)
+            #expect(change.displaced.first?.value.id == 11)
+            #expect(change.absent.isEmpty)
         case .evictedKey, .evictedValue:
             cache.withLock { held in held[Key(3, onRelease: release == .evictedKey ? inspect : nil)] = Key(11, onRelease: release == .evictedValue ? inspect : nil) }
             _ = cache.value(forKey: Key(7)) { Key(22) }
@@ -158,28 +149,29 @@ struct BoundedCacheTests {
             cache.withLock { held in held[Key(7)] = Key(22) }
             _ = cache.value(forKey: Key(7, onRelease: inspect)) { Key(33) }
         case .competingValue:
-            let (started, resume, group) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0), DispatchGroup())
-            let built = Mutex<[Int]>([])
-            [(22, nil as (@Sendable () -> Void)?), (33, inspect)].forEach { id, hook in
-                group.enter()
-                Thread.detachNewThread {
-                    defer { group.leave() }
-                    let winner = cache.value(forKey: Key(7)) {
-                        started.signal()
-                        #expect(resume.wait(timeout: .now() + 5) == .success)
-                        return Key(id, onRelease: hook)
-                    }
-                    built.withLock { $0.append(winner.id) }
+            let (started, resume, competing) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0), DispatchGroup())
+            let built = Recorded<Int>()
+            let resumed = Recorded<Bool>()
+            DispatchQueue.global().async(group: competing) {
+                let value = cache.value(forKey: Key(7)) {
+                    started.signal()
+                    resumed.append(resume.wait(timeout: .now() + 5) == .success)
+                    return Key(33, onRelease: inspect)
                 }
+                built.append(value.id)
             }
-            try #require(started.wait(timeout: .now() + 5) == .success && started.wait(timeout: .now() + 5) == .success)
-            resume.signal()
-            resume.signal()
-            #expect(group.wait(timeout: .now() + 5) == .success)
-            expectNoDifference(built.withLock(\.self), [22, 22])
-            expectNoDifference(policies.elements, [22])
+            defer {
+                resume.signal()
+                #expect(competing.wait(timeout: .now() + 5) == .success)
+                expectNoDifference(resumed.elements, [true])
+                expectNoDifference(built.elements, [22, 22])
+                expectNoDifference(policies.elements, [22])
+            }
+            try #require(started.wait(timeout: .now() + 5) == .success)
+            built.append(cache.value(forKey: Key(7)) { Key(22) }.id)
         }
-        #expect(observed.withLock(\.self) == true)
+        expectNoDifference(returned.elements, [true])
+        expectNoDifference(observed.elements, [true])
     }
 
     // --- [MODEL]
@@ -195,16 +187,14 @@ struct BoundedCacheTests {
                 operations.forEach { operation in
                     switch operation {
                     case .insert(let key, let cost):
-                        let change = cache.insert(Item(cost: cost), forKey: key)
-                        let displaced = model.insert(Item(cost: cost), forKey: key)
+                        let item = Item(cost: cost)
+                        let change = cache.insert(item, forKey: key)
+                        let displaced = model.insert(item, forKey: key)
                         let absent = displaced.filter { pair in !model.entries.contains { $0.key == pair.key } }
                         #expect(change.displaced.elementsEqual(displaced) { actual, expected in actual.key == expected.key && actual.value == expected.item })
                         #expect(change.absent.elementsEqual(absent) { actual, expected in actual.key == expected.key && actual.value == expected.item })
                     case .read(let key): expectNoDifference(cache[key], model.read(key))
-                    case .remove(let key):
-                        let expected = model.entries.first { $0.key == key }?.item
-                        model.entries.removeAll { $0.key == key }
-                        expectNoDifference(cache.removeValue(forKey: key), expected)
+                    case .remove(let key): expectNoDifference(cache.removeValue(forKey: key), model.remove(key)?.item)
                     case .removeCosts(let limit): expectNoDifference(cache.removeAll { _, item in item.cost > limit }.map(\.key).sorted(), model.removeAll { $0.cost > limit }.sorted())
                     }
                     expectNoDifference([cache.count, cache.totalCost], [model.entries.count, model.cost])
@@ -225,8 +215,18 @@ struct BoundedCacheTests {
         expectNoDifference(charges.elements, ["p", "a", "b", row.key])
         expectNoDifference(change.displaced.map { "\($0.key)\($0.value.cost)" }, row.displaced)
         expectNoDifference(change.absent.map { "\($0.key)\($0.value.cost)" }, row.absent)
+        #expect(change.absent.startIndex == row.displaced.count - row.absent.count)
         expectNoDifference([cache.count, cache.totalCost], [row.count, row.total])
         expectNoDifference(row.next.map { cache.insert(($0, false), forKey: "d").absent.map(\.key) }, row.victim.map { [$0] })
+    }
+
+    @Test(arguments: [(3, [2], [], 10), (4, [2, 4], [2, 4], 7)] as [(Int, [Int], [Int], Int)]) func admitsExactlyWhatFitsBesideAPin(cost: Int, displaced: [Int], absent: [Int], total: Int) {
+        var cache = BoundedCache<String, Int>(costLimit: 10) { key, value in (value, key == "pin") }
+        (cache["pin"], cache["item"]) = (7, 2)
+        let change = cache.insert(cost, forKey: "item")
+        expectNoDifference(change.displaced.map(\.value), displaced)
+        expectNoDifference(change.absent.map(\.value), absent)
+        #expect(cache.totalCost == total)
     }
 
     @Test func aReplacementLeavesWithTheKeyItWasStoredUnder() {
@@ -234,17 +234,22 @@ struct BoundedCacheTests {
         var cache = BoundedCache<Key, Int>(capacity: 1)
         cache.insert(11, forKey: first)
         let change = cache.insert(22, forKey: next)
-        #expect(change.displaced.map(\.value) == [11] && change.displaced.first?.key === first && change.absent.isEmpty)
-        #expect(cache.keys.first === next && cache.peek(first) == 22)
+        #expect(change.displaced.map(\.value) == [11])
+        #expect(change.displaced.first?.key === first)
+        #expect(change.absent.isEmpty)
+        #expect(cache.keys.first === next)
+        #expect(cache.peek(first) == 22)
         cache.insert(11, forKey: first)
         cache[next]? += 1
-        #expect(cache.keys.first === next && cache.peek(first) == 12)
+        #expect(cache.keys.first === next)
+        #expect(cache.peek(first) == 12)
     }
 
     @Test(arguments: [false, true]) func aKeyUnequalToItselfIsNeverHeld(isPinned: Bool) {
         var cache = BoundedCache<Double, Int>(capacity: 2) { _, _ in (1, isPinned) }
         expectNoDifference((0..<3).flatMap { cache.insert($0, forKey: .nan).absent.map(\.value) }, [0, 1, 2])
-        #expect(cache.isEmpty && cache.totalCost == 0)
+        #expect(cache.isEmpty)
+        #expect(cache.totalCost == 0)
     }
 
     // --- [ORDER]
@@ -260,10 +265,20 @@ struct BoundedCacheTests {
         expectNoDifference([visited, removed.map(\.key), cache.keys], [["A", "B", "C", "D", "E"], ["B", "C"], ["A", "E", "D"]])
     }
 
+    @Test func aPinMovedIntoAHoleSurvivesFurtherEvictions() {
+        var cache = BoundedCache<String, Int>(capacity: 3) { key, _ in (0, key == "pin") }
+        ["A", "B", "pin"].forEach { cache[$0] = 1 }
+        cache["A"] = nil
+        let evicted = ["C", "D", "E"].flatMap { cache.insert(1, forKey: $0).absent.map(\.key) }
+        expectNoDifference(evicted, ["B", "C"])
+        #expect(cache.peek("pin") == 1)
+    }
+
     @Test func aCopyKeepsItsOwnOrderOfUse() {
         var used = BoundedCache<String, Int>(capacity: 3)
         ["A", "B", "C"].forEach { used[$0] = 0 }
         var untouched = used
+        expectNoDifference(untouched.peek("A"), 0)
         _ = used["A"]
         used["B"] = nil
         let evicted = ["D", "E"].flatMap { used.insert(0, forKey: $0).absent.map(\.key) }
@@ -271,6 +286,28 @@ struct BoundedCacheTests {
     }
 
     // --- [COSTS]
+
+    @Test(arguments: [0, -1]) func onlyAPinCanStayAtZeroCapacity(limit: Int) {
+        var cache = BoundedCache<String, Int>(capacity: limit, costLimit: limit) { key, value in (value, key == "pin") }
+        cache["pin"] = -1
+        expectNoDifference(cache.insert(0, forKey: "free").absent.map(\.key), ["free"])
+        expectNoDifference(cache.keys, ["pin"])
+        #expect(cache.totalCost == 0)
+    }
+
+    @Test func clearingDropsPinsAndChargesButKeepsTheAdmissionPolicy() {
+        var cache = BoundedCache<String, Int>(capacity: 2, costLimit: 5) { key, cost in (cost, key == "pin") }
+        cache["pin"] = .max
+        cache.removeAll()
+        expectNoDifference(cache.keys, [])
+        expectNoDifference(cache.totalCost, 0)
+        cache["pin"] = 3
+        cache["A"] = 1
+        expectNoDifference(cache.insert(1, forKey: "B").absent.map(\.key), ["A"])
+        expectNoDifference(cache.insert(3, forKey: "C").absent.map(\.key), ["C"])
+        expectNoDifference(cache.keys, ["pin", "B"])
+        expectNoDifference(cache.totalCost, 4)
+    }
 
     @Test func aTotalPastTheLargestIntegerComesBackAsItsEntriesLeave() {
         var cache = BoundedCache<String, Int> { _, cost in (cost, false) }
@@ -319,16 +356,22 @@ struct BoundedCacheTests {
         expectNoDifference(read, [nil, nil])
         expectNoDifference(cache.withLock { $0.peek("a") }, .some(nil))
         expectNoDifference(builds, 1)
+        let change = cache.withLock { $0.insert(9, forKey: "a") }
+        expectNoDifference(change.displaced.map(\.value), [nil])
+        #expect(change.absent.isEmpty)
     }
 
-    @Test func aFactoryThatThrowsKeepsWhatItInsertedOnItsWay() {
+    @Test(arguments: [(.success(4), .success(3)), (.failure(Refusal()), .failure(Refusal()))] as [(Result<Int, Refusal>, Result<Int, Refusal>)]) func aNestedInsertionWinsEvenWhenItsFactoryThrows(
+        factory: Result<Int, Refusal>, expected: Result<Int, Refusal>
+    ) {
         let cache = Mutex(BoundedCache<String, Int>(capacity: 2))
-        #expect(throws: Refusal()) {
+        let outcome = Result { () throws(Refusal) in
             try cache.value(forKey: "a") { () throws(Refusal) -> Int in
                 _ = cache.value(forKey: "a") { 3 }
-                throw Refusal()
+                return try factory.get()
             }
         }
+        expectNoDifference(outcome, expected)
         expectNoDifference(cache.withLock { $0.peek("a") }, 3)
     }
 

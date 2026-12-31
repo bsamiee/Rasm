@@ -131,7 +131,8 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
     device uint* const steps [[buffer(0)]], const device vector_joint* const joints [[buffer(1)]], constant uint& count [[buffer(2)]]) {
     const uint joint = grid_index().x;
     const auto stepped = [&] {
-        const float length = joint > 0U ? Path_length::distance(float3(joints[joint - 1U].position), float3(joints[joint].position)) : 0.0F;
+        const bool connected = joint > 0U && !metal::signbit(joints[joint - 1U].width);
+        const float length = connected ? Path_length::distance(float3(joints[joint - 1U].position), float3(joints[joint].position)) : 0.0F;
         steps[joint] = Path_length{length, false}.stored();
     };
     joint < count ? stepped() : void();

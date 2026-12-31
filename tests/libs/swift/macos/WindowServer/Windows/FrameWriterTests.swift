@@ -33,7 +33,7 @@ private final class Windows: Sendable {
     func writer(
         enhanced: Result<Bool, WindowServerError> = .success(false), assistive: Bool = false, failures: [Bool: WindowServerError] = [:],
         read: @escaping @Sendable (CGRect) throws(WindowServerError) -> CGRect = { frame in frame }, resize: @escaping @Sendable (CGRect, CGSize) -> CGSize = { _, size in size },
-        workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessRequests)? = nil
+        workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessRequests)? = nil, resizable: Bool = true
     ) -> FrameWriter {
         let access = WindowAccess(
             frame: { [self] id, _ throws(WindowServerError) in
@@ -42,7 +42,7 @@ private final class Windows: Sendable {
                     return held.frames[id]
                 }
                 return try frame.map(read)
-            }, isSettable: { _, _, _ in true },
+            }, isSettable: { _, _, _ in resizable },
             send: { [self] action, id, _ in
                 state.withLock { held in
                     held.writes.append((id, action))
@@ -179,6 +179,20 @@ struct FrameWriterTests {
     }
 
     // --- [LATE_SIZES]
+
+    @Test(arguments: [(CGFloat(0), CGFloat(200)), (1, 400)]) func aFixedWidthIsAlignedWithoutWaitingForAnotherSize(alignment: CGFloat, x: CGFloat) async {
+        let clock = HeldClock()
+        let began = clock.now
+        windows.state.withLock { $0.frames[1] = start }
+        let writer = windows.writer(resize: { frame, _ in frame.size }, resizable: false)
+        let placement = Desktop.WindowPlacement(frame: target, bounds: CGRect(x: 0, y: 0, width: 600, height: 300), alignment: CGPoint(x: alignment, y: 0))
+        let aligned = FrameWriteRequest(windowID: 1, pid: .max, targetFrame: target, placement: placement)
+        let report = await writer.write([aligned], from: [1: start], policy: .init(mode: .positionThenSize, settlingDelays: Self.delays), displays: [], clock: clock)
+        let final = CGRect(x: x, y: 40, width: 100, height: 100)
+        expectNoDifference(report.outcomes, [1: .applied(final)])
+        expectNoDifference(windows.state.withLock(\.writes).map(\.action), [.position(target.origin), .size(target.size)] + (x == 200 ? [] : [.position(final.origin)]))
+        expectNoDifference(began.duration(to: clock.now), .zero)
+    }
 
     @Test(arguments: Self.lateSizes) func aSizeIsRetriedOnlyWhileTheWindowStillShowsItsStartingSize(
         delays: [Duration], shown: CGRect, until: Duration, elapsed: Duration, writes: Int, outcome: FrameWriteOutcome

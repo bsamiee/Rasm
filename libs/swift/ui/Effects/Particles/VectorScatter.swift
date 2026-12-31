@@ -17,11 +17,12 @@ internal import VectorLayout
 
     public func drawn(_ artwork: [VectorNode], on ring: FrameRing) async throws(RenderingError) -> VectorNode {
         let counted = try await plan(making: [.starts, .count], capacity: 0).run(label: "VectorScatter.Count", on: ring)
-        let count = try unsafe counted.rows(of: UInt32.self, for: effect_population_role.count, in: 0..<1)[0]
+        let count = try unsafe counted.withRows(of: UInt32.self, for: effect_population_role.count, in: 0..<1) { $0[0] }
         let placed = try await count > 0 ? plan(making: [.marks], capacity: count, starts: counted[effect_population_role.starts]).run(label: "VectorScatter.Marks", on: ring) : nil
-        let rows =
-            try placed.map { placed throws(RenderingError) -> [vector_placement] in try unsafe placed.rows(of: vector_placement.self, for: effect_population_role.marks, in: 0..<Int(count)) } ?? []
-        let copies = rows.filter { placement in placement.tint.w > 0 }
+        let copies =
+            try unsafe placed?.withRows(of: vector_placement.self, for: effect_population_role.marks, in: 0..<Int(count)) { rows in
+                rows.indices.compactMap { index in rows[index].tint.w > 0 ? rows[index] : nil }
+            } ?? []
         return copies.isEmpty ? VectorNode(.group(VectorGroup(), [])) : VectorNode(.instances(VectorInstances(placements: copies), artwork))
     }
 

@@ -32,7 +32,7 @@ extension Pass {
     }
 }
 
-extension MTLResourceID { package var handle: UInt64 { withUnsafeBytes(of: self) { bytes in unsafe bytes.loadUnaligned(as: UInt64.self) } } }
+extension MTLResourceID { package var handle: UInt64 { _impl } }
 
 extension shading_random_seed {
     package init(seed: some FixedWidthInteger, draw: UInt32 = 0, stream: String) { self.init(seed: Int32(truncatingIfNeeded: seed), draw: draw, stream: unsafe shading_seed_stream(stream)) }

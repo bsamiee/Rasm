@@ -1,7 +1,6 @@
 internal import Algorithms
 public import Charts
 public import Color
-internal import ColorUI
 internal import Concurrency
 internal import Effects
 public import Foundation
@@ -51,7 +50,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         let span: ClosedRange<Double>?
         let segments: [Position.PrimitivePlottable: [Mark]]
 
-        init(_ data: ChartData<Position>, style: SeriesPlotStyle, visible: ClosedRange<Double>?, columns: Int, size: CGSize, filling: CGFloat) {
+        init(_ data: ChartData<Position>, style: SeriesPlotStyle, visible: ClosedRange<Double>?, columns: Int, size: CGSize, filling: CGFloat, symbolSize: CGFloat = ChartStyle().symbolSize) {
             func marked(_ rows: [ChartData<Position>.Observation], hiding isHidden: (ChartData<Position>.Observation) -> Bool = { _ in false }) -> [Mark] {
                 rows.map { row in data.mark(row, isDecoration: isHidden(row) || visible?.contains(row.offset) == false) }
             }
@@ -66,7 +65,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
                 let decorates =
                     switch shown {
                     case .all: true
-                    case .spaced(let minimum): marks.spacing(over: visible, across: size.width).map { spacing in spacing >= minimum } ?? true
+                    case .spaced(let minimum): marks.spacing(over: visible, across: size.width).map { spacing in spacing >= (minimum ?? symbolSize) } ?? true
                     case .isolated: false
                     }
                 let along = Set(marks.lines.lazy.map(\.source))
@@ -107,8 +106,8 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         let budget = columns ?? chartStyle.columns(for: data.series.count, across: plotSize.width)
         self.init(
             data, text: text, series: series ?? LocalizedStringResource("Series", bundle: .module), style: style, guides: guides,
-            rows: Slice(data, style: style, visible: limits, columns: budget, size: plotSize, filling: chartStyle.barFillRatio), differentiatesWithoutColor: differentiatesWithoutColor,
-            chartStyle: chartStyle, theme: theme)
+            rows: Slice(data, style: style, visible: limits, columns: budget, size: plotSize, filling: chartStyle.barFillRatio, symbolSize: chartStyle.symbolSize),
+            differentiatesWithoutColor: differentiatesWithoutColor, chartStyle: chartStyle, theme: theme)
     }
 
     init(
@@ -271,14 +270,17 @@ extension SeriesMarks {
         let ink: EffectColor
         var places: [SIMD2<Double>] = []
 
-        fileprivate func line(through places: [SIMD2<Double>]? = nil, on device: any MTLDevice) throws(RenderingError) -> SeriesLayer.Line {
-            let places = places ?? self.places
+        fileprivate func line(across: ChartColumn, up: ChartColumn) -> SeriesLayer.Line {
             let end = vector_end(cap: vector_cap(stroke.lineCap))
             let style = VectorStrokeStyle(
                 start: end, end: end, join: vector_join(stroke.lineJoin), miterLimit: Float(stroke.miterLimit), dashes: stroke.dash.map { length in Float(length) }, dashPhase: Float(stroke.dashPhase))
-            try RenderingError.checkCancellation()
-            return SeriesLayer.Line(try ChartColumn(places.map(\.y), on: device), across: try ChartColumn(places.map(\.x), on: device), width: Float(stroke.lineWidth), style: style, color: ink)
+            return SeriesLayer.Line(up, across: across, width: Float(stroke.lineWidth), style: style, color: ink)
         }
+    }
+
+    struct Columns: Sendable {
+        let values: [[Double]]
+        let buffers: [ChartColumn]
     }
 
     struct Drawing: Equatable, Sendable {
@@ -293,19 +295,38 @@ extension SeriesMarks {
         let rules: [Trace]
         let canvas: EffectColor
 
-        @concurrent func prepared() async throws(RenderingError) -> (device: any MTLDevice, layers: [any ChartLayer]) {
-            let device = try Renderer.shared.device
+        @concurrent func prepared(on device: any MTLDevice, reusing previous: [Columns]) async throws(RenderingError) -> (layers: [any ChartLayer], columns: [Columns]) {
+            let origin = style.positionAxis == .vertical ? frame.up.origin : frame.across.origin
+            var projected: [Float: Position.PrimitivePlottable] = [:]
+            let distinct = [rows.lines, rows.bridges, rows.points, rows.bars].joined().allSatisfy { mark in
+                let slot = Float(mark.observation.offset - origin)
+                let key = mark.observation.position
+                return slot.isFinite && (projected.updateValue(key, forKey: slot) ?? key) == key
+            }
+            return distinct ? try uploaded(on: device, reusing: previous) : ([], [])
+        }
+
+        private func uploaded(on device: any MTLDevice, reusing previous: [Columns]) throws(RenderingError) -> (layers: [any ChartLayer], columns: [Columns]) {
             let (interpolation, isLevel, inks) = (style.lineOptions?.interpolation ?? .linear, style.positionAxis == .vertical, pens.map(\.ink))
-            func path(through marks: [Mark], _ interpolation: SeriesPlotStyle.Interpolation = .linear) -> [SIMD2<Double>] {
-                let runs = marks.chunked(on: \.observation.run).map { _, run in
-                    interpolation.vertices(through: run.map { mark in SIMD2(mark.observation.offset, mark.observation.value) }, scale: scale)
-                }
-                return Array(runs.joined(separator: [SIMD2(repeating: .nan)]))
-            }
-            func column(_ marks: [Mark], _ value: (Mark) -> Double) throws(RenderingError) -> ChartColumn {
+            var cache: [Columns] = []
+            func packed(_ groups: [[Double]]) throws(RenderingError) -> [ChartColumn] {
                 try RenderingError.checkCancellation()
-                return try ChartColumn(marks.map(value), on: device)
+                let index = cache.count
+                let same = previous.indices.contains(index) && previous[index].values == groups
+                let columns = same ? previous[index] : Columns(values: groups, buffers: try ChartColumn.packed(groups, on: device))
+                cache.append(columns)
+                return columns.buffers
             }
+            func lines(_ traces: [Trace], bands: [SeriesLayer.Band] = []) throws(RenderingError) -> [any ChartLayer] {
+                switch traces {
+                case []: return []
+                default:
+                    let across = try packed(traces.map { $0.places.map(\.x) })
+                    let up = try packed(traces.map { $0.places.map(\.y) })
+                    return [SeriesLayer(traces.indices.map { index in traces[index].line(across: across[index], up: up[index]) }, bands: bands)]
+                }
+            }
+            func column(_ marks: [Mark], _ value: (Mark) -> Double) throws(RenderingError) -> ChartColumn { try packed([marks.map(value)])[0] }
             func placed(_ marks: [Mark], _ place: (Mark) -> Double, _ level: (Mark) -> Double) throws(RenderingError) -> (across: ChartColumn, up: ChartColumn) {
                 let (place, level) = (try column(marks, place), try column(marks, level))
                 return isLevel ? (level, place) : (place, level)
@@ -334,26 +355,37 @@ extension SeriesMarks {
                         }
                     })
             }
-            let series = Dictionary(grouping: rows.lines, by: \.observation.source.series).sorted { one, other in one.key < other.key }
-            let lines = try series.map { index, marks throws(RenderingError) in try pens[index].line(through: path(through: marks, interpolation), on: device) }
-            let bridges = try rows.bridges.isEmpty ? [] : [bridge.line(through: path(through: rows.bridges), on: device)]
-            let bands = (style.lineOptions?.area == true ? series : []).enumerated().map { offset, line in
-                SeriesLayer.Band(upper: offset, colors: ColorScale(0...1, colors: [inks[line.key].opacity(settings.areaFillOpacity)]))
+            let runs = rows.lines.chunked(on: \.observation.run)
+            let gaps = rows.bridges.chunked(on: \.observation.run)
+            let limit = min(device.maxBufferLength / MemoryLayout<Double>.stride, Int(UInt32.max) - runs.count)
+            let parts = interpolation.maximumParts(in: settings)
+            try RenderingError.require([runs.count, gaps.count, rules.count].allSatisfy { UInt16(exactly: $0) != nil }, .parameters)
+            try RenderingError.require(parts > 0 && rows.lines.count <= limit / parts && rows.bridges.count <= limit && rows.bars.count <= limit && rows.points.count <= limit, .parameters)
+            func points(_ run: ArraySlice<Mark>) -> [SIMD2<Double>] { run.map { mark in SIMD2(mark.observation.offset, mark.observation.value) } }
+            let measured = try runs.map { _, run throws(RenderingError) -> Trace in
+                try RenderingError.checkCancellation()
+                let pen = pens[run[run.startIndex].observation.source.series]
+                let vertices = interpolation.vertices(through: points(run), scale: scale, settings: settings)
+                try RenderingError.require(vertices.allSatisfy { point in point.x.isFinite && point.y.isFinite }, .parameters)
+                return Trace(stroke: pen.stroke, ink: pen.ink, places: vertices)
+            }
+            let bridges = gaps.map { _, run in Trace(stroke: bridge.stroke, ink: bridge.ink, places: points(run)) }
+            let bands = (style.lineOptions?.area == true ? measured : []).enumerated().map { offset, line in
+                SeriesLayer.Band(upper: offset, colors: ColorScale(0...1, colors: [line.ink.opacity(settings.areaFillOpacity)]))
             }
             let marks = rows.bars.isEmpty ? rows.points : rows.bars.filter { bar in symbols[bar.observation.series] != nil }
-            let measured: [any ChartLayer] = try (rows.bars.isEmpty ? [] : [bars()]) + (marks.isEmpty ? [] : [dots(marks)])
-            let ruled = try rules.map { rule throws(RenderingError) in try rule.line(on: device) }
-            return (device, [SeriesLayer(bridges), SeriesLayer(lines, bands: bands)] + measured + [SeriesLayer(ruled)])
+            let shapes: [any ChartLayer] = try (rows.bars.isEmpty ? [] : [bars()]) + (marks.isEmpty ? [] : [dots(marks)])
+            let layers = try lines(bridges) + lines(measured, bands: bands) + shapes + lines(rules)
+            return (layers, cache)
         }
     }
 
-    func drawing(on plot: ChartFrame, over size: CGSize, widenedBy margin: CGFloat, in environment: EnvironmentValues) -> Drawing {
+    func drawing(on plot: ChartFrame, over size: CGSize, widenedBy margin: CGFloat, palette: ResolvedPalette) -> Drawing {
         let frame = plot.widened(by: margin, around: size)
-        func light(_ color: AdaptiveColor) -> EffectColor {
-            let sample = PerceptualColor(resolved: color.swiftUIColor.resolvedHDR(in: environment))
-            return .light(sample.linearRGBA(.sRGB), headroom: sample.headroom.map { peak in Float(peak) })
-        }
-        let inks = environment.resolvedPalette.chartColors(for: data.series.map(\.id), overrides: data.statedColors).map(light)
+        func light(_ color: AdaptiveColor) -> EffectColor { EffectColor(color.color(for: palette.appearance)) }
+        let ids = data.series.map(\.id)
+        let overrides = data.statedColors
+        let inks = zip(ids, palette.chartColors(for: ids, overrides: overrides)).map { id, color in overrides[id].map(EffectColor.stated) ?? light(color) }
         let rules = guides.compactMap { guide in
             data.place(of: guide.anchor, on: style.positionAxis).map { place, isLevel in
                 let ends: [SIMD2<Double>] =
@@ -361,7 +393,8 @@ extension SeriesMarks {
                 return Trace(stroke: guideStroke, ink: light(theme.colors[guide.tone]), places: ends)
             }
         }
-        let scale = SIMD2<Double>(size.width, size.height) / SIMD2<Double>(plot.across.highest - plot.across.lowest, plot.up.highest - plot.up.lowest)
+        func factor(_ length: CGFloat, _ axis: ChartAxis) -> Double { axis.highest == axis.lowest ? 0 : Double(length) / (axis.highest - axis.lowest) }
+        let scale = SIMD2(factor(size.width, plot.across), factor(size.height, plot.up))
         return Drawing(
             frame: frame, scale: scale, rows: rows, style: style, settings: chartStyle, symbols: symbols, pens: zip(strokes, inks).map { stroke, ink in Trace(stroke: stroke, ink: ink) },
             bridge: Trace(stroke: guideStroke, ink: light(theme.colors.secondary)), rules: rules, canvas: light(theme.colors.canvas))
@@ -378,7 +411,7 @@ public enum SeriesPlotStyle: Equatable, Sendable {
     public enum Points: Hashable, Sendable {
         case isolated
         case all
-        case spaced(by: CGFloat = 7)
+        case spaced(by: CGFloat? = nil)
     }
 
     case points
@@ -420,7 +453,15 @@ extension SeriesPlotStyle.Interpolation {
         }
     }
 
-    fileprivate func vertices(through points: [SIMD2<Double>], scale: SIMD2<Double>) -> [SIMD2<Double>] {
+    fileprivate func maximumParts(in settings: ChartStyle) -> Int {
+        switch self {
+        case .linear: 1
+        case .stepStart, .stepCenter, .stepEnd: 3
+        case .monotone, .cardinal, .catmullRom: max(1, settings.maximumCurveSegments)
+        }
+    }
+
+    fileprivate func vertices(through points: [SIMD2<Double>], scale: SIMD2<Double>, settings: ChartStyle) -> [SIMD2<Double>] {
         func stepped(_ share: Double) -> [SIMD2<Double>] {
             points.prefix(1)
                 + points.adjacentPairs().flatMap { from, to -> [SIMD2<Double>] in
@@ -436,7 +477,8 @@ extension SeriesPlotStyle.Interpolation {
                     let (start, end, way) = (points[index], points[index + 1], steps[index] * scale)
                     let (one, other) = (start + handles[index].after, end - handles[index + 1].before)
                     let length: Double = (way * way).sum().squareRoot()
-                    let parts = Int(min(max((length / 2).rounded(.up), 1), 64))
+                    let desired = Int(exactly: (length / settings.curveSegmentLength).rounded(.up)) ?? maximumParts(in: settings)
+                    let parts = min(max(desired, 1), maximumParts(in: settings))
                     return (1...parts).map { part -> SIMD2<Double> in
                         let share = Double(part) / Double(parts)
                         let rest = 1 - share
@@ -472,7 +514,7 @@ extension SeriesPlotStyle.Interpolation {
                 return former > 0 && next > 0 ? (turn / (3 * next * (former + next)), turn / (3 * former * (former + next))) : (.zero, .zero)
             case .linear, .stepStart, .stepCenter, .stepEnd, .monotone:
                 let (former, next) = (rise(behind), rise(ahead))
-                let mean: Double = (former * ahead.x + next * behind.x) / (behind.x + ahead.x)
+                let mean: Double = behind.x + ahead.x == 0 ? 0 : (former * ahead.x + next * behind.x) / (behind.x + ahead.x)
                 let slope: Double = former * next <= 0 ? 0 : copysign(2 * min(abs(former), abs(next), abs(mean) / 2), former)
                 return (behind.x / 3 * SIMD2(1, slope), ahead.x / 3 * SIMD2(1, slope))
             }

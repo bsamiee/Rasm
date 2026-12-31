@@ -9,6 +9,14 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+@Test func measurementCountsUseTheirNativeWidthAndBounds() throws {
+    let ranks = try #require(unsafe imaging_ranks.parameter(\.count))
+    let marks = try #require(unsafe imaging_scope_view.parameter(\.mark_count))
+    expectNoDifference([ranks.limits, marks.limits], [1...Double(imaging_ranks_limit), 0...Double(imaging_scope_most_marks)])
+    let stated = Double(UInt32.max) + 2
+    expectNoDifference([ranks, marks].map { $0.refusal(of: stated)?.value }, [stated, stated])
+}
+
 @Suite(.gpu) struct MeasurementTests {
     @Test func morePixelsAreCountedThanAFloatHolds() async throws {
         let device = try GPU.current.device

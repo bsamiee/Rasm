@@ -55,8 +55,7 @@ PRESET(effect_splats, whole) = {.degree = 3U, .variance = 0.3F, .lower = {-INFIN
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Turns Gaussian splats into sprites for effect_sprites_plan, each the ellipse a lens shows of it") RECORD(effect_splats_role) size_t
-    effect_splat_sprites_plan(const effect_splats* splats, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Turns Gaussian splats into sprites for effect_sprites_plan, each the ellipse a lens shows of it") RECORD(effect_splats_role) size_t effect_splat_sprites_plan(const effect_splats* splats, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

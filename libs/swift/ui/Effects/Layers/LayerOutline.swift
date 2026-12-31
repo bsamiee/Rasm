@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import Containers
 public import CoreGraphics
 public import EffectsLayout
@@ -39,8 +38,8 @@ internal import simd
 
     fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
         let context = frame.context
-        let middle = center.point(in: frame.bounds.size, following: context.interaction)
-        let reach = frame.points(orbit) * (center.drivers.isEmpty ? 1 : 1 - Double(context.interaction.presence))
+        let middle = center.point(in: frame.bounds.size, following: context.decorativeInteraction)
+        let reach = frame.points(orbit) * (center.drivers.isEmpty ? 1 : 1 - Double(context.decorativeInteraction.presence))
         let turns = SIMD2(context.cycle(turnsPerSecond.x), context.cycle(turnsPerSecond.y))
         let step = 1 / Double(max(count, 1)) + context.cycle(spreadsPerSecond)
         return (0..<max(count, 0)).map { index in
@@ -55,6 +54,7 @@ internal import simd
     public var radii: ClosedRange<CGFloat> = 1.5...9
     public var gathering: Double = 3
     public var life: Double = 6
+    public var fade: SIMD2<Double> = SIMD2(0.25, 0.1)
     public var seed: UInt32 = 0
 
     fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
@@ -62,9 +62,9 @@ internal import simd
         let kept = max(count, 0)
         return (0..<kept).map { index in
             let lived = life > 0 ? frame.context.time / life + simd_fract(Double(index) * 0.618_033_988_7) : 0.5
-            let place = Double(index) + Double(kept) * lived.rounded(.down) + Double(seed % 4096) * 97
+            let place = Double(index) + Double(kept) * lived.rounded(.down) + Double(seed) * 97
             let age = simd_fract(lived)
-            let shown = life > 0 ? min(1, 4 * age, 10 * (1 - age)) : 1
+            let shown = life > 0 ? min(1, fade.x > 0 ? age / fade.x : 1, fade.y > 0 ? (1 - age) / fade.y : 1) : 1
             let share = pow(simd_fract(place * 0.414_213_562_4), max(gathering, 0))
             let radius = shown * (Double(radii.lowerBound) + Double(radii.upperBound - radii.lowerBound) * share)
             let center = CGPoint(x: simd_fract(0.5 + place * 0.754_877_666_2) * size.width, y: simd_fract(0.5 + place * 0.569_840_291) * size.height)
@@ -89,12 +89,19 @@ internal import simd
         }
     }
 
-    fileprivate var count: Int {
+    fileprivate func counts() throws(RenderingError) -> (regions: Int, sides: Int) {
         switch self {
-        case .region, .rounded, .traced, .path: 1
-        case .drops(let drops): drops.count
-        case .beads(let beads): beads.count
-        case .window(let columns, let rows, _, _, _): Int(effect_layer_window_bars(UInt8(clamping: columns), UInt8(clamping: rows)))
+        case .region(let region):
+            try RenderingError.require(region.sides == 0, .invalid, at: "outline.figures", stating: "A region drawn by sides needs its path")
+            return (1, 0)
+        case .rounded, .traced: return (1, 0)
+        case .path(let path): return path.counts
+        case .drops(let drops): return (drops.count, 0)
+        case .beads(let beads): return (beads.count, 0)
+        case .window(let columns, let rows, _, _, _):
+            try RenderingError.require(count: columns, within: 0...Int(UInt8.max), at: "outline.columns")
+            try RenderingError.require(count: rows, within: 0...Int(UInt8.max), at: "outline.rows")
+            return (Int(effect_layer_window_bars(UInt8(columns), UInt8(rows))), 0)
         }
     }
 
@@ -118,7 +125,7 @@ internal import simd
         let whole = CGRect(origin: .zero, size: frame.bounds.size)
         let placed = { (regions: [effect_layer_region]) in LayerEdge(source: .regions, regions: regions.filter(\.isDrawable).map { region in region.mirrored(in: frame.context) }) }
         return switch self {
-        case .region(let region): placed([region])
+        case .region(let region): placed([region.with { region in region.first_side = 0 }])
         case .rounded(let corners, let inset, let smoothness, let part):
             placed([effect_layer_region((part ?? whole).insetBy(points: frame.points(inset)), radii: corners.radii(in: frame), smoothness: smoothness)])
         case .traced(let form, let range, let part, let place, let growth):
@@ -149,6 +156,7 @@ internal import simd
     public static let picture = Self.figures([.traced()])
 
     var drawing: FieldPicture? { stated.drawing }
+    var authoredColors: [EffectColor] { drawing?.authoredColors ?? [] }
     var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
     var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
 
@@ -177,13 +185,20 @@ internal import simd
     func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
 
     func edge(in frame: EffectFrame) -> LayerEdge {
-        func crowded(_ regions: Int) -> RenderingError.Refusal? { .count(regions, within: 0...Int(effect_layer_most_regions), at: "outline.figures", of: "regions") }
-        let asked = crowded(Int(clamping: stated.figures.reduce(Int128.zero) { total, figure in total + Int128(figure.count) }))
-        let drawn = (asked == nil ? stated.figures : []).map { figure in figure.edge(in: frame) }.joined(source: stated.source)
-        let excess = asked ?? crowded(drawn.regions.count) ?? .count(drawn.sides.count, within: 0...Int(effect_layer_most_sides), at: "outline.figures", of: "sides")
-        var edge = excess == nil ? drawn : LayerEdge(source: stated.source)
-        (edge.flow, edge.picture, edge.refusal) = (frame.points(stated.flow), stated.drawing, edge.refusal ?? excess.map(RenderingError.refused))
-        return edge
+        let figures = stated.figures
+        do throws(RenderingError) {
+            let counts = try figures.reduce((regions: 0, sides: 0)) { total, figure throws(RenderingError) in
+                let count = try figure.counts()
+                try RenderingError.require(count: count.regions, within: 0...(Int(effect_layer_most_regions) - total.regions), at: "outline.figures", of: "regions")
+                try RenderingError.require(count: count.sides, within: 0...(Int(effect_layer_most_sides) - total.sides), at: "outline.figures", of: "sides")
+                return (total.regions + count.regions, total.sides + count.sides)
+            }
+            var edge = figures.lazy.map { figure in figure.edge(in: frame) }.joined(source: stated.source, reserving: counts)
+            (edge.flow, edge.picture) = (frame.points(stated.flow), stated.drawing)
+            return edge
+        } catch {
+            return LayerEdge(source: stated.source, refusal: error)
+        }
     }
 }
 
@@ -242,11 +257,18 @@ extension effect_layer_region {
     fileprivate func mirrored(in context: EffectContext) -> Self { context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self }
 }
 
-extension Collection<LayerEdge> {
-    func joined(source: effect_layer_outline_source) -> LayerEdge {
-        let firsts = reductions(0) { count, edge in count + edge.sides.count }
-        let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.with { region in region.first_side += UInt32(first) } } }
-        return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides), refusal: lazy.compactMap(\.refusal).first)
+extension Sequence<LayerEdge> {
+    func joined(source: effect_layer_outline_source, reserving counts: (regions: Int, sides: Int) = (0, 0)) -> LayerEdge {
+        var joined = LayerEdge(source: source)
+        joined.regions.reserveCapacity(counts.regions)
+        joined.sides.reserveCapacity(counts.sides)
+        forEach { edge in
+            let first = UInt32(joined.sides.count)
+            joined.regions.append(contentsOf: edge.regions.lazy.map { region in region.with { region in region.first_side += first } })
+            joined.sides.append(contentsOf: edge.sides)
+            joined.refusal = joined.refusal ?? edge.refusal
+        }
+        return joined
     }
 }
 
@@ -256,7 +278,7 @@ extension CGRect {
     fileprivate func insetBy(points: Double) -> Self { points < min(width, height) / 2 ? insetBy(dx: points, dy: points) : .null }
 
     fileprivate func panes(columns: Int, rows: Int, bar: Float, wall: Float) -> [effect_layer_region] {
-        let (across, down) = (UInt8(clamping: columns), UInt8(clamping: rows))
+        let (across, down) = (UInt8(columns), UInt8(rows))
         let opening = SIMD4(Float(minX), Float(minY), Float(width), Float(height))
         return isNull || isEmpty ? [] : (0..<UInt16(effect_layer_window_bars(across, down))).map { index in effect_layer_window_bar(opening, across, down, bar, wall, index) }
     }

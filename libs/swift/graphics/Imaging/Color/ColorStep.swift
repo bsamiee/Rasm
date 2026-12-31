@@ -52,17 +52,15 @@ public struct ColorTable: Equatable, Sendable {
             texels: unsafe Array(unsafeUninitializedCapacity: count) { texels, held in held = unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(texels)) / MemoryLayout<SIMD4<Float>>.stride })
     }
 
+    private var stride: Int { MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride }
+
     package var bytes: Data {
-        let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
         let height = width == 0 ? 0 : texels.count / width
         let head = imaging_step_table(stride: UInt32(clamping: stride), width: UInt32(clamping: width), height: UInt32(clamping: height), reserved: 0)
         return withUnsafeBytes(of: head) { bytes in unsafe Data(bytes) } + numbers
     }
 
-    fileprivate var isWhole: Bool {
-        let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return stride <= Int(UInt32.max) && (width > 0 ? texels.count.isMultiple(of: width) : width == 0 && texels.isEmpty)
-    }
+    fileprivate var isWhole: Bool { stride <= Int(UInt32.max) && width <= Int(UInt32.max) && (width > 0 ? texels.count.isMultiple(of: width) : width == 0 && texels.isEmpty) }
 
     private var numbers: Data { texels.withUnsafeBytes { bytes in unsafe Data(bytes) } }
 }

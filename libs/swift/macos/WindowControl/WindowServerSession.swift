@@ -34,11 +34,14 @@ struct WindowServerSession: Sendable {
     private let requestingScreenCapture: Bool
     let logger = Logger(subsystem: "WindowControl", category: "Session")
 
-    init(stateDirectory: FilePath?, hud: HUDPresenter, overlays: WindowSettings.Overlays, requestingScreenCapture: Bool, clock: AnyClock<Duration>) async throws(WindowServerError) {
-        connection = try ServerConnection()
-        parkRegistry = UnmanagedSpaceRegistry(connection: connection, stateDirectory: stateDirectory)
+    init(
+        stateDirectory: FilePath?, hud: HUDPresenter, settings: WindowSettings, server: WindowController.ServerPolicy, requestingScreenCapture: Bool, clock: AnyClock<Duration>
+    ) async throws(WindowServerError) {
+        connection = try ServerConnection(accessibility: server.accessibility, windows: server.windows)
+        parkRegistry = UnmanagedSpaceRegistry(
+            connection: connection, policy: server.parking, framePolicy: settings.policy.frameWrite, settlingWithin: settings.policy.spaceSwitchTimeout, stateDirectory: stateDirectory)
         wallpaper = WallpaperPaletteService(capture: CaptureService(connection: connection))
-        menuBar = MenuBarClearanceMonitor(connection: connection)
+        menuBar = MenuBarClearanceMonitor(connection: connection, messagingTimeout: server.menuBarMessagingTimeout, maximumStatusItemWidthFraction: server.maximumStatusItemWidthFraction)
         alphas = WindowAlphaJournal(at: stateDirectory?.appending("hidden-windows.json"), on: connection)
         (self.hud, self.clock, self.requestingScreenCapture) = (hud, clock, requestingScreenCapture)
         let parked = await WindowServerError.failure { () async throws(WindowServerError) in _ = try await parkRegistry.recoverPendingJournal() }
@@ -47,24 +50,21 @@ struct WindowServerSession: Sendable {
         do throws(WindowServerError) {
             try WindowServerError(failures)?.raise()
             try WindowServerError.checkCancellation()
-            try await hud.configure(overlays)
+            try await hud.configure(settings.overlays, settlingWithin: settings.policy.spaceSwitchTimeout)
             try WindowServerError.checkCancellation()
         } catch {
-            let cleanup = await withTaskCancellationShield {
+            throw await withTaskCancellationShield {
                 await hud.shutdown()
-                let parking = await WindowServerError.failure { () async throws(WindowServerError) in try await parkRegistry.shutdown() }
-                await connection.finish()
-                return parking
+                return await close(after: error) ?? error
             }
-            throw error.adding([cleanup])
         }
     }
 
-    func close() async throws(WindowServerError) {
+    func close(after startupFailure: WindowServerError? = nil) async -> WindowServerError? {
         let parking = await WindowServerError.failure { () async throws(WindowServerError) in try await parkRegistry.shutdown() }
-        let restoration = WindowServerError.failure(of: alphas.restore)
+        let restoration = startupFailure == nil ? WindowServerError.failure(of: alphas.restore) : nil
         await connection.finish()
-        try WindowServerError([parking, restoration])?.raise()
+        return WindowServerError([startupFailure, parking, restoration])
     }
 
     // --- [IDENTITY]
@@ -102,7 +102,7 @@ struct WindowServerSession: Sendable {
 
     var operations: WindowController.Operations {
         WindowController.Operations(
-            write: { requests, desktop, motion, policy in await write(requests, in: desktop, motion: motion, policy: policy) },
+            write: write,
             activate: { target, display, timeout throws(WindowServerError) in
                 let switched = try await connection.switchSpace(to: target, settlingWithin: timeout, on: display, clock: clock)
                 return (switched, await connection.spaceLayout)
@@ -179,13 +179,9 @@ struct WindowServerSession: Sendable {
             let eased = await FrameMotion.system(.eased(over: timing.duration, every: timing.interval))
             do throws(WindowServerError) {
                 try WindowServerError.checkCancellation()
-                let pending = try alphas.pending()
-                let isInstant =
-                    switch eased {
-                    case .instant: true
-                    default: false
-                    }
-                let moves = isInstant ? [] : try writer.moves(excluding: Set(pending.map(\.id)))
+                let animates = eased != .instant && timing.duration > .zero && timing.interval.map { $0 > .zero } != false && requests.contains(where: \.animates)
+                let pending = animates ? try alphas.pending() : []
+                let moves = animates ? try writer.moves(excluding: Set(pending.lazy.map(\.id))) : []
                 let pictures = moves.isEmpty ? nil : await hud.proxy(moves, mode: mode, rendering: rendering, on: connection, displays: desktop.displays)
                 return moves.isEmpty ? (await writer.write(motion: .instant), []) : await WindowAnimation(of: moves, showing: pictures, pending: pending, for: writer).run(eased)
             } catch { return (await writer.write(motion: .instant), [error]) }
@@ -213,7 +209,7 @@ struct WindowServerSession: Sendable {
         case .wallpaper:
             let isCurrent = { !Task.isCancelled && display?.isRetired != true }
             do throws(WindowServerError) {
-                let palette = try await isCurrent() ? palette(on: display) : nil
+                let palette = try await isCurrent() ? palette(on: display, whileCurrent: isCurrent) : nil
                 return isCurrent() ? palette?.accent.color : nil
             } catch {
                 logger.debug("Wallpaper palette unavailable: \(String(describing: error), privacy: .public)")
@@ -222,9 +218,11 @@ struct WindowServerSession: Sendable {
         }
     }
 
-    private func palette(on display: Display?) async throws(WindowServerError) -> ImagePalette? {
+    private func palette(on display: Display?, whileCurrent isCurrent: () -> Bool) async throws(WindowServerError) -> ImagePalette? {
         do throws(WindowServerError) { return try await wallpaper.palette(on: display) } catch .privacy(.notDetermined) where requestingScreenCapture {
+            try WindowServerError.require(isCurrent(), .cancelled)
             try await Permission.request([.screenCapture]).first.map(WindowServerError.privacy)?.raise()
+            try WindowServerError.require(isCurrent(), .cancelled)
             return try await wallpaper.palette(on: display)
         }
     }
@@ -235,38 +233,34 @@ struct WindowServerSession: Sendable {
 extension WorkspaceLaunchTarget {
     func launch(fallbackBundleID: String) async throws(ApplicationError) -> ProcessInstance {
         let workspace = NSWorkspace.shared
-        let fallback = workspace.urlForApplication(withBundleIdentifier: fallbackBundleID)
+        let fallback = { workspace.urlForApplication(withBundleIdentifier: fallbackBundleID) }
         let (named, documents, arguments): (URL?, [URL], [String]) =
             switch self {
-            case .appBundle(let bundleID): (workspace.urlForApplication(withBundleIdentifier: bundleID) ?? fallback, [], [])
-            case .file(let url): (fallback, [url], [])
-            case .url(let url): (fallback, [url], [])
+            case .appBundle(let bundleID): (workspace.urlForApplication(withBundleIdentifier: bundleID) ?? (bundleID == fallbackBundleID ? nil : fallback()), [], [])
+            case .file(let url), .url(let url): (fallback(), [url], [])
             case .executable(let url, let arguments): (url, [], arguments)
             }
         let application = named ?? documents.first.flatMap(workspace.urlForApplication(toOpen:))
         let kind = try ApplicationError.catching { try application?.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType }
-        switch (application, kind) {
-        case (let bundle?, .applicationBundle):
+        try ApplicationError.checkCancellation()
+        switch (application, kind, self) {
+        case (let bundle?, .applicationBundle, _):
             return try await Installation(at: bundle).open(documents: documents, stateRestoration: .restore) { configuration in
                 configuration.arguments = arguments
                 configuration.activates = false
                 configuration.promptsUserIfNeeded = false
                 configuration.addsToRecentItems = false
             }.process
-        case (let executable?, _):
-            switch FilePath(executable) {
-            case let path?: return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments).process }
-            case nil: throw .noExecutable
-            }
-        case (nil, _):
-            switch documents.first {
-            case let document?:
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = false
-                let application = try await ApplicationError.catching { try await workspace.open(document, configuration: configuration) }
-                return try RunningApplication(application).process
-            case nil: throw .absent
-            }
+        case (let executable?, _, .executable):
+            let path = try ApplicationError.require(FilePath(executable), or: .noExecutable)
+            return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments).process }
+        case (.some, _, _): throw .noExecutable
+        case (nil, _, _):
+            let document = try ApplicationError.require(documents.first, or: .absent)
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            let application = try await ApplicationError.catching { try await workspace.open(document, configuration: configuration) }
+            return try RunningApplication(application).process
         }
     }
 }

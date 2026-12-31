@@ -15,6 +15,7 @@
 #include <variant>
 #include <vector>
 
+#import <Foundation/NSData.h>
 #import <Metal/Metal.h>
 #import <objc/objc.h>
 
@@ -89,6 +90,7 @@ public:
     auto begin(std::span<const Kernel> kernels) -> void;
     auto ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}, bool preparing = false) -> std::expected<void, Failure>;
     auto save() -> void;
+    ~Pipelines() noexcept;
 
 private:
     struct Archive {
@@ -98,7 +100,7 @@ private:
 
     struct Compilation;
 
-    Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vector<Archive> archives);
+    Pipelines(id<MTL4Compiler> compiler, const Opening& opening, MTL4PipelineDataSetSerializerConfiguration capture);
 
     auto holder(const Kernel& kernel, const std::string& name) const -> std::expected<id<MTLLibrary>, Failure>;
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
@@ -108,18 +110,20 @@ private:
         -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
-    auto store_archive() const -> std::expected<void, Failure>;
-    auto store_script() const -> std::expected<void, Failure>;
+    auto publish_archive() -> std::expected<void, Failure>;
+    auto publish_script() -> std::expected<void, Failure>;
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;
-    std::filesystem::path shipped_;
+    std::set<std::filesystem::path> shipped_{};
     std::filesystem::path script_;
-    std::vector<Archive> archives_;
+    std::vector<Archive> archives_{};
     std::optional<std::uint64_t> layout_;
     std::vector<id<MTLLibrary>> libraries_{};
     std::shared_ptr<Compilation> compilation_;
     std::set<std::filesystem::path> read_archives_{};
+    std::filesystem::path pending_archive_{};
+    NSData* _Nullable pending_script_{};
     mutable std::mutex lock_{};
     std::mutex saving_{};
     std::chrono::steady_clock::time_point (*now_)() noexcept {std::chrono::steady_clock::now};

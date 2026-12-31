@@ -43,15 +43,16 @@ extension ImageNetwork {
     }
 
     private func requireStated(grading isGraded: Bool) throws(RenderingError) {
-        let (pictures, before) = (Int(imaging_neural_pictures), [0] + layers.map { layer in Int(layer.shape.targets) })
+        let pictures = Int(imaging_neural_pictures)
         let most = UInt64.bitWidth - Int(imaging_neural_role.weights.rawValue)
         try RenderingError.require((1...most).contains(layers.count), .capacity(layers.count, limit: most))
         let refused = layers.indices.first { index in
-            let (shape, weights, held) = (layers[index].shape, layers[index].weights, before[index])
+            let (shape, weights) = (layers[index].shape, layers[index].weights)
+            let held = index == 0 ? 0 : Int(layers[index - 1].shape.targets)
             let (width, side, targets) = (Int(shape.width), Int(shape.side), Int(shape.targets))
             let isWeighing = shape.weighs != 0
-            let isSized = [32, 64].contains(width) && !side.isMultiple(of: 2) && (isWeighing ? side * side <= width : side <= 9)
-            let isCounted = (1...(isWeighing ? 1 : min(pictures, width / 4))).contains(targets) && ((held == 0 ? 1 : 0)...(pictures - held)).contains(Int(shape.guides))
+            let isSized = [32, 64].contains(width) && !side.isMultiple(of: 2) && (isWeighing ? side <= width / side : side <= 9)
+            let isCounted = targets > 0 && targets <= (isWeighing ? 1 : width / 4) && (1...pictures).contains(held + Int(shape.guides))
             let pass = isSized && isCounted && shape.hidden < UInt32(imaging_neural_products) ? imaging_neural_pass_after(UInt32(held), shape) : nil
             return pass.map { pass in pass.inputs > UInt32(imaging_neural_inputs) || weights.count != Int(imaging_neural_weight_count(pass)) || !weights.allSatisfy(\.isFinite) } ?? true
         }

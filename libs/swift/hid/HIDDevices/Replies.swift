@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CoreHID
 private import Encoding
 internal import Foundation
 internal import Tagged
@@ -8,20 +9,33 @@ internal import Tagged
 extension HIDConnection {
     struct Origin: Sendable {
         let connection: Tagged<HIDConnection, UUID>
-        let model: [UInt32?]
+        let vendor: UInt32?
+        let product: UInt32?
         let serial: String?
 
         init(_ connection: HIDConnection, _ descriptor: Descriptor) {
-            (self.connection, model) = (connection.id, [descriptor.vendorID, descriptor.productID])
+            (self.connection, vendor, product) = (connection.id, descriptor.vendorID, descriptor.productID)
             serial = descriptor.serialNumber.flatMap { $0.isEmpty ? nil : $0 }
         }
 
-        func overlaps(_ other: Self) -> Bool { model != other.model || serial == nil || other.serial == nil || serial == other.serial }
-        func identifies(_ other: Self) -> Bool { connection == other.connection || serial != nil && serial == other.serial && model == other.model }
+        func overlaps(_ other: Self) -> Bool {
+            connection == other.connection
+                || (vendor == nil || other.vendor == nil || vendor == other.vendor) && (product == nil || other.product == nil || product == other.product)
+                    && (serial == nil || other.serial == nil || serial == other.serial)
+        }
+
+        func identifies(_ other: Self) -> Bool {
+            connection == other.connection || vendor != nil && product != nil && serial != nil && vendor == other.vendor && product == other.product && serial == other.serial
+        }
+    }
+
+    enum Route: Hashable, Sendable {
+        case any(Expectation.Path)
+        case frame(Expectation.Path, HIDReportID?, Int)
     }
 
     struct Expectation: Sendable {
-        enum Path: Sendable {
+        enum Path: Hashable, Sendable {
             case interrupt
             case control
         }
@@ -59,6 +73,7 @@ extension HIDConnection {
         }
 
         var isSingle: Bool { !alternatives.isEmpty && alternatives.allSatisfy { !$0.mask.isEmpty } }
+        var routes: Set<Route> { alternatives.isEmpty ? [.any(path)] : Set(alternatives.map { Route.frame(path, $0.id, $0.length) }) }
         var observation: Self { Self(use: .observe(path), alternatives: alternatives, isComplete: isComplete) }
 
         func accepts(_ report: HIDReport) -> Bool { alternatives.isEmpty || alternatives.contains { $0.matches(report) } && isComplete(report) }
@@ -85,43 +100,88 @@ extension HIDConnection {
     }
 
     struct Exchange: Sendable {
-        let id = UUID()
         let target: Target
-        let origin: Origin
         let deadline: ContinuousClock.Instant
         let answer = Deferred<(report: HIDReport, event: Event?), DeviceError>()
     }
 
     struct Reservation: Identifiable, Sendable {
-        let id = UUID()
-        let exchange: Exchange
+        enum Delivery: Sendable {
+            case active(Exchange)
+            case unanswered
+            case repeated
+        }
+
+        let id: UUID
+        let origin: Origin
+        let target: Target
         let expectation: Expectation
-        let isRepeated: Bool
+        let delivery: Delivery
+
+        var exchange: Exchange? { if case .active(let exchange) = delivery { exchange } else { nil } }
 
         func receive(_ report: HIDReport, in event: Event) {
-            exchange.answer.resolve(with: event.receivedAt < exchange.deadline ? expectation.outcome(report).map { ($0, event) } : .failure(.deadline))
+            switch exchange {
+            case let exchange?: exchange.answer.resolve(with: event.receivedAt < exchange.deadline ? expectation.outcome(report).map { ($0, event) } : .failure(.deadline))
+            case nil: ()
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDDiscovery.Registry.State {
+extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnection.Reservation] {
     func blocks(_ expected: [HIDConnection.Expectation], from origin: HIDConnection.Origin) -> Bool {
-        expected.contains { next in next.isRequired && replies.contains { $0.exchange.origin.overlaps(origin) && next.overlaps($0.expectation) } }
+        expected.contains { next in
+            let routes = next.alternatives.isEmpty ? Set(keys) : next.routes.union([.any(next.path)])
+            return routes.contains { route in
+                self[route]?.values.contains { prior in (next.isRequired || prior.expectation.isRequired) && prior.origin.overlaps(origin) && next.overlaps(prior.expectation)
+                } == true
+            }
+        }
     }
 
-    mutating func reserve(_ expected: [HIDConnection.Expectation], for exchange: HIDConnection.Exchange) {
-        let earlier = replies.filter { $0.exchange.target == exchange.target }
-        replies.removeAll { entry in entry.exchange.target == exchange.target && expected.contains(where: entry.expectation.repeats) }
-        replies += expected.map { next in .init(exchange: exchange, expectation: next, isRepeated: earlier.contains { $0.expectation.repeats(next) }) }
+    mutating func reserve(_ records: [HIDConnection.Reservation]) { records.forEach { record in record.expectation.routes.forEach { self[$0, default: [:]][record.id] = record } } }
+
+    mutating func finish(_ records: [HIDConnection.Reservation], refused: Bool) {
+        records.forEach { record in
+            let next = record.expectation
+            let bucket = next.routes.first.flatMap { self[$0] }
+            switch bucket?[record.id] {
+            case nil: ()
+            case .some where refused || next.isSample: remove(record)
+            case .some:
+                let previous = bucket?.values.first { $0.exchange == nil && $0.origin.identifies(record.origin) && $0.expectation.repeats(next) }
+                let id = previous == nil ? record.id : UUID()
+                [record, previous].compactMap(\.self).forEach { remove($0) }
+                reserve([.init(id: id, origin: record.origin, target: record.target, expectation: next.observation, delivery: previous == nil ? .unanswered : .repeated)])
+            }
+        }
     }
 
-    mutating func settle(_ report: HIDReport, on path: HIDConnection.Expectation.Path, from origin: HIDConnection.Origin, among candidates: [HIDConnection.Reservation]) -> HIDConnection.Reservation? {
-        let matches = candidates.filter { $0.expectation.path == path && $0.exchange.origin.overlaps(origin) && $0.expectation.accepts(report) }
-        let match = matches.count == 1 ? matches.first : nil
-        let settled = replies.first { $0.id == match?.id && $0.exchange.origin.identifies(origin) && $0.expectation.isSingle && !$0.isRepeated }
-        replies.removeAll { $0.id == settled?.id }
-        return settled
+    func candidate(for report: HIDReport, on path: HIDConnection.Expectation.Path, from origin: HIDConnection.Origin) -> HIDConnection.Reservation? {
+        let routes: [Key] = [.frame(path, report.id, report.wireBytes.count), .any(path)]
+        let matches = routes.lazy.compactMap { self[$0]?.values }.joined().filter { $0.origin.overlaps(origin) && $0.expectation.accepts(report) }
+        var iterator = matches.makeIterator()
+        let first = iterator.next()
+        return first?.origin.identifies(origin) == true && iterator.next() == nil ? first : nil
+    }
+
+    mutating func settle(_ candidate: HIDConnection.Reservation?) -> HIDConnection.Reservation? {
+        switch (candidate?.delivery, candidate) {
+        case (.repeated?, _): return nil
+        case (_, let record?) where record.expectation.isSingle && record.expectation.routes.first.flatMap({ self[$0]?[record.id] }) != nil:
+            remove(record)
+            return record
+        default: return nil
+        }
+    }
+
+    private mutating func remove(_ record: HIDConnection.Reservation) {
+        record.expectation.routes.forEach { route in
+            self[route]?[record.id] = nil
+            self[route] = self[route]?.isEmpty == true ? nil : self[route]
+        }
     }
 }

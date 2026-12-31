@@ -41,7 +41,7 @@ public struct OwnedSpace: ~Copyable, Sendable {
             try WindowServerError.checkCancellation()
             try removal.withLock { state throws(WindowServerError) in
                 switch state {
-                case .submitted, .complete: return
+                case .submitted, .complete: ()
                 case .ready:
                     try WindowServerError.require(id != 0, .init(CGError.illegalArgument))
                     let isPresent = try WindowServerError.require(presence(), or: .unanswered)
@@ -82,13 +82,14 @@ public struct OwnedSpace: ~Copyable, Sendable {
     private let reference: Persisted
     let creation: Creation
 
-    init(on connection: Int32, kind: Kind, values: [String: Any] = [:], recoveryName: String? = nil) throws(WindowServerError) {
+    init(on connection: Int32, kind: Kind, values: [String: Any] = [:], recoveryName: String? = nil, requiresBinding: Bool = false) throws(WindowServerError) {
         try WindowServerError.checkCancellation()
         let request =
             switch kind {
-            case .managed: try skylight_space_request(type: skylight_space_desktop, is_native: false, level: 0, dock: WindowServerError.require(Dock.process, or: .noSuchProcess).pid)
-            case .unmanaged(let level): skylight_space_request(type: skylight_space_unmanaged, is_native: false, level: level, dock: 0)
-            case .native(let type): try skylight_space_request(type: type.directCode, is_native: true, level: 0, dock: Dock.process?.pid ?? 0)
+            case .managed:
+                try skylight_space_request(type: skylight_space_desktop, is_native: false, requires_binding: false, level: 0, dock: WindowServerError.require(Dock.process, or: .noSuchProcess).pid)
+            case .unmanaged(let level): skylight_space_request(type: skylight_space_unmanaged, is_native: false, requires_binding: requiresBinding, level: level, dock: 0)
+            case .native(let type): try skylight_space_request(type: type.directCode, is_native: true, requires_binding: false, level: 0, dock: Dock.process?.pid ?? 0)
             }
         var owned = skylight_owned_space()
         let status = unsafe createSkyLightSpace(connection: connection, request: request, values: values as CFDictionary, recoveryName: recoveryName as CFString?, space: &owned)

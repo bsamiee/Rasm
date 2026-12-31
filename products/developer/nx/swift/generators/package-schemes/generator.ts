@@ -3,6 +3,7 @@ import { globAsync, readJson, readNxJson, type Tree, updateJson } from '@nx/devk
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxRuntime } from '@rasm/nx/runtime';
+import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -48,29 +49,18 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
               const packages = yield* Effect.forEach(Record.values(Array.groupBy(members, Struct.get('folder'))), ([first]) => Effect.map(read(first.folder), ({ products, targets }) => ({ ...first, products, targets })));
               const exportedIds = new Set(packages.flatMap(({ folder, products }) => products.flatMap(({ targets }) => targets.map((name) => join(folder, name)))));
               const packageTargets = packages.flatMap(({ container, folder, targets }) => targets.map(({ name, type, host, targetDependencies }) => ({ name, type, host, container, id: join(folder, name), deps: targetDependencies.map((dep) => join(folder, dep)) })));
-              const dependentsById = Record.map(
-                  Array.groupBy(
-                      packageTargets.flatMap(({ id, deps }) => deps.map((dep) => ({ id, dep }))),
-                      Struct.get('dep'),
-                  ),
-                  (rows) => new Set(rows.map(Struct.get('id'))),
-              );
-              const expandTestOnly = (current: ReadonlySet<string>): ReadonlySet<string> => {
-                  const additions = packageTargets.filter(({ id, type }) => {
-                      const parents = dependentsById[id];
-                      return !current.has(id) && !exportedIds.has(id) && type === 'regular' && parents !== undefined && parents.size > 0 && [...parents].every((parent) => current.has(parent));
-                  });
-                  return additions.length === 0 ? current : expandTestOnly(new Set([...current, ...additions.map(Struct.get('id'))]));
-              };
-              const testOnlyIds = expandTestOnly(new Set(packageTargets.filter(({ type }) => type === 'test').map(Struct.get('id'))));
-              const template = withBuildForFlags(members.find(({ id }) => !testOnlyIds.has(id))?.entry ?? withBuildForFlags(head.entry, MODULE_FLAGS), SUITE_BUILT);
+              const dependencies = new Map(packageTargets.map(({ id, deps }) => [id, deps]));
+              const imported = new Set(packageTargets.flatMap(Struct.get('deps')));
+              const roots = packageTargets.filter(({ id, type }) => type !== 'test' && (type !== 'regular' || exportedIds.has(id) || !imported.has(id)));
+              const built = new Set(Traversal.from(roots.map(Struct.get('id')), (id) => dependencies.get(id) ?? []));
+              const template = withBuildForFlags(members.find(({ id }) => built.has(id))?.entry ?? withBuildForFlags(head.entry, MODULE_FLAGS), SUITE_BUILT);
               const templateFlags = Record.fromIterableWith(BUILD_FOR_ATTRIBUTES, (key) => [key, template.attributes[key] ?? 'YES'] as const);
               const entriesById = new Map(members.map(({ id, entry }) => [id, entry]));
               const buildTargets = packageTargets
                   .filter(({ type }) => type === 'regular' || type === 'executable')
                   .map(({ id, name, container }) => {
                       const existing = entriesById.get(id);
-                      const entry = testOnlyIds.has(id)
+                      const entry = !built.has(id)
                           ? withBuildForFlags(existing ?? template, TEST_ONLY_FLAGS)
                           : Option.fromUndefinedOr(existing).pipe(
                                 Option.map((heldEntry) => (BUILD_FOR_ATTRIBUTES.every((key) => heldEntry.attributes[key] === TEST_ONLY_FLAGS[key]) ? withBuildForFlags(heldEntry, templateFlags) : withBuildForFlags(heldEntry, SUITE_BUILT))),

@@ -6,8 +6,8 @@ import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Option, Resu
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Id = Instance['instance'];
-
 const Id = Instance.fields.instance;
+
 const Bundles = Schema.HashMap(Id, Schema.String);
 const Selection = Schema.Struct({ instance: Id, bundle: Schema.String });
 const Opening = Schema.Struct({ revision: Schema.Natural, candidate: Schema.optionalKey(Selection) });
@@ -25,10 +25,12 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     opened: Schema.HashSet(Id),
     issued: Schema.HashMap(Id, Schema.HashMap(InterfaceElement.Ref, Issued)),
 }) {
-    static readonly decodeInstance = Schema.decodeUnknownOption(Id);
     static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', {
         defaultValue: () => new TargetState({ target: Option.none(), opening: { revision: 0 }, lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty(), issued: HashMap.empty() }),
     });
+
+    static readonly decodeInstance = Schema.decodeUnknownOption(Id);
+    static readonly #leased = Function.memoize(({ target, opening, leases }: TargetState) => HashSet.fromIterable([...Option.toArray(target), ...Array.fromNullishOr(opening.candidate), ...leases].map(Struct.get('instance'))));
 
     // --- [READS]
 
@@ -39,8 +41,6 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     get bundleByKnownInstance() {
         return Option.match(this.selected, { onNone: () => this.bundleByInstance, onSome: ({ instance, bundle }) => HashMap.set(this.bundleByInstance, instance, bundle) });
     }
-
-    static readonly #leased = Function.memoize(({ target, opening, leases }: TargetState) => HashSet.fromIterable([...Option.toArray(target), ...Array.fromNullishOr(opening.candidate), ...leases].map(Struct.get('instance'))));
 
     get leased() {
         return TargetState.#leased(this);

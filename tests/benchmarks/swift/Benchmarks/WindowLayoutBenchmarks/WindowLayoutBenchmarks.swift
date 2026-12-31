@@ -31,6 +31,7 @@ private struct Swipe: Sendable {
 }
 
 private struct Routing: Equatable, Sendable {
+    static let policy = WheelRoutingPolicy(momentumHandoff: .milliseconds(100))
     static let packets: [(timing: WheelEvent.Timing, over: Int)] = [
         (.init(direct: .began, timestamp: .zero), 1), (.init(direct: [], timestamp: .milliseconds(200)), 2), (.init(direct: .changed, timestamp: .milliseconds(500)), 3),
         (.init(direct: .ended, timestamp: .seconds(1)), 3), (.init(direct: [], timestamp: .milliseconds(1_100), momentum: .began), 3),
@@ -45,7 +46,7 @@ private struct Routing: Equatable, Sendable {
     mutating func route() {
         var capture: WheelCapture<Int>?
         Self.packets.enumerated().forEach { place, packet in
-            let routed = packet.timing.route(capture) { _ in
+            let routed = packet.timing.route(capture, policy: Self.policy) { _ in
                 offers += 1
                 return packet.over
             }
@@ -69,24 +70,43 @@ private func windows(_ count: Int) -> [CGRect] {
 
 private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
     let xs: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minX, obstacle.maxX] }).union([display.minX, display.maxX]).sorted()
-    let ys: [CGFloat] = Set(obstacles.flatMap { obstacle in [obstacle.minY, obstacle.maxY] }).union([display.minY, display.maxY]).sorted()
-    let areas = xs.indices.flatMap { (left: Int) -> [CGFloat] in
-        xs[(left + 1)...].map { (right: CGFloat) -> CGFloat in
-            let blocking = obstacles.filter { obstacle in obstacle.minX < right && obstacle.maxX > xs[left] }
-            let heights = ys.lazy.map { top in
-                let bottom = blocking.lazy.filter { obstacle in obstacle.maxY > top }.map(\.minY).min() ?? display.maxY
-                return max(0, bottom - top)
-            }
-            return (right - xs[left]) * (heights.max() ?? 0)
+    let ordered = obstacles.sorted { first, second in first.minY < second.minY }
+    let areas = xs.indices.lazy.flatMap { left in
+        xs[(left + 1)...].lazy.map { right -> CGFloat in
+            let blocking = ordered.lazy.filter { obstacle in obstacle.minX < right && obstacle.maxX > xs[left] }
+            let span = blocking.reduce((edge: display.minY, largest: CGFloat.zero)) { span, obstacle in (max(span.edge, obstacle.maxY), max(span.largest, obstacle.minY - span.edge)) }
+            return (right - xs[left]) * max(span.largest, display.maxY - span.edge)
         }
     }
     return areas.max() ?? 0
 }
 
-private func fillsDisplay(_ frames: [CGRect]) -> Bool {
+private func overlaps(_ frame: CGRect, _ other: CGRect) -> Bool {
+    let shared = frame.intersection(other)
+    return min(shared.width, shared.height) > 0
+}
+
+private func fillsDisplay(_ layout: [Int: CGRect], count: Int) -> Bool {
+    let frames = Array(layout.values)
     let area = frames.reduce(CGFloat.zero) { total, frame in total + (frame.width + gap) * (frame.height + gap) }
     let whole: CGFloat = (display.width + gap) * (display.height + gap)
-    return frames.allSatisfy(display.contains) && abs(area - whole) < 1
+    return Set(layout.keys) == Set(1...count) && abs(area - whole) < 1
+        && frames.enumerated().allSatisfy { index, frame in !frame.isEmpty && display.contains(frame) && frames[..<index].allSatisfy { other in !overlaps(frame, other) } }
+}
+
+private let priorityZones: [CGRect] = {
+    let cells = [(0, 0, 1), (1, 0, 3), (2, 0, 3), (3, 0, 1), (0, 1, 1), (3, 1, 1), (0, 2, 1), (3, 2, 1)]
+    let outer = display.insetBy(dx: 16, dy: 16)
+    return cells.map { column, row, rows in
+        let region = CGRect(x: 960 * column, y: 720 * row, width: 960, height: 720 * rows)
+        return region.insetBy(dx: 8, dy: 8).intersection(outer)
+    }
+}()
+
+private func priorityZone(at point: CGPoint) -> Int? {
+    let hits = priorityZones.indices.filter { priorityZones[$0].insetBy(dx: -20, dy: -20).contains(point) }
+    func area(_ index: Int) -> CGFloat { priorityZones[index].width * priorityZones[index].height }
+    return hits.map(area).min().flatMap { smallest in hits.first { area($0) <= smallest + 0.5 } }
 }
 
 private func columnWidth(_ index: Int) -> CGFloat { CGFloat(640 + index * 7 % 5 * 80) }
@@ -110,7 +130,7 @@ let benchmarks: @Sendable () -> Void = {
             run: .synchronous { obstacles in WindowPlacement(.fill(avoiding: obstacles), in: display, minimumSize: .zero)?.frame }
         ) { obstacles, frame in
             let frame = frame ?? .null
-            let covered = obstacles.contains { obstacle in obstacle.insetBy(dx: 1e-6, dy: 1e-6).intersects(frame) }
+            let covered = obstacles.contains { obstacle in overlaps(frame, obstacle) }
             let missing = largestFreeArea(avoiding: obstacles) - frame.width * frame.height
             return !covered && display.contains(frame) && abs(missing) < 1
         }.register()
@@ -123,18 +143,19 @@ let benchmarks: @Sendable () -> Void = {
                 let frames = (1...count).compactMap { id in placed[id] }
                 let dividers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }
                 let centers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
-                return (root: root, zones: ZoneLayout(name: "zones", kind: .priorityGrid(count: 8)), dividers: Array(dividers.prefix(16)), centers: Array(centers.prefix(16)))
+                let hits = dividers.prefix(16)
+                let points: [CGPoint] = Array(hits) + centers.prefix(16)
+                return (root: root, zones: ZoneLayout(name: "zones", kind: .priorityGrid(count: 8)), points: points, dividers: hits.count)
             },
             run: .synchronous { input in
                 let zones = input.zones.resolved(in: display)
                 let tiles = input.root?.layout(in: display, gap: Double(gap))
-                let steps = (input.dividers + input.centers).map { point in (isOnDivider: tiles?.divider(at: point) != nil, zone: zones.selectZone(at: point)) }
+                let steps = input.points.map { point in (isOnDivider: tiles?.divider(at: point) != nil, zone: zones.selectZone(at: point)) }
                 return (frames: tiles?.frames ?? [:], steps: steps)
             }
         ) { input, result in
-            let onDivider = result.steps.map(\.isOnDivider)
-            let expected = Array(repeating: true, count: input.dividers.count) + Array(repeating: false, count: input.centers.count)
-            return onDivider == expected && result.frames.count == count && fillsDisplay(Array(result.frames.values)) && result.steps.allSatisfy { step in step.zone != nil }
+            fillsDisplay(result.frames, count: count) && input.dividers > 0
+                && result.steps.elementsEqual(input.points.indices) { step, index in step.isOnDivider == (index < input.dividers) && step.zone == priorityZone(at: input.points[index]) }
         }.register()
     }
     let columns = 32

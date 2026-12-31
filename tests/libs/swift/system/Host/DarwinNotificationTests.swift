@@ -144,6 +144,8 @@ private enum Level: UInt64, DarwinNotification.State {
         }
     }
 
+    @Test func presenceAcceptsOnlyIdleAndActive() { expectNoDifference([0, 1, 2, UInt64.max].map(UserActivity.Presence.init(rawValue:)), [.idle, .active, nil, nil]) }
+
     @Test func thermalLevelsAreTheOnesTheKernelPublishes() {
         let native = [kOSThermalPressureLevelNominal, kOSThermalPressureLevelModerate, kOSThermalPressureLevelHeavy, kOSThermalPressureLevelTrapping, kOSThermalPressureLevelSleeping]
         expectNoDifference(native.map { level in ThermalPressure(rawValue: UInt64(level.rawValue)) }, [.nominal, .moderate, .heavy, .trapping, .sleeping])

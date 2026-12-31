@@ -419,10 +419,10 @@ auto printed(const Outlined_paths& paths, const Outlined_paths& art, const Brush
 }
 
 extern "C" auto vector_marks(vector_paths paths, vector_pattern pattern, const vector_pattern_station* _Nullable stations, std::size_t count, vector_mark* _Nullable marks) noexcept -> std::size_t {
-    return scheduling::contain([&] -> std::expected<std::size_t, scheduling::Failure> {
+    const auto marked = [&](const Outlined_paths& drawn) {
         const Brush brush{.row = pattern, .stations = data::outcomes::borrowed(stations, count)};
         std::size_t placed{};
-        along(Outlined_paths{paths}, brush, [&](const Run& run, const Interval& interval, std::size_t index) {
+        along(drawn, brush, [&](const Run& run, const Interval& interval, std::size_t index) {
             std::ranges::for_each(data::outcomes::at(data::outcomes::borrowed(marks, placed + 1UZ), placed), [&](vector_mark& mark) {
                 mark = run.mark(interval.at);
                 const auto reading = brush.at(interval.at / run.line.get().whole());
@@ -433,7 +433,8 @@ extern "C" auto vector_marks(vector_paths paths, vector_pattern pattern, const v
             ++placed;
         });
         return placed;
-    }).value_or(0UZ);
+    };
+    return scheduling::contain([&] -> std::expected<std::size_t, scheduling::Failure> { return Outlined_paths::trace(paths).transform(marked).value_or(0UZ); }).value_or(0UZ);
 }
 
 extern "C" auto vector_paths_pattern(const vector_paths* paths,

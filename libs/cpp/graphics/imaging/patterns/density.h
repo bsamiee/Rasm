@@ -98,8 +98,7 @@ typedef struct imaging_density {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that paints matter a noise forms") size_t imaging_density_plan(
-    const imaging_density* _Nonnull density, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that paints matter a noise forms") size_t imaging_density_plan(const imaging_density* _Nonnull density, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 internal import Algorithms
 public import Color
-public import ColorUI
+internal import ColorUI
 public import CoreFoundation
 public import Foundation
 internal import IdentifiedCollections
@@ -42,7 +42,7 @@ public struct GradientEditor: View {
         let layout = VStack(alignment: .leading, spacing: theme.spacing.sm) {
             HStack(spacing: theme.spacing.xs) {
                 Picker(LocalizedStringResource.gradientType, selection: kind) { ForEach(GradientKind.allCases, id: \.self) { kind in Text(kind.title) } }.labelsHidden().pickerStyle(.segmented)
-                spaces.labelsHidden().fixedSize().disabled(kind.wrappedValue == .mesh)
+                spaces.labelsHidden().fixedSize()
             }
             switch fill.geometry {
             case .mesh(let mesh):
@@ -56,11 +56,19 @@ public struct GradientEditor: View {
         }
         return layout.onChange(of: fill) { shapes = $fill.isActive || $fill.revision != revision ? shapes : [:] }.onChange(of: $fill.revision, initial: true) { _, next in revision = next }.padding(
             theme.spacing.sm
-        ).surface(.panel, in: theme.surfaceShape(.card)).accessibilityElement(children: .contain).accessibilityLabel(title)
+        ).surface(options.surface, in: theme.surfaceShape(options.corners)).accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
-    private var spaces: some View {
-        Picker(LocalizedStringResource.colorSpace, selection: $fill.part(\.gradient.interpolation).binding) { ForEach(PerceptualColor.Interpolation.choices, id: \.self) { space in space.title } }
+    @ContentBuilder private var spaces: some View {
+        switch fill.geometry {
+        case .mesh(let mesh):
+            Picker(LocalizedStringResource.colorSpace, selection: editing(mesh).part(\.interpolation).binding) {
+                Text("Device", bundle: .module).tag(ColorMesh.Interpolation.device)
+                Text("Perceptual", bundle: .module).tag(ColorMesh.Interpolation.perceptual)
+            }
+        case .linear, .radial, .angular:
+            Picker(LocalizedStringResource.colorSpace, selection: $fill.part(\.gradient.interpolation).binding) { ForEach(PerceptualColor.Interpolation.choices, id: \.self) { space in space.title } }
+        }
     }
 
     private func reshape(_ kind: GradientKind) {
@@ -69,20 +77,14 @@ public struct GradientEditor: View {
         var next = geometry
         next.placement.kind = kind
         let (columns, rows) = (max(2, theme.gradientEditor.meshColumns), max(2, theme.gradientEditor.meshRows))
-        let mesh = kind == .mesh ? ColorMesh(columns: columns, rows: rows) { place in fill.gradient.color(at: place.x) ?? .white } : nil
-        $fill.part(\.geometry).set(shapes[kind] ?? mesh.map(GradientFill.Geometry.mesh) ?? next)
+        let restored = shapes[kind]
+        let mesh = kind == .mesh && restored == nil ? ColorMesh(columns: columns, rows: rows) { place in fill.gradient.color(at: place.x) ?? .white } : nil
+        $fill.part(\.geometry).set(restored ?? mesh.map(GradientFill.Geometry.mesh) ?? next)
     }
 
-    private func point(_ index: Int, of mesh: ColorMesh) -> EditSession<ColorMesh.Point> {
-        func edited(_ fill: GradientFill) -> ColorMesh? { fill.geometry.mesh.flatMap { live in (live.columns, live.points.count) == (mesh.columns, mesh.points.count) ? live : nil } }
-        return $fill.map(
-            { fill in (edited(fill) ?? mesh).points[index] },
-            { point, current in
-                var (next, live) = (current, edited(current))
-                live?[index] = point
-                next.geometry = live.map(GradientFill.Geometry.mesh) ?? next.geometry
-                return next
-            })
+    private func editing(_ mesh: ColorMesh) -> EditSession<ColorMesh> {
+        func target(_ geometry: GradientFill.Geometry) -> ColorMesh? { geometry.mesh.flatMap { live in (live.columns, live.rows) == (mesh.columns, mesh.rows) ? live : nil } }
+        return $fill.part(\.geometry).map({ target($0) ?? mesh }, { next, current in target(current) == nil ? current : .mesh(next) })
     }
 
     private func preview(_ style: AnyShapeStyle) -> some View {
@@ -93,23 +95,29 @@ public struct GradientEditor: View {
             case .linear: EmptyView()
             case .radial, .angular: GradientHandle.point(title: Text(.center), color: .white, size: extent, isSelected: true, session: $fill.part(\.geometry.placement.center.point)) {}
             case .mesh(let mesh):
+                let session = editing(mesh)
+                let selected = min(selectedPoint, mesh.points.count - 1)
                 ForEach(mesh.points.enumerated(), id: \.offset) { index, vertex in
-                    GradientHandle.point(
-                        title: Text("Point \(index + 1)", bundle: .module), color: vertex.color, size: extent, isSelected: index == selectedPoint, session: point(index, of: mesh).part(\.anchor)
-                    ) { selectedPoint = index }
-                }
+                    GradientHandle.point(title: Text("Point \(index + 1)", bundle: .module), color: vertex.color, size: extent, isSelected: index == selected, session: session.part(\.[index].anchor))
+                    { selectedPoint = index }
+                }.id([mesh.columns, mesh.rows])
             }
         }.onGeometryChange(for: CGSize.self, of: \.size) { size in extent = size }.frame(height: theme.gradientEditor.previewHeight).environment(\.layoutDirection, .leftToRight)
     }
 
     @ContentBuilder private func meshControls(_ mesh: ColorMesh) -> some View {
-        let index = min(max(selectedPoint, 0), mesh.points.count - 1)
-        Picker(selection: Binding(get: { index }, set: { selectedPoint = $0 })) {
-            ForEach(mesh.points.indices, id: \.self) { place in Text("Point \(place + 1)", bundle: .module) }
-        } label: {
-            Text(.mesh)
-        }.labelsHidden().fixedSize()
-        ColorPanel(title: Text("Point \(index + 1)", bundle: .module), color: Edited(point(index, of: mesh).part(\.color)), options: options).id(index)
+        let index = min(selectedPoint, mesh.points.count - 1)
+        let session = editing(mesh)
+        HStack(spacing: theme.spacing.xs) {
+            Picker(selection: Binding(get: { index }, set: { selectedPoint = $0 })) {
+                ForEach(mesh.points.indices, id: \.self) { place in Text("Point \(place + 1)", bundle: .module) }
+            } label: {
+                Text(.mesh)
+            }.labelsHidden().fixedSize()
+            Toggle(isOn: session.part(\.smoothsColors).binding) { Text("Smooth Colors", bundle: .module) }
+        }
+        ColorField(LocalizedStringResource("Background", bundle: .module), color: session.part(\.background), options: options).id([mesh.columns, mesh.rows])
+        ColorPanel(title: Text("Point \(index + 1)", bundle: .module), color: Edited(session.part(\.[index].color)), options: options).id([mesh.columns, mesh.rows, index])
     }
 
     @ContentBuilder private func gradientControls(_ samples: [SwiftUI.Gradient.Stop]) -> some View {
@@ -137,7 +145,7 @@ public struct GradientEditor: View {
     }
 
     private func amount(_ axis: AdjustableAxis, _ session: EditSession<Double>) -> some View {
-        AdjustableTrack(axis: axis, session: session.part(\.paired)) { Capsule().fill(.theme(theme.slider.trackColor)) }
+        AdjustableTrack(axis: axis, session: session.part(\.paired)) { theme.surfaceShape(theme.slider.trackShape).fill(.theme(theme.slider.trackColor)) }
     }
 }
 
@@ -195,7 +203,7 @@ private struct GradientHandle: View {
         let (border, width): (SolvedColorScheme.Role, CGFloat) = isSelected ? (.accent, metrics.selectedHandleBorder) : (.canvas, metrics.handleBorder)
         Circle().fill(color.swiftUIColor).frame(width: metrics.handleDiameter, height: metrics.handleDiameter).hairlineBorder(.theme(border), in: Circle(), widthMultiplier: width).shadow(
             radius: metrics.handleShadowRadius
-        ).contentShape(.focusEffect, Circle()).modifier(Adjusting(session: session, parts: parts, pointer: .steps(every: 1), feedback: .ends, onHold: { _ in onSelect() })).modifier(
+        ).contentShape(.focusEffect, Circle()).modifier(Adjusting(session: session, parts: parts, pointer: .steps(every: 1), feedback: theme.slider.feedback, onHold: { _ in onSelect() })).modifier(
             AdjustingElement(session: session, parts: parts, pointer: .steps(every: 1))
         ).simultaneousGesture(TapGesture().onEnded { onSelect() }).accessibilityAddTraits(isSelected ? .isSelected : []).zIndex(isSelected ? 1 : 0)
     }

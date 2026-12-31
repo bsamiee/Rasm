@@ -32,7 +32,8 @@ struct LaunchdPlist: Decodable, Sendable {
             let root = FilePath(bundle.path(percentEncoded: false)).lexicallyNormalized()
             return root.lexicallyResolving(path).flatMap { $0 == root ? nil : $0 }
         case (let path?, nil, _) where path.isAbsolute: return path
-        case (let path?, nil, nil): return _PATH_STDPATH.split(separator: ":").lazy.map { FilePath(String($0)).appending(path.components) }.first(where: isExecutable)
+        case (let path?, nil, nil) where path.components.count == 1 && path.lastComponent?.kind == .regular:
+            return _PATH_STDPATH.split(separator: ":").lazy.map { FilePath(String($0)).appending(path.components) }.first(where: isExecutable)
         default: return nil
         }
     }

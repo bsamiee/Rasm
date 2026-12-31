@@ -18,8 +18,9 @@ extension Clock where Duration == Swift.Duration {
     }
 
     @concurrent func settled<Value: Sendable>(until deadline: Instant, by observation: @escaping @Sendable () throws(WindowServerError) -> Value?) async throws(WindowServerError) -> Value {
-        let interval = max(minimumResolution, min(.milliseconds(16), now.duration(to: deadline)))
-        switch try await poll(until: deadline, every: interval, observation) {
+        let remaining = now.duration(to: deadline)
+        let interval = max(minimumResolution, min(.milliseconds(16), remaining))
+        switch try await remaining > .zero ? poll(until: deadline, every: interval, observation) : nil {
         case let observed?: return observed
         case nil: return try WindowServerError.require(observation(), or: .unansweredMayHaveRun)
         }

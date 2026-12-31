@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AppKit
 public import Color
 public import CoreHID
 public import Desktop
@@ -14,6 +15,7 @@ public import WindowServer
 public struct WindowSettings: Codable, Equatable, Sendable {
     public struct Input: Codable, Equatable, Sendable {
         public var eventTap = EventTapPolicy.default
+        public var deviceRefresh = DeviceRefreshPolicy()
         public var multitouch = MultitouchPolicy.default
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
@@ -26,6 +28,8 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         fileprivate mutating func clamp() {
             eventTap.clamp()
             multitouch.clamp()
+            deviceRefresh.delay = max(.zero, deviceRefresh.delay)
+            deviceRefresh.retries = deviceRefresh.retries.map { delay in max(.zero, delay) }
             eventBufferCapacity = max(1, eventBufferCapacity)
             reservedShortcutCacheTTL = max(.zero, reservedShortcutCacheTTL)
             windowNotificationRetryInterval = windowNotificationRetryInterval > .zero ? windowNotificationRetryInterval : Self().windowNotificationRetryInterval
@@ -55,6 +59,8 @@ public struct WindowSettings: Codable, Equatable, Sendable {
             zones.clamp()
             switcher.clamp()
             proxy.clamp()
+            proxyPixelBudget = proxyPixelBudget.map { max(0, $0) }
+            glassVariant = glassVariant.flatMap { variant in NSGlassEffectView.variantRange.contains(variant) ? variant : nil }
         }
     }
 
@@ -76,7 +82,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
     public var zones = ZoneStore()
     public var input = Input() { didSet { input.clamp() } }
     public var overlays = Overlays() { didSet { overlays.clamp() } }
-    public var motion = WindowMotion.instant
+    public var motion = WindowMotion.instant { didSet { motion = motion.clamped } }
     public var socket = Socket() { didSet { socket.clamp() } }
 
     public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
@@ -100,6 +106,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         policy.clamp()
         input.clamp()
         overlays.clamp()
+        motion = motion.clamped
         socket.clamp()
     }
 
@@ -112,14 +119,16 @@ public struct WindowSettings: Codable, Equatable, Sendable {
             return WindowRule(
                 outcome: outcome, id: rule.id, appBundlePattern: rule.appBundlePattern, titlePattern: rule.titlePattern, rolePattern: rule.rolePattern, subrolePattern: rule.subrolePattern)
         }
-        policy.radialCenterCommand = policy.radialCenterCommand?.excludingDisplays(ids)
-        policy.radialSlotCommands = policy.radialSlotCommands.compactMapValues { $0.excludingDisplays(ids) }
-        policy.gestureBindings = policy.gestureBindings.compactMapValues { action in
+        var retained = policy
+        retained.radialCenterCommand = policy.radialCenterCommand?.excludingDisplays(ids)
+        retained.radialSlotCommands = policy.radialSlotCommands.compactMapValues { $0.excludingDisplays(ids) }
+        retained.gestureBindings = policy.gestureBindings.compactMapValues { action in
             switch action {
             case .execute(let command): command.excludingDisplays(ids).map(GestureBinding.Action.execute)
             case .stripViewport(let fallback): .stripViewport(fallback: fallback?.excludingDisplays(ids))
             }
         }
+        policy = retained
         return self
     }
 }
@@ -177,9 +186,26 @@ public enum WindowMotion: Codable, Equatable, Sendable {
     case instant
     case frame(timing: Timing = Timing())
     case proxy(timing: Timing = Timing(), mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
+
+    fileprivate var clamped: Self {
+        func bounded(_ timing: Timing) -> Timing {
+            Timing(duration: max(.zero, timing.duration), interval: timing.interval.map { max(.zero, $0) })
+        }
+        return switch self {
+        case .instant: self
+        case .frame(let timing): .frame(timing: bounded(timing))
+        case .proxy(let timing, let mode, let rendering): .proxy(timing: bounded(timing), mode: mode, rendering: rendering)
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension BinaryFloatingPoint {
+    func clamped(to limits: ClosedRange<Self> = 0...Self.greatestFiniteMagnitude, fallback: @autoclosure () -> Self) -> Self {
+        min(limits.upperBound, max(limits.lowerBound, isFinite ? self : fallback()))
+    }
+}
 
 extension WindowCommand {
     fileprivate func excludingDisplays(_ ids: Set<UUID>) -> Self? {
@@ -189,7 +215,11 @@ extension WindowCommand {
         case .workspace(.switchTo(let slot, let surface?)) where ids.contains(surface.displayUUID): .workspace(.switchTo(slot: slot))
         case .workspace(.setLayoutMode(.logical(let key), _)) where ids.contains(key.surface.displayUUID), .workspace(.moveWindow(let key)) where ids.contains(key.surface.displayUUID): nil
         case .workspace(.save(let layout)): .workspace(.save(layout: layout.excludingDisplays(ids)))
-        case .cycle(let id, let steps, let reverse): .cycle(id: id, steps: steps.compactMap { $0.excludingDisplays(ids) }, reverseOnShift: reverse)
+        case .cycle(let id, let steps, let reverse):
+            switch steps.compactMap({ $0.excludingDisplays(ids) }) {
+            case [] where !steps.isEmpty: nil
+            case let retained: .cycle(id: id, steps: retained, reverseOnShift: reverse)
+            }
         case .paired(let primary, let opposite): primary.excludingDisplays(ids).flatMap { first in opposite.excludingDisplays(ids).map { second in .paired(primary: first, opposite: second) } }
         default: self
         }

@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 public import Color
 internal import ColorUI
+private import Combine
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -47,7 +48,7 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     public var wrapsLines: Bool
     public var highlightsCurrentLine: Bool
     public var isEditable: Bool
-    public var tabWidth: Int
+    public var tabWidth: Int { didSet { tabWidth = max(1, tabWidth) } }
     public var indentation: Indentation
     public var fontSize: CGFloat?
     public var assistance: TextAssistance
@@ -74,19 +75,13 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
     case removal
     case modification
 
-    public var token: ColorToken {
-        switch self {
-        case .addition: .addition
-        case .removal: .removal
-        case .modification: .modification
-        }
-    }
+    public var token: ColorToken { mark.token }
 
-    var shape: CodeGutterMark.Shape {
+    var mark: (token: ColorToken, shape: CodeGutterMark.Shape, label: LocalizedStringResource) {
         switch self {
-        case .addition: .bar
-        case .removal: .wedge
-        case .modification: .dashes
+        case .addition: (.addition, .bar, .added)
+        case .removal: (.removal, .wedge, .removed)
+        case .modification: (.modification, .dashes, .changed)
         }
     }
 }
@@ -114,7 +109,8 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
         @MainActor func draw(in lane: NSRect, lineHeight: CGFloat, color: NSColor, font: NSFont, metrics: EditorMetrics, isRightToLeft: Bool) {
             let size = size(font: font, metrics: metrics)
             let line = NSRect(x: isRightToLeft ? lane.maxX - size.width : lane.minX, y: lane.minY + max(0, (lineHeight - size.height) / 2), width: size.width, height: size.height)
-            let edge = NSRect(x: line.minX, y: lane.minY + 1, width: size.width, height: max(2, lane.height - 2))
+            let inset = min(metrics.gutterDiffMarkerWidth, lane.height) / 2
+            let edge = NSRect(x: line.minX, y: lane.minY + inset, width: size.width, height: max(0, lane.height - 2 * inset))
             color.setFill()
             switch self {
             case .bar: edge.fill()
@@ -130,7 +126,7 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
                 path.fill()
             case .dot: NSBezierPath(ovalIn: line).fill()
             case .symbol(let name): NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))?.draw(in: line)
-            case .text(let text): (text as NSString).draw(at: line.origin, withAttributes: [.font: font, .foregroundColor: color])
+            case .text(let text): (text as NSString).draw(in: line.intersection(lane), withAttributes: [.font: font, .foregroundColor: color])
             }
         }
     }
@@ -152,29 +148,26 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     }
 
     private struct Layout {
-        let lanes: [Lane]
-        let starts: [CGFloat]
-        let widths: [CGFloat]
+        let lanes: [(lane: Lane, start: CGFloat, width: CGFloat)]
         let gap: CGFloat
         let width: CGFloat
 
         init(_ measured: [(lane: Lane, width: CGFloat)], padding: CGFloat, minimumWidth: CGFloat) {
-            let content = measured.reduce(0) { sum, entry in sum + entry.width }
-            let (space, gap) = (max(0, minimumWidth - content - padding), padding / CGFloat(measured.count + 1))
-            lanes = measured.map(\.lane)
-            widths = measured.map { entry in entry.width + (entry.lane == .number ? space : 0) }
-            starts = widths.reductions(gap) { start, width in start + width + gap }
-            self.gap = gap
-            width = content + padding + space
+            let content = measured.reduce(padding) { sum, entry in sum + entry.width }
+            let (extra, gap) = (max(0, minimumWidth - content), padding / CGFloat(measured.count + 1))
+            let widths = measured.map { entry in entry.width + (entry.lane == .number ? extra : 0) }
+            let starts = widths.reductions(gap) { start, width in start + width + gap }
+            (width, self.gap) = (content + extra, gap)
+            lanes = zip(measured, zip(starts, widths)).map { entry, slot in (entry.lane, slot.0, slot.1) }
         }
 
         func frame(of lane: Lane, in row: NSRect, isRightToLeft: Bool) -> NSRect? {
-            lanes.firstIndex(of: lane).map { index in
-                NSRect(x: isRightToLeft ? row.maxX - starts[index] - widths[index] : row.minX + starts[index], y: row.minY, width: widths[index], height: row.height)
+            lanes.first { entry in entry.lane == lane }.map { entry in
+                NSRect(x: isRightToLeft ? row.maxX - entry.start - entry.width : row.minX + entry.start, y: row.minY, width: entry.width, height: row.height)
             }
         }
 
-        func lane(at offset: CGFloat) -> Lane? { zip(lanes, starts.dropFirst()).first { _, next in offset < next - gap / 2 }?.0 ?? lanes.last }
+        func lane(at offset: CGFloat) -> Lane? { lanes.first { entry in offset < entry.start + entry.width + gap / 2 }?.lane ?? lanes.last?.lane }
     }
 
     private let rendering: EditorRendering
@@ -203,6 +196,7 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     private var metrics: EditorMetrics { rendering.look?.metrics ?? .standard }
     private var isRightToLeft: Bool { rendering.look?.isRightToLeft == true }
     private var isEnabled: Bool { host?.isEnabled == true }
+    private var hairline: CGFloat { host?.hairline ?? convertFromBacking(CGSize(width: 1, height: 1)).width }
 
     func marks(on line: Int) -> [CodeGutterMark] { host?.behavior.gutter?(line + 1) ?? [] }
 
@@ -220,26 +214,27 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     // --- [LAYOUT]
 
     private var laneLayout: Layout {
-        let digits = String(repeating: "8", count: max(2, String(lines.lineCount).count)) as NSString
+        let digits = String(lines.lineCount) as NSString
         let leading: [(lane: Lane, width: CGFloat?)] = [
             (.breakpoint, host?.behavior.breakpoints == nil ? nil : metrics.gutterBreakpointDiameter), (.diagnostic, rendering.contents.problems.ordered.isEmpty ? nil : metrics.gutterDiagnosticSize)
         ]
         let marked: [(lane: Lane, width: CGFloat?)] = markWidths.enumerated().map { index, width in (.mark(index), width) }
         let trailing: [(lane: Lane, width: CGFloat?)] = [
-            (.number, digits.size(withAttributes: [.font: font]).width.rounded(.up)), (.disclosure, disclosure.size(withAttributes: [.font: font]).width.rounded(.up)),
+            (.number, digits.size(withAttributes: [.font: font]).width.rounded(.up)), (.disclosure, disclosure?.size(font: font, metrics: metrics).width),
             (.change, diffMarkers.isEmpty ? nil : metrics.gutterDiffMarkerWidth * 2)
         ]
         let shown = [leading, marked, trailing].joined().compactMap { entry in entry.width.map { width in (lane: entry.lane, width: width) } }
         return Layout(shown, padding: metrics.gutterHorizontalPadding, minimumWidth: metrics.gutterMinimumWidth)
     }
 
-    private var disclosure: NSString { isRightToLeft ? "◂" : "▸" }
+    private var disclosure: CodeGutterMark.Shape? { host.map { host in .symbol(host.behavior.foldSymbol) } }
 
     func measureMarks() {
         let shown = host?.behavior.gutter == nil ? [] : rows(in: bounds)
-        markWidths = shown.map { row in marks(on: row.line).map { mark in mark.shape.size(font: font, metrics: metrics).width.rounded(.up) } }.reduce(shown.isEmpty ? [] : markWidths) {
-            widest, widths in (0..<max(widest.count, widths.count)).map { index in max(index < widest.count ? widest[index] : 0, index < widths.count ? widths[index] : 0) }
+        let widths = shown.lazy.flatMap { [self, font, metrics] row in
+            marks(on: row.line).enumerated().lazy.map { index, mark in (index, mark.shape.size(font: font, metrics: metrics).width.rounded(.up)) }
         }
+        markWidths = Dictionary(widths, uniquingKeysWith: max).sorted { left, right in left.key < right.key }.map(\.value)
     }
 
     private func rows(in rect: NSRect) -> [(line: Int, frame: NSRect, lineHeight: CGFloat)] {
@@ -262,7 +257,7 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
             palette[.codeGutter].nsColor.setFill()
             dirtyRect.fill()
             palette[.borderSubtle].nsColor.setFill()
-            NSRect(x: isRightToLeft ? bounds.minX : bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+            NSRect(x: isRightToLeft ? bounds.minX : bounds.maxX - hairline, y: dirtyRect.minY, width: hairline, height: dirtyRect.height).fill()
             let layout = laneLayout
             rows(in: dirtyRect).forEach { row in draw(row, in: layout, palette: palette) }
         }
@@ -271,20 +266,20 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     private func draw(_ row: (line: Int, frame: NSRect, lineHeight: CGFloat), in layout: Layout, palette: ResolvedPalette) {
         let isActive = row.line == activeLine
         palette[.currentLine].nsColor.setFill()
-        (isActive && highlightsActiveLine ? row.frame.insetBy(dx: 1, dy: 0) : .zero).fill()
+        (isActive && highlightsActiveLine ? row.frame.insetBy(dx: hairline, dy: 0) : .zero).fill()
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = isRightToLeft ? .left : .right
         paragraph.lineBreakMode = .byClipping
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette[isActive ? SyntaxRole.plain : .lineNumber].nsColor, .paragraphStyle: paragraph]
-        let labels: [(text: NSString, lane: Lane)?] = [("\(row.line + 1)" as NSString, .number), fold(on: row.line) == nil ? nil : (disclosure, .disclosure)]
         let own: [(shape: CodeGutterMark.Shape, lane: Lane, color: PerceptualColor)?] = [
-            rendering.contents.problems.severity(on: row.line, in: lines).map { severity in (.symbol(severity.symbolName), .diagnostic, severity.color(in: palette)) },
-            breakpoints.contains(row.line + 1) ? (.dot, .breakpoint, palette[.diagnosticError]) : nil, diffMarkers[row.line + 1].map { marker in (marker.shape, .change, palette[marker.token]) }
+            fold(on: row.line).flatMap { _ in disclosure.map { shape in (shape, .disclosure, palette[SyntaxRole.lineNumber]) } },
+            rendering.contents.problems.severity[row.line].map { severity in (.symbol(severity.symbolName), .diagnostic, severity.color(in: palette)) },
+            breakpoints.contains(row.line + 1) ? (.dot, .breakpoint, palette[.diagnosticError]) : nil, (diffMarkers[row.line + 1]?.mark).map { mark in (mark.shape, .change, palette[mark.token]) }
         ]
         let supplied = marks(on: row.line).enumerated().map { index, mark in (shape: mark.shape, lane: Lane.mark(index), color: palette[mark.role]) }
         func frame(of lane: Lane) -> NSRect? { layout.frame(of: lane, in: row.frame, isRightToLeft: isRightToLeft) }
 
-        labels.compactMap(\.self).forEach { label in frame(of: label.lane).map { frame in label.text.draw(in: frame, withAttributes: attributes) } }
+        frame(of: .number).map { frame in ("\(row.line + 1)" as NSString).draw(in: frame, withAttributes: attributes) }
         (own.compactMap(\.self) + supplied).forEach { entry in
             frame(of: entry.lane).map { frame in entry.shape.draw(in: frame, lineHeight: row.lineHeight, color: entry.color.nsColor, font: font, metrics: metrics, isRightToLeft: isRightToLeft) }
         }
@@ -297,14 +292,14 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
             let range = lines.lineRange(forLine: line)
             let labels = marks(on: line).enumerated().compactMap { index, mark in mark.label.map { label in (lane: Lane.mark(index), text: label.resolved(in: host?.locale ?? .current)) } }
             let own = labels.filter { label in label.lane == lane }.map(\.text)
-            return (own.isEmpty ? rendering.contents.problems.overlapping(range.lowerBound..<range.upperBound).map(\.message) + labels.map(\.text) : own).joined(separator: "\n")
+            let problems = rendering.contents.problems.overlapping(range.lowerBound..<range.upperBound, includesEnd: line == lines.lineCount - 1)
+            return (own.isEmpty ? problems.map(\.message) + labels.map(\.text) : own).joined(separator: "\n")
         } ?? ""
     }
 
     func actions(on line: Int) -> [(title: LocalizedStringResource, act: @MainActor () -> Void)] {
-        let named = marks(on: line).enumerated().map { index, mark in (title: mark.label, lane: Lane.mark(index)) }
-        let offered: [(title: LocalizedStringResource?, lane: Lane)] = [(.toggleBreakpoint, .breakpoint)] + named
-        return offered.compactMap { title, lane in title.flatMap { title in action(on: line, in: lane).map { act in (title, act) } } }
+        let toggle = action(on: line, in: .breakpoint).map { act in [(LocalizedStringResource.toggleBreakpoint, act)] } ?? []
+        return isEnabled ? toggle + marks(on: line).compactMap { mark in mark.label.flatMap { label in mark.action.map { act in (label, act) } } } : []
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -324,7 +319,7 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
             self?.needsDisplay = true
         }
         return switch lane {
-        case .disclosure: fold(on: line).map { [host] fold -> @MainActor () -> Void in { host?.session.unfold(fold) } }
+        case .disclosure: isEnabled ? fold(on: line).map { [host] fold -> @MainActor () -> Void in { host?.session.unfold(fold) } } : nil
         case .mark(let index): isEnabled ? marks(on: line).dropFirst(index).first?.action : nil
         case .breakpoint, .diagnostic, .number: isEnabled && host?.behavior.breakpoints != nil ? toggle : nil
         case .change: nil
@@ -333,8 +328,18 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 }
 
 private struct BoundSession<Content: View>: View {
+    @MainActor private final class Source: ObservableObject {
+        let session: EditorSession
+        var known: String
+
+        init(_ text: String) {
+            session = EditorSession(document: EditorDocument(text))
+            known = text
+        }
+    }
+
     private struct Exchange: Equatable {
-        let version: EditorDocumentVersion?
+        let version: EditorDocumentVersion
         let proposed: EditorDocumentVersion?
         let text: String
 
@@ -345,19 +350,25 @@ private struct BoundSession<Content: View>: View {
 
     let content: (EditorSession) -> Content
 
-    @State private var bound: (session: EditorSession, text: String, proposed: EditorDocumentVersion?)?
+    @StateObject private var source: Source
+    @State private var proposed: EditorDocumentVersion?
 
-    var body: some View {
-        ZStack { bound.map { bound in content(bound.session) } }.onChange(of: Exchange(version: bound?.session.document.version, proposed: bound?.proposed, text: text), initial: true, exchange)
+    init(text: Binding<String>, content: @escaping (EditorSession) -> Content) {
+        _text = text
+        _source = StateObject(wrappedValue: Source(text.wrappedValue))
+        self.content = content
     }
 
+    var body: some View { content(source.session).onChange(of: Exchange(version: source.session.document.version, proposed: proposed, text: text), initial: true, exchange) }
+
     private func exchange() {
-        let session = bound?.session ?? EditorSession(document: EditorDocument(text))
-        let (document, known) = (session.document, bound?.text ?? text)
-        let isImported = bound?.proposed == document.version || bound?.proposed == nil && !text.hasSameBytes(as: known)
-        document.replace(with: isImported ? text : document.text)
-        let proposal = isImported || document.text.hasSameBytes(as: known) ? nil : document.text
-        bound = (session, isImported ? text : known, proposal.map { _ in document.version })
-        proposal.map { proposal in text = proposal }
+        let document = source.session.document
+        let accepted = text
+        let outgoing = proposed != document.version && accepted.hasSameBytes(as: source.known) && !document.text.hasSameBytes(as: source.known) ? document.version : nil
+        (source.known, proposed) = (accepted, outgoing)
+        switch outgoing {
+        case .some: text = document.text
+        case nil: document.replace(with: accepted)
+        }
     }
 }

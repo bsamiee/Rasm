@@ -21,9 +21,12 @@ private let settings: [(keychain: Keychain, search: [String: any Sendable], prot
     )
 ]
 
-private let saves: [(added: [OSStatus], updated: [OSStatus], outcome: Result<Bool, ApplicationError>)] = [
-    ([errSecSuccess], [], .success(false)), ([errSecDuplicateItem], [errSecSuccess], .success(true)), ([errSecDuplicateItem, errSecSuccess], [errSecItemNotFound], .success(false)),
-    ([errSecDuplicateItem], [errSecAuthFailed], .failure(.authenticationFailed)), ([errSecInteractionNotAllowed], [], .failure(.interactionNotAllowed))
+private enum Change: Equatable, Sendable { case add, update }
+
+private let saves: [(operations: [Change], replies: [OSStatus], outcome: Result<Bool, ApplicationError>)] = [
+    ([.add], [errSecSuccess], .success(false)), ([.add, .update], [errSecDuplicateItem, errSecSuccess], .success(true)),
+    ([.add, .update, .add], [errSecDuplicateItem, errSecItemNotFound, errSecSuccess], .success(false)), ([.add, .update], [errSecDuplicateItem, errSecAuthFailed], .failure(.authenticationFailed)),
+    ([.add], [errSecInteractionNotAllowed], .failure(.interactionNotAllowed))
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -35,12 +38,17 @@ struct KeychainTests {
     }
 
     @Test(arguments: settings) func asksSecurityForWhatEachKeychainHolds(keychain: Keychain, search: [String: any Sendable], protection: [String: any Sendable]) throws {
-        let item: [String: any Sendable] = [
-            kSecClass as String: kSecClassInternetPassword as String, kSecAttrServer as String: "example.com", kSecAttrPort as String: 443, kSecAttrProtocol as String: kSecAttrProtocolHTTPS as String,
-            kSecAttrAccount as String: "alice"
-        ]
-        let query = keychain.query(.server("example.com", protocol: .https, port: 443), account: "alice")
-        expectNoDifference(query as NSDictionary, search.merging(item) { value, _ in value } as NSDictionary)
+        let account = search.merging([kSecAttrAccount as String: "alice"]) { value, _ in value }
+        let service = [kSecClass as String: kSecClassGenericPassword as String, kSecAttrService as String: "example.com"]
+        expectNoDifference(keychain.query(.service("example.com"), account: "alice") as NSDictionary, account.merging(service) { value, _ in value } as NSDictionary)
+        [443, 8443].forEach { port in
+            let item: [String: any Sendable] = [
+                kSecClass as String: kSecClassInternetPassword as String, kSecAttrServer as String: "example.com", kSecAttrPort as String: port,
+                kSecAttrProtocol as String: kSecAttrProtocolHTTPS as String
+            ]
+            let query = keychain.query(.server("example.com", protocol: .https, port: port), account: "alice")
+            expectNoDifference(query as NSDictionary, account.merging(item) { value, _ in value } as NSDictionary)
+        }
         expectNoDifference(try keychain.protection() as NSDictionary, protection as NSDictionary)
     }
 
@@ -50,11 +58,16 @@ struct KeychainTests {
         expectNoDifference(protection as NSDictionary, [kSecAttrAccessControl: guarded] as NSDictionary)
     }
 
-    @Test(arguments: saves) func savesAnItemAnotherProgramDeletesMeanwhile(added: [OSStatus], updated: [OSStatus], outcome: Result<Bool, ApplicationError>) {
-        var (adding, updating) = (added[...], updated[...])
-        let saved = Result { () throws(ApplicationError) in try Keychain.stored(add: { adding.popFirst() ?? errSecParam }, update: { updating.popFirst() ?? errSecParam }) }
+    @Test(arguments: saves) private func savesAnItemAnotherProgramDeletesMeanwhile(operations: [Change], replies: [OSStatus], outcome: Result<Bool, ApplicationError>) {
+        var answers = replies.makeIterator()
+        var calls: [Change] = []
+        func perform(_ change: Change) -> OSStatus {
+            calls.append(change)
+            return answers.next() ?? errSecParam
+        }
+        let saved = Result { () throws(ApplicationError) in try Keychain.stored(add: { perform(.add) }, update: { perform(.update) }) }
         #expect(saved == outcome)
-        #expect(adding.isEmpty && updating.isEmpty)
+        expectNoDifference(calls, operations)
     }
 
     @Test func aReadTellsAbsenceFromAnUnreadableValueAndARefusal() throws {
@@ -86,7 +99,7 @@ struct KeychainTests {
             expectNoDifference(interactively, Call(isBlockingCall: true, refusesInteraction: false))
             let unstated = try await Keychain.Authentication.asking(nil, inspect)
             expectNoDifference(unstated, Call(isBlockingCall: true, refusesInteraction: nil))
-            let queued = Task { try await Keychain.Authentication.asking(quiet) { _ in Issue.record("A cancelled call ran") } }
+            let queued = Task.immediate { try await Keychain.Authentication.asking(quiet) { _ in Issue.record("A cancelled call ran") } }
             queued.cancel()
             release.resolve()
             await #expect(throws: ApplicationError.cancelled) { try await queued.value }

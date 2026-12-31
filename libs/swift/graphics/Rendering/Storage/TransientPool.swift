@@ -215,17 +215,7 @@ final class TransientLease: Sendable {
         }
     }
 
-    func children(from lend: (inout TransientPool) throws(RenderingError) -> (memory: any MTLResource, passes: Result<[Pass], RenderingError>)) throws(RenderingError) -> [Pass]? {
-        try lent.pool.withLock { pool throws(RenderingError) in
-            let (memory, passes) = try lend(&pool)
-            let waiting = passes.map { passes in passes.contains(where: \.isAsynchronous) ? passes : nil }
-            switch waiting {
-            case .success(.some): ()
-            case .success(nil), .failure: pool.giveBack(memory)
-            }
-            return try waiting.get()
-        }
-    }
+    func children(of passes: [Pass]) throws(RenderingError) -> [Pass] { try lent.pool.withLock { pool throws(RenderingError) in try Pass.expanding(passes, in: &pool) { plan, _ in [.plan(plan)] } } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -239,4 +229,4 @@ extension FramePool where Key == Int, Element == any MTLBuffer {
     }
 }
 
-extension Int { var nextPowerOfTwo: Self { 1 << (Self.bitWidth - (self - 1).leadingZeroBitCount) } }
+extension Int { var nextPowerOfTwo: Self { Int(clamping: UInt(1) << (Self.bitWidth - (Swift.max(self, 1) - 1).leadingZeroBitCount)) } }

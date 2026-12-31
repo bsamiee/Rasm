@@ -59,7 +59,7 @@ public struct Design: Equatable, Sendable {
     public static func == (left: Self, right: Self) -> Bool { left.content == right.content && left.directory == right.directory && left.held == right.held }
 
     public func value<Value: Decodable>(_: Value.Type = Value.self, at place: String = "", knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Value {
-        try parts(knowing: catalog).decoded(from: stated(at: place), at: place)
+        try parts(knowing: catalog).decoded(from: stated(at: place).value, at: place)
     }
 
     public func matches(_ query: String) -> Bool {
@@ -77,19 +77,21 @@ public struct Design: Equatable, Sendable {
         return Self(settled, relativeTo: directory, holding: parts.held.filter { name, _ in mentions.contains(name) }, knowing: parts.catalog.registrations)
     }
 
-    private func stated(at place: String) throws(RenderingError) -> JSONValue {
-        try RenderingError.require(content.value(along: DesignStep.steps(to: place)[...]), or: .refused(.init(.absent, at: place, stating: "The design states nothing at \(place)")))
+    private func stated(at place: String) throws(RenderingError) -> (steps: [DesignStep], value: JSONValue) {
+        let steps = try DesignStep.steps(to: place)
+        return (steps, try RenderingError.require(content.value(along: steps[...]), or: .refused(.init(.absent, at: place, stating: "The design states nothing at \(place)"))))
     }
 
     // --- [EDITS]
 
     public func setting<Value: Codable>(_ place: String = "", to value: Value, knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Self {
         let parts = parts(knowing: catalog)
-        let earlier = try content.value(along: DesignStep.steps(to: place)[...])
-        let made = try parts.shared(value, at: place)
-        let read = earlier.flatMap { earlier in try? Value.self == JSONValue.self ? earlier : parts.shared(parts.decoded(Value.self, from: earlier, at: place), at: place) }
+        let steps = try DesignStep.steps(to: place)
+        let earlier = content.value(along: steps[...])
+        let made = try parts.shared(value, at: place, along: steps)
+        let read = earlier.flatMap { earlier in try? Value.self == JSONValue.self ? earlier : parts.shared(parts.decoded(Value.self, from: earlier, at: place), at: place, along: steps) }
         let kept = earlier.flatMap { earlier in read.map { read in made.keeping(earlier, readAs: read, by: parts) } }
-        return try changing(content, at: place, to: kept ?? made, by: parts)
+        return try settled(content.setting(kept ?? made, along: steps[...], to: place) ?? .object([:]), by: parts, at: steps)
     }
 
     public func applying(_ edits: Edit..., knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Self { try applying(edits, knowing: catalog) }
@@ -99,22 +101,21 @@ public struct Design: Equatable, Sendable {
     }
 
     private func applying(_ edit: Edit, knowing catalog: DesignCatalog) throws(RenderingError) -> Self {
-        let parts = parts(knowing: catalog)
-        return switch edit {
-        case .write(let place, let value): try setting(place, to: value, knowing: catalog)
-        case .copy(let source, let place): try changing(content, at: place, to: stated(at: source), by: parts)
-        case .move(let source, let place): try changing(content.setting(nil, at: source) ?? .object([:]), at: place, to: stated(at: source), by: parts)
-        case .remove(let place): try removing(place, by: parts)
+        switch edit {
+        case .write(let place, let value): return try setting(place, to: value, knowing: catalog)
+        case .copy(let source, let place): return try changing(content, at: place, to: stated(at: source).value, by: parts(knowing: catalog))
+        case .move(let source, let place):
+            let moved = try stated(at: source)
+            let base = try content.setting(nil, along: moved.steps[...], to: source) ?? .object([:])
+            return try changing(base, at: place, to: moved.value, by: parts(knowing: catalog))
+        case .remove(let place): return try changing(content, at: place, to: nil, by: parts(knowing: catalog))
         }
     }
 
-    private func removing(_ place: String, by parts: DesignParts) throws(RenderingError) -> Self {
-        _ = try stated(at: place)
-        return try changing(content, at: place, to: nil, by: parts)
-    }
-
     private func changing(_ base: JSONValue, at place: String, to value: JSONValue?, by parts: DesignParts) throws(RenderingError) -> Self {
-        try settled(base.setting(value, at: place) ?? .object([:]), by: parts, at: DesignStep.steps(to: place))
+        let steps = try DesignStep.steps(to: place)
+        try RenderingError.require(value != nil || base.value(along: steps[...]) != nil, .absent, at: place, stating: "The design states nothing at \(place)")
+        return try settled(base.setting(value, along: steps[...], to: place) ?? .object([:]), by: parts, at: steps)
     }
 
     // --- [VARIANTS]
@@ -140,7 +141,7 @@ public struct Design: Equatable, Sendable {
 
     public func showing(variant name: String) throws(RenderingError) -> Self {
         let path = DesignStep.inner(name, of: "variants")
-        let edits = try stated(at: path)["edits"]?.entries ?? [:]
+        let edits = try stated(at: path).value["edits"]?.entries ?? [:]
         let shown = try edits.sorted { one, other in one.key < other.key }.folded(from: base) { shown, edit throws(RenderingError) in try shown.setting(edit.value, at: edit.key) ?? .object([:]) }
         try RenderingError.require(shown.entries != nil && shown["variants"] == nil, .invalid, at: path, stating: "The edits of a variant leave a design and its variants in place")
         return Self(shown.stating(["variants": content["variants"]]), relativeTo: directory, holding: held, knowing: registrations)
@@ -180,15 +181,17 @@ public struct Design: Equatable, Sendable {
         }
     }
 
-    public var clips: [String: URL] {
-        let named = content.leaves().compactMap { place, value in (try? DesignStep.steps(to: place).last) == .name("clip") ? value.string : nil }.map { path in
-            (path, URL(naming: path, relativeTo: directory))
-        }
-        return Dictionary(named) { first, _ in first }
-    }
+    public var clips: [String: URL] { Dictionary(uniqueKeysWithValues: Set(content.strings(named: "clip")).map { path in (path, URL(naming: path, relativeTo: directory)) }) }
 
     package func naming(_ paths: [String: String], relativeTo directory: URL) -> Self {
         let named = content.replacing { key, text in ["path", "clip"].contains(key) ? paths[text] ?? text : text }
-        return Self(named, relativeTo: directory, holding: held.filter { path, _ in paths[path] == nil }, knowing: registrations)
+        let linked = held.compactMap { path, picture -> (String, FieldPicture)? in
+            switch (paths[path], picture.source) {
+            case (nil, _): (path, picture)
+            case (let name?, .file(let file)) where URL(naming: name, relativeTo: directory) == file.standardizedFileURL: (name, picture)
+            default: nil
+            }
+        }
+        return Self(named, relativeTo: directory, holding: Dictionary(linked) { first, _ in first }, knowing: registrations)
     }
 }

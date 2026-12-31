@@ -11,6 +11,7 @@ internal import Pointer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct RadialSector: Identifiable, Hashable, Sendable {
+    let slot: Int
     let placement: DesktopPolicy.RadialPlacement
     let angle: Double
     let halfWidth: Double
@@ -23,19 +24,19 @@ struct RadialSector: Identifiable, Hashable, Sendable {
         let width = 2 * halfWidth / Double(max(1, children.count))
         let outer = band.upperBound...(2 * band.upperBound - band.lowerBound)
         return children.indexed().compactMap { index, child in
-            child.map { child in Self(placement: child, angle: angle - halfWidth + width * (Double(index) + 0.5), halfWidth: width / 2, band: outer) }
+            child.map { child in Self(slot: index, placement: child, angle: angle - halfWidth + width * (Double(index) + 0.5), halfWidth: width / 2, band: outer) }
         }
     }
 
     fileprivate var family: [Self] { [self] + children.flatMap(\.family) }
 
+    static func slot(_ index: Int, count: Int, metrics: RadialMetrics, placement: DesktopPolicy.RadialPlacement? = nil) -> Self {
+        let sector = metrics.sector(at: index, count: count)
+        return Self(slot: index, placement: placement ?? .slot(index), angle: sector.angle, halfWidth: sector.halfWidth, band: metrics.innerRadius...max(metrics.innerRadius, metrics.outerRadius))
+    }
+
     static func ring(_ placements: [DesktopPolicy.RadialPlacement?], metrics: RadialMetrics) -> [Self] {
-        placements.indexed().compactMap { index, placement in
-            placement.map { placement in
-                let sector = metrics.sector(at: index, count: placements.count)
-                return Self(placement: placement, angle: sector.angle, halfWidth: sector.halfWidth, band: metrics.innerRadius...max(metrics.innerRadius, metrics.outerRadius))
-            }
-        }
+        placements.indexed().compactMap { index, placement in placement.map { slot(index, count: placements.count, metrics: metrics, placement: $0) } }
     }
 
     func center(from origin: CGPoint) -> CGPoint {
@@ -55,21 +56,21 @@ struct RadialMenuPresentation: Equatable, Sendable {
     let selection: WindowCommand?
     let canAdvance: Bool
     let isLatched: Bool
+    var canvasSize: CGSize?
 }
 
 struct RadialSession: Editable, Equatable, Sendable {
     let invocation: UUID
     let target: WindowSnapshot?
     let display: Display
-    let press: CGPoint
-    let placements: [DesktopPolicy.RadialPlacement?]
+    let roots: [RadialSector]
+    let uniqueIDs: Set<Int>
     let metrics: RadialMetrics
     var state: RadialState
     var pointer: CGPoint
     var modifiers: Set<Modifier>
     var cycles: CycleProgress<String, WindowCommand, UUID>
     var path: [Int] = []
-    var travelled = false
     var isLatched = false
 
     var isCentered: Bool { path.isEmpty && state.currentSlot == nil && !state.cancelled }
@@ -77,8 +78,7 @@ struct RadialSession: Editable, Equatable, Sendable {
     var reach: Double { levels.joined().map(\.band.upperBound).max() ?? metrics.commitRadius }
     var opensFolder: Bool { path.last.map { id in levels.joined().contains { sector in sector.id == id && !sector.placement.children.isEmpty } } == true }
 
-    private var roots: [RadialSector] { RadialSector.ring(placements, metrics: metrics) }
-    private var isNested: Bool { placements.contains { placement in placement?.children.isEmpty == false } }
+    private var isNested: Bool { roots.contains { sector in !sector.placement.children.isEmpty } }
 
     // --- [STEERING]
 
@@ -86,10 +86,7 @@ struct RadialSession: Editable, Equatable, Sendable {
         let point = location ?? pointer
         let step = movement ?? CGVector(dx: point.x - pointer.x, dy: point.y - pointer.y)
         let next = isLatched ? pointing(at: point) : reaching(state.moving(to: point, by: step, within: isNested ? reach : .infinity, metrics: metrics).state)
-        return next.with { session in
-            session.pointer = point
-            session.travelled = travelled || step != .zero || point != press
-        }
+        return next.with { $0.pointer = point }
     }
 
     func pointing(at location: CGPoint) -> Self { reaching(RadialState(origin: state.origin, slotCount: state.slotCount, pointer: state.origin).moving(to: location, metrics: metrics).state) }
@@ -109,10 +106,15 @@ struct RadialSession: Editable, Equatable, Sendable {
         return siblings.dropFirst(max(0, index)).first.map { sector in pointing(at: sector.center(from: state.origin)) } ?? self
     }
 
-    func selecting(_ id: Int) -> Self { levels.joined().first { sector in sector.id == id }.map { sector in pointing(at: sector.center(from: state.origin)) } ?? self }
+    func selecting(_ id: Int) -> Self? {
+        levels.joined().first { sector in sector.id == id }.flatMap { sector in
+            let next = pointing(at: sector.center(from: state.origin))
+            return next.path.last == id ? next : nil
+        }
+    }
 
     private func reaching(_ next: RadialState) -> Self {
-        let slot = next.currentSlot.flatMap { slot in placements.dropFirst(slot).first.flatMap(\.self)?.id }
+        let slot = next.currentSlot.flatMap { slot in roots.first { sector in sector.slot == slot }?.id }
         return with { session in
             session.state = next
             session.path = next.cancelled ? [] : isNested ? Self.path(among: roots, open: path[...], at: next, metrics: metrics) : [slot].compactMap(\.self)
@@ -134,50 +136,52 @@ struct RadialSession: Editable, Equatable, Sendable {
 
     // --- [SELECTION]
 
-    func command(in policy: DesktopPolicy) -> WindowCommand? {
-        switch path.last {
-        case _ where state.cancelled: nil
-        case let id?: command(for: id, in: policy)
-        case nil: isCentered ? policy.radialCenterCommand : nil
+    func command(for id: Int?, in policy: DesktopPolicy) -> WindowCommand? {
+        let command =
+            switch id {
+            case let id?: uniqueIDs.contains(id) ? policy.radialSlotCommands[id] : nil
+            case nil: isCentered ? policy.radialCenterCommand : nil
+            }
+        return command.flatMap { command in target != nil || !command.requiresTargetWindow(shiftHeld: modifiers.contains(.shift)) ? command : nil }
+    }
+
+    func choice(in policy: DesktopPolicy, advancing: Bool = false) -> CommandSelection? {
+        (state.cancelled ? nil : command(for: path.last, in: policy)).flatMap { command in
+            let shifted = modifiers.contains(.shift)
+            let choice = CommandSelection(command, shiftHeld: shifted, ring: state.ringIndex, from: cycles)
+            return advancing ? choice.flatMap { current in current.advances ? CommandSelection(command, shiftHeld: shifted, cycling: .advance, from: current.progress) : nil } : choice
         }
-    }
-
-    func command(for id: Int, in policy: DesktopPolicy) -> WindowCommand? {
-        let occurrences = placements.lazy.compactMap(\.self).flatMap(\.flattened).filter { $0 == id }
-        return occurrences.count == 1 ? policy.radialSlotCommands[id].flatMap { command in isAvailable(command) ? command : nil } : nil
-    }
-
-    private func isAvailable(_ command: WindowCommand) -> Bool { target != nil || !command.requiresTargetWindow(shiftHeld: modifiers.contains(.shift)) }
-
-    func choice(in policy: DesktopPolicy) -> CommandSelection? {
-        command(in: policy).flatMap { command in isAvailable(command) ? CommandSelection(command, shiftHeld: modifiers.contains(.shift), ring: state.ringIndex, from: cycles) : nil }
     }
 
     func advancing(in policy: DesktopPolicy) -> Self {
-        let resumed = choice(in: policy).flatMap { choice in choice.advances ? choice : nil }
-        let advanced = resumed.flatMap { choice in command(in: policy).flatMap { command in CommandSelection(command, shiftHeld: modifiers.contains(.shift), cycling: .advance, from: choice.progress) }
-        }
+        let advanced = choice(in: policy, advancing: true)
         return with { session in
             session.cycles = state.ringIndex == 0 ? advanced?.progress ?? cycles : cycles
             session.state = state.ringIndex == 0 || advanced == nil ? state : state.steering(rings: 1, metrics: metrics)
         }
     }
 
-    func presentation(in policy: DesktopPolicy) -> RadialMenuPresentation {
+    func presentation(in policy: DesktopPolicy, canvasSize: CGSize? = nil) -> RadialMenuPresentation {
         let choice = choice(in: policy)
         let sectors = levels.flatMap(\.self)
         let commands = sectors.compactMap { sector in command(for: sector.id, in: policy).map { command in (sector.id, command) } }
         return RadialMenuPresentation(
             invocation: invocation, display: display, state: state, metrics: metrics, sectors: sectors, commands: Dictionary(commands) { first, _ in first }, selectedID: path.last,
-            selection: choice?.command, canAdvance: choice?.advances == true, isLatched: isLatched)
+            selection: choice?.command, canAdvance: choice?.advances == true, isLatched: isLatched, canvasSize: canvasSize)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopPolicy {
-    var radialSectors: [RadialSector] { RadialSector.ring(effectivePlacements, metrics: radialMetrics).flatMap(\.family) }
-    fileprivate var effectivePlacements: [RadialPlacement?] { radialPlacements ?? (0..<radialSlotCount).map { slot in .slot(slot) } }
+    var radialSectors: [RadialSector] { radialRoots.flatMap(\.family) }
+
+    fileprivate var radialRoots: [RadialSector] {
+        switch radialPlacements {
+        case let placements?: RadialSector.ring(placements, metrics: radialMetrics)
+        case nil: radialSlotCommands.keys.filter { $0 >= 0 && $0 < radialSlotCount }.sorted().map { RadialSector.slot($0, count: radialSlotCount, metrics: radialMetrics) }
+        }
+    }
 }
 
 extension DesktopPolicy.RadialPlacement {
@@ -224,7 +228,9 @@ extension DesktopState {
         case .click: click(session, at: location ?? session.pointer)
         case .advance: show(session.advancing(in: policy))
         case .step(let order): show(session.stepping(order) { id in session.command(for: id, in: policy) != nil })
-        case .activate(let id): commitRadial(id.map(session.selecting) ?? session)
+        case .activate(let id?) where session.command(for: id, in: policy) == nil: []
+        case .activate(let id?): session.selecting(id).map { choice in commitRadial(choice) } ?? []
+        case .activate(nil): commitRadial(session)
         case .cancel: cancelRadial()
         }
     }
@@ -244,13 +250,14 @@ extension DesktopState {
     private mutating func openRadial(_ input: RadialInput, on target: WindowSnapshot?) -> [DesktopEffect] {
         input.location.flatMap { location in display(containing: location).map { display in (location, display) } }.map { location, display in
             let metrics = policy.radialMetrics
-            let placements = policy.effectivePlacements
+            let roots = policy.radialRoots
+            let occurrences = Dictionary(roots.flatMap(\.placement.flattened).map { ($0, 1) }, uniquingKeysWith: +)
             let origin = policy.lockRadialMenuToCenter ? display.center : metrics.origin(for: location, in: display.bounds, fitting: radialExtents[display.id] ?? .zero)
             let teardown = exitInteractionMode()
             interactionMode = .radial(
                 RadialSession(
-                    invocation: input.invocation, target: target, display: display, press: location, placements: placements, metrics: metrics,
-                    state: RadialState(origin: origin, slotCount: placements.count, pointer: location), pointer: location, modifiers: input.modifiers,
+                    invocation: input.invocation, target: target, display: display, roots: roots, uniqueIDs: Set(occurrences.filter { _, count in count == 1 }.keys), metrics: metrics,
+                    state: RadialState(origin: origin, slotCount: policy.radialPlacements?.count ?? policy.radialSlotCount, pointer: location), pointer: location, modifiers: input.modifiers,
                     cycles: target.flatMap { window in managed[window.id]?.cycle } ?? .init()))
             return teardown
         } ?? []
@@ -262,11 +269,11 @@ extension DesktopState {
     }
 
     private mutating func release(_ session: RadialSession) -> [DesktopEffect] {
-        switch policy.radialCommit {
-        case .click: show(session.with { session in session.isLatched = true })
-        case .release(latchWithoutTravel: true) where !session.travelled: show(session.with { session in session.isLatched = true })
-        case .release(latchWithoutTravel: true) where session.isCentered: cancelRadial()
-        case .release: commitRadial(session)
+        switch (session.state.release(acceptingOnClick: policy.radialCommit == .click), policy.radialCommit) {
+        case (.latched, .release(latchWithoutTravel: false)), (.slot, _): commitRadial(session)
+        case (.latched, _): show(session.with { $0.isLatched = true })
+        case (.cancelled, .release(latchWithoutTravel: false)) where session.isCentered: commitRadial(session)
+        case (.cancelled, _): cancelRadial()
         }
     }
 
@@ -277,9 +284,11 @@ extension DesktopState {
     }
 
     private mutating func commitRadial(_ session: RadialSession) -> [DesktopEffect] {
-        let choice = session.choice(in: policy)
+        let recipient = session.target.flatMap(current)
+        let accepts = !session.display.isRetired && display(id: session.display.id) == session.display && (session.target == nil || recipient != nil)
+        let choice = accepts ? session.choice(in: policy) : nil
         interactionMode = .idle
-        return choice.map { choice in perform(choice, on: session.target.flatMap(current)) } ?? []
+        return choice.map { choice in perform(choice, on: recipient) } ?? []
     }
 
     mutating func cancelRadial() -> [DesktopEffect] {
@@ -290,12 +299,16 @@ extension DesktopState {
     // --- [OVERLAY]
 
     func radialOverlay(_ session: RadialSession) -> (panel: DesktopOverlays.Panel?, preview: ZonePreviewSnapshot?) {
-        let menu = session.presentation(in: policy)
-        let target = session.target.flatMap(current)
-        let destination = target.flatMap { window in display(for: window) }
-        let preview = target.flatMap { window in
-            destination.flatMap { display in
-                menu.selection.flatMap { command in frame(of: command, for: window, on: display) }.map { frame in
+        let menu = session.presentation(in: policy, canvasSize: radialExtents[session.display.id])
+        let preview = session.target.flatMap(current).flatMap { window in
+            display(for: window).flatMap { display in
+                let frame: CGRect? =
+                    switch menu.selection {
+                    case .place(.undo): managed[window.id]?.history?.undoStack.last
+                    case .place(let placement): solution(for: placement, window: window, on: display)?.frame
+                    default: nil
+                    }
+                return frame.map { frame in
                     ZonePreviewSnapshot(on: display, zoneRects: [frame], activeIndices: [0], window: window).with { $0.cursor = session.state.virtualPointer }
                 }
             }

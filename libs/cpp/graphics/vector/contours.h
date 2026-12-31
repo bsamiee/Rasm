@@ -39,7 +39,7 @@ static_assert(sizeof(vector_contour_counts) == 16U);
 typedef struct SUBJECT(form) vector_contours {
     packed_float3x2 frame MEANING("Pixels of the field to units of the paths");
     packed_float4 channels MEANING("Weight of each channel of the field in the value traced");
-    const float* levels MEANING("Values to trace, ascending. With slopes they mirror about 0, as the middles of rows at 0 and their edges at 0.5 do");
+    const float* COUNTED_BY(level_count) levels MEANING("Values to trace, ascending. With slopes they mirror about 0, as the middles of rows at 0 and their edges at 0.5 do");
     uint32_t level_count PARAMETER(parameter_unit_one, 1U, vector_level_limit, "Values to trace");
     float period PARAMETER(parameter_unit_one,
         0.0F,
@@ -71,7 +71,7 @@ static_assert(offsetof(vector_contours, levels) == 40U && offsetof(vector_contou
 
 [[gnu::nothrow]] MEANING("Traces the lines on which a field takes a value and joins them into vector_paths. A line follows one side of its level, with the higher values on its right as seen in the "
                          "picture, and one along solved rows runs either way. It ends at the border of the field, at a missing pixel and where a wrapped field turns about a point") size_t
-vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_contours_plan(const vector_contours* contours, SCHEDULING_OUTPUT);
 
 #endif
 

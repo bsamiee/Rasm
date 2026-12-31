@@ -147,14 +147,13 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
             .interval = graph.shutter,
             .capacity = step.capacity,
             .overflow = design.overflow,
-            .forces = static_cast<std::uint32_t>(design.force_count),
             .seed = design.seed,
             .flat = design.flat
         }
     };
     const auto force = [&](const auto& entry) {
         const auto& [index, node] = entry;
-        return row_of(made.rows, graph, node, force_layout(node).size, "forces", static_cast<std::size_t>(index)).transform([&](std::size_t first) {
+        return row_of(made.rows, graph, node, data::outcomes::at(std::span{force_sizes}, node.type).value_or(0UZ), "forces", static_cast<std::size_t>(index)).transform([&](std::size_t first) {
             const auto flock = [&] {
                 const auto stated = made.rows.at<simulation_particle_flock>(first);
                 const auto reach = stated.heeded > 0.0F ? stated.reach / static_cast<float>(simulation_neighbor_grid_most_shells) : stated.reach;
@@ -203,23 +202,26 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
                     });
                 });
         };
-        const auto bytes = source_layout(node).size;
-        switch (bytes > 0UZ ? static_cast<simulation_particle_origin>(node.type) : simulation_particle_origin_none) {
+        const auto record = data::outcomes::borrowed(static_cast<const std::byte*>(node.record), data::outcomes::at(std::span{source_sizes}, node.type).value_or(0UZ));
+        switch (record.empty() ? simulation_particle_origin_none : static_cast<simulation_particle_origin>(node.type)) {
         case simulation_particle_origin_shape:
             return rooted(*static_cast<const simulation_particle_shape_source*>(node.record));
         case simulation_particle_origin_grid:
             return rooted(*static_cast<const simulation_particle_grid_source*>(node.record));
         case simulation_particle_origin_none:
         case simulation_particle_origin_child:
-            return row_of(made.rows, graph, node, bytes, "sources", number).transform([&](std::size_t first) {
+            return row_of(made.rows, graph, node, record.size(), "sources", number).transform([&](std::size_t first) {
                 lattice.row = static_cast<std::uint32_t>(first);
                 made.frame.offspring |= 1U << number;
             });
         }
     };
-    return every(within("sources", static_cast<double>(design.source_count), 0.0, simulation_particle_source_limit),
-        within("forces", static_cast<double>(design.force_count), 0.0, simulation_particle_row_limit))
-        .and_then([&] { return data::outcomes::each(std::views::enumerate(data::outcomes::borrowed(design.forces, design.force_count)), force); })
+    return every(within("sources", design.source_count, 0U, design.sources != nullptr ? +simulation_particle_source_limit : 0),
+        within("forces", design.force_count, 0U, design.forces != nullptr ? +simulation_particle_row_limit : 0))
+        .and_then([&] {
+            made.frame.forces = static_cast<std::uint32_t>(design.force_count);
+            return data::outcomes::each(std::views::enumerate(data::outcomes::borrowed(design.forces, design.force_count)), force);
+        })
         .and_then([&] { return data::outcomes::each(std::views::enumerate(data::outcomes::borrowed(design.sources, design.source_count)), source); })
         .and_then([&] {
             made.pictures = std::ranges::fold_left(
@@ -361,30 +363,11 @@ auto row_of(Rows& rows, field_graph graph, const field_node& entry, std::size_t 
     graph.result_count = shape != 0U ? 1U : 0U;
     graph.added = particle_fields.data();
     graph.added_count = particle_fields.size();
-    std::array<std::byte, simulation_particle_record_bytes> record{};
-    std::ranges::copy(data::outcomes::borrowed(static_cast<const std::byte*>(entry.record), bytes), record.begin());
+    const auto record = data::outcomes::borrowed(static_cast<const std::byte*>(entry.record), bytes);
     const auto refusal = [&](std::uint32_t value) { return scheduling_refusal{.control = control.text, .value = static_cast<double>(value), .row = static_cast<std::uint32_t>(index) + 1U}; };
-    return bytes > 0UZ ? rows.add(graph, record, entry.type).transform_error([&](const field_lowered& lowered) { return refusal(lowered.field); }) : std::unexpected{refusal(entry.type)};
-}
-
-auto force_layout(const field_node& force) -> Held_lists::Layout {
-    constexpr std::array sizes{
-        0UZ,
-#define FORCE_BYTES(name) sizeof(simulation_particle_##name),
-        SIMULATION_PARTICLE_FORCES(FORCE_BYTES)
-#undef FORCE_BYTES
-    };
-    return {.size = force.type < sizes.size() ? sizes[force.type] : 0UZ};
-}
-
-auto source_layout(const field_node& source) -> Held_lists::Layout {
-    constexpr std::array sizes{
-        0UZ,
-#define SOURCE_BYTES(name) sizeof(simulation_particle_##name##_source),
-        SIMULATION_PARTICLE_SOURCES(SOURCE_BYTES)
-#undef SOURCE_BYTES
-    };
-    return {.size = source.type < sizes.size() ? sizes[source.type] : 0UZ};
+    return !record.empty() && bytes <= simulation_particle_record_bytes && std::in_range<std::uint32_t>(rows.bytes.size())
+               ? rows.add(graph, record, entry.type, simulation_particle_record_bytes).transform_error([&](const field_lowered& lowered) { return refusal(lowered.field); })
+               : std::unexpected{refusal(entry.type)};
 }
 
 // --- [INTERFACE]

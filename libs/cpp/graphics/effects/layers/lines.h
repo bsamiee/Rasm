@@ -160,10 +160,10 @@ MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest"
 }
 
 MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last, or clear with no colors") [[gnu::nothrow]] simd_float4 effect_layer_line_tone(
-    const simd_float4* _Nullable colors, uint32_t count, float share);
+    const simd_float4* _Nullable COUNTED_BY(count) colors __attribute__((noescape)), uint32_t count, float share);
 
 MEANING("Straight color of a line at a turn of its wave, with its light, as red runs behind green there and blue ahead") static inline simd_float4 effect_layer_line_shown(
-    const effect_layer_line line, const simd_float4* _Nullable const colors, const uint32_t count, const float turns) {
+    const effect_layer_line line, const simd_float4* _Nullable COUNTED_BY(count) const colors __attribute__((noescape)), const uint32_t count, const float turns) {
     const float level = effect_layer_wave_level(line.wave, turns);
     const float light = effect_layer_raised(line.light, level);
     const simd_float4 red = effect_layer_line_tone(colors, count, effect_layer_wave_level(line.wave, turns - line.wave.split));

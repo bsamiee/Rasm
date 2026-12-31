@@ -220,7 +220,8 @@ extension Workload {
             Self(ViewportSurfaces.self, "textured-with-\(name)") { stage in
                 let tile = try await stage.picture(.rgba16, SIMD2(256, 256)) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
                 let (surface, texture) = (try await stage.surface(), viewport_texture.repeated(every: 0.5, as: map).with { texture in (texture.turn, texture.shifting) = (0.26, 0.8) })
-                return { _, graph throws(RenderingError) in try graph.encode(.plan(surface.textured(with: tile, version: 1, as: texture, graph: &graph).toned(.captured, into: stage.output))) }
+                let revision = UInt64(map.rawValue) + 1
+                return { _, graph throws(RenderingError) in try graph.encode(.plan(surface.textured(with: tile, version: revision, as: texture, graph: &graph).toned(.captured, into: stage.output))) }
             }.shows(light: 0.1...3, detail: 1e-4...3, changed: 0.9...1)
         }
 
@@ -239,9 +240,11 @@ extension Workload {
                 try graph.encode(ground.hillshaded(in: colors, under: lights, into: stage.output))
             }
         }.shows(light: 0.02...2.5, detail: 1e-5...2, changed: 0.8...1)
-        Self(passes: Renderer.self, "4-passes-timed", timingPasses: true) { stage in
+        let count = 4
+        Self(passes: Renderer.self, "\(count)-passes-timed", timingPasses: count) { stage in
             let (values, colors) = (try await stage.waves(), ColorScale(0...1, colors: heat).contoured(every: 0.1))
-            return { _ throws(RenderingError) in try (0..<4).map { _ throws(RenderingError) in try colors.pass(values, into: stage.output) } }
+            let passes = Array(repeating: try colors.pass(values, into: stage.output), count: count)
+            return { _ in passes }
         }.shows(light: 0.05...2.5, detail: 1e-3...3, changed: 0.8...1)
         let levels = 5
         let reductions: KeyValuePairs<String, imaging_pyramid_reduction> = ["mean": .mean, "least": .least]

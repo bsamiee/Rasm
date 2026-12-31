@@ -9,10 +9,6 @@ import { InterfaceElement } from '#/interface/element';
 import { InterfaceMap } from '#/interface/map';
 import { InterfaceTree } from '#/interface/tree';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const ContainerKind = InterfaceElement.cases.container.fields.kind;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Ref = typeof InterfaceElement.Ref.Type;
@@ -23,14 +19,17 @@ type Entry = InterfaceMap['containers'][string];
 type Press = Omit<typeof Action.Step.cases.press.Type, '_tag' | 'at'>;
 type Live = ReturnType<typeof labelPath> & { readonly live: true; readonly element: InterfaceElement; readonly containers: Array.NonEmptyReadonlyArray<Container> };
 type Owner = Pick<Container, 'locator'> & Pick<Entry['container'], 'kind' | 'openers'> & { readonly title: string | undefined; readonly trail: readonly string[] };
+
 type Remembered = ReturnType<typeof labelPath> & {
     readonly live: false;
     readonly element: { readonly _tag: 'container' | 'control'; readonly locator: Locator; readonly kind: Owner['kind'] | Control['kind']; readonly help?: string | undefined; readonly labels?: readonly string[] | undefined; readonly value?: typeof InterfaceElement.Scalar.Type | undefined };
     readonly containers: readonly [Owner];
 };
+
 type Node = Live | Remembered;
 type Route = Array.NonEmptyReadonlyArray<Node>;
 type Refusal = AutomationError | SearchError;
+
 interface Collection {
     readonly ref: Ref;
     readonly locator: Locator;
@@ -39,9 +38,13 @@ interface Collection {
     readonly sequence: number;
 }
 
+const ContainerKind = InterfaceElement.cases.container.fields.kind;
+
 class InterfaceOutline extends Data.Class<{
     readonly instance: Instance['instance'];
-    readonly watch: string | undefined;
+    readonly connection?: number;
+    readonly referenceScope?: string;
+    readonly watch?: string;
     readonly sequence: number;
     readonly pointer: InterfaceTree['pointer'];
     readonly containers: ReturnType<typeof InterfaceTree.flatten>;
@@ -53,10 +56,13 @@ class InterfaceOutline extends Data.Class<{
     readonly interned: HashMap.HashMap<Locator, Ref>;
 }> {
     static readonly Kinds = { isWindow: Schema.is(ContainerKind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt'])), isMenu: Schema.is(ContainerKind.pick(['menuBar', 'menu'])), isTransient: Schema.is(ContainerKind.pick(['menuBar', 'menu', 'statusItem'])) };
-    static readonly make = ({ instance, watch, tree = { sequence: 0, elements: [] }, map = InterfaceMap.empty }: { readonly instance: Instance['instance']; readonly watch?: string | undefined; readonly tree?: InterfaceTree | undefined; readonly map?: InterfaceMap | undefined }) =>
-        new InterfaceOutline({ instance, watch, map, sequence: 0, pointer: undefined, containers: [], containerReads: HashMap.empty(), staleNodes: HashMap.empty(), sourcePaths: HashMap.empty(), rowsRead: HashMap.empty(), interned: HashMap.empty() }).merge(tree, { _tag: 'application' });
+
+    static readonly make = ({ tree = { sequence: 0, elements: [] }, map = InterfaceMap.empty, ...identity }: Pick<InterfaceOutline, 'instance' | 'connection' | 'watch' | 'referenceScope'> & { readonly tree?: InterfaceTree; readonly map?: InterfaceMap }) =>
+        new InterfaceOutline({ ...identity, map, sequence: 0, pointer: undefined, containers: [], containerReads: HashMap.empty(), staleNodes: HashMap.empty(), sourcePaths: HashMap.empty(), rowsRead: HashMap.empty(), interned: HashMap.empty() }).merge(tree, { _tag: 'application' }).outline;
+
     static readonly isMenuOpener = (node: Node): node is Live & { readonly element: Control } => node.live && node.element._tag === 'control' && ((node.element.kind !== 'choice' && node.element.opens !== undefined) || (node.element.opensPopup === true && InterfaceOutline.Kinds.isMenu(ownerOf(node).kind)));
     static readonly windowOf = ({ containers }: Live) => containers.findLast((each) => each.window !== undefined)?.window;
+
     static readonly scopeOf = Match.fn((node: Node, _: Pick<typeof InterfaceTree.Scope.cases.rows.Type, 'from' | 'count'>) => node).pipe(
         Match.withReturnType<Option.Option<typeof InterfaceTree.Scope.Type>>(),
         Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element: { ref } }, _, { from, count }) => Option.some({ _tag: 'rows', ref, from, count })),
@@ -71,71 +77,6 @@ class InterfaceOutline extends Data.Class<{
     static readonly segments = (path: string) => String.split(path, '>').map(String.trim).filter(String.isNonEmpty);
 
     // --- [VIEWS]
-
-    static readonly #liveIndex = Function.memoize(({ tree, staleNodes, interned }: InterfaceOutline) => {
-        const treeNodes = flatten(tree.elements, [], []);
-        const carried = Array.fromIterable(HashMap.values(staleNodes)).flatMap(({ node, closeFacts }) => (Option.isNone(closeFacts) ? [node] : []));
-        const nodes = [...treeNodes, ...carried];
-        return {
-            nodes,
-            byRef: new Map([...treeNodes.flatMap((node) => (node.element._tag === 'control' && node.element.opens !== undefined ? [[node.element.opens, node] as const] : [])), ...[...carried, ...treeNodes].map((node) => [node.element.ref, node] as const)]),
-            located: Map.groupBy(nodes, ({ element }) => Option.getOrUndefined(locatorOf(element))),
-            locators: new Map([...Array.map(HashMap.toEntries(interned), ([locator, ref]) => [ref, locator] as const), ...nodes.flatMap(({ element }) => Option.toArray(locatorOf(element)).map((locator) => [element.ref, locator] as const))]),
-        };
-    });
-    static readonly #rememberedIndex = Function.memoize((outline: InterfaceOutline) => {
-        const { containers } = outline.map;
-        const { located } = InterfaceOutline.#liveIndex(outline);
-        const trailOf = (locator: Locator, visited: HashSet.HashSet<string>): readonly string[] =>
-            Option.match(Record.get(containers, locator), {
-                onNone: Array.empty<string>,
-                onSome: ({ container: { openers, title } }) => {
-                    const firstOpener = Array.findFirst(
-                        Array.sortWith(openers, ({ stats }) => stats.first, DateTime.Order),
-                        (opener) => !HashSet.has(visited, opener.container),
-                    );
-                    const above = Option.match(firstOpener, { onNone: Array.empty<string>, onSome: ({ container, control }) => [...trailOf(container, HashSet.add(visited, container)), ...lineage(containers[container]?.controls ?? {}, Option.some(control), HashSet.empty())] });
-                    const name = Option.flatMap(title, label);
-                    return [...(endsWithTitle(above, name) ? Array.dropRight(above, 1) : above), ...Option.toArray(name)];
-                },
-            });
-        const listed = Array.sortWith(Record.toEntries(containers), ([, { container }]) => container.stats.first, DateTime.Order).flatMap(([locator, { container, controls }]): readonly Remembered[] => {
-            const { kind, openers } = container;
-            const names = trailOf(locator, HashSet.make(locator));
-            const trail = Array.isReadonlyArrayEmpty(names) ? [kind] : names;
-            const title = Option.orElse(Option.flatMap(container.title, label), () => Option.as(Option.liftPredicate(names, Array.isReadonlyArrayEmpty), kind));
-            const owner = { locator, kind, openers, title: Option.getOrUndefined(container.title), trail };
-            const current = Record.toEntries(controls).filter(([, { retired }]) => Option.isNone(retired));
-            return [
-                { ...labelPath(Option.isSome(title) ? Array.dropRight(trail, 1) : trail, title), live: false, element: { _tag: 'container', locator, kind }, containers: [owner] },
-                ...Array.sortWith(current, ([, { stats }]) => stats.first, DateTime.Order).map(([controlLocator, { parent, section, help, labels, value, ...control }]): Remembered => ({
-                    ...labelPath(
-                        [...trail, ...lineage(controls, parent, HashSet.make(controlLocator)), ...Option.toArray(section)],
-                        Option.flatMap(control.label, ({ text }) => label(text)),
-                    ),
-                    live: false,
-                    element: { _tag: 'control', locator: controlLocator, kind: control.kind, help: Option.getOrUndefined(help), labels: Option.getOrUndefined(labels), value: Option.getOrUndefined(value) },
-                    containers: [owner],
-                })),
-            ];
-        });
-        const isAddressed = ({ element, name }: Remembered) => element._tag === 'container' || Option.isSome(name);
-        const [, numbered] = Array.mapAccum(listed, HashMap.empty<string, number>(), (counts, each) => {
-            const path = Option.getOrElse(each.path, () => '');
-            const count = Option.getOrElse(HashMap.get(counts, path), () => 0) + 1;
-            return isAddressed(each) ? [HashMap.set(counts, path, count), count === 1 ? each : { ...each, path: Option.some(`${path} #${count}`) }] : [counts, each];
-        });
-        const nodes = numbered.filter(({ element }) => !located.has(element.locator));
-        return {
-            nodes,
-            paths: new Map(numbered.filter(isAddressed).flatMap((each) => Option.toArray(Option.all([each.path, only<Node>(located.get(each.element.locator) ?? [each])])))),
-            located: new Map(nodes.map((each) => [each.element.locator, each])),
-            controlsByContainer: Map.groupBy(
-                nodes.filter(({ element }) => element._tag === 'control'),
-                (each) => ownerOf(each).locator,
-            ),
-        };
-    });
 
     get tree(): InterfaceTree {
         const { sequence, pointer, containers } = this;
@@ -211,6 +152,72 @@ class InterfaceOutline extends Data.Class<{
         const short = this.nodes.filter(({ element }) => element._tag === 'control' && isShort(element));
         return Array.getSomes(short.map(({ element: { ref } }) => this.collection(ref))).filter((each) => !Option.contains(HashMap.get(this.rowsRead, each.ref), each));
     }
+
+    static readonly #liveIndex = Function.memoize(({ tree, staleNodes, interned }: InterfaceOutline) => {
+        const treeNodes = flatten(tree.elements, [], []);
+        const carried = Array.fromIterable(HashMap.values(staleNodes)).flatMap(({ node, closeFacts }) => (Option.isNone(closeFacts) ? [node] : []));
+        const nodes = [...treeNodes, ...carried];
+        return {
+            nodes,
+            byRef: new Map([...treeNodes.flatMap((node) => (node.element._tag === 'control' && node.element.opens !== undefined ? [[node.element.opens, node] as const] : [])), ...[...carried, ...treeNodes].map((node) => [node.element.ref, node] as const)]),
+            located: Map.groupBy(nodes, ({ element }) => Option.getOrUndefined(locatorOf(element))),
+            locators: new Map([...Array.map(HashMap.toEntries(interned), ([locator, ref]) => [ref, locator] as const), ...nodes.flatMap(({ element }) => Option.toArray(locatorOf(element)).map((locator) => [element.ref, locator] as const))]),
+        };
+    });
+
+    static readonly #rememberedIndex = Function.memoize((outline: InterfaceOutline) => {
+        const { containers } = outline.map;
+        const { located } = InterfaceOutline.#liveIndex(outline);
+        const trailOf = (locator: Locator, visited: HashSet.HashSet<string>): readonly string[] =>
+            Option.match(Record.get(containers, locator), {
+                onNone: Array.empty<string>,
+                onSome: ({ container: { openers, title } }) => {
+                    const firstOpener = Array.findFirst(
+                        Array.sortWith(openers, ({ stats }) => stats.first, DateTime.Order),
+                        (opener) => !HashSet.has(visited, opener.container),
+                    );
+                    const above = Option.match(firstOpener, { onNone: Array.empty<string>, onSome: ({ container, control }) => [...trailOf(container, HashSet.add(visited, container)), ...lineage(containers[container]?.controls ?? {}, Option.some(control), HashSet.empty())] });
+                    const name = Option.flatMap(title, label);
+                    return [...(endsWithTitle(above, name) ? Array.dropRight(above, 1) : above), ...Option.toArray(name)];
+                },
+            });
+        const listed = Array.sortWith(Record.toEntries(containers), ([, { container }]) => container.stats.first, DateTime.Order).flatMap(([locator, { container, controls }]): readonly Remembered[] => {
+            const { kind, openers } = container;
+            const names = trailOf(locator, HashSet.make(locator));
+            const trail = Array.isReadonlyArrayEmpty(names) ? [kind] : names;
+            const title = Option.orElse(Option.flatMap(container.title, label), () => Option.as(Option.liftPredicate(names, Array.isReadonlyArrayEmpty), kind));
+            const owner = { locator, kind, openers, title: Option.getOrUndefined(container.title), trail };
+            const current = Record.toEntries(controls).filter(([, { retired }]) => Option.isNone(retired));
+            return [
+                { ...labelPath(Option.isSome(title) ? Array.dropRight(trail, 1) : trail, title), live: false, element: { _tag: 'container', locator, kind }, containers: [owner] },
+                ...Array.sortWith(current, ([, { stats }]) => stats.first, DateTime.Order).map(([controlLocator, { parent, section, help, labels, value, ...control }]): Remembered => ({
+                    ...labelPath(
+                        [...trail, ...lineage(controls, parent, HashSet.make(controlLocator)), ...Option.toArray(section)],
+                        Option.flatMap(control.label, ({ text }) => label(text)),
+                    ),
+                    live: false,
+                    element: { _tag: 'control', locator: controlLocator, kind: control.kind, help: Option.getOrUndefined(help), labels: Option.getOrUndefined(labels), value: Option.getOrUndefined(value) },
+                    containers: [owner],
+                })),
+            ];
+        });
+        const isAddressed = ({ element, name }: Remembered) => element._tag === 'container' || Option.isSome(name);
+        const [, numbered] = Array.mapAccum(listed, HashMap.empty<string, number>(), (counts, each) => {
+            const path = Option.getOrElse(each.path, () => '');
+            const count = Option.getOrElse(HashMap.get(counts, path), () => 0) + 1;
+            return isAddressed(each) ? [HashMap.set(counts, path, count), count === 1 ? each : { ...each, path: Option.some(`${path} #${count}`) }] : [counts, each];
+        });
+        const nodes = numbered.filter(({ element }) => !located.has(element.locator));
+        return {
+            nodes,
+            paths: new Map(numbered.filter(isAddressed).flatMap((each) => Option.toArray(Option.all([each.path, only<Node>(located.get(each.element.locator) ?? [each])])))),
+            located: new Map(nodes.map((each) => [each.element.locator, each])),
+            controlsByContainer: Map.groupBy(
+                nodes.filter(({ element }) => element._tag === 'control'),
+                (each) => ownerOf(each).locator,
+            ),
+        };
+    });
 
     // --- [SEARCH]
 
@@ -289,7 +296,7 @@ class InterfaceOutline extends Data.Class<{
         return AutomationError.of({ _tag: isOpen ? 'absent' : 'notOpen' }, subject, { values: Array.dedupe(values) });
     }
 
-    // --- [ACTING]
+    // --- [ACTIONS]
 
     openers(target: Node): Result.Result<readonly Node[], Refusal> {
         const start: Route = [target];
@@ -305,9 +312,6 @@ class InterfaceOutline extends Data.Class<{
             const following = { level: extended.flatMap(({ route, next }) => next.map((node): Route => [node, ...route])), located: locatedOpeners };
             return Option.as(Option.liftPredicate(level, Array.isReadonlyArrayNonEmpty), [extended, following] as const);
         }).flat();
-
-        // --- [CHOICE]
-
         const [visible, hidden] = Array.partition(routes, ({ route, opened, isEnd }) => (route[0].live || Option.exists(only(opened), Struct.get('truncated')) ? Result.succeed(route) : Result.fail({ node: route[0], route, opened, isEnd })));
         const ended = hidden.filter(Struct.get('isEnd'));
         const isAlone = ([node]: Route) => node === target || !Option.exists(locatorOf(node.element), (locator) => this.locate(locator).length !== 1);
@@ -368,30 +372,21 @@ class InterfaceOutline extends Data.Class<{
         });
     }
 
-    narrow({ sequence, elements }: InterfaceTree) {
-        const read = new Set(InterfaceTree.flatten(elements).map(Struct.get('ref')));
-        const isAccepted = ({ ref }: Container) => read.has(ref) && Option.exists(HashMap.get(this.containerReads, ref), (row) => row.sequence === sequence);
-        return new InterfaceOutline({ ...this, containers: this.containers.filter(isAccepted), staleNodes: HashMap.empty() });
+    narrow(containers: InterfaceOutline['containers']) {
+        return new InterfaceOutline({ ...this, containers, staleNodes: HashMap.empty() });
     }
 
     close({ sequence, ref, facts }: { readonly sequence: number; readonly ref: Ref; readonly facts: readonly string[] }): InterfaceOutline {
         const isNews = Option.exists(HashMap.get(this.containerReads, ref), (row) => row.sequence < sequence || (row.sequence === sequence && this.containers.some((each) => each.ref === ref)));
-        return isNews ? this.merge({ sequence, elements: [] }, { _tag: 'closed', ref, facts }) : this;
+        return isNews ? this.merge({ sequence, elements: [] }, { _tag: 'closed', ref, facts }).outline : this;
     }
 
-    merge(
-        newTree: InterfaceTree,
-        cause: typeof InterfaceTree.Scope.Type | { readonly _tag: 'closed'; readonly ref: Ref; readonly facts: readonly string[] },
-        { map = this.map, sourcePaths = HashMap.empty() }: { readonly map?: InterfaceMap; readonly sourcePaths?: InterfaceOutline['sourcePaths'] } = {},
-    ): InterfaceOutline {
+    merge(newTree: InterfaceTree, cause: typeof InterfaceTree.Scope.Type | { readonly _tag: 'closed'; readonly ref: Ref; readonly facts: readonly string[] }, { map = this.map, sourcePaths = HashMap.empty() }: { readonly map?: InterfaceMap; readonly sourcePaths?: InterfaceOutline['sourcePaths'] } = {}) {
         const isWhole = cause._tag === 'application';
         const [closed, facts] = cause._tag === 'closed' ? [cause.ref, cause.facts] : [undefined, []];
         const openerOwner = cause._tag === 'menu' ? Option.getOrUndefined(Option.map(this.get(cause.ref), (opener) => ownerOf(opener).ref)) : undefined;
         const snapshotOf = (ref: Ref) => Option.getOrUndefined(HashMap.get(this.containerReads, ref));
         const isNewer = (ref: Ref) => (snapshotOf(ref)?.sequence ?? 0) > newTree.sequence;
-
-        // --- [CONTAINERS]
-
         const currentContainers = new Map(this.containers.map((each) => [each.ref, each]));
         const read = new Map(
             InterfaceTree.flatten(newTree.elements)
@@ -406,35 +401,34 @@ class InterfaceOutline extends Data.Class<{
         const inherited = [...parents.keys()].toReversed().filter((ref) => read.get(ref)?.parent === undefined);
         const roots = inherited.reduce((found, ref) => (isUnder(parents.get(ref), ref, found) ? HashSet.add(found, ref) : found), HashSet.empty<Ref>());
         const withParent = (each: InterfaceOutline['containers'][number]) => ({ ...each, parent: HashSet.has(roots, each.ref) ? undefined : parents.get(each.ref) });
-        const newContainers = new Map([...read.values()].map((each) => [each.ref, withParent(each)]));
-
-        // --- [ELEMENTS]
-
-        const elements = descend([...newContainers.values()]);
+        const accepted = [...read.values()].map(withParent);
+        const acceptedPointer = isWhole && newTree.sequence >= this.sequence;
+        const elements = descend(accepted);
         const treeRefs = new Set(elements.map(Struct.get('ref')));
         const shownLocators = new Set(Array.getSomes(elements.map(locatorOf)));
-        const [complete, partial] = Array.partition([...newContainers.values()], (each) => (isShort(each) ? Result.fail(each.ref) : Result.succeed(each.locator)));
+        const [complete, partial] = Array.partition(accepted, (each) => (isShort(each) ? Result.fail(each.ref) : Result.succeed(each.locator)));
         const completeLocators = new Set(complete);
         const partialRefs = new Set(partial);
         const missingNodes = this.nodes.flatMap((node) => {
             const { ref } = ownerOf(node);
             const closeFacts = partialRefs.has(ref) ? Option.none() : Option.some(closedRefs.has(ref) ? facts : []);
-            return !treeRefs.has(node.element.ref) && (closedRefs.has(ref) || newContainers.has(ref)) ? [[node.element.ref, { node, closeFacts }] as const] : [];
+            return !treeRefs.has(node.element.ref) && (closedRefs.has(ref) || read.has(ref)) ? [[node.element.ref, { node, closeFacts }] as const] : [];
         });
         const omitted = new Set(missingNodes.flatMap(([, { node, closeFacts }]) => (Option.isSome(closeFacts) ? addressed(node.element) : [])));
         const isSuperseded = (ref: Ref) => treeRefs.has(ref) || closedRefs.has(ref) || omitted.has(ref);
-        const reachable = new Set([...elements.flatMap(addressed), ...Array.flatMapNullishOr([...newContainers.values()], Struct.get('parent'))]);
+        const reachable = new Set([...elements.flatMap(addressed), ...Array.flatMapNullishOr(accepted, Struct.get('parent'))]);
         const stillStale = HashMap.filter(this.staleNodes, ({ node, closeFacts }) => isNewer(ownerOf(node).ref) || Option.isNone(closeFacts) || !completeLocators.has(ownerOf(node).locator) || Option.exists(locatorOf(node.element), (locator) => shownLocators.has(locator)));
-        return new InterfaceOutline({
+        const outline = new InterfaceOutline({
             ...this,
             map,
             sequence: Number.max(this.sequence, newTree.sequence),
-            pointer: isWhole && newTree.sequence >= this.sequence ? newTree.pointer : this.pointer,
-            containers: [...newContainers.values(), ...this.containers.filter(({ ref }) => !newContainers.has(ref) && !closedRefs.has(ref)).map(withParent)],
+            pointer: acceptedPointer ? newTree.pointer : this.pointer,
+            containers: [...accepted, ...this.containers.filter(({ ref }) => !read.has(ref) && !closedRefs.has(ref)).map(withParent)],
             containerReads: HashMap.setMany(
                 this.containerReads,
-                [...newContainers.keys(), ...closedRefs].map((ref) => [ref, { sequence: newTree.sequence, whole: isWhole || snapshotOf(ref)?.whole === true }] as const),
+                [...read.keys(), ...closedRefs].map((ref) => [ref, { sequence: newTree.sequence, whole: isWhole || snapshotOf(ref)?.whole === true }] as const),
             ),
+            rowsRead: HashMap.filter(this.rowsRead, ({ owner, ref }) => !closedRefs.has(owner) && !treeRefs.has(ref) && !omitted.has(ref)),
             staleNodes: stillStale.pipe(
                 HashMap.map((each) => (Option.isSome(each.closeFacts) && ownerOf(each.node).ref === closed ? { ...each, closeFacts: Option.some(facts) } : each)),
                 HashMap.setMany(missingNodes),
@@ -445,6 +439,7 @@ class InterfaceOutline extends Data.Class<{
                 HashMap.filter(sourcePaths, (_, ref) => reachable.has(ref) && !isNewer(ref)),
             ),
         });
+        return { outline, accepted, acceptedPointer };
     }
 }
 
@@ -458,6 +453,7 @@ const locatorOf = (element: Node['element']): Option.Option<Locator> => ('locato
 const ownerOf = <A>({ containers }: { readonly containers: Array.NonEmptyReadonlyArray<A> }) => Array.lastNonEmpty(containers);
 const inMenu = (node: Node) => ownerOf<Pick<Container, 'kind'>>(node).kind === 'menu';
 const only = <A>(items: readonly A[]) => Option.map(Option.liftPredicate(items, Predicate.isTupleOf(1)), Array.headNonEmpty);
+
 const firstOf = <A>(tiers: readonly (() => readonly A[])[]) =>
     Option.getOrElse(
         Array.findFirst(tiers, (tier) => Option.liftPredicate(tier(), Array.isReadonlyArrayNonEmpty)),
@@ -468,11 +464,13 @@ const firstOf = <A>(tiers: readonly (() => readonly A[])[]) =>
 
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const captionOf = ({ kind, title, ref }: Pick<Container, 'kind'> & { readonly title?: string | undefined; readonly ref?: Ref }) => [kind, ...Option.toArray(label(title)), ...Array.fromNullishOr(ref)].join(' ');
+
 const texts = ({ name, element }: Node) => {
     const { help, labels = [], value, valueDescription } = { labels: undefined, value: undefined, valueDescription: undefined, ...element };
     const scalar = Predicate.hasProperty(value, 'value') ? value.value : value;
     return [...Option.toArray(name), ...(Predicate.isString(scalar) ? [scalar] : []), ...Array.fromNullishOr(valueDescription), ...Array.fromNullishOr(help), ...labels];
 };
+
 const rankNodes = SearchMatcher.default.rank({ fields: { text: { value: texts, initials: false } } });
 const rankStarts = SearchMatcher.default.rank({ fields: { text: { value: texts, bound: 'start', initials: false } } });
 const rankNames = SearchMatcher.default.rank({ fields: { name: { value: ({ name }: Node) => Option.toArray(name), initials: false } } });
@@ -481,12 +479,15 @@ const rankNames = SearchMatcher.default.rank({ fields: { name: { value: ({ name 
 
 const labelPath = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.liftPredicate([...above, ...Option.toArray(name)].join(' > '), String.isNonEmpty) });
 const endsWithTitle = (trail: readonly string[], title: Option.Option<string>) => Option.exists(Option.all([title, Array.last(trail)]), ([text, previous]) => SearchMatcher.default.equivalence(previous, text));
+
 const parsePath = (segments: readonly string[]) => {
     const tests = Array.dropRight(segments, 1).map((segment) => SearchMatcher.default.containsWords(segment));
     return { last: segments.at(-1) ?? '', descendsFrom: (above: readonly string[]) => above.reduce((index, segment) => (tests[index]?.(segment) === true ? index + 1 : index), 0) === tests.length };
 };
+
 const naming = <A extends Node>(nodes: readonly A[], { last, descendsFrom }: ReturnType<typeof parsePath>) =>
     [(name: string) => SearchMatcher.default.equivalence(name, last), SearchMatcher.default.containsWords(last)].map((test) => () => nodes.filter(({ above, name }) => Option.exists(name, test) && descendsFrom(above)));
+
 const lineage = (controls: Entry['controls'], control: Option.Option<string>, visited: HashSet.HashSet<string>): readonly string[] =>
     Option.match(
         Option.flatMap(
@@ -502,6 +503,7 @@ const descend = (elements: readonly InterfaceElement[]): readonly InterfaceEleme
 const addressed = (element: InterfaceElement) => [element.ref, ...Array.fromNullishOr(element._tag === 'control' ? element.opens : undefined)];
 const isShort = (element: Container | Control): boolean => (element._tag === 'container' ? element.truncated || descend(element.children).filter(isControl).some(isShort) : element.kind === 'collection' && (element.total ?? 0) > InterfaceOutline.rows(element));
 const textOf = InterfaceElement.match({ container: ({ title }) => title, control: ({ kind, value, label: controlLabel }): string | undefined => Option.getOrElse(kind === 'label' ? InterfaceElement.textOf(value) : Option.none(), () => controlLabel?.text), option: ({ label: optionLabel }) => optionLabel });
+
 const flatten = (elements: readonly InterfaceElement[], above: readonly string[], containers: readonly Container[]): readonly Live[] =>
     elements.flatMap((element) => {
         const traced = labelPath(element._tag === 'control' && element.section !== undefined ? [...above, element.section] : above, label(textOf(element)));
@@ -509,6 +511,7 @@ const flatten = (elements: readonly InterfaceElement[], above: readonly string[]
         const below = flatten(element.children, [...traced.above, ...Option.toArray(traced.name)], ownContainers);
         return Array.isReadonlyArrayNonEmpty(ownContainers) ? [{ ...traced, live: true, element, containers: ownContainers }, ...below] : below;
     });
+
 const withoutOpenedMenus = (matched: readonly Node[]) => {
     const openers = matched.filter(InterfaceOutline.isMenuOpener);
     const isOpened = (node: Live) => openers.some((opener) => opener.element.opens === node.element.ref || (node.containers.at(-2)?.ref === ownerOf(opener).ref && endsWithTitle(Option.toArray(opener.name), node.name)));

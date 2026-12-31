@@ -1,5 +1,6 @@
 internal import AppKit
-internal import Foundation
+internal import Clocks
+package import Foundation
 internal import Keyboard
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,16 +23,17 @@ internal import Keyboard
     }
 
     static func isEscape(_ event: NSEvent, in window: NSWindow, since timestamp: TimeInterval) -> Bool {
-        event.type == .keyDown && event.keyCode == Key.Special.escape.codes.key && event.timestamp >= timestamp && (event.window ?? NSApp.keyWindow) === window && !window.isBlockedByModalInput
+        event.type == .keyDown && event.keyCode == Key.Special.escape.codes.key && event.isUnmodified && event.timestamp >= timestamp && (event.window ?? NSApp.keyWindow) === window
+            && !window.isBlockedByModalInput
     }
 
-    static func escape(in window: NSWindow, since timestamp: TimeInterval, for owner: SurfacePanelWindow.EscapeOwner, cancel: @escaping @MainActor () -> Bool) -> EventMonitor {
+    static func escape(in window: NSWindow, since timestamp: TimeInterval, for owner: SurfacePanelWindow.EscapeOwner? = nil, cancel: @escaping @MainActor (NSEvent) -> Bool) -> EventMonitor {
         weak var claim: EventMonitor?
         weak let panel = window as? SurfacePanelWindow
         let isOffered = { @MainActor [weak window] (event: NSEvent) in window.map { isEscape(event, in: $0, since: timestamp) } == true }
-        let monitor = local(matching: .keyDown) { event in isOffered(event) && claim.flatMap { panel?.acceptsEscape(event, for: $0) } != false && cancel() ? nil : event }
+        let monitor = local(matching: .keyDown) { event in isOffered(event) && (owner == nil || claim.flatMap { panel?.acceptsEscape(event, for: $0) } != false) && cancel(event) ? nil : event }
         claim = monitor
-        panel?.registerEscapeMonitor(monitor, for: owner, accepting: isOffered)
+        owner.map { panel?.registerEscapeMonitor(monitor, for: $0, accepting: isOffered) }
         return monitor
     }
 
@@ -54,8 +56,24 @@ internal import Keyboard
     func follow(_ view: NSView, in window: NSWindow?) { self.view = window == nil ? nil : view }
 }
 
+@MainActor struct WindowRegistry<Value: AnyObject> {
+    private let values = NSMapTable<NSWindow, Value>.weakToWeakObjects()
+
+    subscript(window: NSWindow) -> Value? { values.object(forKey: window) }
+
+    func value(for window: NSWindow, creating create: @MainActor (NSWindow) -> Value) -> Value {
+        switch self[window] {
+        case let existing?: return existing
+        case nil:
+            let value = create(window)
+            values.setObject(value, forKey: window)
+            return value
+        }
+    }
+}
+
 @MainActor final class MouseMoveDelivery {
-    private static let active = NSMapTable<NSWindow, MouseMoveDelivery>.weakToWeakObjects()
+    private static let active = WindowRegistry<MouseMoveDelivery>()
     private weak var window: NSWindow?
     private let originallyEnabled: Bool
 
@@ -67,7 +85,7 @@ internal import Keyboard
 
     isolated deinit { window?.acceptsMouseMovedEvents = originallyEnabled }
 
-    static func acquire(for window: NSWindow) -> MouseMoveDelivery { window.registered(in: active, creating: Self.init(window:)) }
+    static func acquire(for window: NSWindow) -> MouseMoveDelivery { active.value(for: window, creating: Self.init(window:)) }
 }
 
 @MainActor final class UncoalescedMovement {
@@ -102,19 +120,15 @@ enum WindowInputInterruption {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SuspendingClock { func instant(atUptime seconds: TimeInterval) -> Instant? { 0..<Double(Int64.max) ~= seconds ? systemEpoch.advanced(by: .seconds(seconds)) : nil } }
+extension Clock where Duration == Swift.Duration {
+    var timeline: AnyClock<Duration> { self as? AnyClock<Duration> ?? AnyClock(self) }
+}
+
+extension SuspendingClock { package func instant(atUptime seconds: TimeInterval) -> Instant? { 0..<Double(Int64.max) ~= seconds ? systemEpoch.advanced(by: .seconds(seconds)) : nil } }
 
 extension NSWindow {
     var isBlockedByModalInput: Bool { attachedSheet != nil || NSApp?.modalWindow.map { $0 !== self && $0 !== sheetParent && !worksWhenModal } == true }
 
-    func registered<Value: AnyObject>(in registry: NSMapTable<NSWindow, Value>, creating create: @MainActor (NSWindow) -> Value) -> Value {
-        registry.object(forKey: self)
-            ?? {
-                let value = create(self)
-                registry.setObject(value, forKey: self)
-                return value
-            }()
-    }
 }
 
 extension WindowObservation {

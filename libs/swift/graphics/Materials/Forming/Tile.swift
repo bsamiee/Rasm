@@ -57,21 +57,23 @@ extension MaterialMaps {
 
 extension MaterialProgram {
     @concurrent public func tile(spanning width: Float = 0, pointsPerMeter points: Float, cellLength: Float = 1) async throws(RenderingError) -> MaterialTile {
-        try RenderingError.require(points > 0 && cellLength > 0, .parameters)
+        try RenderingError.require(width.isFinite && width >= 0 && points.isFinite && points > 0 && cellLength.isFinite && cellLength > 0, .parameters)
         let meters = width > 0 ? width : self.width
         let (cells, most) = (max(1, (meters * points / cellLength).rounded(.up)), try library.requiredDevice.maximumTexture2DExtent)
         try RenderingError.require(cells <= Float(most), .outside(1...Double(most)), stating: "The tile takes \(cells) cells a side, and this GPU takes \(most)")
         let side = Int(cells)
-        let rows = MaterialMaps.surface | library.rows(of: MaterialMaps.highlights.flatMap { held in [held.variance, held.covariance] } + [.slope])
+        let rows = MaterialMaps.highlights.reduce(MaterialMaps.surface | material_property.slope.rows) { mask, pair in mask | pair.variance.rows | pair.covariance.rows }
         let maps = try await MaterialBake(self, over: domain(spanning: meters, texels: SIMD2(repeating: side))).maps(of: rows, storage: .shared)
-        let measured = library.channels.values.filter { channel in channel.unit == parameter_unit_meter }
-        let lengths = Set(measured.flatMap { channel -> [Int] in (0..<channel.lanes).map { lane in Int(channel.property.rawValue) + lane } })
+        let measured = library.channels.values.filter { channel in channel.unit == .meter }
+        let lengths = Set(measured.flatMap(\.components))
         let lanes = try maps.tileLanes(scaling: lengths, by: points)
         let (own, across, down) = (lanes.prefix(shading_surface_tile_slope), lanes[shading_surface_tile_slope], lanes[shading_surface_tile_slope + 1])
         let varying = lanes.enumerated().filter { place, values -> Bool in
             let usual: Float = place < shading_surface_tile_slope ? values[0] : 0
             return values.contains { value in value != usual }
         }
+        let samples = side * side * varying.count
+        try RenderingError.require(samples <= Int(UInt32.max) + 1, .capacity(samples, limit: Int(UInt32.max) + 1))
         let farthest: [Float] = own.map { values in values.max { one, other in abs(one) < abs(other) } ?? 0 }
         let steepest = zip(across, down).reduce(Float(0)) { most, slope in max(most, slope.0 * slope.0 + slope.1 * slope.1) }
         let extent = maps.extent * points

@@ -204,7 +204,7 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
 }
 
 extension GraphRouteRequest {
-    private enum Interruption: Error, Equatable {
+    private enum Interruption: Error {
         case cancelled
         case failed(GraphRouteFailure)
     }
@@ -356,7 +356,7 @@ extension GraphRouteRequest {
     }
 
     private static func shortestOrthogonalLeg(
-        from start: CGPoint, to end: CGPoint, incoming: Direction, outgoing: Direction, obstacles: [CGRect], constraints: GraphEdgeRoute.Constraints, steps: Int, isCancelled: @escaping () -> Bool
+        from start: CGPoint, to end: CGPoint, incoming: Direction, outgoing: Direction, obstacles: [CGRect], constraints: GraphEdgeRoute.Constraints, steps: Int, isCancelled: () -> Bool
     ) -> Result<([CGPoint], Int), Interruption> {
         let search = GraphRouteRequest.bounds(of: [start, end]).insetBy(dx: -constraints.searchMargin, dy: -constraints.searchMargin)
         let nearby = obstacles.filter(search.overlaps)
@@ -370,16 +370,17 @@ extension GraphRouteRequest {
         let source = (xs.partitioningIndex { $0 >= start.x }, ys.partitioningIndex { $0 >= start.y })
         let goal = (xs.partitioningIndex { $0 >= end.x }, ys.partitioningIndex { $0 >= end.y })
         let origin = GridState(ix: source.0, iy: source.1, direction: incoming)
-        let first = FrontierNode(state: origin, gCost: 0, fCost: manhattan(start, end), bends: 0)
-        let seed = (open: Heap([first]), best: [origin: CGFloat.zero], parent: [GridState: GridState]())
-        let visits = sequence(state: seed) { search -> Result<[CGPoint], Interruption>? in
-            switch search.open.popMin() {
+        var open = Heap([FrontierNode(state: origin, gCost: 0, fCost: manhattan(start, end), bends: 0)])
+        var best = [origin: CGFloat.zero]
+        var parents: [GridState: GridState] = [:]
+        return (0..<steps).firstNonNil { visit -> Result<([CGPoint], Int), Interruption>? in
+            switch open.popMin() {
             case _ where isCancelled(): return .failure(.cancelled)
             case nil: return .failure(.failed(.noFeasiblePath))
-            case let current? where current.gCost != search.best[current.state]: return .success([])
+            case let current? where current.gCost != best[current.state]: return nil
             case let current? where current.state.ix == goal.0 && current.state.iy == goal.1:
-                let parents = search.parent
-                return .success(sequence(first: current.state) { parents[$0] }.reversed().map { CGPoint(x: xs[$0.ix], y: ys[$0.iy]) })
+                let points = sequence(first: current.state) { parents[$0] }.reversed().map { CGPoint(x: xs[$0.ix], y: ys[$0.iy]) }
+                return .success((points, visit + 1))
             case let current?:
                 let point = CGPoint(x: xs[current.state.ix], y: ys[current.state.iy])
                 let neighbors: [(Int, Int, Direction)] = [
@@ -395,19 +396,17 @@ extension GraphRouteRequest {
                     let distance = manhattan(point, target)
                     let cost = current.gCost + distance + CGFloat(bends) * constraints.bendPenalty
                     switch cost {
-                    case ..<search.best[next, default: .infinity] where !Self.segmentBlocked(point, target, by: nearby):
-                        search.best[next] = cost
-                        search.parent[next] = current.state
+                    case ..<best[next, default: .infinity] where !Self.segmentBlocked(point, target, by: nearby):
+                        best[next] = cost
+                        parents[next] = current.state
                         let estimate = cost + manhattan(target, end)
-                        search.open.insert(FrontierNode(state: next, gCost: cost, fCost: estimate, bends: current.bends + bends))
+                        open.insert(FrontierNode(state: next, gCost: cost, fCost: estimate, bends: current.bends + bends))
                     default: ()
                     }
                 }
-                return .success([])
+                return nil
             }
-        }
-        let resolved = zip(0..<steps, visits).first { _, outcome in outcome != .success([]) }
-        return resolved.map { index, outcome in outcome.map { points in (points, index + 1) } } ?? .failure(.failed(.stepLimitReached))
+        } ?? .failure(isCancelled() ? .cancelled : .failed(.stepLimitReached))
     }
 
     private static func manhattan(_ a: CGPoint, _ b: CGPoint) -> CGFloat { abs(b.x - a.x) + abs(b.y - a.y) }

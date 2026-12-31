@@ -402,7 +402,7 @@ struct Volumes {
     auto between(const uint index, const Ray sight, const float first, const float width, const float place) const -> graphics::shading::Medium<> {
         const device Volume_matter& held = matter[index];
         const float3 point = sight.origin + sight.direction * place;
-        const Fire_glow fire{glow, (held.places.fire - 1U) * uint(effect_fire_rows), held.stated.fire.hottest};
+        const Fire_glow fire{glow, (held.places.fire - 1U) * uint(effect_fire_row_count), held.stated.fire.hottest};
         const auto flaming = [&] {
             const Burning_sheet sheet = burned(index, sight, first, width);
             const auto medium = stained(held, point);

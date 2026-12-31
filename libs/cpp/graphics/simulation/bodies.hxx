@@ -110,13 +110,16 @@ struct Grid_problem {
     template <typename Scene>
     static auto captured(const auto& given) -> std::expected<Scene, scheduling::Failure> {
         const auto lists = std::make_shared<Held_lists>();
-        return lists->followed(given.follows).transform([&](const simulation_fields& follows) {
+        const auto supplied = [](const auto& list) static { return list.count == 0U || list.first != nullptr; };
+        const auto saved = [&](const simulation_fields& follows) {
             auto stated = given;
             stated.follows = follows;
             stated.bodies = lists->list(given.bodies);
             ((stated.*Lists = lists->list(given.*Lists)), ...);
             return Scene{.stated = stated, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
-        });
+        };
+        return scheduling::valid({{.holds = supplied(given.bodies) && (supplied(given.*Lists) && ...), .reason = "supply every row of the scene"}})
+            .and_then([&] { return lists->followed(given.follows); }).transform(saved);
     }
 
     static auto pictures(const auto&) -> std::span<const field_picture_slot> { return {}; }

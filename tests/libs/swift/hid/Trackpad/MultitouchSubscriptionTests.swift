@@ -19,27 +19,35 @@ private let malformed: [(count: Int32, timestamp: Double)] = [(-1, 0), (1, 0), (
 
 private final class Native: Sendable {
     let log = Recorded<String>()
+    let received = Recorded<UInt64?>()
+    let deliveries = Recorded<MultitouchDevice.Delivery>()
     private let refusals: Mutex<[MultitouchDevice.Stream.Step: Int]>
     private let queue = DispatchQueue(label: "trackpad.tests.close")
 
     init(refusing refusals: [MultitouchDevice.Stream.Step: Int] = [:]) { self.refusals = Mutex(refusals) }
 
-    func stream(to delivery: MultitouchDevice.Delivery, starting status: Int32 = KERN_SUCCESS) -> MultitouchDevice.Stream {
-        MultitouchDevice.Stream(
-            delivery: delivery, senderID: 42,
-            start: { [log] in
-                log.append("start")
-                delivery.receive { id in frame(1, of: id) }
-                return status
-            },
-            perform: { [self] step in
-                log.append("\(step)")
-                return refusals.withLock { refusals in
-                    let left = refusals[step, default: 0]
-                    refusals[step] = left - 1
-                    return left <= 0
-                }
-            }, queue: queue)
+    func subscribe(
+        _ device: MultitouchDevice, starting status: Int32 = KERN_SUCCESS, receive: (@Sendable (MultitouchDevice.Frame?) -> Void)? = nil
+    ) throws(TrackpadError) -> MultitouchDevice.Subscription {
+        let record: @Sendable (MultitouchDevice.Frame?) -> Void = { [received] frame in received.append(frame?.number) }
+        return try device.subscribe(makeReceiver: { receive ?? record }) { delivery in
+            deliveries.append(delivery)
+            return MultitouchDevice.Stream(
+                delivery: delivery, senderID: 42,
+                start: { [log] in
+                    log.append("start")
+                    delivery.receive { id in frame(1, of: id) }
+                    return status
+                },
+                perform: { [self] step in
+                    log.append("\(step)")
+                    return refusals.withLock { refusals in
+                        let left = refusals[step, default: 0]
+                        refusals[step] = left - 1
+                        return left <= 0
+                    }
+                }, queue: queue)
+        }
     }
 
     func settle() { (0..<2).forEach { _ in queue.sync {} } }
@@ -48,8 +56,6 @@ private final class Native: Sendable {
 private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> MultitouchDevice.Frame {
     MultitouchDevice.Frame(deviceID: device, contacts: [], timestamp: .milliseconds(Int(number)), number: number)
 }
-
-private func receiver(into received: Recorded<UInt64?>) -> @Sendable () -> @Sendable (MultitouchDevice.Frame?) -> Void { { { frame in received.append(frame?.number) } } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -86,94 +92,112 @@ private func receiver(into received: Recorded<UInt64?>) -> @Sendable () -> @Send
     // --- [OWNERSHIP]
 
     @Test(arguments: closings) func aFailedStartDeliversNothingAndResumesItsCloseWhereItStopped(id: UInt64, refusals: [MultitouchDevice.Stream.Step: Int], retried: [String]) throws {
-        let (device, native, received) = (MultitouchDevice(id: id), Native(refusing: refusals), Recorded<UInt64?>())
-        #expect(throws: TrackpadError.startFailed(-7)) { try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery, starting: -7) } }
+        let (device, native) = (MultitouchDevice(id: id), Native(refusing: refusals))
+        #expect(throws: TrackpadError.startFailed(-7)) { try native.subscribe(device, starting: -7) }
         native.settle()
-        expectNoDifference(received.elements, [])
-        let subscription = try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) }
-        expectNoDifference(received.elements, [1])
+        expectNoDifference(native.received.elements, [])
+        let subscription = try native.subscribe(device)
+        expectNoDifference(native.received.elements, [1])
         expectNoDifference(native.log.elements, ["start"] + retried + ["start"])
-        #expect(throws: TrackpadError.alreadyStreaming) { try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) } }
+        #expect(throws: TrackpadError.alreadyStreaming) { try native.subscribe(device) }
         extendLifetime(subscription)
     }
 
     @Test func aRefusedRegistrationLeavesItsDeviceFree() throws {
-        let (device, native, received) = (MultitouchDevice(id: 904), Native(), Recorded<UInt64?>())
-        #expect(throws: TrackpadError.registrationFailed) { try device.subscribe(makeReceiver: receiver(into: received)) { _ throws(TrackpadError) in throw .registrationFailed } }
-        try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) }.cancel()
+        let (device, native) = (MultitouchDevice(id: 904), Native())
+        #expect(throws: TrackpadError.registrationFailed) { try device.subscribe(makeReceiver: { { _ in Issue.record("A refused registration delivered input") } }) { _ throws(TrackpadError) in throw .registrationFailed } }
+        try native.subscribe(device).cancel()
         native.settle()
         expectNoDifference(native.log.elements, ["start", "stop", "unregister"])
     }
 
     @Test func aDeliveryUnderWayHoldsItsDeviceUntilItReturns() async throws {
-        let (device, native, received) = (MultitouchDevice(id: 905), Native(), Recorded<UInt64?>())
-        let (deliveries, entered, release) = (Recorded<MultitouchDevice.Delivery>(), Deferred<Void, Never>(), Deferred<Void, Never>())
-        let slow: @Sendable (MultitouchDevice.Frame?) -> Void = { frame in
-            received.append(frame?.number)
-            entered.resolve()
-            _ = release.wait()
+        let (device, native) = (MultitouchDevice(id: 905), Native())
+        let (entered, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let old = try native.subscribe(device) { [received = native.received] sample in
+            received.append(sample?.number)
+            switch sample?.number {
+            case 2:
+                entered.resolve()
+                _ = release.wait()
+            default: ()
+            }
         }
-        let old = try device.subscribe(
-            makeReceiver: { deliveries.elements.count == 1 ? slow : receiver(into: received)() },
-            opening: { delivery in
-                defer { deliveries.append(delivery) }
-                return native.stream(to: delivery)
-            })
-        let worker = Task.detached { deliveries.elements[0].receive { id in frame(2, of: id) } }
+        let delivery = try #require(native.deliveries.elements.first)
+        let returned = Deferred<Void, Never>()
+        DispatchQueue.global().async {
+            delivery.receive { id in frame(2, of: id) }
+            returned.resolve()
+        }
+        defer {
+            release.resolve()
+            _ = await returned.wait()
+        }
         try await entered.value()
         old.cancel()
-        deliveries.elements[0].receive { id in frame(3, of: id) }
+        delivery.receive { id in frame(3, of: id) }
         native.settle()
-        #expect(throws: TrackpadError.closePending) { try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) } }
+        #expect(throws: TrackpadError.closePending) { try native.subscribe(device) }
         release.resolve()
-        await worker.value
+        try await returned.value()
         native.settle()
-        let current = try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) }
+        let current = try native.subscribe(device)
         old.cancel()
         native.settle()
-        expectNoDifference(received.elements, [1, 2, 1])
+        expectNoDifference(native.received.elements, [1, 2, 1])
         expectNoDifference(native.log.elements, ["start", "stop", "unregister", "start"])
         extendLifetime(current)
     }
 
     // --- [DELIVERY]
 
-    @Test func framesAndGapsKeepTheOrderTheyEnteredIn() async throws {
-        let (device, native, received) = (MultitouchDevice(id: 906), Native(), Recorded<UInt64?>())
-        let (deliveries, copying, release) = (Recorded<MultitouchDevice.Delivery>(), Deferred<Void, Never>(), Deferred<Void, Never>())
-        let subscription = try device.subscribe(makeReceiver: receiver(into: received)) { delivery in
-            deliveries.append(delivery)
-            return native.stream(to: delivery)
-        }
-        let delivery = deliveries.elements[0]
-        let slow = Task.detached {
+    @Test(arguments: [false, true]) func framesAndGapsKeepTheirOrderUnlessCancelledDuringACopy(cancel: Bool) async throws {
+        let (device, native) = (MultitouchDevice(id: cancel ? 909 : 906), Native())
+        let (copying, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let subscription = try native.subscribe(device)
+        let delivery = try #require(native.deliveries.elements.first)
+        let returned = Deferred<Void, Never>()
+        DispatchQueue.global().async {
             delivery.receive { id in
                 copying.resolve()
                 _ = release.wait()
                 return frame(2, of: id)
             }
+            returned.resolve()
+        }
+        defer {
+            release.resolve()
+            _ = await returned.wait()
         }
         try await copying.value()
-        let next = Task.detached { delivery.receive { id in frame(3, of: id) } }
-        expectNoDifference(received.elements, [1])
-        release.resolve()
-        await slow.value
-        await next.value
+        delivery.receive { id in frame(3, of: id) }
         delivery.receive { _ in nil }
+        (cancel ? subscription : nil)?.cancel()
+        expectNoDifference(native.received.elements, [1])
+        release.resolve()
+        try await returned.value()
+        expectNoDifference(native.received.elements, cancel ? [1] : [1, 2, 3, nil])
         delivery.receive { id in frame(5, of: id) }
-        expectNoDifference(received.elements, [1, 2, 3, nil, 5])
+        expectNoDifference(native.received.elements, cancel ? [1] : [1, 2, 3, nil, 5])
         extendLifetime(subscription)
+    }
+
+    @Test func aNestedCallbackWaitsUntilTheReceivingCallbackReturns() throws {
+        let (device, native) = (MultitouchDevice(id: 910), Native())
+        let subscription = try native.subscribe(device) { [received = native.received, deliveries = native.deliveries] sample in
+            (sample?.number == 2 ? deliveries.elements.first : nil)?.receive { id in frame(3, of: id) }
+            received.append(sample?.number)
+        }
+        try #require(native.deliveries.elements.first).receive { id in frame(2, of: id) }
+        expectNoDifference(native.received.elements, [1, 2, 3])
+        subscription.cancel()
+        native.settle()
     }
 
     @Test func aReceiverMayCancelItsOwnStream() throws {
         let (device, native, held) = (MultitouchDevice(id: 907), Native(), Recorded<MultitouchDevice.Subscription>())
-        let deliveries = Recorded<MultitouchDevice.Delivery>()
-        held.append(
-            try device.subscribe(makeReceiver: { { _ in held.elements.forEach { subscription in subscription.cancel() } } }) { delivery in
-                deliveries.append(delivery)
-                return native.stream(to: delivery)
-            })
-        deliveries.elements[0].receive { id in frame(2, of: id) }
+        held.append(try native.subscribe(device) { _ in held.elements.forEach { subscription in subscription.cancel() } })
+        try #require(native.deliveries.elements.first).receive { id in frame(2, of: id) }
         native.settle()
         expectNoDifference(native.log.elements, ["start", "stop", "unregister"])
     }
@@ -181,10 +205,10 @@ private func receiver(into received: Recorded<UInt64?>) -> @Sendable () -> @Send
     // --- [PREVIEWS]
 
     @Test func aPreviewKeepsTheNewestFrameForItsOneReader() async throws {
-        let (device, native, received) = (MultitouchDevice(id: 908), Native(), Recorded<UInt64?>())
+        let (device, native) = (MultitouchDevice(id: 908), Native())
         let frames = try MultitouchDevice.frames(bufferingPolicy: .bufferingNewest(1)) { deliver throws(TrackpadError) in
-            let subscription = try device.subscribe(makeReceiver: receiver(into: received)) { delivery in native.stream(to: delivery) }
-            [2, 3].forEach { number in deliver(frame(number, of: 908)) }
+            let subscription = try native.subscribe(device)
+            [2, 3].forEach { number in deliver(frame(number, of: device.id)) }
             return subscription
         }
         let newest = await frames.first { _ in true }

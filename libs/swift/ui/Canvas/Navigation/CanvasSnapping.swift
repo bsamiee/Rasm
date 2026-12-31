@@ -45,14 +45,14 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
     public let index: SpatialIndex<ID>
     public let viewportTolerance: CGFloat
 
-    public init(index: SpatialIndex<ID>, viewportTolerance: CGFloat = 6) {
+    public init(index: SpatialIndex<ID>, viewportTolerance: CGFloat = CanvasStyle.defaultAlignmentTolerance) {
         self.index = index
-        self.viewportTolerance = viewportTolerance.isFinite && viewportTolerance >= 0 ? viewportTolerance : 6
+        self.viewportTolerance = viewportTolerance.isFinite && viewportTolerance >= 0 ? viewportTolerance : CanvasStyle.defaultAlignmentTolerance
     }
 
-    public func snap(moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = 400) -> CanvasAlignmentSnapResult {
+    public func snap(moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = CanvasStyle.defaultAlignmentSearchMargin) -> CanvasAlignmentSnapResult {
         let worldTolerance = viewportTolerance / viewport.scale
-        let margin = max(searchMargin, worldTolerance * 4)
+        let margin = max(searchMargin.isFinite ? searchMargin : 0, worldTolerance)
         let search = bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 ? bounds.insetBy(dx: -margin, dy: -margin) : nil
         return search.map { searchRect in
             let neighbors = index.entries(intersecting: searchRect).filter { !excluded.contains($0.id) }

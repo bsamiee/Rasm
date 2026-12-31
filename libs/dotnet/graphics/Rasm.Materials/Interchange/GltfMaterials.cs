@@ -171,7 +171,7 @@ internal sealed class GltfAsset {
                    PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, picture.IsMap && !picture.Picture.Wide ? coding.Quality : None))
                        .Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
            from files in IO.lift(() => apart ? Apart(file, Model(images)) : Seq((Name: file, Data: (ReadOnlyMemory<byte>)Model(images).WriteGLB())))
-           from fitted in limit.ForAll(most => UnitsNet.Information.FromBytes(files.Sum(static held => held.Data.Length)) <= most) ? IO.pure(files) : Fitted(file, apart, limit, codings.Tail)
+           from fitted in limit.ForAll(most => UnitsNet.Information.FromBytes(files.Sum(static held => (long)held.Data.Length)) <= most) ? IO.pure(files) : Fitted(file, apart, limit, codings.Tail)
            select fitted;
 
     private static Seq<(string Name, ReadOnlyMemory<byte> Data)> Apart(string file, ModelRoot model) {

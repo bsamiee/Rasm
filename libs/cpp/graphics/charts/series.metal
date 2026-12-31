@@ -58,7 +58,7 @@ struct Band_pixel {
             const float met = metal::mix(first.x, first.y, share);
             return share * area(float2(first.x, met), float2(last.x, met)) + (1.0F - share) * area(float2(met, first.y), float2(met, last.y));
         };
-        return apart.x * apart.y < 0.0F ? crossed() : area(first, last);
+        return metal::min(apart.x, apart.y) < 0.0F && metal::max(apart.x, apart.y) > 0.0F ? crossed() : area(first, last);
     }
 
     auto level(const constant chart_band& band) const thread -> float4 {
@@ -208,7 +208,9 @@ MEANING("Pieces of a band that pass over a place, in the order of their joints, 
             const float2 interval(float_of(held.left), float_of(next));
             return Sweep{counts, next, held.area + (counts.x > counts.y ? (interval.y - interval.x) * covered(pixel, interval, counts, separator, fixed, level) : 0.0F)};
         };
-        return fold(Steps<~0U>(2U * samples), Sweep{uint2(0U), ordered_float(pixel.across.x), 0.0F}, advanced, [&](const Sweep held) { return held.left < right; }).area;
+        const auto pending = [&](const Sweep held) { return held.left < right; };
+        const auto swept = [&](const uint, const Sweep held) { return fold(Steps<~0U>(samples), held, advanced, pending); };
+        return fold(Steps<2U>(), Sweep{uint2(0U), ordered_float(pixel.across.x), 0.0F}, swept, pending).area;
     }
 };
 
@@ -307,7 +309,10 @@ struct Line_anchors {
         const float shift = met != ~0U ? metal::fmod(previous[place(met)].distance - next[place(met)].distance, farthest) : 0.0F;
         metal::simdgroup_barrier(metal::mem_flags::mem_device);
         each_share<Most>(shift != 0.0F ? length : 0U, worker, [&](const uint joint) { distances[joint] += shift; });
-        each_share<chart_anchors_per_line>(shift != 0.0F ? chart_anchors_per_line : 0U, worker, [&](const uint at) { next[at].distance += shift; });
+        each_share<chart_anchors_per_line>(shift != 0.0F ? count() : 0U, worker, [&](const uint at) {
+            device chart_anchor& anchor = next[place(at)];
+            anchor.size > 0.0F ? void(anchor.distance += shift) : void();
+        });
     }
 };
 
@@ -326,12 +331,9 @@ static inline auto position(const chart_frame frame, const chart_sample sample) 
 template <typename Read>
 static inline auto reduced(const uint length, const Read read) -> Bucket_sum {
     constexpr uint capacity = 1U << 19U;
-    constexpr uint chunks = 1U + (~0U - 1U) / capacity;
     const Worker worker = Worker::active();
-    return fold(Steps<chunks>(length / capacity + uint(length % capacity != 0U)), Bucket_sum::none(), [&](const uint chunk, const Bucket_sum held) {
-        const uint first = chunk * capacity;
-        return held.joined(
-            fold_share<capacity>(metal::min(length - first, capacity), worker, Bucket_sum::none(), [&](const uint index, const Bucket_sum sum) { return sum.joined(read(first + index)); }));
+    return fold_chunks<capacity>(length, Bucket_sum::none(), [&](const uint first, const Steps<capacity> rows, const Bucket_sum held) {
+        return held.joined(fold_share<capacity>(rows.count, worker, Bucket_sum::none(), [&](const uint index, const Bucket_sum sum) { return sum.joined(read(first + index)); }));
     }).reduced();
 }
 
@@ -372,9 +374,9 @@ MEANING("First joint and joints of both lines of a band, all 0 where it covers n
     -> uint4 {
     const bool fixed = band.lower == chart_series_none;
     const auto extent = [&](const uint line) { return uint2(paths[line].first_joint, paths[line].joint_count); };
-    const uint2 upper = extent(band.upper);
-    const uint2 lower = fixed ? uint2(0U) : extent(band.lower);
-    return band.lower != band.upper && upper.y > 1U && (fixed || lower.y > 1U) ? uint4(upper, lower) : uint4(0U);
+    const uint2 upper = band.lower != band.upper ? extent(band.upper) : uint2(0U);
+    const uint2 lower = fixed || upper.y < 2U ? uint2(0U) : extent(band.lower);
+    return upper.y > 1U && (fixed || lower.y > 1U) ? uint4(upper, lower) : uint4(0U);
 }
 
 template <typename Coverage>
@@ -396,7 +398,7 @@ static inline auto band_ink(const Band_vertex input, const device field_knot* co
         const float turn = math_tau / metal::abs(frame.sweep);
         return (width.x < 0.0F ? clipped(width + turn) : 0.0F) + (width.y > 1.0F ? clipped(width - turn) : 0.0F);
     };
-    const bool seen = input.paths.y > 0U && metal::all(span > 0.0F) && height.x < height.y;
+    const bool seen = metal::all(span > 0.0F) && height.x < height.y;
     const float area = seen ? metal::saturate((clipped(width) + (frame.layout == chart_layout_round ? wrapped() : 0.0F)) / span.x * ((height.y - height.x) / span.y)) : 0.0F;
     const auto drawn = [&] {
         const Value_colors colors = channel_colors(settings.color, knots);
@@ -428,7 +430,7 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
             fixed || a.z <= b.z ? upper.after(held.upper, frame, pixel.across) : held.upper, !fixed && b.z <= a.z ? lower.after(held.lower, frame, pixel.across) : held.lower, held.area + area
         };
     };
-    return fold(Steps<~0U>(upper.count + lower.count), start, merged, [](const Sweep held) { return held.upper.active() && held.lower.active(); }).area;
+    return fold(Steps<~0U>(paths.y + paths.w), start, merged, [](const Sweep held) { return held.upper.active() && held.lower.active(); }).area;
 }
 
 }
@@ -483,10 +485,10 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
     const device uint* const offsets [[buffer(5)]],
     const constant chart_buckets& plan [[buffer(6)]],
     const constant chart_frame& frame [[buffer(7)]],
-    const constant uint& lines [[buffer(8)]]) {
+    const constant uint2& lines [[buffer(8)]]) {
 #pragma METAL fp math_mode(safe)
     const uint slot = grid_index().x;
-    const uint line = graphics::charts::line_at(offsets, lines, slot);
+    const uint line = graphics::charts::line_at(offsets, lines.x, slot);
     const uint row = slot - offsets[line];
     const auto read = [&](const uint at) {
         const chart_sample sample = graphics::charts::sample_at(series[line], at);
@@ -494,11 +496,14 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
     };
     const chart_sample sample = read(row);
     const float bin = metal::floor(shading_value_scale_coordinate(frame.across, sample.across) / plan.size) - plan.first;
-    const bool drawn = metal::isfinite(sample.up);
     samples[slot] = sample;
-    keys[slot] = uint2(bin >= 0.0F && bin < float(plan.count) ? line * plan.count + uint(bin) : lines * plan.count, slot);
-    points[slot] = uint(drawn);
-    starts[slot] = uint(drawn && (row == 0U || !metal::isfinite(read(row - 1U).up)));
+    keys[slot] = uint2(bin >= 0.0F && bin < float(plan.count) ? line * plan.count + uint(bin) : lines.x * plan.count, slot);
+    const auto mark = [&] {
+        const bool drawn = metal::isfinite(sample.up);
+        points[slot] = uint(drawn);
+        starts[slot] = uint(drawn && (row == 0U || !metal::isfinite(read(row - 1U).up)));
+    };
+    lines.y != 0U ? mark() : void();
 }
 
 [[kernel]] void chart_series_summaries(device chart_bucket* const buckets [[buffer(0)]],
@@ -554,7 +559,8 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
         const bool here = held(index);
         const bool joined = here && index > 0U && held(index - 1U);
         const bool same = joined && own.sample(index).row == own.sample(index - 1U).row;
-        return float4(joined && !same ? metal::distance(point(index), point(index - 1U)) : 0.0F, float(here && !same), float(here && !joined), float(here && !held(index + 1U)));
+        const float way = joined && !same ? Path_length::distance(float3(point(index), 0.0F), float3(point(index - 1U), 0.0F)) : 0.0F;
+        return float4(way, float(here && !same), float(here && !joined), float(here && !held(index + 1U)));
     };
     phases.clear(worker);
     const float4 total = simd_scan<most>(length, marked, [&](const uint index, const float4 through, const float4 own_marks) {
@@ -616,7 +622,7 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
         const bool last = slot + 1U == limit || points[slot + 2U] == points[slot + 1U];
         const uint key = metal::min(keys[slot].x, count * plan.count - 1U);
         const packed_float4 values = key == keys[slot].x ? graphics::charts::readings(sample, buckets[key]) : packed_float4(sample.across, sample.up, float(sample.row), 0.0F);
-        const float way = first ? 0.0F : metal::distance(point, graphics::charts::position(frame, samples[slot - 1U]));
+        const float way = first ? 0.0F : Path_length::distance(float3(point, 0.0F), float3(graphics::charts::position(frame, samples[slot - 1U]), 0.0F));
         device vector_ribbon& run = runs[base / 2U + (starts[slot + 1U] - starts[base]) - 1U];
         joints[base + joint] = {packed_float3(point, 0.0F), last ? -1.0F : 1.0F, values};
         steps[base + joint] = Path_length{way, joint == 0U}.stored();
@@ -690,7 +696,7 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
     device Band_slot* const slots [[buffer(0)]], device uint* const counts [[buffer(1)]], const device uint2* const numbers [[buffer(2)]], const constant metal::packed_uint3& level [[buffer(3)]]) {
     const uint word = grid_index().x;
     const uint base = word * chart_word_bits;
-    const uint2 flags = fold(Steps<chart_word_bits>(level.x - base), uint2(0U), [&](const uint lane, const uint2 held) {
+    const uint2 flags = fold(Steps<chart_word_bits>(metal::min(level.x - base, chart_word_bits)), uint2(0U), [&](const uint lane, const uint2 held) {
         return held | metal::select(uint2(0U), uint2(1U << lane), (numbers[base + lane] & (chart_word_bits << level.z)) != 0U);
     });
     reinterpret_cast<device Band_level*>(slots + level.x)[size_t(level.z) * level.y + word].flags = flags;
@@ -720,7 +726,7 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
 
 [[kernel]] void chart_band_masks(device Band_slot* const slots [[buffer(0)]], const device uint2* const numbers [[buffer(1)]], const constant uint& samples [[buffer(2)]]) {
     const uint base = grid_index().x * chart_word_bits;
-    fold(Steps<chart_word_bits>(samples - base), uint2(0U), [&](const uint lane, const uint2 held) {
+    fold(Steps<chart_word_bits>(metal::min(samples - base, chart_word_bits)), uint2(0U), [&](const uint lane, const uint2 held) {
         return slots[base + lane].begun = held | (uint2(1U) << (numbers[base + lane] % chart_word_bits));
     });
 }
@@ -728,9 +734,13 @@ static inline auto ordered_band(const Band_pixel pixel, const constant chart_ban
 // --- [BANDS]
 
 [[vertex]] auto chart_band_vertex(const device vector_ribbon_path* const paths [[buffer(0)]], const constant chart_band& settings [[buffer(2)]], const uint corner [[vertex_id]]) -> Band_vertex {
-    const chart_frame frame = settings.frame;
-    const float2 at = graphics::charts::sector_bounds(chart_sector_over(frame, {packed_float2(0.0F), packed_float2(1.0F)}, chart_edge{}), quad_corner(corner), 0.0F);
-    return {graphics::charts::Page(settings.page).at(at), at, graphics::charts::band_paths(paths, settings)};
+    const uint4 span = graphics::charts::band_paths(paths, settings);
+    const auto placed = [&] {
+        const chart_frame frame = settings.frame;
+        const float2 at = graphics::charts::sector_bounds(chart_sector_over(frame, {packed_float2(0.0F), packed_float2(1.0F)}, chart_edge{}), quad_corner(corner), 0.0F);
+        return Band_vertex{graphics::charts::Page(settings.page).at(at), at, span};
+    };
+    return span.y > 0U ? placed() : Band_vertex{float4(2.0F, 2.0F, 0.0F, 1.0F), float2(0.0F), span};
 }
 
 [[fragment]] auto chart_band_fragment(

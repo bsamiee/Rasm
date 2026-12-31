@@ -229,14 +229,16 @@ struct TaggedCodingTests {
         case .keyNotFound(let key, _): expectNoDifference(key.stringValue, "_tag")
         default: Issue.record("Expected a missing key, found \(String(describing: failure))")
         }
-        let date = Date(timeIntervalSinceReferenceDate: 0)
-        let positions: [(ReservedPosition, String)] = [
-            (.scalar(7, _0: 1), #"{"_tag":"scalar","_0":1}"#), (.list([7], _0: [1]), #"{"_tag":"list","_0":[1]}"#), (.date(date, _0: date), #"{"_tag":"date","_0":0}"#)
-        ]
-        positions.forEach { value, source in
-            #expect(throws: EncodingError.self) { try json(value) }
-            #expect(throws: DecodingError.self) { try decoded(ReservedPosition.self, source) }
-        }
+    }
+
+    @Test(
+        arguments: [
+            (.scalar(7, _0: 1), #"{"_tag":"scalar","_0":1}"#), (.list([7], _0: [1]), #"{"_tag":"list","_0":[1]}"#),
+            (.date(Date(timeIntervalSinceReferenceDate: 0), _0: Date(timeIntervalSinceReferenceDate: 0)), #"{"_tag":"date","_0":0}"#)
+        ] as [(ReservedPosition, String)]) private func refusesExplicitKeysCollidingWithPositions(value: ReservedPosition, source: String)
+    {
+        #expect(throws: EncodingError.self) { try json(value) }
+        #expect(throws: DecodingError.self) { try decoded(ReservedPosition.self, source) }
     }
 
     @Test func refusesAnUnknownTag() {

@@ -89,8 +89,7 @@ static_assert(__builtin_offsetof(imaging_padding, first) == 20U && __builtin_off
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that carry planes past the edges of their charts, so a filter or a mip level across an edge reads no gap") size_t imaging_padding_plan(
-    const imaging_padding* _Nonnull padding, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that carry planes past the edges of their charts, so a filter or a mip level across an edge reads no gap") size_t imaging_padding_plan(const imaging_padding* _Nonnull padding, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

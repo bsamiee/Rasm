@@ -1,4 +1,5 @@
 public import AppKit
+private import Combine
 public import CoreGraphics
 internal import Desktop
 public import Foundation
@@ -31,7 +32,10 @@ public import SwiftUI
 
         fileprivate var followsPressure: Bool { stage > 1 || pressureBehavior != nil }
 
-        func delay(hasStages: Bool) -> TimeInterval? { hasStages || stage <= 1 ? duration : pressureFallback.map { max($0, duration) } }
+        func delay(hasStages: Bool) -> TimeInterval? {
+            let fallback = hasStages || stage <= 1 ? 0 : pressureFallback?.nonnegativeFinite
+            return duration.nonnegativeFinite.flatMap { minimum in fallback.map { max(minimum, $0) } }
+        }
     }
 
     public let start: CGPoint
@@ -64,7 +68,7 @@ public import SwiftUI
                 case .window, .visibility, .display: _ = cancel(.windowInvalidated)
                 }
             })
-        escape = cancelsOnEscape ? EventMonitor.escape(in: window, since: timestamp, for: .contact) { cancel(.escapeKey) } : nil
+        escape = cancelsOnEscape ? EventMonitor.escape(in: window, since: timestamp, for: .contact) { _ in cancel(.escapeKey) } : nil
     }
 }
 
@@ -90,7 +94,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         weak var window: NSWindow?
         weak var scrolled: NSView?
         var interruption: ContactInterruption?
-        var proximity: EventMonitor?
+        var proximity: AnyCancellable?
         var movement: UncoalescedMovement?
         var hold: Task<Void, Never>?
         var edgeScroll: FramePacer?
@@ -108,7 +112,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
             (window, number, clickCount) = (event.window, event.mouseNumber, event.clickCount)
         }
 
-        func owns(_ next: MouseButton, in event: NSEvent) -> Bool { next == button && event.continues(number) }
+        func owns(_ next: MouseButton, in event: NSEvent) -> Bool { next == button && event.timestamp >= latest.timestamp && event.continues(number) }
 
         func travel(to reading: Reading) -> CGFloat { hypot(reading.place.x - start.place.x, reading.place.y - start.place.y) }
     }
@@ -229,6 +233,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     }
 
     func cancel() {
+        let ending = press
         let next: State? =
             switch state {
             case .began, .changed: .cancelled
@@ -236,13 +241,13 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
             default: nil
             }
         enter(next)
-        finish(nil, of: press)
+        finish(nil, of: ending)
     }
 
     // --- [RECOGNITION]
 
     private func read(_ event: NSEvent) -> Reading? {
-        let pen = Contact.Pen(event)
+        let pen = Contact.Pen(event, on: tablet)
         let sensesPressure = pen != nil || (press?.hasStages ?? event.associatedEventsMask.contains(.pressure))
         let place: CGPoint? =
             event.type == .tabletPoint ? event.cgEvent.flatMap { point in unsafe view?.window?.convertPoint(fromScreen: point.unflippedLocation) } ?? press?.latest.place : event.locationInWindow
@@ -257,7 +262,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     private func receive(_ event: NSEvent) {
         switch (MouseButton.Change(event), press) {
         case (.button(let button, .down)?, nil) where state == .possible && rule.buttons.contains(button): begin(event, with: button)
-        case (.button(let button, let phase)?, let press?) where press.owns(button, in: event) && event.window === press.window: follow(event, on: phase)
+        case (.button(let button, let phase)?, let press?) where press.owns(button, in: event) && event.window === press.window: read(event).map { advance($0, on: phase, event: event) }
         case (.button(let button, .up)?, let press?) where press.owns(button, in: event): cancel()
         case (.cancelled?, _): cancel()
         default: ()
@@ -267,25 +272,17 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     private func begin(_ event: NSEvent, with button: MouseButton) {
         let reading = read(event).flatMap { reading in reading.pen.map { rule.tools.contains($0.tool?.deviceType ?? .unknown) } == false || event.window?.isBlockedByModalInput != false ? nil : reading
         }
-        press = reading.map { Press(event, $0, button: button, rule: rule) }
+        let press = reading.map { Press(event, $0, button: button, rule: rule) }
+        self.press = press
         press?.scrolled = drag?.scrollsAtEdges == true ? event.hitView : nil
         press?.movement = rule.coalescesMovement ? nil : UncoalescedMovement.acquire()
-        press?.interruption = event.window.map { window in
-            ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: rule.isCancelledByEscape) { [weak self] _ in
-                let isHeld = self?.press != nil
-                self?.cancel()
-                return isHeld
-            }
+        let interrupt = { @MainActor [weak self, weak press] in
+            let owner = press != nil && self?.press === press ? self : nil
+            owner?.cancel()
+            return owner != nil
         }
-        press?.proximity = reading?.pen.map { pen in
-            EventMonitor.local(matching: .tabletProximity) { [weak self] event in
-                switch event.deviceID {
-                case pen.device where !event.isEnteringProximity: self?.cancel()
-                default: ()
-                }
-                return event
-            }
-        }
+        press?.interruption = event.window.map { window in ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: rule.isCancelledByEscape) { _ in interrupt() } }
+        press?.proximity = reading?.pen.flatMap { pen in tablet?.onExit(of: pen.device) { _ = interrupt() } }
         press?.hold = press.flatMap(wake)
         reading.map { advance($0, on: .down, event: event) }
     }
@@ -309,12 +306,6 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         advance(reading, on: .dragged)
     }
 
-    private func follow(_ event: NSEvent, on phase: MouseButton.Phase) {
-        press?.event = event
-        read(event).map { advance($0, on: phase, event: event) }
-        press.map(scroll)
-    }
-
     private func advance(_ candidate: Reading, on phase: MouseButton.Phase, event: NSEvent? = nil) {
         switch press {
         case let press? where candidate.pen?.device == press.start.pen?.device && candidate.timestamp >= press.latest.timestamp:
@@ -324,11 +315,21 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
             let isMet = reading.timestamp >= press.deadline && reading.stage >= rule.stage && travel >= drag?.minimumDistance ?? 0
             let isStrayed = state == .possible && travel > press.maximumTravel
             let next = isStrayed ? .failed : state.following(phase, isMet: isMet)
-            press.latest = candidate
-            press.unreported += next == .began || next == .changed || next == .ended ? [(reading, event)] : []
+            event.map { _ in press.latest = candidate }
+            switch next {
+            case .began, .changed, .ended: press.unreported.append((reading, event))
+            default: ()
+            }
+            next.map { _ in press.hold.take()?.cancel() }
             let isAdmitted = next != .ended || state != .possible || enter(.began)
             enter(isAdmitted && self.press === press ? next : nil)
             finish(nil, of: state == .failed || state == .cancelled ? press : nil)
+            switch event {
+            case let event? where self.press === press && phase == .dragged && event.type != .tabletPoint && event.type != .pressure:
+                press.event = event
+                scroll(press)
+            default: ()
+            }
         default: ()
         }
     }
@@ -346,10 +347,11 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     }
 
     private func edgePacer(for press: Press) -> FramePacer {
-        let pacer = FramePacer { [weak self, weak press] _ in
-            press.map { self?.scroll($0) }
-            switch press {
-            case let press? where press.edgeScroll != nil: self?.repeatReading(of: press, at: ProcessInfo.processInfo.systemUptime)
+        let pacer = FramePacer { [weak self, weak press] tick in
+            let current = self?.press === press ? press : nil
+            current.map { self?.scroll($0) }
+            switch current {
+            case let press? where press.edgeScroll != nil: self?.repeatReading(of: press, at: tick.timestamp)
             default: ()
             }
         }
@@ -384,6 +386,9 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         let retired = ending != nil && ending === press ? press.take() : nil
         retired?.hold?.cancel()
         retired?.edgeScroll?.stop()
+        retired?.interruption = nil
+        retired?.proximity = nil
+        retired?.movement = nil
         let report = retired?.isReported == true ? ended : nil
         report?(contact)
     }
@@ -453,9 +458,9 @@ private struct ContactGesture<Space: CoordinateSpaceProtocol>: NSGestureRecogniz
         recognizer.shouldBegin = contact.shouldBegin
         recognizer.changed = contact.changed
         recognizer.ended = contact.ended
-        recognizer.locate = { (converter.location(in: contact.space), converter.localLocation) }
+        recognizer.locate = { [space = contact.space] in (converter.location(in: space), converter.localLocation) }
         recognizer.alignmentFeedback = alignmentFeedback
-        recognizer.tablet = isAllowed && !contact.rule.tools.isEmpty ? .observing() : nil
+        recognizer.tablet = isAllowed && !contact.rule.tools.isEmpty ? recognizer.tablet ?? .observing() : nil
         recognizer.isEnabled = isAllowed
     }
 
@@ -475,7 +480,34 @@ private final class ClickRecognizer: NSClickGestureRecognizer, NSGestureRecogniz
 
     override func mouseDragged(with event: NSEvent) {
         super.mouseDragged(with: event)
-        press = press.flatMap { press in hypot(event.locationInWindow.x - press.place.x, event.locationInWindow.y - press.place.y) > Contact.Rule.hold.allowableMovement ?? 0 ? nil : press }
+        moved(event)
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        super.rightMouseDragged(with: event)
+        moved(event)
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        super.otherMouseDragged(with: event)
+        moved(event)
+    }
+
+    override func mouseCancelled(with event: NSEvent) {
+        press = nil
+        super.mouseCancelled(with: event)
+    }
+
+    override func reset() {
+        press = nil
+        super.reset()
+    }
+
+    private func moved(_ event: NSEvent) {
+        press = press.flatMap { press in
+            let travel = hypot(event.locationInWindow.x - press.place.x, event.locationInWindow.y - press.place.y)
+            return travel > Contact.Rule.hold.allowableMovement ?? 0 ? nil : press
+        }
     }
 }
 

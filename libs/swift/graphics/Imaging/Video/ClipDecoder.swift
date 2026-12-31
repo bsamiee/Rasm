@@ -44,8 +44,6 @@ public actor ClipDecoder {
         let eye: ImageFrame.Eye?
     }
 
-    private static let mostRuns = 4
-
     public nonisolated let url: URL
     public nonisolated let width: Int
     public nonisolated let height: Int
@@ -68,9 +66,12 @@ public actor ClipDecoder {
     private let size: CGSize
     private let turn: CGAffineTransform
     private let longestSide: Int?
+    private let mostRuns: Int
+    private let windowBytes: Int
     private let room: Int
     private var runs: [ClipRun] = []
-    private var earlier: Task<Void, Never>?
+    private var earlier: (run: ClipRun, task: Task<Void, Never>)?
+    private var retiring: Deferred<Void, RenderingError>?
 
     public init(_ url: URL, longestSide: Int? = nil, using queue: ImagingQueue, within memory: PixelBudget = .memory) async throws(RenderingError) {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -78,7 +79,8 @@ public actor ClipDecoder {
         let track = try await RenderingError.bridging(as: opening) { try await RenderingError.require(asset.shownVideoTrack(), or: .unreadable(url, as: "a clip")) }
         let (range, natural, turn, descriptions) = try await RenderingError.bridging(as: opening) { try await track.load(.timeRange, .naturalSize, .preferredTransform, .formatDescriptions) }
         let frames = try await RenderingError.bridging(as: opening) { try await Self.frames(of: track, in: asset, within: range) }
-        let timeline = ImageTimeline.frames(at: frames.compactMap(\.stamp.duration), until: range.end.duration ?? .zero)
+        let times = try frames.map { frame throws(RenderingError) in try RenderingError.require(frame.stamp.duration, or: .unreadable(url, as: "a clip")) }
+        let timeline = ImageTimeline.frames(at: times, until: try RenderingError.require(range.end.duration, or: .unreadable(url, as: "a clip")))
         try timeline.requireFrames()
         let description = descriptions.first
         let size = description?.presentationDimensions() ?? natural
@@ -88,21 +90,26 @@ public actor ClipDecoder {
         let visible = CGRect(origin: .zero, size: size).applying(turn).size
         let (width, height) = try visible.fittedPixels(longestSide: longestSide ?? .max)
         let picture = try memory.admit(width: width, height: height, bytesPerPixel: queue.colorContract.workingLayout.bytesPerPixel)
-        let (encoding, headroom) = description?.clipFormat ?? (ClipEncoding(), 1)
+        let layers = try description?.eyes ?? [:]
+        let (encoding, headroom) = description?.clipFormat(hasLayers: !layers.isEmpty) ?? (ClipEncoding(), 1)
+        try RenderingError.require(encoding.stereo == nil || !layers.isEmpty, .malformed, stating: "A stereo clip needs a layer for each eye")
         let decoded = description.map { format in encoding.decodedBytes(at: format.dimensions) } ?? picture
         (self.url, self.asset, self.track, self.size, self.turn, self.longestSide, self.queue, self.memory) = (url, asset, track, size, turn, longestSide, queue, memory)
         (self.width, self.height, self.timeline, self.encoding, self.headroom) = (width, height, timeline, encoding, headroom)
         isReduced = longestSide.map { side in CGFloat(side) < max(visible.width, visible.height) } ?? false
         aperture = clean.applying(CGAffineTransform(scaleX: 1 / coded.width, y: 1 / coded.height))
-        layers = description?.eyes ?? [:]
+        self.layers = layers
         stamps = frames.map(\.stamp)
         starts = frames.indices.filter { index in index == 0 || frames[index].isWhole }
-        room = min(max(memory.bytes / 8 / max(1, decoded), 1), 120)
-        looks = RasterCache(.init(bytes: memory.bytes / 8)) { picture in picture.texture.residentByteCount }
+        let available = memory.bytes - picture
+        mostRuns = min(queue.ring.depth.rawValue + 1, max(1, available / max(1, decoded)))
+        windowBytes = available / (mostRuns + 1)
+        room = min(timeline.count, max(1, windowBytes / max(1, decoded)))
+        looks = RasterCache(.init(bytes: available - mostRuns * windowBytes)) { picture in picture.texture.residentByteCount }
         observeSystemPressure()
     }
 
-    deinit { earlier?.cancel() }
+    deinit { earlier?.task.cancel() }
 
     // --- [FRAMES]
 
@@ -132,27 +139,32 @@ public actor ClipDecoder {
         func still(_ index: Int, as reading: ClipEdit.Reading) async throws(RenderingError) -> ImageTexture {
             try await self.look(Look(index: index, reading: reading, eye: look.eye), backward: backward)
         }
-        func drawing(_ bytesPerPixel: Int, over inputs: Int, _ draw: () async throws(RenderingError) -> ImageTexture) async throws(RenderingError) -> ImageTexture {
-            try memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel + inputs * working)
-            return try await memory.holding(memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel), draw)
+        func held(_ first: ImageTexture, _ second: ImageTexture) -> Int128 {
+            Int128(first.texture.residentByteCount) + (first.texture === second.texture ? 0 : Int128(second.texture.residentByteCount))
+        }
+        func drawing(_ bytesPerPixel: Int, over inputs: Int128, _ draw: () async throws(RenderingError) -> ImageTexture) async throws(RenderingError) -> ImageTexture {
+            let output = try memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel)
+            let grant = try await memory.reserve(Int128(output) + inputs)
+            defer { extendLifetime(grant) }
+            return try await draw()
         }
         switch look.step {
         case .still:
             let sample = try await pending.value(for: look.index) { [self] () async throws(RenderingError) in try await read(look.index, backward: backward) }
-            return try await drawing(working, over: 0) { () async throws(RenderingError) in try await drawn(sample, as: look.reading, eye: look.eye) }
+            return try await drawing(working, over: Int128(sample.bytes)) { () async throws(RenderingError) in try await drawn(sample, as: look.reading, eye: look.eye) }
         case .between(let share, let flow):
             let (first, second) = (try await still(look.index, as: look.reading), try await still(look.index + 1, as: look.reading))
             let unmoved = shading_motion_field(across: .zero, down: .zero, span: 1, moment: 0, confident: 0, fit: .stretched)
             let seconds = Float((timeline.time(of: look.index + 1) - timeline.time(of: look.index)) / .seconds(1))
             let between = imaging_frame_between(at: share, of: seconds, flow: flow ?? .footage, forward: flow == nil ? unmoved : shading_motion_field())
-            return try await drawing(working, over: 2) { () async throws(RenderingError) in
+            return try await drawing(working, over: held(first, second)) { () async throws(RenderingError) in
                 let texture = try queue.makeTexture(width: width, height: height)
                 _ = try await between.plan(between: first.texture, and: second.texture, forward: flow == nil ? first.texture : nil, into: texture).run(label: "Imaging.Clip", on: queue.ring)
                 return ImageTexture(texture, colorSpace: first.colorSpace, orientation: first.orientation, alpha: first.alpha)
             }
         case .flowing(let before, let flow):
             let (first, second) = (try await still(before, as: .light), try await still(look.index, as: .light))
-            return try await drawing(BitmapLayout.rgba32Float.bytesPerPixel, over: 2) { () async throws(RenderingError) in
+            return try await drawing(BitmapLayout.rgba32Float.bytesPerPixel, over: held(first, second)) { () async throws(RenderingError) in
                 let texture = try queue.makeTexture(width: width, height: height, pixelFormat: BitmapLayout.rgba32Float.metalFormat)
                 _ = try await flow.plan(from: first.texture, to: second.texture, forward: texture).run(label: "Imaging.Clip", on: queue.ring)
                 return ImageTexture(texture, colorSpace: nil, orientation: .downMirrored, alpha: .opaque)
@@ -184,20 +196,28 @@ public actor ClipDecoder {
     // --- [READING]
 
     private func read(_ index: Int, backward: Bool) async throws(RenderingError) -> ClipSample {
+        try RenderingError.checkCancellation()
         let run = try await run(to: index, backward: backward)
+        let promoted = earlier?.run === run
+        let obsolete = backward || promoted ? nil : earlier
+        earlier = promoted || !backward ? nil : earlier
+        obsolete?.task.cancel()
         let sample = try await run.sample(index, keeping: backward ? room : min(room, 2))
-        readEarlier(than: run, backward: backward)
-        return switch sample {
-        case let sample?: sample
-        case nil: try await read(index, backward: backward)
+        try RenderingError.checkCancellation()
+        switch sample {
+        case let sample?:
+            readEarlier(than: run, backward: backward)
+            return sample
+        case nil: return try await read(index, backward: backward)
         }
     }
 
     private func start(of index: Int) -> Int { starts[max(0, starts.partitioningIndex { start in start > index } - 1)] }
 
     private func run(to index: Int, backward: Bool) async throws(RenderingError) -> ClipRun {
+        try RenderingError.checkCancellation()
         let found = runs.last { run in run.serves(index, from: start(of: index)) }
-        switch (found, runs.count < Self.mostRuns) {
+        switch (found, runs.count < mostRuns) {
         case (let run?, _):
             runs = runs.filter { other in other !== run } + [run]
             return run
@@ -206,23 +226,35 @@ public actor ClipDecoder {
             runs.append(run)
             return run
         case (nil, false):
-            let oldest = runs.first { run in !run.isLive } ?? runs.first { run in !run.isBusy } ?? runs[0]
-            try await oldest.retire()
-            runs.removeAll { run in run === oldest }
+            switch retiring {
+            case let pending?: try await pending.value()
+            case nil:
+                let pending = Deferred<Void, RenderingError>()
+                retiring = pending
+                defer {
+                    retiring = nil
+                    pending.resolve()
+                }
+                let oldest = runs.first { run in !run.isLive } ?? runs.first { run in !run.isBusy } ?? runs[0]
+                let displaced = earlier?.run === oldest ? earlier.take() : nil
+                displaced?.task.cancel()
+                try await oldest.retire()
+                runs.removeAll { run in run === oldest }
+            }
             return try await run(to: index, backward: backward)
         }
     }
 
     private func readEarlier(than run: ClipRun, backward: Bool) {
         let last = (run.first ?? 0) - 1
-        let isAsked = backward && last >= 0 && !runs.contains { other in other.serves(last, from: start(of: last)) }
-        let idle = runs.first { other in other !== run && !other.isBusy }
-        let kept = runs.count < Self.mostRuns ? runs : runs.filter { other in other !== idle }
-        let ahead = try? isAsked && kept.count < Self.mostRuns ? opened(at: max(last - room + 1, start(of: last))) : nil
-        let replaced = backward && ahead == nil ? nil : earlier
-        runs = ahead.map { ahead in kept + [ahead] } ?? runs
-        earlier = ahead.map { [room] ahead in Task { _ = await Result { () async throws(RenderingError) in try await ahead.sample(last, keeping: room) } } } ?? (backward ? earlier : nil)
-        replaced?.cancel()
+        let isAsked = backward && last >= 0 && retiring == nil && runs.count < mostRuns && !runs.contains { other in other.serves(last, from: start(of: last)) }
+        switch try? isAsked ? opened(at: max(last - room + 1, start(of: last))) : nil {
+        case let ahead?:
+            earlier?.task.cancel()
+            runs.append(ahead)
+            earlier = (ahead, Task { [room] in _ = try? await ahead.sample(last, keeping: room) })
+        case nil: ()
+        }
     }
 
     private func opened(at index: Int) throws(RenderingError) -> ClipRun {
@@ -231,22 +263,27 @@ public actor ClipDecoder {
         settings[AVVideoDecompressionPropertiesKey] = encoding.stereo.map { _ in [kVTDecompressionPropertyKey_RequestedMVHEVCVideoLayerIDs as String: asked] }
         let range = CMTimeRange(start: stamps[index], duration: .positiveInfinity)
         let samples = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a clip") }, { try AVAssetReaderTrackOutput(track: track, outputSettings: settings).samples(of: asset, in: range) })
-        return ClipRun(samples, of: url, from: index, among: stamps, layers: layers)
+        return ClipRun(samples, of: url, from: index, among: stamps, layers: layers, within: windowBytes)
     }
 
     private static func frames(of track: AVAssetTrack, in asset: AVURLAsset, within range: CMTimeRange) async throws(any Error) -> [(stamp: CMTime, isWhole: Bool)] {
         let references = try AVAssetReaderSampleReferenceOutput(track: track).samples(of: asset)
         var frames: [(stamp: CMTime, isWhole: Bool)] = []
-        while let buffer = try await references.next() { frames.append(contentsOf: buffer.sampleProperties.map { sample in (sample.timing.presentationTimeStamp, !sample.attachments.isNotSync) }) }
+        while let buffer = try await references.next() {
+            try RenderingError.checkCancellation()
+            frames.append(contentsOf: buffer.sampleProperties.map { sample in (sample.timing.presentationTimeStamp, !sample.attachments.isNotSync) })
+        }
         let shown = frames.filter { frame in frame.stamp.isNumeric && range.containsTime(frame.stamp) }.sorted { left, right in left.stamp < right.stamp }
         return shown.chunked { left, right in left.stamp == right.stamp }.map { same in (same[same.startIndex].stamp, same.contains(where: \.isWhole)) }
     }
 }
 
 extension ClipDecoder: MemoryPressureResponder {
-    public func applyMemoryPressure(_: MemoryPressure) {
-        earlier.take()?.cancel()
+    public func applyMemoryPressure(_ level: MemoryPressure) {
+        earlier.take()?.task.cancel()
         runs.removeAll { run in !run.isBusy }
+        let released = level == .critical ? shown.withLock { shown in exchange(&shown, with: [:]) } : [:]
+        extendLifetime(released)
     }
 }
 
@@ -258,27 +295,31 @@ extension ClipDecoder: Hashable {
 private struct ClipSample: Sendable {
     let index: Int
     let views: [ImageFrame.Eye?: CVReadOnlyPixelBuffer]
+
+    var bytes: Int { Int(clamping: views.values.reduce(Int128.zero) { total, view in total + view.planeProperties.byteCount }) }
 }
 
 private final class ClipRun: Sendable {
     private struct State: Sendable {
         var reached: Int
         var held: Deque<ClipSample> = []
+        var bytes: Int128 = 0
         var isBusy = false
         var isLive = true
-    }
 
-    private static let opening = 8
+        mutating func trim(to room: Int, within limit: Int, keeping minimum: Int = 0) { while held.count > minimum, held.count > room || bytes > limit { bytes -= Int128(held.removeFirst().bytes) } }
+    }
 
     private let samples: ClipSamples
     private let url: URL
     private let stamps: [CMTime]
     private let layers: [Int64: ImageFrame.Eye]
+    private let limit: Int
     private let turn = AsyncLock<Never>()
     private let state: Mutex<State>
 
-    init(_ samples: ClipSamples, of url: URL, from index: Int, among stamps: [CMTime], layers: [Int64: ImageFrame.Eye]) {
-        (self.samples, self.url, self.stamps, self.layers) = (samples, url, stamps, layers)
+    init(_ samples: ClipSamples, of url: URL, from index: Int, among stamps: [CMTime], layers: [Int64: ImageFrame.Eye], within limit: Int) {
+        (self.samples, self.url, self.stamps, self.layers, self.limit) = (samples, url, stamps, layers, limit)
         state = Mutex(State(reached: index - 1))
     }
 
@@ -287,7 +328,7 @@ private final class ClipRun: Sendable {
     var isLive: Bool { state.withLock(\.isLive) }
 
     func serves(_ index: Int, from start: Int) -> Bool {
-        state.withLock { state in state.isLive && (state.held.contains { sample in sample.index == index } || state.reached < index && start <= state.reached + Self.opening) }
+        state.withLock { state in state.isLive && (state.held.contains { sample in sample.index == index } || state.reached < index && start <= state.reached + 1) }
     }
 
     func sample(_ index: Int, keeping room: Int) async throws(RenderingError) -> ClipSample? {
@@ -296,7 +337,12 @@ private final class ClipRun: Sendable {
                 state.isBusy = true
                 return state.reached < index
             }
-            defer { state.withLock { state in state.isBusy = false } }
+            defer {
+                state.withLock { state in
+                    state.isBusy = false
+                    state.trim(to: room, within: limit)
+                }
+            }
             while state.withLock({ state in state.isLive && state.reached < index }) { try await advance(keeping: room) }
             let (found, isLive) = state.withLock { state in (state.held.first { sample in sample.index == index }, state.isLive) }
             try RenderingError.require(found != nil || !isLive || !isAhead, .unreadable(url, as: "a clip"))
@@ -305,7 +351,7 @@ private final class ClipRun: Sendable {
     }
 
     func retire() async throws(RenderingError) {
-        state.withLock { state in (state.isLive, state.held) = (false, []) }
+        state.withLock { state in (state.isLive, state.held, state.bytes) = (false, [], 0) }
         await samples.cancel()
         try await turn.withLock { () async throws(RenderingError) in () }
     }
@@ -324,11 +370,14 @@ private final class ClipRun: Sendable {
     private func keep(_ buffer: CMReadySampleBuffer<CMSampleBuffer.DynamicContent>, within room: Int) throws(RenderingError) {
         let stamp = buffer.presentationTimeStamp
         let place = stamps.partitioningIndex { other in other >= stamp }
-        let views = try place < stamps.count && stamps[place] == stamp ? buffer.views(by: layers) : [:]
+        let views = try place < stamps.count && stamps[place] == stamp && state.withLock({ state in state.isLive && place > state.reached }) ? buffer.views(by: layers) : [:]
+        let sample = ClipSample(index: place, views: views)
+        let bytes = Int128(sample.bytes)
         state.withLock { state in
-            let isNext = state.isLive && place > state.reached && !views.isEmpty
-            state.held.append(contentsOf: isNext ? [ClipSample(index: place, views: views)] : [])
-            state.held.removeFirst(max(state.held.count - room, 0))
+            let isNext = state.isLive && !views.isEmpty
+            state.bytes += isNext ? bytes : 0
+            state.held.append(contentsOf: isNext ? [sample] : [])
+            state.trim(to: room, within: limit, keeping: 1)
             state.reached = isNext ? place : state.reached
         }
     }
@@ -347,13 +396,29 @@ actor ClipSamples {
         (self.reader, self.provider) = (reader, provider)
     }
 
-    isolated deinit { reader.cancelReading() }
+    isolated deinit { cancel() }
 
-    func next() async throws(RenderingError) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? { try await RenderingError.bridging(as: RenderingError.interrupted) { try await provider.next() } }
-    func cancel() { reader.cancelReading() }
+    func next() async throws(RenderingError) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
+        try RenderingError.checkCancellation()
+        let done = Deferred<Void, Never>()
+        async let watching: Void = done.onCancellation { await self.cancel() }
+        let sample = await Result { () async throws(RenderingError) in try await RenderingError.bridging(as: RenderingError.interrupted) { try await provider.next() } }
+        done.resolve()
+        await watching
+        try RenderingError.checkCancellation()
+        return try sample.get()
+    }
+    func cancel() {
+        switch reader.status {
+        case .reading: reader.cancelReading()
+        default: ()
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension [CVPixelBufferPlaneProperties] { var byteCount: Int128 { reduce(Int128.zero) { total, plane in total + Int128(plane.bytesPerRow) * Int128(plane.size.height) } } }
 
 extension AVURLAsset { func shownVideoTrack() async throws(any Error) -> AVAssetTrack? { try await loadTracks(withMediaType: .video).async.first { track in try await track.load(.isEnabled) } } }
 
@@ -362,6 +427,15 @@ extension AVAssetReaderOutput {
         nonisolated(unsafe) let output = self
         nonisolated(unsafe) let source = asset
         return try unsafe ClipSamples(output, of: source, in: range)
+    }
+}
+
+extension Deferred<Void, Never> {
+    func onCancellation(_ cancel: @Sendable () async -> Void) async {
+        switch await outcome() {
+        case .some: ()
+        case nil: await cancel()
+        }
     }
 }
 
@@ -376,7 +450,9 @@ extension CMTime {
 extension CMReadySampleBuffer<CMSampleBuffer.DynamicContent> {
     fileprivate func views(by layers: [Int64: ImageFrame.Eye]) throws(RenderingError) -> [ImageFrame.Eye?: CVReadOnlyPixelBuffer] {
         switch content {
-        case .pixelBuffer(let image): return [nil: image]
+        case .pixelBuffer(let image):
+            try RenderingError.require(layers.isEmpty, .malformed, stating: "A stereo frame contains only one picture")
+            return [nil: image]
         case .taggedBuffers(let buffers):
             let views = try buffers.map { buffer throws(RenderingError) in try buffer.view(by: layers) }.compactMap(\.self)
             let isMono = layers.isEmpty && views.count == 1 && views[0].eye == nil
@@ -398,9 +474,24 @@ extension CMTaggedDynamicBuffer {
             case .dataSampleBuffer: nil
             @unknown default: nil
             }
-        let (stated, recorded) = (tags.firstValue(matchingCategory: .stereoView)?.eye, tags.firstValue(matchingCategory: .videoLayerID).flatMap { layer in layers[layer] })
-        try RenderingError.require(stated == nil || recorded == nil || stated == recorded, .malformed, stating: "A frame of this clip names one eye by its view and the other by its layer")
-        return image.map { image in (stated ?? recorded, image) }
+        return try image.map { image throws(RenderingError) in
+            let (stated, layer) = try tags.view
+            let recorded = layer.flatMap { id in layers[id] }
+            try RenderingError.require(layer == nil || layers.isEmpty || recorded != nil, .malformed, stating: "The video layer has no matching eye")
+            try RenderingError.require(stated == nil || recorded == nil || stated == recorded, .malformed, stating: "A frame of this clip names one eye by its view and the other by its layer")
+            return (stated ?? recorded, image)
+        }
+    }
+}
+
+extension [CMTag] {
+    fileprivate var view: (ImageFrame.Eye?, Int64?) {
+        get throws(RenderingError) {
+            let views = filter(matchingCategory: .stereoView)
+            let layers = filter(matchingCategory: .videoLayerID)
+            try RenderingError.require(views.count <= 1 && layers.count <= 1, .malformed, stating: "A picture names more than one view or layer")
+            return (views.first?.value.eye, layers.first?.value)
+        }
     }
 }
 
@@ -416,9 +507,16 @@ extension CMStereoViewComponents {
 
 extension CMFormatDescription {
     fileprivate var eyes: [Int64: ImageFrame.Eye] {
-        let named = (tagCollections ?? []).compactMap { tags in
-            tags.firstValue(matchingCategory: .videoLayerID).flatMap { layer in tags.firstValue(matchingCategory: .stereoView)?.eye.map { eye in (layer, eye) } }
+        get throws(RenderingError) {
+            let named = try (tagCollections ?? []).compactMap { tags throws(RenderingError) -> (Int64, ImageFrame.Eye)? in
+                let (eye, layer) = try tags.view
+                return eye.flatMap { eye in layer.map { layer in (layer, eye) } }
+            }
+            let count = ImageFrame.Eye.allCases.count
+            try RenderingError.require(
+                named.isEmpty || named.count == count && Set(named.map(\.0)).count == count && Set(named.map(\.1)).count == count, .malformed,
+                stating: "A stereo clip needs a distinct layer for each eye")
+            return Dictionary(uniqueKeysWithValues: named)
         }
-        return Dictionary(named) { first, _ in first }
     }
 }

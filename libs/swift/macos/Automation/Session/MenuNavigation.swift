@@ -95,7 +95,7 @@ extension ApplicationSession {
 
     func track(_ menus: [(menu: AXUIElement, opener: Control?)]) async throws(AutomationError) -> InterfaceTree? {
         let menus = Array(menus.uniqued(on: \.menu))
-        let asked = accessibility.currentInstant()
+        let (asked, revision) = (accessibility.currentInstant(), sequence)
         let reads = await readBatch(menus.map { entry in (element: entry.menu, request: ElementSnapshotRequest.menu) }, startingAt: asked)
         try requireOpen()
         let shown: [(root: ElementSnapshot<ElementID>, menu: AXUIElement, control: Control?)] = try zip(menus, reads).map {
@@ -106,10 +106,12 @@ extension ApplicationSession {
             default: nil
             }
         }.compactMap(\.self)
-        return try await shown.isEmpty ? nil : tree(of: shown, asked: asked)
+        return try await shown.isEmpty ? nil : tree(of: shown, asked: asked, revision: revision)
     }
 
-    private func tree(of shown: [(root: ElementSnapshot<ElementID>, menu: AXUIElement, control: Control?)], asked: ContinuousClock.Instant) async throws(AutomationError) -> InterfaceTree {
+    private func tree(
+        of shown: [(root: ElementSnapshot<ElementID>, menu: AXUIElement, control: Control?)], asked: ContinuousClock.Instant, revision: Int
+    ) async throws(AutomationError) -> InterfaceTree {
         let rows = try rows(drawing: shown.map { entry in (root: entry.root, menu: entry.menu) })
         refresh(showing: Set(rows.values.map(\.number)))
         let owners = elementReferences.referencesByElement()
@@ -143,10 +145,9 @@ extension ApplicationSession {
         }
         let full = Set(roots)
         let elements = headed + walked.elements.values.filter { !full.contains($0.id) }.sorted { first, second in first.id.rawValue < second.id.rawValue }
-        try requireOpen(since: asked)
-        let tree = project(
+        let tree = try project(
             AccessibilitySnapshot(
-                asked: asked, sequence: sequence, elements: elements, roots: roots, windows: windows(reconciliation.rows, blocking: false), documents: Array(openCommandDocuments),
+                asked: asked, sequence: revision, elements: elements, roots: roots, windows: windows(reconciliation.rows, blocking: false), documents: Array(publication.openCommandDocuments),
                 regular: instance.activationPolicy == .regular, focused: nil, truncated: walked.truncated, bars: [:], full: full, anchors: anchors))
         let accepted = tree.containers.filter { !$0.truncated }
         let scopes = Set(accepted.map(\.ref))
@@ -228,16 +229,14 @@ extension ApplicationSession {
         switch try RunningApplication.front?.process {
         case holder?:
             activation.active = true
-            let signals = try activationMessages(frontmost: false)
-            let backWindow = try InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid))
-            try await back.bringForward(showing: backWindow, replacing: holder) { [instance] () throws(AutomationError) in
-                try AutomationError.catching(instance.requireLive)
-                try AutomationError.require(clock.now < expiry, .unanswered)
+            let backWindow = try InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid, reading: []))
+            try await changingFront(to: false, clock: clock, until: expiry) { () async throws(AutomationError) in
+                try await back.bringForward(showing: backWindow, replacing: holder) { [instance] () throws(AutomationError) in
+                    try AutomationError.catching(instance.requireLive)
+                    try AutomationError.require(clock.now < expiry, .unanswered)
+                }
             }
-            channels.wake([.update])
-            let isWaiting = try ProcessSerial.frontPID == holder.pid
-            let _: Bool?? = try await isWaiting ? policy.next({ $0.signal?.frontmost }, in: signals, clock: clock, until: expiry) : nil
-            return try .restored(back: ProcessSerial.frontPID == back.process.pid)
+            return try .restored(back: RunningApplication.front?.process == back.process)
         default: return nil
         }
     }
@@ -274,7 +273,7 @@ extension ApplicationSession {
         let restoring = await returnFront(to: back, clock: clock)
         let failures = [restoring.failure, closing.failure, appeared.failure]
         let presented = try value.mapError { $0.adding(failures) }.get()
-        let foreground = Result { () throws(AutomationError) -> Bool in try back == nil && previous != nil ? ProcessSerial.frontPID == process : false }
+        let foreground = Result { () throws(AutomationError) -> Bool in try back == nil && previous != nil ? RunningApplication.front?.process == instance.process : false }
         let isRaised = foreground == .success(true)
         let holding: AutomationError? = isRaised && appeared == .success(true) && !kept ? .frontKept(previous?.localizedName) : nil
         let activation = restoring.success.flatMap(\.self) ?? (isRaised ? .foreground : summoned)
@@ -368,8 +367,7 @@ extension ApplicationSession {
         let action = [requested, .showMenu, .press].first(where: actions.contains) ?? requested
         let expanded = try AutomationError.catching { try shown.observations.first?.observation.value() }
         let collapsed = expanded?.flag == false
-        let process: pid_t = instance.process.pid
-        let activating = try barKind == .menuBar ? ProcessSerial.frontPID != process : false
+        let activating = try barKind == .menuBar ? RunningApplication.front?.process != instance.process : false
         let bypassHold = activating || barKind == .statusItem
         switch foreground {
         case let consent? where activating: _ = try await activate(consent, clock: clock)
@@ -431,7 +429,7 @@ extension ApplicationSession {
                 }
             }
         }
-        let front = Result { () throws(AutomationError) in try ProcessSerial.frontPID == process }
+        let front = Result { () throws(AutomationError) in try RunningApplication.front?.process == instance.process }
         let failures = [hold.released, front.failure, Result(catching: AutomationError.checkCancellation).failure]
         let menus = try reached.mapError { $0.adding(failures) }.get()
         return (MenuLevel(container: menus.first, activation: front == .success(true) ? .foreground : .background, keeping: keeping && terminal && !menus.isEmpty), AutomationError(failures))

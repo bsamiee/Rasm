@@ -1,4 +1,3 @@
-internal import CasePathsCore
 internal import Encoding
 internal import Foundation
 
@@ -7,18 +6,25 @@ internal import Foundation
 struct Envelope {
     enum Key: CodingKey { case jsonrpc, id, method, params, chunk, result, error, discard, traceId, spanId, sampled }
 
-    struct ID: Codable, Hashable, Sendable {
-        static let null = Self(.null)
+    enum ID: Codable, Hashable, Sendable {
+        case text(UTF8Key)
+        case scalar(JSONValue)
 
-        let value: JSONValue
-        private let spelling: UTF8Key?
+        static let null = Self.scalar(.null)
 
-        init(_ value: JSONValue = .string(UUID().uuidString)) { (self.value, spelling) = (value, value[case: \.string].map(UTF8Key.init)) }
+        init() { self = .text(UTF8Key(UUID().uuidString)) }
 
         init(from decoder: any Decoder) throws(any Error) {
             let scalar = try decoder.singleValueContainer()
-            let value: JSONValue? = try scalar.decodeNil() ? .null : scalar.decodeIfMatching(String.self).map(JSONValue.string) ?? JSONValue.number(in: scalar)
-            self.init(try DecodingError.require(value, or: .typeMismatch(Self.self, .init(codingPath: scalar.codingPath, debugDescription: "Expected a string, number or null ID"))))
+            let id: Self? = try scalar.decodeNil() ? .null : scalar.decodeIfMatching(String.self).map { Self.text(UTF8Key($0)) } ?? JSONValue.number(in: scalar).map(Self.scalar)
+            self = try DecodingError.require(id, or: .typeMismatch(Self.self, .init(codingPath: scalar.codingPath, debugDescription: "Expected a string, number or null ID")))
+        }
+
+        var value: JSONValue {
+            switch self {
+            case .text(let key): .string(key.text)
+            case .scalar(let value): value
+            }
         }
 
         func encode(to encoder: any Encoder) throws(any Error) { try value.encode(to: encoder) }
@@ -56,8 +62,7 @@ struct Envelope {
         case .success(var list):
             let members = try (0..<(list.count ?? 0)).map { _ throws(any Error) in try member(from: list.superDecoder(), dialect: dialect) }
             let invalid = DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid JSON-RPC batch"))
-            let refused: Member = members.contains(where: \.isReply) ? .invalidReply(invalid) : .invalidRequest(invalid)
-            return dialect.allowsBatches && !members.isEmpty ? (members, true) : ([refused], false)
+            return dialect.allowsBatches && !members.isEmpty ? (members, true) : ([members.contains(where: \.isReply) ? .invalidReply(invalid) : .invalidRequest(invalid)], false)
         }
     }
 
@@ -77,7 +82,7 @@ struct Envelope {
             return switch (control, method, hasResult, hasError) {
             case (let control?, _, _, _): control
             case (nil, let method?, false, false) where isAllowed != false:
-                .call(envelope(id == nil ? .notification : .call, discards: try dialect.rules == .effect && states(.discard)), method: method)
+                .call(envelope(id == nil ? .notification : .call, discards: try id != nil && dialect.rules == .effect && states(.discard)), method: method)
             case (nil, nil, true, false) where isAllowed == true: .reply(envelope(try dialect.acknowledge != nil && states(.chunk) ? .chunk : .result))
             case (nil, nil, false, true) where isAllowed == true || id == dialect.uncorrelated: .reply(envelope(.failure))
             default: throw invalid
@@ -100,8 +105,6 @@ struct Envelope {
             return try fields.contains(.params) ? fields.decode(type, forKey: .params) : Params(from: fields.superDecoder(forKey: .params))
         }
     }
-
-    func failure() -> JSONRPCError { do { return try fields.decode(Refusal.self, forKey: .error, configuration: self).failure } catch { return JSONRPCError(error) } }
 }
 
 struct Message<Payload: Encodable & Sendable>: Encodable, Sendable {
@@ -130,7 +133,7 @@ extension Wire {
         switch (dialect.rules, params) {
         case (.effect, _), (_, nil): return message
         case (let rules, let params?):
-            do { try JSONDecoder().read(message) { decoder in try rules.requireArguments(in: decoder.container(keyedBy: Envelope.Key.self)) } } catch {
+            do { try decoder.read(message) { decoder in try rules.requireArguments(in: decoder.container(keyedBy: Envelope.Key.self)) } } catch {
                 throw .encoding(.invalidValue(params, .init(codingPath: [Envelope.Key.params], debugDescription: "Invalid JSON-RPC parameters", underlyingError: error)))
             }
             return message
@@ -147,8 +150,6 @@ extension Wire {
 }
 
 extension JSONDecoder {
-    static var wire: JSONDecoder { JSONDecoder(dateDecodingStrategy: .iso8601) }
-
     func read<Output>(_ message: Data, _ body: @escaping (any Decoder) throws(any Error) -> Output) throws(any Error) -> Output {
         try decode(Projection<Output>.self, from: message, configuration: body).output
     }

@@ -63,7 +63,7 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     private struct Receiver {
         let page: NavigationPage
-        let perform: @MainActor (any Sendable) async throws(any Error) -> Void
+        let token: UUID
     }
 
     @ObservationIgnored private(set) weak var stack: (any NavigationStackModel)?
@@ -107,7 +107,8 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     private var windowPages: some Sequence<(page: NavigationPage, depth: Int)> {
         let roots = isActive ? stack?.pages ?? [self] : []
-        return sequence(state: roots.enumerated().map { offset, page in (page: page, depth: offset + 1) }.reversed() as [(page: NavigationPage, depth: Int)]) { pending in
+        let pages = roots.enumerated().reversed().map { offset, page in (page: page, depth: offset + 1) }
+        return sequence(state: pages) { pending in
             pending.popLast().map { next in
                 pending += next.page.children.reversed().flatMap { child in (child.stack?.pages ?? []).enumerated().map { offset, page in (page: page, depth: next.depth + offset + 1) }.reversed() }
                 return next
@@ -188,12 +189,7 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         returnTo(checkpoint, value: (), ignoringLocks: ignoringLocks)
     }
 
-    public func canReturn<Value: Sendable>(to checkpoint: NavigationCheckpoint<Value>, ignoringLocks: Bool = false) -> Bool {
-        switch way(to: checkpoint, ignoringLocks: ignoringLocks) {
-        case .success: true
-        case .failure: false
-        }
-    }
+    public func canReturn<Value: Sendable>(to checkpoint: NavigationCheckpoint<Value>, ignoringLocks: Bool = false) -> Bool { way(to: checkpoint, ignoringLocks: ignoringLocks).success != nil }
 
     private func way<Value: Sendable>(
         to checkpoint: NavigationCheckpoint<Value>, ignoringLocks: Bool
@@ -220,26 +216,32 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     // --- [OPENING]
 
-    public func open<each Route: Hashable & Sendable>(_ routes: repeat each Route, waiting limit: Duration = .seconds(5)) async throws(any Error) {
-        try await open(repeat each routes, waiting: limit, on: SuspendingClock())
-    }
+    public func open<each Route: Hashable & Sendable, Timing: Clock<Duration>>(
+        _ routes: repeat each Route, waiting limit: Duration = .seconds(5), on clock: Timing = SuspendingClock()
+    ) async throws(any Error) { try await open(repeat each routes, until: clock.now.advanced(by: limit), on: clock) }
 
-    func open<each Route: Hashable & Sendable, Timing: Clock<Duration>>(_ routes: repeat each Route, waiting limit: Duration, on clock: Timing) async throws(any Error) {
+    public func open<each Route: Hashable & Sendable, Timing: Clock<Duration>>(_ routes: repeat each Route, until deadline: Timing.Instant, on clock: Timing) async throws(any Error) {
         let window = try (isActive ? Result<NavigationPage, NavigationError>.success(trail.last ?? self) : .failure(.inactive)).get()
-        let (place, deadline) = (window.place, clock.now.advanced(by: limit))
+        let place = window.place
         _ = (repeat try await deliver(each routes, in: window, at: place, until: deadline, on: clock))
     }
 
     private func deliver<Route: Hashable & Sendable, Timing: Clock<Duration>>(
         _ route: Route, in window: NavigationPage, at place: Place, until deadline: Timing.Instant, on clock: Timing
     ) async throws(any Error) {
-        let receiver = try await receiver(of: ObjectIdentifier(Route.self), in: window, at: place, until: deadline, on: clock)
+        let type = ObjectIdentifier(Route.self)
+        let receiver = try await receiver(of: type, in: window, at: place, until: deadline, on: clock)
+        try Task.checkCancellation()
         let sheets = window.sheets(covering: receiver.page)
         switch sheets.first(where: \.isHeld) {
+        case _ where window.place != place: throw NavigationError.inactive
         case .some: throw NavigationError.locked
         case nil:
             sheets.lazy.compactMap { $0.stack }.forEach { stack in stack.unwind(to: stack.top) }
-            try await receiver.perform(route)
+            switch receiver.page.receivers[receiver.token] {
+            case let answer? where answer.route == type && receiver.page.isActive && receiver.page.trail.last === window && window.place == place: try await answer.perform(route)
+            default: try await deliver(route, in: window, at: place, until: deadline, on: clock)
+            }
         }
     }
 
@@ -263,11 +265,13 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     }
 
     private func receiver(of type: ObjectIdentifier, in window: NavigationPage) -> Receiver? {
-        let answering = { (page: NavigationPage) -> Receiver? in page.receivers.values.last { $0.route == type }.map { Receiver(page: page, perform: $0.perform) } }
+        let answering = { (page: NavigationPage) -> Receiver? in page.receivers.elements.last { $0.value.route == type }.map { Receiver(page: page, token: $0.key) } }
         let path = isActive ? trail : []
         let above = path.last === window ? path.firstNonNil(answering) : nil
-        let open: [(receiver: Receiver, depth: Int)] = window.windowPages.compactMap { page, depth in answering(page).map { receiver in (receiver: receiver, depth: depth) } }
-        return above ?? open.reversed().min { first, second in first.depth < second.depth }?.receiver
+        let candidates = window.windowPages.enumerated().lazy.compactMap { order, entry -> (receiver: Receiver, rank: (Int, Int))? in
+            answering(entry.page).map { (receiver: $0, rank: (entry.depth, -order)) }
+        }
+        return above ?? candidates.min { first, second in first.rank < second.rank }?.receiver
     }
 
     private func sheets(covering page: NavigationPage) -> [NavigationPage] {
@@ -316,7 +320,7 @@ public struct RouteLink<Route: Hashable & Sendable, Label: View>: View {
 
 private struct NavigationClaimModifier<Revision: Equatable, Handler>: ViewModifier {
     let revision: Revision
-    let handler: Reference<Handler>
+    let handler: Reference<Handler>?
     let register: @MainActor (NavigationPage, NavigationClaim<Handler>) -> Void
 
     @Environment(\.navigationPage) private var page
@@ -348,7 +352,7 @@ extension View {
     }
 
     public func navigationLocked(_ isLocked: Bool) -> some View {
-        modifier(NavigationClaimModifier(revision: isLocked, handler: Reference(())) { page, claim in page.lock(isLocked, by: claim.token) })
+        modifier(NavigationClaimModifier<Bool, Void>(revision: isLocked, handler: nil) { page, claim in page.lock(isLocked, by: claim.token) })
     }
 
     public func onOpenRoute<Route: Hashable & Sendable>(_ type: Route.Type, perform: @escaping @MainActor (Route) async throws(any Error) -> Void) -> some View {

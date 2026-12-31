@@ -74,11 +74,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         self.build = build
         self.container = container.locator
         kind = container.kind
-        title =
-            switch container.document {
-            case nil: container.title
-            case .some: nil
-            }
+        title = container.document == nil ? container.title : nil
         modal = container.modal
         layer = container.layer
         size = container.frame?.size
@@ -101,7 +97,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         conditions = chosen + context.filter { !incomplete || $0.observed }.map(\.condition)
         controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
         layout = container.frame.map { shown in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -shown.origin.x, dy: -shown.origin.y) } } ?? [:]
-        values = keyed.filter { _, control in control.kind.traits.valued }.compactMapValues { $0.value?.scalar }
+        values = keyed.compactMapValues { $0.kind.traits.valued ? $0.value?.scalar : nil }
     }
 }
 

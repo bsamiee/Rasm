@@ -1,5 +1,6 @@
 internal import Concurrency
 internal import Encoding
+internal import Foundation
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,8 +11,8 @@ package final class SubmissionWaits: Sendable {
         private let type: ObjectIdentifier
         private let key: any Hashable & Sendable
 
-        init<Value>(_ key: some Hashable & Sendable, from source: AnyObject? = nil, as _: Value.Type) {
-            (self.source, type, self.key) = (source.map(ObjectIdentifier.init), ObjectIdentifier(Value.self), key)
+        init<Key: Hashable & Sendable, Value>(_ key: Key, from source: AnyObject? = nil, as _: Value.Type) {
+            (self.source, type, self.key) = (source.map(ObjectIdentifier.init), ObjectIdentifier((Key, Value).self), key)
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.source == rhs.source && lhs.type == rhs.type && AnyHashable(lhs.key) == AnyHashable(rhs.key) }
@@ -35,10 +36,10 @@ package final class SubmissionWaits: Sendable {
 
     @TaskLocal package static var current: SubmissionWaits?
     @TaskLocal private static var producer: Lookup?
-    private static let dependencies = Mutex<[Lookup: Set<Lookup>]>([:])
+    private static let dependencies = Mutex<[Lookup: [ObjectIdentifier: Set<Lookup>]]>([:])
 
     let showsEarlier: Bool
-    let pictures = FieldImages()
+    let pictureOperation = UUID()
     private let state = Mutex(State())
 
     package init(showsEarlier: Bool = false) { self.showsEarlier = showsEarlier }
@@ -46,6 +47,8 @@ package final class SubmissionWaits: Sendable {
     package var isEmpty: Bool { state.withLock(\.waits.isEmpty) }
 
     // --- [LOOKUPS]
+
+    func found<Value: Sendable>(_ lookup: Lookup, as _: Value.Type) -> Value? { state.withLock { held in held.found[lookup] as? Value } }
 
     package func value<Value: Sendable>(for key: some Hashable & Sendable, _ find: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         try value(Lookup(key, as: Value.self), requiring: .requiredInput, find)
@@ -68,19 +71,37 @@ package final class SubmissionWaits: Sendable {
 
     package func blocks(_ error: RenderingError) -> Bool { state.withLock { held in held.waits.values.contains { wait in wait.refusal == error } } }
 
-    package func collecting<Value>(_ body: () throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        try Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } }.get()
+    package func collecting<Value>(on renderer: Renderer? = nil, _ body: () throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+        try Renderer.$active.withValue(renderer ?? Renderer.active) {
+            Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } }
+        }.get()
     }
 
     package func arrive() async throws(RenderingError) {
         let waits = state.withLock { held in exchange(&held.waits, with: [:]) }
-        let producer = Self.producer
-        try Self.dependencies.withLock { held throws(RenderingError) in
-            let isCircular = producer.map { producer in Self.reaches(producer, from: Set(waits.keys), in: held) } ?? false
-            try RenderingError.require(!isCircular, .circular, at: String(describing: Self.self), stating: "This work waits for its own result")
-            producer.map { producer in held[producer] = Set(waits.keys) }
+        let id = ObjectIdentifier(self)
+        try Self.producer.map { producer throws(RenderingError) in
+            let waiting = Set(waits.keys)
+            try Self.dependencies.withLock { held throws(RenderingError) in
+                let reachable = sequence(state: (pending: waiting, seen: Set<Lookup>())) { [dependencies = held] state -> Lookup? in
+                    state.pending.popFirst().map { lookup in
+                        state.seen.insert(lookup)
+                        dependencies[lookup]?.values.forEach { children in state.pending.formUnion(children.subtracting(state.seen)) }
+                        return lookup
+                    }
+                }
+                try RenderingError.require(!reachable.contains(producer), .circular, at: String(describing: Self.self), stating: "This work waits for its own result")
+                held[producer, default: [:]][id] = waiting
+            }
         }
-        defer { Self.dependencies.withLock { held in producer.map { producer in held[producer] = nil } } }
+        defer {
+            Self.producer.map { producer in
+                Self.dependencies.withLock { held in
+                    held[producer]?[id] = nil
+                    held[producer] = held[producer]?.isEmpty == true ? nil : held[producer]
+                }
+            }
+        }
         let found = try await waits.concurrentMap { lookup, wait async throws(RenderingError) in (lookup, try await Self.producing(lookup, wait.find).get()) }
         state.withLock { held in held.found.merge(found) { _, latest in latest } }
     }
@@ -89,17 +110,24 @@ package final class SubmissionWaits: Sendable {
         await $current.withValue(nil) { await $producer.withValue(lookup) { await Result(catching: body) } }
     }
 
-    private static func reaches(_ target: Lookup, from lookups: Set<Lookup>, in held: [Lookup: Set<Lookup>]) -> Bool {
-        lookups.contains { lookup in lookup == target || reaches(target, from: held[lookup] ?? [], in: held) }
-    }
-
-    package static func retrying<Value>(_ body: (SubmissionWaits) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value { try await SubmissionWaits().retrying(body) }
-
-    private func retrying<Value>(_ body: (SubmissionWaits) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try RenderingError.checkCancellation()
-        do throws(RenderingError) { return try await body(self) } catch where blocks(error) {
-            try await arrive()
-            return try await retrying(body)
+    package static func retrying<Value>(_ body: (SubmissionWaits) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        let waits = SubmissionWaits()
+        func attempt() async -> Result<Value, RenderingError> {
+            await Result { () async throws(RenderingError) in
+                try RenderingError.checkCancellation()
+                return try await body(waits)
+            }
         }
+        func retry(_ outcome: Result<Value, RenderingError>) async throws(RenderingError) -> Bool {
+            switch outcome {
+            case .failure(let error) where waits.blocks(error):
+                try await waits.arrive()
+                return true
+            case .failure, .success: return false
+            }
+        }
+        var outcome = await attempt()
+        while try await retry(outcome) { outcome = await attempt() }
+        return try outcome.get()
     }
 }

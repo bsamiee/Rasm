@@ -21,8 +21,9 @@ internal import MemberwiseInit
     public var isRevealed: Bool = false
 
     public func frame(in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> CGRect {
-        let extent = restoredFrame.facing(edge).width
-        let peek = isRevealed ? extent : min(extent, max(1, min(peekWidth ?? policy.peekWidth, bounds.facing(edge).width * policy.maxPeekFraction)))
+        let length = edge.axis.length
+        let extent = abs(restoredFrame.size[keyPath: length])
+        let peek = isRevealed ? extent : min(extent, max(1, min(peekWidth ?? policy.peekWidth, abs(bounds.size[keyPath: length]) * policy.maxPeekFraction)))
         return CGRect(origin: restoredFrame.clamped(to: bounds).origin, size: restoredFrame.size).moved(beyond: edge, of: bounds, peek: peek)
     }
 
@@ -38,10 +39,10 @@ extension StashedWindow: Codable where WindowID: Codable {}
 
 extension IdentifiedArray {
     @discardableResult public mutating func stash(_ window: StashedWindow<ID>, in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> Self where Element == StashedWindow<ID>, ID: Sendable {
-        let incoming = window.restoredFrame.clamped(to: bounds)
+        let incoming = window.restoredFrame.clamped(to: bounds).facing(window.edge)
         let evicted = filter { other in
             other.id != window.id && other.displayID == window.displayID && other.edge == window.edge
-                && other.restoredFrame.clamped(to: bounds).overlap(incoming, across: window.edge).shared > -policy.coexistenceGap
+                && other.restoredFrame.clamped(to: bounds).facing(window.edge).verticalOverlap(with: incoming).shared > -policy.coexistenceGap
         }
         removeAll { other in evicted.ids.contains(other.id) }
         updateOrAppend(window)

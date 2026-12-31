@@ -96,10 +96,13 @@ public actor PipelineLibrary {
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (library, name)
         let signature = signature(of: name)
-        let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
-        constants.forEach { index, value in (signature.types[index] == nil ? nil : value)?.set(on: values, at: index) }
-        (specialized.functionDescriptor, specialized.constantValues, specialized.specializedName) = (function, values, specializedName)
-        return signature.types.isEmpty ? function : specialized
+        func specialized() -> MTL4SpecializedFunctionDescriptor {
+            let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
+            constants.forEach { index, value in (signature.types[index] == nil ? nil : value)?.set(on: values, at: index) }
+            (specialized.functionDescriptor, specialized.constantValues, specialized.specializedName) = (function, values, specializedName)
+            return specialized
+        }
+        return signature.types.isEmpty ? function : specialized()
     }
 
     private nonisolated func signature(of name: String) -> Signature {
@@ -117,7 +120,7 @@ public actor PipelineLibrary {
     private nonisolated func validated(_ request: ComputeRequest) throws(RenderingError) -> ComputeRequest {
         try require(request.requiredFunctions, linkage: request.linkage)
         try require(request.constants, for: [request.function])
-        try request.binaryFunctions.encodeEach { name throws(RenderingError) in try require([:], for: [name]) }
+        try request.binaryFunctions.forEach { name throws(RenderingError) in try require([:], for: [name]) }
         let limit = request.maxTotalThreadsPerThreadgroup
         let group = request.requiredThreadsPerThreadgroup.map(MTLSize.init) ?? .one
         try RenderingError.require(limit >= 0 && group.fits(limit == 0 ? .max : limit, within: device.maxThreadsPerThreadgroup), .parameters)
@@ -145,8 +148,8 @@ public actor PipelineLibrary {
         let missing = names.filter { name in !holds(name) }
         try RenderingError.require(missing.isEmpty, .functionNotFound(missing))
         try RenderingError.require(linkage.chain.map { chain in !chain.steps.isEmpty && chain.inputs > 1 && !chain.name.isEmpty } ?? true, .parameters)
-        try linkage.functions.encodeEach { name throws(RenderingError) in try require([:], for: [name]) }
-        try linkage.chain?.functions.encodeEach { step throws(RenderingError) in try require(step.constants, for: [step.name]) }
+        try linkage.functions.forEach { name throws(RenderingError) in try require([:], for: [name]) }
+        try linkage.chain?.functions.forEach { step throws(RenderingError) in try require(step.constants, for: [step.name]) }
     }
 
     private nonisolated func require(_ constants: [Int: FunctionConstantValue], for names: [String]) throws(RenderingError) {
@@ -304,12 +307,12 @@ public actor PipelineLibrary {
         let stored = (recording == .captureBinaries ? lookupArchives : []).firstNonNil { archive in (try? make(archive, nil)).flatMap { stored in isPlain || reflects(stored) ? stored : nil } }
         return switch stored {
         case let stored?: stored
-        case nil: try recorded(label, make)
+        case nil: try recorded(label, lookup: recording != .captureBinaries, make)
         }
     }
 
-    private func recorded<State>(_ label: String, _ make: ((any MTL4Archive)?, MTL4CompilerTaskOptions?) throws(any Error) -> State) throws(RenderingError) -> State {
-        let made = try RenderingError.bridging(as: { error in .pipelineCompilationFailed(label, error) }, { try autoreleasepool { try make(nil, options()) } })
+    private func recorded<State>(_ label: String, lookup: Bool = true, _ make: ((any MTL4Archive)?, MTL4CompilerTaskOptions?) throws(any Error) -> State) throws(RenderingError) -> State {
+        let made = try RenderingError.bridging(as: { error in .pipelineCompilationFailed(label, error) }, { try autoreleasepool { try make(nil, lookup ? options() : nil) } })
         unsaved.withLock { unsaved in unsaved = true }
         return made
     }

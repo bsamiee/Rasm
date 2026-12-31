@@ -30,7 +30,7 @@ public import Rendering
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (source, destination, space) = (try textures.content(), textures.destination, frame.context.destination)
         try RenderingError.requireMatchingExtent([source], destination)
-        var light = light(in: frame, over: frame.pixelSize.width)
+        var light = light(in: frame, over: min(frame.pixelSize.width, frame.pixelSize.height))
         (light.source, light.destination) = (space.stored(in: source.pixelFormat).displayEncoding, space.stored(in: destination.pixelFormat).displayEncoding)
         try graph.encode(light.held.plan(of: source, into: [.picture: destination]))
     }

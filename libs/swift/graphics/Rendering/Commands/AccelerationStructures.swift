@@ -41,7 +41,7 @@ extension PassGraph {
         let uses =
             resources.map { resource in PassResourceUsage(resource: resource, access: .read(stages: .accelerationStructure)) }
             + [heap as any MTLAllocation, scratch].map { written in PassResourceUsage(resource: written, access: .write(stages: .accelerationStructure)) }
-        try groups.encodeEach { group throws(RenderingError) in
+        try groups.forEach { group throws(RenderingError) in
             try computePass(label: label, usages: uses) { scope in
                 group.forEach { index in
                     let room = MTL4BufferRange(bufferAddress: scratch.gpuAddress + UInt64(starts[index] - starts[group.lowerBound]), length: UInt64(ends[index] - starts[index]))

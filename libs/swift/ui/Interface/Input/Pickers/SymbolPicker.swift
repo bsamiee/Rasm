@@ -1,4 +1,5 @@
 public import CoreFoundation
+internal import Encoding
 public import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit
@@ -14,7 +15,7 @@ public import SwiftUI
 
 public struct SymbolPicker<Cell: View>: View {
     private struct Request: Equatable {
-        let query: String
+        let query: UTF8Key
         let locale: Locale
         let isSpoken: Bool?
     }
@@ -32,7 +33,7 @@ public struct SymbolPicker<Cell: View>: View {
     @State private var names: (index: SearchIndex<SymbolCatalog.Symbol>, labels: [SymbolCatalog.Symbol.ID: String], isSpoken: Bool)?
     @State private var query = ""
     @State private var category: SymbolCatalog.Category.ID?
-    @State private var found: [SymbolCatalog.Symbol]?
+    @State private var found: (request: Request, symbols: [SymbolCatalog.Symbol])?
 
     public init(
         _ title: LocalizedStringResource, selection: Binding<String?>, offers: @escaping (SymbolCatalog.Symbol) -> Bool = { symbol in symbol.restriction == nil },
@@ -54,7 +55,9 @@ public struct SymbolPicker<Cell: View>: View {
 
     @ContentBuilder private func symbols(of catalog: SymbolCatalog, in locale: Locale) -> some View {
         let matcher = SearchMatcher(query, locale: locale)
-        let shown = (matcher.isEmpty ? catalog.symbols.elements : found)?.filter { symbol in category.map(symbol.categories.contains) != false && offers(symbol) }
+        let request = Request(query: UTF8Key(query), locale: locale, isSpoken: names?.isSpoken)
+        let results = found.flatMap { $0.request == request ? $0.symbols : nil }
+        let shown = (matcher.isEmpty ? catalog.symbols.elements : results)?.filter { symbol in category.map(symbol.categories.contains) != false && offers(symbol) }
         HStack(spacing: theme.spacing.sm) {
             SearchField(text: $query)
             Picker(LocalizedStringResource.category, selection: $category) {
@@ -67,9 +70,9 @@ public struct SymbolPicker<Cell: View>: View {
         }.theme { theme in (theme.grid.minimumCellWidth, theme.grid.spacing) = (theme.symbolPicker.cellWidth, theme.symbolPicker.spacing ?? theme.spacing.xs) }.overlay {
             shown == nil ? ProgressView() : nil
             shown?.isEmpty == true && !matcher.isEmpty ? ContentUnavailableView.search(text: query) : nil
-        }.task(id: Request(query: query, locale: locale, isSpoken: names?.isSpoken)) {
-            let hits = await names?.index.found(by: matcher)
-            found = Task.isCancelled ? found : hits
+        }.task(id: request) {
+            let hits = matcher.isEmpty ? nil : await names?.index.found(by: query)
+            found = Task.isCancelled ? found : hits.map { (request, $0) }
         }
     }
 
@@ -77,7 +80,7 @@ public struct SymbolPicker<Cell: View>: View {
         (names, found) = (nil, nil)
         let loaded = await SymbolCatalog.system.value
         catalog = Task.isCancelled ? catalog : loaded
-        let listed = try? loaded.get()
+        let listed = loaded.success
         await read(listed, in: locale, isSpoken: false)
         await read(listed, in: locale, isSpoken: true)
     }
@@ -98,10 +101,10 @@ extension SymbolPicker where Cell == Artwork {
 
 extension SymbolCatalog {
     @concurrent fileprivate func names(in locale: Locale, isSpoken: Bool) async -> (index: SearchIndex<Symbol>, labels: [Symbol.ID: String]) {
-        let listed = IteratorSequence(symbols.makeIterator()).lazy.prefix { _ in !Task.isCancelled }
+        let listed = symbols.elements.lazy.prefix { _ in !Task.isCancelled }
         let labels = isSpoken ? spokenNames(of: listed) : [:]
         return (index(over: listed, in: locale, labels: labels), labels)
     }
 }
 
-extension SearchIndex<SymbolCatalog.Symbol> { @concurrent fileprivate func found(by matcher: SearchMatcher) async -> [Entry]? { matcher.isEmpty ? nil : ranked(matcher) } }
+extension SearchIndex<SymbolCatalog.Symbol> { @concurrent fileprivate func found(by query: String) async -> [Entry] { ranked(query) } }

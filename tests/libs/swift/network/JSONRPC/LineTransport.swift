@@ -26,7 +26,7 @@ struct LineTransport: Sendable {
     init() { ((lines, input), (written, output)) = (AsyncThrowingStream<Data, any Error>.makeStream(), AsyncStream<Data>.makeStream()) }
 
     static func serving<Request: Decodable & Sendable>(
-        dialect: Dialect = .effect, configuration: Server.Configuration = .init(), clock: any Clock<Duration> = SuspendingClock(), stalling stall: Stall? = nil,
+        dialect: Dialect = .effect, configuration: Server.Configuration = .init(), clock: any Clock<Duration> = HeldClock.stopped, stalling stall: Stall? = nil,
         dropping drops: AsyncStream<JSONRPCError>.Continuation? = nil, _ perform: @escaping @Sendable (Request) async throws -> Server.Response, _ exercise: (Self) async throws -> Void
     ) async throws -> Result<[JSONValue], JSONRPCError> {
         let wire = Self()
@@ -40,7 +40,7 @@ struct LineTransport: Sendable {
         wire.input.finish()
         let ended = await running
         try exercised.get()
-        let replies = try await Array(wire.written.map { try JSONDecoder().decode(JSONValue.self, from: $0) })
+        let replies = try await Array(wire.decoded(JSONValue.self))
         return ended.map { replies }
     }
 
@@ -63,40 +63,37 @@ struct LineTransport: Sendable {
 
     func push(_ line: String) { input.yield(Data(line.utf8)) }
 
-    func reply() async throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: try #require(await written.first { _ in true }, "Expected a message")) }
-}
+    func reply() async throws -> JSONValue { try await read(JSONValue.self) }
 
-struct Peer: Sendable {
-    let incoming: AsyncThrowingStream<Data, any Error>.Continuation
-    let outgoing: AsyncStream<Data>
+    func decoded<Value: Decodable & Sendable>(_: Value.Type) -> some AsyncSequence<Value, any Error> { written.map { [decoder = JSONDecoder()] line in try decoder.decode(Value.self, from: line) } }
+
+    private func read<Value: Decodable & Sendable>(_: Value.Type) async throws -> Value { try #require(try await decoded(Value.self).first { _ in true }, "Expected a message") }
 
     static func connect<Value: Sendable>(
-        dialect: Dialect = .effect, options: Connection<JSONRPCError>.Options = .init(timeout: .seconds(5)), stalling stall: Stall? = nil,
+        dialect: Dialect = .effect, options: Connection<JSONRPCError>.Options = .init(clock: HeldClock.stopped), stalling stall: Stall? = nil,
         _ body: (Connection<JSONRPCError>, Self) async throws -> Value
     ) async throws -> Value {
         let wire = LineTransport()
-        defer { wire.finishWriting() }
         let connection = Connection(to: wire.transport(stalling: stall), dialect: dialect, options: options)
-        async let running: Void = connection.run()
-        let outcome = await Result { try await body(connection, Self(incoming: wire.input, outgoing: wire.written)) }
+        async let running: Void = {
+            defer { wire.finishWriting() }
+            try await connection.run()
+        }()
+        let outcome = await Result { try await body(connection, wire) }
         stall?.release()
         connection.close()
         try await running
         return try outcome.get()
     }
 
-    func sent() async throws -> [String: JSONValue] {
-        let line = try #require(await outgoing.first { _ in true }, "Expected a message from the connection")
-        return try JSONDecoder().decode([String: JSONValue].self, from: line)
-    }
+    func sent() async throws -> [String: JSONValue] { try await read([String: JSONValue].self) }
 
     func sentID() async throws -> JSONValue { try #require(try await sent()["id"]) }
-    func nextID() async throws -> String { String(decoding: try JSONEncoder().encode(try await sentID()), as: UTF8.self) }
+    func nextID() async throws -> String { try canonical(await sentID()) }
 
-    func reply(_ fields: [String: JSONValue]) throws { incoming.yield(try JSONEncoder().encode(fields.merging(["jsonrpc": .string("2.0")]) { field, _ in field })) }
-    func chunk(_ values: Int128..., to id: JSONValue) throws { try reply(["id": id, "chunk": .bool(true), "result": .array(values.map(JSONValue.integer))]) }
+    func send(_ fields: [String: JSONValue]) throws { input.yield(try JSONEncoder().encode(fields.merging(["jsonrpc": .string("2.0")]) { field, _ in field })) }
+    func chunk(_ values: Int128..., to id: JSONValue) throws { try send(["id": id, "chunk": .bool(true), "result": .array(values.map(JSONValue.integer))]) }
 
-    func push(_ line: String) { incoming.yield(Data(line.utf8)) }
 }
 
 func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "result": result]) }
@@ -105,6 +102,10 @@ func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] { ["json
 func canonical(_ value: JSONValue) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
 
 extension HeldClock {
-    static func passing(_ durations: [Duration]) -> HeldClock { HeldClock { duration in try await (durations.contains(duration) ? nil : Deferred<Void, Never>())?.value() } }
-    static func expiring(_ limit: Duration, once event: Deferred<Void, Never>) -> HeldClock { HeldClock { duration in try await (duration == limit ? event : Deferred()).value() } }
+    static func passing(_ durations: [Duration], after event: Deferred<Void, Never>? = nil) -> HeldClock {
+        HeldClock { duration in
+            let gate = durations.contains(duration) ? event : Deferred<Void, Never>()
+            try await gate?.value()
+        }
+    }
 }

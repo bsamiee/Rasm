@@ -1,4 +1,5 @@
 public import AppKit
+private import Combine
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -45,52 +46,59 @@ public struct PointerSample: Equatable, Sendable {
 }
 
 @MainActor private final class PointerSampler {
-    var place = (frame: CGRect.zero, size: CGSize.zero)
+    struct Placement: Equatable {
+        let frame: CGRect
+        let size: CGSize
+    }
+
+    var place = Placement(frame: .zero, size: .zero)
+    var tablet: Tablet?
+    private var proximity: AnyCancellable?
     private var isPressed = false
     private var velocity = VelocityEstimator()
     private var latest: PointerSample?
     private let surface = SurfaceInteractionSource()
 
-    func hover(over place: HoverPlace, on channel: SurfaceInteractionChannel?) -> PointerSample? {
+    func hover(over place: HoverPlace) -> PointerSample? {
         switch (isPressed, place) {
         case (true, _): return nil
         case (false, .inside(let location)):
-            velocity = velocity.recording(location, at: .seconds(ProcessInfo.processInfo.systemUptime))
+            let event = NSApp.currentEvent
+            velocity = velocity.recording(location, at: .seconds(event?.timestamp ?? ProcessInfo.processInfo.systemUptime))
             let pressed = MouseButton.Mask(rawValue: NSEvent.pressedMouseButtons)
             let modifiers = EventModifiers(appKitFlags: NSEvent.modifierFlags)
-            return publish(
-                PointerSample(location: location, velocity: velocity.velocity, modifiers: modifiers, pressedButtons: pressed, isInside: true, pen: NSApp.currentEvent.flatMap(Contact.Pen.init)),
-                on: channel)
-        case (false, .outside), (false, .refused): return leave()
+            return PointerSample(location: location, velocity: velocity.velocity, modifiers: modifiers, pressedButtons: pressed, isInside: true, pen: event.flatMap { Contact.Pen($0, on: tablet) })
+        case (false, .outside), (false, .refused): return departure
         }
     }
 
-    func follow(_ contact: Contact?, isPressed: Bool, isInside: Bool, on channel: SurfaceInteractionChannel?) -> PointerSample? {
+    func follow(_ contact: Contact?, isPressed: Bool, isInside: Bool) -> PointerSample? {
         let held = latest?.pressedButtons ?? []
         (self.isPressed, velocity) = (isPressed, VelocityEstimator())
         switch contact {
         case let contact? where isPressed || isInside:
             let button = MouseButton.Mask(contact.button)
             let buttons = isPressed ? held.union(button) : held.subtracting(button)
-            return publish(
-                PointerSample(location: contact.location, velocity: contact.velocity, modifiers: contact.modifiers, pressedButtons: buttons, isInside: isInside, pen: contact.pen), on: channel)
-        case .some, nil: return isPressed ? nil : leave()
+            return PointerSample(location: contact.location, velocity: contact.velocity, modifiers: contact.modifiers, pressedButtons: buttons, isInside: isInside, pen: contact.pen)
+        case .some, nil: return isPressed ? nil : departure
         }
     }
 
     func show(on channel: SurfaceInteractionChannel?) { surface.show(latest?.surfaceInteraction(in: place.frame.size, at: place.frame.origin), on: channel) }
 
-    private func publish(_ next: PointerSample, on channel: SurfaceInteractionChannel?) -> PointerSample? {
-        let previous = exchange(&latest, with: next)
-        show(on: channel)
-        return next == previous ? nil : next
+    func publish(_ next: PointerSample, on channel: SurfaceInteractionChannel?, perform: @escaping @MainActor (PointerSample) -> Void) {
+        let previous = exchange(&latest, with: next.isInside || isPressed ? next : nil)
+        velocity = latest == nil ? VelocityEstimator() : velocity
+        let device = isPressed ? nil : next.pen?.device
+        proximity = device.flatMap { device in
+            let active = previous?.pen?.device == device ? proximity : nil
+            return active ?? tablet?.onExit(of: device) { [weak self] in self?.departure.map { self?.publish($0, on: nil, perform: perform) } }
+        }
+        show(on: latest == nil ? nil : channel)
+        (next == previous ? nil : perform)?(next)
     }
 
-    private func leave() -> PointerSample? {
-        velocity = VelocityEstimator()
-        surface.show(nil, on: nil)
-        return latest.take().map { last in PointerSample(location: last.location, modifiers: last.modifiers) }
-    }
+    private var departure: PointerSample? { latest.map { PointerSample(location: $0.location, modifiers: $0.modifiers) } }
 }
 
 struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModifier {
@@ -102,25 +110,32 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     var perform: @MainActor (PointerSample) -> Void = { _ in }
 
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.isEnabled) private var enabled
 
     @State private var sampler = PointerSampler()
 
     func body(content: Content) -> some View {
-        content.modifier(HoverTracking(outline: outline, space: space, isEnabled: isEnabled) { place in sampler.hover(over: place, on: channel).map(perform) }).modifier(
+        content.modifier(HoverTracking(outline: outline, space: space, isEnabled: isEnabled) { place in sampler.hover(over: place).map(publish) }).modifier(
             ContactModifier(
                 rule: Contact.Rule(isCancelledByEscape: false), space: space, isEnabled: isEnabled && followsPress,
                 shouldBegin: { contact in !contact.modifiers.contains(.control) && contains(contact) },
-                changed: { contact in sampler.follow(contact, isPressed: true, isInside: contains(contact), on: channel).map(perform) },
-                ended: { contact in sampler.follow(contact, isPressed: false, isInside: contact.map(contains) == true, on: channel).map(perform) })
+                changed: { contact in sampler.follow(contact, isPressed: true, isInside: contains(contact)).map(publish) },
+                ended: { contact in sampler.follow(contact, isPressed: false, isInside: contact.map(contains) == true).map(publish) })
         ).background {
             GeometryReader { proxy in
-                Color.clear.onChange(of: proxy.frame(in: space), initial: true) { _, frame in
-                    sampler.place = (frame, proxy.size)
+                Color.clear.onChange(of: PointerSampler.Placement(frame: proxy.frame(in: space), size: proxy.size), initial: true) { _, place in
+                    sampler.place = place
                     sampler.show(on: channel)
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)
-        }.onChange(of: channel.map(ObjectIdentifier.init)) { sampler.show(on: channel) }.onDisappear { sampler.follow(nil, isPressed: false, isInside: false, on: channel).map(perform) }
+        }.onChange(of: enabled && isEnabled, initial: true) { _, active in sampler.tablet = active ? .observing() : nil }.onChange(of: channel.map(ObjectIdentifier.init)) { sampler.show(on: channel) }
+            .onDisappear {
+                sampler.tablet = nil
+                sampler.follow(nil, isPressed: false, isInside: false).map(publish)
+            }
     }
+
+    private func publish(_ sample: PointerSample) { sampler.publish(sample, on: channel, perform: perform) }
 
     private func contains(_ contact: Contact) -> Bool {
         let local = CGRect(origin: .zero, size: sampler.place.size)

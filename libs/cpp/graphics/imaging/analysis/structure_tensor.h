@@ -56,8 +56,7 @@ static_assert(sizeof(imaging_structure) == 8U && alignof(imaging_structure) == 4
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_structure_plan(
-    const imaging_structure* _Nonnull structure, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_structure_plan(const imaging_structure* _Nonnull structure, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

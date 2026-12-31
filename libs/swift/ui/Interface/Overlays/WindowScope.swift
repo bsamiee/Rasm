@@ -5,18 +5,46 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private struct PanelValues: Equatable {
+    let theme: Theme
+    let accent: AdaptiveColor?
+    let contrast: ColorSchemeContrast
+    let motion: Motion.Policy
+    let fields: FieldChrome
+    let locale: Locale
+    let direction: LayoutDirection
+    let typeSize: DynamicTypeSize
+    let weight: LegibilityWeight?
+    let controls: ControlSize
+}
+
+extension EnvironmentValues {
+    fileprivate var panelValues: PanelValues {
+        get {
+            PanelValues(
+                theme: configuredTheme, accent: themeAccent, contrast: colorSchemeContrast, motion: motionPolicy, fields: fieldChrome, locale: locale, direction: layoutDirection,
+                typeSize: dynamicTypeSize, weight: legibilityWeight, controls: controlSize)
+        }
+        set {
+            (configuredTheme, themeAccent, _colorSchemeContrast, motionLimit, fieldChrome) = (newValue.theme, newValue.accent, newValue.contrast, newValue.motion, newValue.fields)
+            (locale, layoutDirection, dynamicTypeSize, legibilityWeight, controlSize) = (newValue.locale, newValue.direction, newValue.typeSize, newValue.weight, newValue.controls)
+        }
+    }
+}
+
 @MainActor @Observable package final class WindowScope {
     private struct Contribution {
         let value: Any
         let write: @MainActor (inout EnvironmentValues) -> Void
     }
 
-    private var contributions: [PartialKeyPath<EnvironmentValues>: OrderedDictionary<UUID, Contribution>] = [:]
+    private var contributions: OrderedDictionary<PartialKeyPath<EnvironmentValues>, OrderedDictionary<UUID, Contribution>> = [:]
+    private var panel: PanelValues? { captured(\.panelValues) }
 
-    var theme: Theme { captured(\.configuredTheme) ?? .system }
-    var locale: Locale { captured(\.locale) ?? .current }
-    var layoutDirection: LayoutDirection { captured(\.layoutDirection) ?? .leftToRight }
-    package var motionPolicy: Motion.Policy { captured(\.motionLimit) ?? .system }
+    var theme: Theme { captured(\.configuredTheme) ?? panel?.theme ?? .system }
+    var locale: Locale { captured(\.locale) ?? panel?.locale ?? .current }
+    var layoutDirection: LayoutDirection { captured(\.layoutDirection) ?? panel?.direction ?? .leftToRight }
+    package var motionPolicy: Motion.Policy { max(captured(\.motionLimit) ?? .system, panel?.motion ?? .system) }
 
     func animation(_ custom: Animation?) -> Animation? { theme.motion.animation(custom.map(Motion.Timing.custom) ?? .snappy, policy: motionPolicy) }
 
@@ -24,8 +52,15 @@ public import SwiftUI
         contributions[key, default: [:]][owner] = Contribution(value: value) { $0[keyPath: key] = value }
     }
 
-    fileprivate func release(_ key: PartialKeyPath<EnvironmentValues>, by owner: UUID) { contributions[key]?.removeValue(forKey: owner) }
-    fileprivate func apply(to environment: inout EnvironmentValues) { contributions.values.compactMap(\.values.last).forEach { contribution in contribution.write(&environment) } }
+    fileprivate func release(_ key: PartialKeyPath<EnvironmentValues>, by owner: UUID) {
+        contributions[key]?.removeValue(forKey: owner)
+        contributions[key] = contributions[key].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    fileprivate func apply(to environment: inout EnvironmentValues) {
+        contributions[\.panelValues]?.values.last?.write(&environment)
+        contributions.elements.forEach { key, values in (key == \.panelValues ? nil : values.values.last)?.write(&environment) }
+    }
 
     private func captured<Value>(_ key: KeyPath<EnvironmentValues, Value>) -> Value? { contributions[key]?.values.last?.value as? Value }
 }
@@ -53,8 +88,8 @@ private struct PanelInheritance<Value: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let capture = Capture(value: value, key: key, scope: scope)
-        content.onAppear { scope?.capture(value, at: key, by: owner) }.onChange(of: capture) { previous, next in
-            previous.scope?.release(previous.key, by: owner)
+        content.onChange(of: capture, initial: true) { previous, next in
+            (previous.scope === next.scope && previous.key == next.key ? nil : previous.scope)?.release(previous.key, by: owner)
             next.scope?.capture(next.value, at: next.key, by: owner)
         }.onDisappear { scope?.release(key, by: owner) }
     }
@@ -67,9 +102,5 @@ extension View {
 
     package func inheritedWindowScope(_ scope: WindowScope?) -> some View { transformEnvironment(\.self) { environment in scope?.apply(to: &environment) }.environment(scope).observingSystemColors() }
 
-    func captureWindowScope(_ scope: WindowScope) -> some View {
-        inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\._colorSchemeContrast).inheritedByPanels(\.motionLimit).inheritedByPanels(\.fieldChrome)
-            .inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight).inheritedByPanels(\.controlSize).environment(
-                scope)
-    }
+    func captureWindowScope(_ scope: WindowScope) -> some View { inheritedByPanels(\.panelValues).environment(scope) }
 }

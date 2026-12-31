@@ -9,20 +9,20 @@ internal import Rendering
 struct Workload: Sendable {
     fileprivate let operation: String
     fileprivate let regime: String
-    fileprivate let prepare: @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
+    let prepare: @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
 
     private var costs: Set<BenchmarkSupport.Measurement> = [.timed]
     fileprivate var size = Stage.fullHD
     fileprivate var subject = Stage.Subject.photograph
-    fileprivate var timesPasses = false
+    fileprivate var timedPasses = 0
+    fileprivate var answer: (@Sendable (Stage, Raster<SIMD4<Float16>>, Int) async throws(any Error) -> Bool)?
     fileprivate var ranges: (light: ClosedRange<Double>, detail: ClosedRange<Double>, changed: ClosedRange<Double>) = (0.9...1.1, 0.5...2, 0.5...1)
 }
 
 extension Workload {
     init(
-        passes operation: Any.Type, _ regime: String, timingPasses: Bool = false,
-        _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
-    ) { self.init(operation: String(describing: operation), regime: regime, prepare: prepare, timesPasses: timingPasses) }
+        passes operation: Any.Type, _ regime: String, timingPasses: Int = 0, _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
+    ) { self.init(operation: String(describing: operation), regime: regime, prepare: prepare, timedPasses: timingPasses) }
 
     init(_ type: Any.Type, _ regime: String, draw prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) {
         let operation = String(describing: type)
@@ -49,11 +49,11 @@ extension Workload {
 
     func shows(
         _ subject: Stage.Subject? = nil, size: SIMD2<Int>? = nil, moving costs: Set<BenchmarkSupport.Measurement>? = nil, light: ClosedRange<Double>? = nil, detail: ClosedRange<Double>? = nil,
-        changed: ClosedRange<Double>? = nil
+        changed: ClosedRange<Double>? = nil, answer: (@Sendable (Stage, Raster<SIMD4<Float16>>, Int) async throws(any Error) -> Bool)? = nil
     ) -> Self {
         Self(
-            operation: operation, regime: regime, prepare: prepare, costs: costs ?? self.costs, size: size ?? self.size, subject: subject ?? self.subject, timesPasses: timesPasses,
-            ranges: (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed))
+            operation: operation, regime: regime, prepare: prepare, costs: costs ?? self.costs, size: size ?? self.size, subject: subject ?? self.subject, timedPasses: timedPasses,
+            answer: answer ?? self.answer, ranges: (light ?? ranges.light, detail ?? ranges.detail, changed ?? ranges.changed))
     }
 
     func register() {
@@ -73,8 +73,9 @@ private actor Frames {
 
     enum Fault: Error {
         case unsettled
-        case untimed(GPUCommitMetrics, after: Double)
-        case wrongPicture(light: Double, detail: Double, changed: Double)
+        case untimed(GPUCommitMetrics, after: Double, step: Int)
+        case wrongPicture(String, String, step: Int, light: Double, detail: Double, changed: Double)
+        case cleanup(any Error, RenderingError)
     }
 
     private let workload: Workload
@@ -85,7 +86,7 @@ private actor Frames {
     private let supplied: Int
 
     private var submitted = 0
-    private var pending: [GPUSubmission] = []
+    private var pending: (step: Int, ticket: GPUSubmission)?
     private var ended: Double = 0
     private var peak = 0
     private var settled = 0
@@ -94,38 +95,31 @@ private actor Frames {
         self.workload = workload
         stage = try await Stage(workload.size, showing: workload.subject)
         passes = try await workload.prepare(stage)
-        ring = try FrameRing(device: stage.device, label: workload.operation)
+        ring = stage.renderer.offscreen
         turns =
             switch stage.device.makeEvent() {
             case let event?: event
             case nil: throw RenderingError.unavailable(.device)
             }
         supplied = stage.device.currentAllocatedSize
-        let settling = await Result { () async throws(any Error) in try await settledAllocation(samples: 8, retries: 64) }
-        switch settling {
-        case .success(let bytes): settled = bytes
-        case .failure(let error):
-            _ = await withTaskCancellationShield { await Result { () async throws(any Error) in try await close() } }
-            throw error
+        do { settled = try await settledAllocation(samples: 8, retries: 64) } catch {
+            let failure = error
+            do throws(RenderingError) { try await close() } catch { throw Fault.cleanup(failure, error) }
+            throw failure
         }
     }
 
     // --- [SAMPLING]
 
     func next() async throws(any Error) -> Cost {
-        try await submit(until: 2)
-        let metrics = try await finish()
+        let nanoseconds = try await finish(advancing: true)
         let held = stage.device.currentAllocatedSize
         peak = max(peak, held - supplied)
-        switch Int(exactly: (metrics.gpuTime * 1e9).rounded()) {
-        case let nanoseconds? where nanoseconds > 0 && metrics.gpuEndTime.isFinite && metrics.gpuStartTime >= ended:
-            ended = metrics.gpuEndTime
-            return Cost(gpuNs: nanoseconds, peakBytes: peak, allocatedBytes: max(0, held - settled))
-        default: throw Fault.untimed(metrics, after: ended)
-        }
+        return Cost(gpuNs: nanoseconds, peakBytes: peak, allocatedBytes: max(0, held - settled))
     }
 
     private func settledAllocation(samples: Int, retries: Int) async throws(any Error) -> Int {
+        pending = try await submit()
         let timings = AsyncThrowingStream<Int, any Error>(unfolding: { try await self.next().gpuNs })
         let medians = AsyncThrowingStream<Int, any Error> {
             let times = try await timings.prefix(samples).reduce(into: [Int]()) { times, sample in times.append(sample) }
@@ -141,22 +135,34 @@ private actor Frames {
         return if stable { stage.device.currentAllocatedSize } else { throw Fault.unsettled }
     }
 
-    private func submit(until count: Int) async throws(RenderingError) {
-        switch pending.count {
-        case count...: ()
-        default:
-            ring.commandQueue.waitForEvent(turns, value: UInt64(submitted))
-            pending.append(try await stage.renderer.submit(passes(submitted), on: ring, bundle: EffectLibrary.bundle, measurePasses: workload.timesPasses))
-            submitted += 1
-            ring.commandQueue.signalEvent(turns, value: UInt64(submitted))
-            try await submit(until: count)
-        }
+    private func submit() async throws(any Error) -> (step: Int, ticket: GPUSubmission) {
+        try Task.checkCancellation()
+        let step = submitted
+        ring.commandQueue.waitForEvent(turns, value: UInt64(step))
+        let ticket = try await stage.renderer.submit(passes(step), on: ring, bundle: EffectLibrary.bundle, measurePasses: workload.timedPasses > 0)
+        submitted += 1
+        ring.commandQueue.signalEvent(turns, value: UInt64(submitted))
+        return (step, ticket)
     }
 
-    private func finish() async throws(RenderingError) -> GPUCommitMetrics {
-        let metrics = try await pending[0].completion()
-        pending.removeFirst()
-        return metrics
+    private func finish(advancing: Bool = false) async throws(any Error) -> Int {
+        let frame =
+            switch pending {
+            case let frame?: frame
+            case nil: throw Fault.unsettled
+            }
+        pending = advancing ? try await submit() : nil
+        let metrics = try await withTaskCancellationShield { try await frame.ticket.completion() }
+        try Task.checkCancellation()
+        let ordered = metrics.gpuStartTime.isFinite && metrics.gpuStartTime >= ended && metrics.gpuEndTime.isFinite && metrics.idleTime.isFinite && metrics.idleTime >= 0
+        let timed = workload.timedPasses == 0 || metrics.passTimings.count == workload.timedPasses && metrics.passTimings.allSatisfy { timing in timing.duration != nil }
+        let nanoseconds =
+            switch Int(exactly: (metrics.gpuTime * 1e9).rounded()) {
+            case let value? where ordered && timed && value > 0: value
+            default: throw Fault.untimed(metrics, after: ended, step: frame.step)
+            }
+        ended = metrics.gpuEndTime
+        return nanoseconds
     }
 
     // --- [ANSWER]
@@ -164,26 +170,25 @@ private actor Frames {
     func check() async throws(any Error) -> Bool {
         _ = try await finish()
         _ = try await stage.renderer.run([.copy(from: stage.picture(.rgba16) { _ in SIMD4(repeating: .nan) }, to: stage.output)])
-        let source = stage.photograph(at: submitted)
-        try await submit(until: 1)
+        let step = submitted
+        let source = stage.photograph(at: step)
+        pending = try await submit()
         _ = try await finish()
         let (picture, reference) = try await (stage.renderer.reading(stage.output), stage.renderer.reading(source))
-        let (light, detail, changed) = (picture.light / reference.light, picture.detail / reference.detail, picture.changed(from: reference))
+        let complete = picture.width == reference.width && picture.height == reference.height && picture.isFinite && reference.isFinite
+        let (base, edges) = complete ? (reference.light, reference.detail) : (.nan, .nan)
+        let valid = base.isFinite && edges.isFinite && base != 0 && edges != 0
+        let (light, detail, changed) = valid ? (picture.light / base, picture.detail / edges, picture.changed(from: reference)) : (.nan, .nan, .nan)
         let ranges = workload.ranges
         let isShown = ranges.light ~= light && ranges.detail ~= detail && ranges.changed ~= changed
-        let verdict: Result<Bool, Fault> = isShown ? .success(true) : .failure(.wrongPicture(light: light, detail: detail, changed: changed))
-        return try verdict.get()
+        let matches = isShown ? try await workload.answer?(stage, picture, step) ?? true : false
+        return if matches { true } else { throw Fault.wrongPicture(workload.operation, workload.regime, step: step, light: light, detail: detail, changed: changed) }
     }
 
     // --- [CLEANUP]
 
-    func close() async throws(any Error) {
-        switch pending.popLast() {
-        case nil: ()
-        case let frame?:
-            let ended = await Result { () async throws(RenderingError) in try await frame.completion() }
-            try await close()
-            _ = try ended.get()
-        }
+    func close() async throws(RenderingError) {
+        let frame = pending.take()
+        _ = try await withTaskCancellationShield { () async throws(RenderingError) in try await frame?.ticket.completion() }
     }
 }

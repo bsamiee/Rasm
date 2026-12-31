@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { test } from '@rasm/testing-nx/xcode-workspace';
@@ -14,17 +13,10 @@ const linked = (edges: readonly { readonly target: string }[] | undefined) => (e
 
 const library = (name: string) => `let package = Package(name: "${name}", targets: [.target(name: "Lib")])\n`;
 
-const it = test.extend('swift', ({ workspace, scratch }) => {
-    const folder = scratch('swift-');
-    const shim = (toolchain: string) => workspace.commands({ swift: `# ${toolchain}\nprintf '%s\\n' "$*" >> '${folder}/calls.log'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder });
-    shim('first');
-    return { shim, calls: () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []) };
-});
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('edges of packages, workspace schemes, and Xcode projects, alike on cold and warm graphs', () => {
-    it('links a product to the package its reference names, aliased or not, hashing the sources of that product alone', async ({ workspace, swiftpm }) => {
+    test('links a product to the package its reference names, aliased or not, hashing the sources of that product alone', async ({ workspace, swiftpm }) => {
         workspace.write({
             ...swiftpm({
                 'packages/consumer/Package.swift':
@@ -54,7 +46,7 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
         });
     });
 
-    it('links a module to the real folder of each system library adapter it imports, following the adapter when its link moves', async ({ workspace, swiftpm }) => {
+    test('links a module to the real folder of each system library adapter it imports, following the adapter when its link moves', async ({ workspace, swiftpm }) => {
         workspace.write({
             ...swiftpm({
                 'Package.swift':
@@ -93,10 +85,44 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             hashed: [['{workspaceRoot}/native/layout/**/*'], ['{workspaceRoot}/native/alternate/**/*']],
         });
     });
+
+    test('follows each public header category of a compiled library even when the leaves have identical names and bytes', async ({ workspace, swiftpm }) => {
+        const categories = ['data', 'geometry', 'graphics'];
+        const headers = [...categories, 'alternate'].map((folder) => `native/${folder}/layout.h`);
+        workspace.write({
+            ...swiftpm({ 'Package.swift': 'let package = Package(name: "Library", targets: [.target(name: "NativeHeaders"), .executableTarget(name: "Reader", dependencies: ["NativeHeaders"]), .executableTarget(name: "Other")])\n' }),
+            'Sources/NativeHeaders/headers.c': categories.map((folder) => `#include <${folder}/layout.h>\n`).join(''),
+            'Sources/Reader/main.swift': 'import NativeHeaders\n',
+            'Sources/Other/main.swift': 'print(1)\n',
+            ...Record.fromIterableWith(headers, (path) => [path, 'int value(void);\n']),
+        });
+        const include = join(workspace.root, 'Sources/NativeHeaders/include');
+        mkdirSync(include);
+        categories.forEach((name) => symlinkSync(`../../../native/${name}`, join(include, name)));
+        const read = async (outputPath = 'dist') => {
+            const graph = await workspace.graph(swiftPlugin, { outputPath });
+            const task = { graph, project: 'Reader', target: 'install' };
+            const { files } = await workspace.planned(task);
+            return { files: headers.filter((path) => files.includes(path)), reader: await workspace.hashed(task), other: await workspace.hashed({ ...task, project: 'Other' }) };
+        };
+        const first = await read();
+        workspace.write({ 'native/geometry/layout.h': 'double value(void);\n' });
+        const edited = await read();
+        unlinkSync(join(include, 'graphics'));
+        symlinkSync('../../../native/alternate', join(include, 'graphics'));
+        const moved = await read();
+
+        expect(first.files).toStrictEqual(['native/data/layout.h', 'native/geometry/layout.h', 'native/graphics/layout.h']);
+        expect(edited.reader).not.toBe(first.reader);
+        expect(moved.reader).not.toBe(edited.reader);
+        expect([edited.other, moved.other]).toStrictEqual([first.other, first.other]);
+        expect(moved.files).toStrictEqual(['native/data/layout.h', 'native/geometry/layout.h', 'native/alternate/layout.h']);
+        await expect(read('fresh')).resolves.toMatchObject({ files: moved.files });
+    });
 });
 
 describe('graphs over earlier graphs', () => {
-    it('updates an Xcode container on an edit to its own xcconfig or Info.plist without dumping a package again for an unrelated plist', async ({ workspace, xcode, plist, swift: { calls } }) => {
+    test('updates an Xcode container on an edit to its own xcconfig or Info.plist without dumping a package again for an unrelated plist', async ({ workspace, xcode, plist, swift: { calls } }) => {
         const dumps = () => calls().filter((call) => call.includes(' dump-package')).length;
         await workspace.write({ ...xcode, 'unrelated/Dummy.plist': plist({}) }).graph(swiftPlugin);
         const first = dumps();
@@ -111,7 +137,7 @@ describe('graphs over earlier graphs', () => {
 });
 
 describe('hosts lacking a tool the plugin reads', () => {
-    it('infers no project and warns once, naming each manifest, where swift is absent', async ({ workspace, swiftpm }) => {
+    test('infers no project and warns once, naming each manifest, where swift is absent', async ({ workspace, swiftpm }) => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         vi.stubEnv('npm_config_user_agent', undefined);
         workspace.write(swiftpm({ 'proj/Package.swift': library('Proj'), 'other/Package.swift': library('Other') })).commands({}, { folder: 'empty', path: '' });
@@ -121,10 +147,10 @@ describe('hosts lacking a tool the plugin reads', () => {
         expect({ projects: Record.keys(graph.nodes), warnings: warned.mock.calls }).toStrictEqual({ projects: [], warnings: [['no project from other/Package.swift, proj/Package.swift: no Swift toolchain']] });
     });
 
-    it('reads Xcode projects from their files where xcodebuild is absent', async ({ workspace, scratch, swiftpm, application }) => {
+    test('reads Xcode projects from their files where xcodebuild is absent', async ({ workspace, scratch, swiftpm, application }) => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         const containers = ['apps/Other/Other.xcodeproj', 'apps/Viewer/Viewer.xcodeproj'];
-        workspace.commands({ swift: `export DEVELOPER_DIR='${execFileSync('xcode-select', ['--print-path'], { encoding: 'utf-8' }).trim()}'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder: scratch('swift-') });
+        workspace.commands({ swift: 'unset DEVELOPER_DIR\nPATH="${PATH#*:}" exec swift "$@"' }, { folder: scratch('swift-') });
         vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
         workspace.write({
             ...swiftpm({ 'apps/Viewer/Package.swift': 'let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Probe", path: "Probe")])\n' }),

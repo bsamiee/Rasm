@@ -25,6 +25,7 @@ public import SwiftUI
 
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { opening.drawing?.drivers ?? [] }
+    public var authoredColors: [EffectColor] { opening.drawing?.authoredColors ?? [] }
 
     private func record(in frame: EffectFrame, share: Double) -> imaging_blur {
         let radius = SIMD2(frame.points(radius), frame.points(across ?? radius)) * share

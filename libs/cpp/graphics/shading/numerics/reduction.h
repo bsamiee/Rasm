@@ -44,6 +44,30 @@ static inline auto reserved(device metal::atomic_uint& used, const uint wanted) 
     return metal::simd_broadcast_first(claims ? metal::atomic_fetch_add_explicit(&used, total, metal::memory_order_relaxed) : 0U) + before;
 }
 
+MEANING("Start of a range and its status. 0 grants it, 1 exceeds the limit and 2 exhausts the attempts") static inline auto reserve_range(
+    device metal::atomic_uint& used, const ulong wanted, const uint maximum) -> uint2 {
+    const uint first = metal::atomic_load_explicit(&used, metal::memory_order_relaxed);
+    const auto claim = [&](const uint, const uint2 held) {
+        uint seen = held.x;
+        const auto advance = [&] {
+            const bool taken = metal::atomic_compare_exchange_weak_explicit(&used, &seen, held.x + uint(wanted), metal::memory_order_relaxed, metal::memory_order_relaxed);
+            return uint2(seen, taken ? 0U : 2U);
+        };
+        return held.x > maximum || wanted > maximum - held.x ? uint2(0U, 1U) : wanted > 0UL ? advance() : uint2(held.x, 0U);
+    };
+    return fold(Steps<~0U>(), uint2(first, 2U), claim, [](const uint2 held) { return held.y == 2U; });
+}
+
+static inline auto reserved(device metal::atomic_uint& used, const ulong wanted, const uint maximum) -> uint2 {
+    const auto shared = [&] {
+        const auto [before, total] = simd_ranked(uint2(uint(wanted) & 65535U, uint(wanted) >> 16U));
+        const auto joined = [](const uint2 parts) { return ulong(parts.x) + (ulong(parts.y) << 16U); };
+        const uint2 range = metal::simd_broadcast_first(metal::simd_is_first() ? reserve_range(used, joined(total), maximum) : uint2(0U));
+        return range.y == 0U ? uint2(range.x + uint(joined(before)), 0U) : range;
+    };
+    return metal::simd_any(wanted > maximum) ? uint2(0U, 1U) : shared();
+}
+
 // --- [PARTITIONS]
 
 template <uint Most, typename State, typename Step>
@@ -170,17 +194,6 @@ template <uint Bins, typename Count, typename Observe>
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return recorded;
-}
-
-MEANING("Number whose order among whole numbers is that of the value") static inline auto ordered_float(const float value) -> uint {
-    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
-    const uint bits = as_type<uint>(value);
-    return (bits & sign) != 0U ? 0U - bits : bits | sign;
-}
-
-static inline auto float_of(const uint key) -> float {
-    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
-    return as_type<float>((key & sign) != 0U ? key ^ sign : 0U - key);
 }
 
 static inline auto nearest_rank(const uint count, const float share) -> uint {

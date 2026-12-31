@@ -14,47 +14,64 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private final class Pairing: NSObject, Sendable {}
+
 private final class FakeBluetooth: Sendable {
     private struct State: Sendable {
-        var links: [String: Bool]
+        var links: [String: (device: Pairing, connected: Bool)]
         var observer: BluetoothLinks.Observer?
         var tokens = 0
     }
 
-    let requests = Recorded<String>()
+    let requests = Recorded<(id: String, device: ObjectIdentifier, connected: Bool, timeout: UInt16)>()
+    let reservations = Recorded<[ObjectIdentifier: String]>()
     let retired: AsyncStream<Int>
     private let retirement: AsyncStream<Int>.Continuation
     private let refusesObserver: Bool
     private let state: Mutex<State>
 
     init(_ links: [String: Bool], refusingObservers refusesObserver: Bool = false) {
-        state = Mutex(State(links: links))
+        state = Mutex(State(links: links.mapValues { connected in (Pairing(), connected) }))
         self.refusesObserver = refusesObserver
         (retired, retirement) = AsyncStream<Int>.makeStream()
     }
 
+    func pairing(_ id: String) -> ObjectIdentifier? { state.withLock { held in held.links[id].map { link in ObjectIdentifier(link.device) } } }
+
+    func pair(_ id: String, connected: Bool?) {
+        state.withLock { held in
+            held.links[id] = connected.map { connected in (Pairing(), connected) }
+            return held.observer
+        }?.invalidate(id)
+    }
+
     func set(_ isConnected: Bool, _ id: String) {
         state.withLock { held in
-            held.links[id] = isConnected
+            held.links[id]?.connected = isConnected
             return held.observer
-        }?.changes.yield(())
+        }?.invalidate(id)
     }
 
     func links(answering answer: @escaping @Sendable (String, Bool) -> IOReturn = { _, _ in kIOReturnSuccess }) -> BluetoothLinks {
         BluetoothLinks(
             BluetoothLinks.Calls(
-                paired: { self.state.withLock { held in Array(held.links.keys) } }, read: { id in BluetoothDevice(id: id, name: "Headphones", isConnected: self.isConnected(id)) },
+                paired: { reserved in
+                    self.reservations.append(reserved)
+                    return self.state.withLock(\.links).map { id, link in (id, link.device) }
+                }, read: { id in BluetoothDevice(id: id, name: "Headphones", isConnected: self.isConnected(id)) },
                 connections: { observer in
                     self.state.withLock { held in held.observer = observer }
                     return self.refusesObserver ? nil : self.token()
                 }, disconnection: { id, _ in self.isConnected(id) ? self.token() : nil },
-                link: { id, isConnected, _ in
-                    self.requests.append("\(isConnected ? "open" : "close") \(id)")
-                    return answer(id, isConnected)
+                link: { id, pinned, isConnected, admit throws(HostError) in
+                    try admit().map { timeout in
+                        self.requests.append((id, pinned, isConnected, timeout))
+                        return answer(id, isConnected)
+                    }
                 }))
     }
 
-    private func isConnected(_ id: String) -> Bool { state.withLock { held in held.links[id] == true } }
+    private func isConnected(_ id: String) -> Bool { state.withLock { held in held.links[id]?.connected == true } }
 
     private func token() -> BluetoothLinks.Subscription {
         state.withLock { held in held.tokens += 1 }
@@ -72,6 +89,7 @@ private final class FakeBluetooth: Sendable {
 
 @Suite(.timeLimit(.minutes(1))) struct BluetoothDeviceTests {
     private let clock = HeldClock.stopped
+    private var deadline: HeldClock.Instant { clock.now.advanced(by: .seconds(1)) }
 
     // --- [READINGS]
 
@@ -102,35 +120,146 @@ private final class FakeBluetooth: Sendable {
         expectNoDifference(refused, .failure(.absent(.bluetooth)))
     }
 
+    @Test func aFailedSecondDisconnectRegistrationReleasesTheFirst() async {
+        let (releases, released) = AsyncStream<String>.makeStream()
+        var tokens = releases.makeAsyncIterator()
+        let (first, second) = (Pairing(), Pairing())
+        do {
+            let links = BluetoothLinks(
+                BluetoothLinks.Calls(
+                    paired: { _ in [("a", first), ("b", second)] }, read: { id in BluetoothDevice(id: id, name: "Headphones", isConnected: true) },
+                    connections: { _ in BluetoothLinks.Subscription { released.yield("connections") } },
+                    disconnection: { id, _ in id == "a" ? BluetoothLinks.Subscription { released.yield(id) } : nil }, link: { _, _, _, _ in kIOReturnUnsupported }))
+            var changes = links.linkChanges().makeAsyncIterator()
+            let failure = await changes.next(isolation: #isolation)
+            expectNoDifference(failure, .failure(.absent(.bluetoothDevice("b"))))
+            #expect(await tokens.next() == "a")
+            extendLifetime(links)
+        }
+        #expect(await tokens.next() == "connections")
+    }
+
+    @Test(arguments: [[""], ["a", "a"]]) func invalidPairedAddressesNeverReachTheDevice(addresses: [String]) async {
+        let reads = Recorded<String>()
+        let links = BluetoothLinks(
+            BluetoothLinks.Calls(
+                paired: { _ in addresses.map { id in (id, Pairing()) } },
+                read: { id in
+                    reads.append(id)
+                    return BluetoothDevice(id: id, name: nil, isConnected: false)
+                }, connections: { _ in nil }, disconnection: { _, _ in nil }, link: { _, _, _, _ in kIOReturnUnsupported }))
+        await #expect(throws: HostError.unsupported(.bluetooth)) { try await links.inventory(observing: true) }
+        #expect(reads.elements.isEmpty)
+    }
+
     // --- [REQUESTS]
 
     @Test func asksNothingOfALinkAlreadyAsWantedOrWithoutTimeForIt() async throws {
         let bluetooth = FakeBluetooth(["a": true])
         let links = bluetooth.links()
-        let device = try await links.setConnected(true, "a", until: clock.now.advanced(by: .seconds(1)), clock: clock)
+        let device = try await links.setConnected(true, "a", until: deadline, clock: clock)
         expectNoDifference(device.isConnected, true)
         await #expect(throws: HostError.timedOut(.bluetoothDevice("a"))) { try await links.setConnected(false, "a", until: clock.now, clock: clock) }
-        await #expect(throws: HostError.absent(.bluetoothDevice("z"))) { try await links.setConnected(true, "z", until: clock.now.advanced(by: .seconds(1)), clock: clock) }
-        expectNoDifference(bluetooth.requests.elements, [])
+        await #expect(throws: HostError.absent(.bluetoothDevice("z"))) { try await links.setConnected(true, "z", until: deadline, clock: clock) }
+        #expect(bluetooth.requests.elements.isEmpty)
     }
 
     @Test(arguments: [true, false]) func asksNothingOnceTheLinkOpensOrItsCallerLeaves(opens: Bool) async {
         let reads = Atomic(0)
-        let leave: [Int: @Sendable () -> Void] = opens ? [:] : [2: { Task.cancelCurrent() }]
+        let pairing = Pairing()
+        let leave: (@Sendable () -> Void)? = opens ? nil : Task.cancelCurrent
         let links = BluetoothLinks(
             BluetoothLinks.Calls(
-                paired: { ["a"] },
+                paired: { _ in [("a", pairing)] },
                 read: { id in
                     let turn = reads.add(1, ordering: .relaxed).newValue
-                    leave[turn]?()
+                    (turn == 2 ? leave : nil)?()
                     return BluetoothDevice(id: id, name: nil, isConnected: opens && turn > 1)
                 }, connections: { _ in BluetoothLinks.Subscription {} }, disconnection: { _, _ in BluetoothLinks.Subscription {} },
-                link: { _, _, _ in
+                link: { _, _, _, _ in
                     Issue.record("Asked for a link nobody waits for")
                     return kIOReturnSuccess
                 }))
-        let settled = await Result { () async throws(HostError) in try await links.setConnected(true, "a", until: clock.now.advanced(by: .seconds(1)), clock: clock).isConnected }
+        let settled = await Result { () async throws(HostError) in try await links.setConnected(true, "a", until: deadline, clock: clock).isConnected }
         expectNoDifference(settled, opens ? .success(true) : .failure(.cancelled))
+    }
+
+    @Test func anAddressReassignedBeforeAdmissionCannotReceiveTheEarlierRequest() async throws {
+        let (original, replacement) = (Pairing(), Pairing())
+        let opening = Atomic(true)
+        let attempts = Recorded<ObjectIdentifier>()
+        let links = BluetoothLinks(
+            BluetoothLinks.Calls(
+                paired: { _ in [("a", opening.exchange(false, ordering: .relaxed) ? original : replacement)] }, read: { id in BluetoothDevice(id: id, name: nil, isConnected: false) },
+                connections: { _ in BluetoothLinks.Subscription {} }, disconnection: { _, _ in nil },
+                link: { _, pinned, _, _ in
+                    attempts.append(pinned)
+                    return kIOReturnUnsupported
+                }))
+        await #expect(throws: HostError.absent(.bluetoothDevice("a"))) { try await links.setConnected(true, "a", until: deadline, clock: clock) }
+        #expect(attempts.elements.isEmpty)
+        let devices = try await links.inventory()
+        expectNoDifference(devices, [BluetoothDevice(id: "a", name: nil, isConnected: false)])
+    }
+
+    @Test func anInvalidationBeforeAdmissionRequiresAFreshReadingInsteadOfAWrite() async throws {
+        let device = Pairing()
+        let observer = BluetoothLinks.Observer()
+        let opened = Atomic(false)
+        let attempts = Recorded<ObjectIdentifier>()
+        let calls = BluetoothLinks.Calls(
+            paired: { _ in [("a", device)] }, read: { id in BluetoothDevice(id: id, name: nil, isConnected: opened.load(ordering: .acquiring)) }, connections: { _ in BluetoothLinks.Subscription {} },
+            disconnection: { _, _ in BluetoothLinks.Subscription {} },
+            link: { id, pinned, _, admit throws(HostError) in
+                attempts.append(pinned)
+                opened.store(true, ordering: .releasing)
+                observer.invalidate(id)
+                return try admit().map { _ in kIOReturnUnsupported }
+            })
+        let links = BluetoothLinks(calls, observer: observer)
+        let result = try await links.setConnected(true, "a", until: deadline, clock: clock)
+        #expect(result.isConnected)
+        expectNoDifference(attempts.elements, [ObjectIdentifier(device)])
+    }
+
+    @Test(arguments: [nil, true] as [Bool?]) func successCannotBeConfirmedByANamesakeOrAReplacement(replacement: Bool?) async throws {
+        let bluetooth = FakeBluetooth(["a": false, "b": true])
+        let original = try #require(bluetooth.pairing("a"))
+        let links = bluetooth.links { id, _ in
+            bluetooth.pair(id, connected: replacement)
+            return kIOReturnSuccess
+        }
+        let expected = HostError.bluetoothLink(address: "a", requested: true, status: MachStatus(kIOReturnSuccess), readBack: .failure(.absent(.bluetoothDevice("a"))))
+        await #expect(throws: expected) { try await links.setConnected(true, "a", until: deadline, clock: clock) }
+        expectNoDifference(bluetooth.requests.elements.map(\.device), [original])
+        let ids = try await links.inventory().map(\.id)
+        expectNoDifference(ids, replacement == nil ? ["b"] : ["a", "b"])
+        expectNoDifference(bluetooth.reservations.elements.last, [:])
+    }
+
+    @Test func anOutstandingCloseReservesOnlyItsPairingAndReleasesItAfterTheCall() async throws {
+        let bluetooth = FakeBluetooth(["a": true, "b": false])
+        let original = try #require(bluetooth.pairing("a"))
+        let submitted = Deferred<Void, Never>()
+        let release = Deferred<Void, Never>()
+        let links = bluetooth.links { id, connected in
+            submitted.resolve()
+            _ = (id == "a" ? release : nil)?.wait()
+            bluetooth.set(connected, id)
+            return kIOReturnSuccess
+        }
+        async let closing = links.setConnected(false, "a", until: deadline, clock: clock)
+        defer { release.resolve() }
+        try await submitted.value()
+        let sibling = try await links.setConnected(true, "b", until: deadline, clock: clock)
+        expectNoDifference(sibling, BluetoothDevice(id: "b", name: "Headphones", isConnected: true))
+        expectNoDifference(bluetooth.reservations.elements.last, [original: "a"])
+        release.resolve()
+        let closed = try await closing
+        #expect(!closed.isConnected)
+        expectNoDifference(bluetooth.requests.elements.map(\.id), ["a", "b"])
+        expectNoDifference(bluetooth.requests.elements.map(\.connected), [false, true])
+        expectNoDifference(bluetooth.reservations.elements.last, [:])
     }
 
     @Test func confirmsALinkThatOpensAfterItsRequestReturned() async throws {
@@ -140,13 +269,14 @@ private final class FakeBluetooth: Sendable {
             submitted.resolve()
             return kIOReturnSuccess
         }
-        async let connected = links.setConnected(true, "a", until: clock.now.advanced(by: .seconds(1)), clock: clock)
-        _ = await submitted.outcome()
+        let pairing = try #require(bluetooth.pairing("a"))
+        async let connected = links.setConnected(true, "a", until: clock.now.advanced(by: .milliseconds(1_250)), clock: clock)
+        try await submitted.value()
         bluetooth.set(true, "b")
         bluetooth.set(true, "a")
         let device = try await connected
         expectNoDifference(device, BluetoothDevice(id: "a", name: "Headphones", isConnected: true))
-        expectNoDifference(bluetooth.requests.elements, ["open a"])
+        #expect(bluetooth.requests.elements.elementsEqual([("a", pairing, true, 2_000)], by: ==))
     }
 
     @Test func aRefusalKeepsItsStatusThoughTheLinkOpened() async throws {
@@ -155,7 +285,7 @@ private final class FakeBluetooth: Sendable {
             bluetooth.set(true, id)
             return kIOReturnBusy
         }
-        let failure = await #expect(throws: HostError.self) { try await links.setConnected(true, "a", until: clock.now.advanced(by: .seconds(1)), clock: clock) }
+        let failure = await #expect(throws: HostError.self) { try await links.setConnected(true, "a", until: deadline, clock: clock) }
         let refused = try #require(failure?[case: \.bluetoothLink])
         expectNoDifference(refused.status, MachStatus(kIOReturnBusy))
         expectNoDifference(refused.readBack[case: \.success]?.isConnected, true)
@@ -175,6 +305,9 @@ private final class FakeBluetooth: Sendable {
         expectNoDifference(unconfirmed.readBack[case: \.success]?.isConnected, true)
     }
 
-    @Test(arguments: [(Duration.nanoseconds(1), 1), (.microseconds(625), 1), (.microseconds(625) + .nanoseconds(1), 2), (.milliseconds(1_250), 2_000), (.seconds(60), 65_535)] as [(Duration, UInt16)])
-    func pagesForTheWholeOfTheTimeLeft(remaining: Duration, slots: UInt16) { expectNoDifference(BluetoothLinks.pageTimeout(for: remaining), slots) }
+    @Test(
+        arguments: [
+            (Duration.seconds(-1), 0), (.zero, 0), (.nanoseconds(1), 1), (.microseconds(625), 1), (.microseconds(625) + .nanoseconds(1), 2), (.milliseconds(1_250), 2_000), (.seconds(60), 65_535)
+        ] as [(Duration, UInt16)]) func pagesForTheWholeOfTheTimeLeft(remaining: Duration, slots: UInt16)
+    { expectNoDifference(BluetoothLinks.pageTimeout(for: remaining), slots) }
 }

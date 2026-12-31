@@ -13,7 +13,6 @@
 #include <CoreGraphics/CGImage.h>
 #include <CoreGraphics/CGWindow.h>
 #import <Foundation/NSDictionary.h>
-#import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
@@ -98,16 +97,13 @@ __attribute__((objc_runtime_visible))
 @property BOOL softRim;
 @end
 
-[[gnu::nothrow]] CF_SWIFT_NAME(hasLayerCornerRadii()) static inline bool ca_layer_has_corner_radii(void) {
-    NSMethodSignature* const getter = [CALayer instanceMethodSignatureForSelector:@selector(cornerRadii)];
-    NSMethodSignature* const setter = [CALayer instanceMethodSignatureForSelector:@selector(setCornerRadii:)];
-    NSString* const radii = @(@encode(struct CACornerRadii));
-    return getter.numberOfArguments == 2 && setter.numberOfArguments == 3 && [@(getter.methodReturnType) isEqualToString:radii] && [@([setter getArgumentTypeAtIndex:2]) isEqualToString:radii];
-}
+[[gnu::nothrow]] bool ca_layer_has_corner_radii(void) CF_SWIFT_NAME(hasLayerCornerRadii());
 
 @interface NSGlassEffectView (MacOSSPI)
 @property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant NS_SWIFT_NAME(_variant);
 @end
+
+[[gnu::nothrow]] bool glass_effect_view_has_variant(void) CF_SWIFT_NAME(hasGlassVariant());
 
 [[gnu::nothrow]] CF_SWIFT_NAME(isLayerContextAvailable()) static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }
 
@@ -118,6 +114,7 @@ SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext,
 // --- [FILTERS]
 
 [[gnu::nothrow]] CAFilter* _Nullable ca_filter_make(NSString* type, NSDictionary<NSString*, NSNumber*>* numbers, CGImageRef _Nullable mask) NS_SWIFT_NAME(makeLayerFilter(_:numbers:mask:));
+[[gnu::nothrow]] bool ca_filter_matches(CAFilter* filter, NSString* type, NSDictionary<NSString*, NSNumber*>* numbers) NS_SWIFT_NAME(layerFilterMatches(_:type:numbers:));
 [[gnu::nothrow]] NSNumber* _Nullable ca_filter_number(CAFilter* filter, NSString* key) NS_SWIFT_NAME(layerFilterNumber(_:for:));
 [[gnu::nothrow]] bool ca_filter_has_mask(CAFilter* filter) NS_SWIFT_NAME(layerFilterHasMask(_:));
 

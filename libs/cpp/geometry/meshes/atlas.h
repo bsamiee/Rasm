@@ -38,7 +38,7 @@ static_assert(sizeof(mesh_raster) == 24U && sizeof(mesh_continuation) == 32U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u. Count gives how many there are, also past the capacity") mesh_status
-mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners, size_t capacity, size_t* count);
+mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable COUNTED_BY(capacity) corners [[clang::noescape]], size_t capacity, size_t* count);
 
 [[gnu::nothrow]] MEANING("Lays one texture tile over the charts of a shape and gives the meters a texel spans on the median of the covered area") mesh_status mesh_atlas_create(
     const mesh_shape* shape, const mesh_raster* raster, const uint32_t* _Nullable cancelled, double* _Nullable share, float* _Nullable pitch, mesh_atlas* _Nullable* _Nonnull atlas);

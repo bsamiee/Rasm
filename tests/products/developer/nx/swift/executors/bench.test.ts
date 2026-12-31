@@ -33,10 +33,10 @@ case "$*" in
     -print-target-info) printf '%s\\n' '{"compilerVersion":"Swift fixture","target":{"unversionedTriple":"arm64-apple-macosx"},"paths":{"runtimeResourcePath":"/toolchain/swift"}}' ;;
     *" dump-package") printf '%s\\n' '{"platforms":[{"platformName":"macos","version":"27.0"}]}' ;;
     *" benchmark "*)
-        while [ "$1" != --path ]; do shift; done
-        [ ! -d "$BENCHMARK_MODE" ] || cp -R "$BENCHMARK_MODE" "$2"
+        while [[ $1 != --path ]]; do shift; done
+        [[ ! -d $BENCHMARK_MODE ]] || cp -R "$BENCHMARK_MODE" "$2"
         case "$BENCHMARK_MODE" in
-            timed) cat stdout; cat stderr >&2; exit "$(cat status)" ;;
+            timed) cat stdout; cat stderr >&2; exit "$(<status)" ;;
         esac ;;
     *) exit 64 ;;
 esac`,
@@ -79,6 +79,7 @@ it.for([
     { source: 'no samples', file: histogram('wallClock'), data: 'Time (wall clock) (ns)\n' },
     { source: 'a scaled header', file: histogram('mallocCountTotal', 'counted'), data: 'Malloc (total) (K)\n4\n' },
     { source: 'a hexadecimal count', file: histogram('mallocCountTotal', 'counted'), data: 'Malloc (total) \n0x190\n' },
+    { source: 'a fractional count', file: histogram('mallocCountTotal', 'counted'), data: 'Malloc (total) \n4.5\n' },
     { source: 'a count label on GPU time', file: histogram('gpu_ns'), data: 'gpu_ns (#)\n512\n' },
 ])('names the undecodable histogram with $source', async ({ file, data }, { measure }) => {
     const undecodable = Schema.Struct({ subject: Schema.String.check(Schema.isPattern(new RegExp(RegExp.escape(file), 'v'))), reason: Schema.TaggedStruct('Undecodable', {}) });
@@ -88,6 +89,11 @@ it.for([
 
 it.for([
     { source: 'a partial timing export', files: { [histogram('wallClock')]: 'Time (wall clock) (ns)\n512\n' }, fault: 'cpu_ns missing from timed export' },
+    {
+        source: 'a partial allocation export',
+        files: { [histogram('mallocCountTotal', 'counted')]: 'Malloc (total) \n4\n' },
+        fault: 'alloc_bytes missing from counted export; live_bytes missing from counted export; retain_count missing from counted export; release_count missing from counted export; retain_release_delta missing from counted export',
+    },
     { source: 'a repeated metric', files: { [histogram('gpu_ns', 'counted')]: time, [histogram('gpu_ns')]: time }, fault: 'gpu_ns exported more than once, by counted, timed' },
 ])('attributes $source to the affected case in both builds', async ({ files, fault }, { measure }) => {
     await expect(measure(files)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Incomplete', findings: [`base Renderer_4-passes-timed_2073600-pixels: ${fault}`, `head Renderer_4-passes-timed_2073600-pixels: ${fault}`] } }] });

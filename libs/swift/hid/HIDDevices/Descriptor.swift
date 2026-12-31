@@ -69,7 +69,7 @@ extension HIDConnection {
             }
 
             func positions(of usage: HIDUsage) -> (first: Int, last: Int)? {
-                let matches = usages.compactMap { group -> Int? in
+                let matches = usages.lazy.compactMap { group -> Int? in
                     usage.usage.flatMap { value in group.page == usage.page && value >= group.first ? group.positions.lowerBound + Int(value - group.first) : nil }.flatMap { index in
                         group.positions.contains(index) && (!isVariable || index < count) ? index : nil
                     }
@@ -237,7 +237,7 @@ extension HIDConnection.Descriptor {
         }
 
         struct Locals {
-            private static let ignored: Set<UInt8> = [0x38, 0x48, 0x58, 0x78, 0x88, 0x98]
+            private static let ignored: Set<UInt8> = [0x38, 0x48, 0x58, 0x78, 0x88, 0x98, 0xA8]
 
             var entries: [Field.Usages] = []
             var minimum: (page: UInt16, value: UInt16, extended: Bool, offset: Int)?
@@ -341,25 +341,25 @@ extension HIDConnection.Descriptor {
             let cause: Failure.Cause? =
                 switch (globals.logicalMinimum, logicalMaximum, globals.physicalMinimum, physicalMaximum) {
                 case _ where productOverflow || sumOverflow: .overflow
-                case _ where width == 0 || item.width == 0: .invalidExtent
+                case _ where width == 0: .invalidExtent
                 case (let lower?, let upper?, _, _) where upper < lower: .invalidRange
                 case (_, _, let lower?, let upper?) where upper < lower: .invalidRange
                 default: nil
                 }
-            let accepted: [Field] =
-                cause != nil || invalid.contains(key)
-                ? []
-                : [
-                    Field(
-                        type: type, reportID: key.id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum,
-                        logicalMaximum: logicalMaximum, physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit, unitExponent: globals.exponent,
-                        flags: item.value, usagePage: globals.page, usages: locals.entries)
-                ]
-            failure = failure ?? cause.map { Failure(offset: item.offset, cause: $0) }
-            invalid.formUnion(cause.map { _ in [key] } ?? [])
-            fields.append(contentsOf: accepted)
-            extents[key] = accepted.isEmpty ? extents[key] : end
-            sources[key, default: []].formUnion(accepted.filter { !$0.isConstant }.map { $0.collection.map { roots[$0] } })
+            switch cause {
+            case let cause?:
+                failure = failure ?? Failure(offset: item.offset, cause: cause)
+                invalid.insert(key)
+            case nil where invalid.contains(key): break
+            case nil:
+                let field = Field(
+                    type: type, reportID: key.id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum,
+                    logicalMaximum: logicalMaximum, physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit, unitExponent: globals.exponent,
+                    flags: item.value, usagePage: globals.page, usages: locals.entries)
+                fields.append(field)
+                extents[key] = end
+                sources[key, default: []].formUnion(field.isConstant ? [] : [parent.map { roots[$0] }])
+            }
         }
     }
 }

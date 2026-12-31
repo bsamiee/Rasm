@@ -1,5 +1,7 @@
 internal import Algorithms
 public import AppKit
+internal import AsyncAlgorithms
+internal import Concurrency
 internal import CoreGraphics
 internal import MemberwiseInit
 internal import Observation
@@ -12,6 +14,8 @@ public import SwiftUI
     var isPresented: Bool { get }
     var isPinned: Bool { get }
     var theme: Theme { get }
+    var inheritedScope: WindowScope? { get }
+    var eventUptime: TimeInterval { get }
     var overlays: OverlayController { get }
     var panelWindow: SurfacePanelWindow? { get }
     var onPresentationChanged: (@MainActor (Bool) -> Void)? { get set }
@@ -59,7 +63,18 @@ public import SwiftUI
 
     public var behavior: NSStatusItem.Behavior = [] { didSet { installation?.item.behavior = behavior } }
     public var renderingMode: Image.TemplateRenderingMode = .template { didSet { drawLabel() } }
-    public var contextMenu: NSMenu? { didSet { updateAccessibilityActions() } }
+    public var contextMenu: NSMenu? {
+        didSet {
+            switch contextMenu {
+            case _ where contextMenu === oldValue: ()
+            default:
+                installation?.cancelPopup()
+                updateAccessibilityActions()
+            }
+        }
+    }
+
+    public private(set) var placement = StatusItemPlacement.removed
 
     private var installation: StatusItemInstallation?
     private var itemIsVisible: Bool?
@@ -68,20 +83,22 @@ public import SwiftUI
     private let targetLength: CGFloat
     private let defaults: UserDefaults
     private let primary: Primary.Kind
+    private let panel: (any StatusItemPanel)?
     private let description: @MainActor () -> StatusItemDescription
-    private let label: (image: @MainActor (_ height: CGFloat?, Image.TemplateRenderingMode) -> NSImage?, changes: @MainActor () -> AsyncStream<Void>)
+    private let theme: @MainActor () -> Theme
+    private let label: (image: @MainActor (_ height: CGFloat?, Image.TemplateRenderingMode, CGFloat?) -> NSImage?, changes: @MainActor () -> AsyncStream<Void>, stop: @MainActor () -> Void)
     private let responder = StatusItemResponder()
 
     @ObservationIgnored private var delivered: StatusItemPress?
     @ObservationIgnored private var requestedInput: FocusInputEvent?
     @ObservationIgnored private var expanding: NSStatusItemExpandedInterfaceSession?
     @ObservationIgnored private var showing: StatusItemShowing?
-    @ObservationIgnored private var closedAt: ContinuousClock.Instant?
     @ObservationIgnored private var poppingMenu: NSMenu?
 
     public init(
         autosaveName: String, opening primary: Primary, contextMenu: NSMenu? = nil, length: CGFloat = NSStatusItem.variableLength, renderingMode: Image.TemplateRenderingMode = .template,
-        defaults: UserDefaults = .standard, describing description: @escaping @MainActor () -> StatusItemDescription = { StatusItemDescription() }, @ContentBuilder label: @escaping () -> some View
+        defaults: UserDefaults = .standard, theme: @escaping @MainActor () -> Theme = { .system },
+        describing description: @escaping @MainActor () -> StatusItemDescription = { StatusItemDescription() }, @ContentBuilder label: @escaping () -> some View
     ) {
         self.autosaveName = autosaveName
         self.primary = primary.kind
@@ -90,8 +107,16 @@ public import SwiftUI
         self.renderingMode = renderingMode
         self.defaults = defaults
         self.description = description
-        let renderer = StatusItemLabelRenderer(label)
-        self.label = ({ height, mode in renderer.image(height: height, renderingMode: mode) }, { renderer.changes() })
+        let attached: (any StatusItemPanel)? =
+            switch primary.kind {
+            case .panel(let panel): panel
+            case .action, .menu: nil
+            }
+        panel = attached
+        let currentTheme = { @MainActor in attached?.inheritedScope?.theme ?? attached?.theme ?? theme() }
+        self.theme = currentTheme
+        let renderer = StatusItemLabelRenderer(scope: { attached?.inheritedScope }, { label().environment(\.theme, currentTheme()) })
+        self.label = ({ height, mode, scale in renderer.image(height: height, renderingMode: mode, scale: scale) }, renderer.changes, renderer.stop)
         responder.session = self
         panel?.onPresentationChanged = { [weak self] isShown in self?.panelChanged(isShown: isShown) }
         panel?.didChangePin = { [weak self] isPinned in self?.panelChanged(isPinned: isPinned) }
@@ -129,17 +154,6 @@ public import SwiftUI
 
     public var isMenuTracking: Bool { !tracked.isEmpty }
 
-    public var placement: StatusItemPlacement {
-        StatusItemPlacement(isVisible: installation?.item.isVisible, frame: installation?.frame, menuBars: NSScreen.screens.map(PanelPlacementResolver.statusBand))
-    }
-
-    private var panel: (any StatusItemPanel)? {
-        switch primary {
-        case .panel(let panel): panel
-        case .menu, .action: nil
-        }
-    }
-
     // --- [INSTALLATION]
 
     public func install() {
@@ -151,9 +165,11 @@ public import SwiftUI
 
     public func tearDownSession() {
         let retired = installation.take()
-        (delivered, requestedInput, closedAt) = (nil, nil, nil)
+        (delivered, requestedInput, placement) = (nil, nil, .removed)
         retired?.stop()
+        label.stop()
         cancelMenus { _ in true }
+        expanding.take()?.cancel()
         panel?.dismiss(reason: .closed, animated: false)
         showing.take()?.endTracking()
         switch retired?.item {
@@ -161,6 +177,7 @@ public import SwiftUI
             item.expandedInterfaceSession?.cancel()
             item.expandedInterfaceDelegate = nil
             item.menu = nil
+            item.button?.setAccessibilityCustomActions([])
             item.button?.removeTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
             defaults.withPreservedStatusItem(named: autosaveName) { NSStatusBar.system.removeStatusItem(item) }
         case nil: ()
@@ -169,24 +186,27 @@ public import SwiftUI
 
     private func mount(_ item: NSStatusItem) {
         let next = StatusItemInstallation(item)
+        let current = { @MainActor [weak self, weak next] in next != nil && self?.installation === next ? self : nil }
         installation = next
         item.autosaveName = autosaveName
         item.behavior = behavior
         item.isVisible = itemIsVisible ?? item.isVisible
         itemIsVisible = item.isVisible
-        next.followVisibility { [weak self] isVisible in self?.itemIsVisible = isVisible }
-        next.followClicks { [weak self] event in self?.takesPress(event) == true ? nil : event }
-        next.followMenus(
-            began: { [weak self] menu in self?.track(menu) }, ended: { [weak self] menu in self?.tracked.removeAll { $0.menu === menu } }, terminating: { [weak self] in self?.tearDownSession() })
+        next.followVisibility { isVisible in
+            current()?.itemIsVisible = isVisible
+            current()?.followWindow()
+            current()?.panel?.refit(pressedAt: nil)
+        }
+        next.followClicks { event in current()?.takesPress(event) == true ? nil : event }
+        next.followMenus(began: { menu in current()?.track(menu) }, ended: { menu in current()?.tracked.removeAll { $0.menu === menu } }, terminating: { current()?.tearDownSession() })
         switch primary {
         case .panel, .action: item.button?.addTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
         case .menu: ()
         }
         applyEnabledState()
-        drawLabel()
-        next.followLabel(label.changes(), draw: { [weak self] in self?.drawLabel() }, describing: description)
+        next.followLabel(label.changes(), draw: { current()?.drawLabel() }, describing: description)
         followWindow()
-        panel?.prepare { [weak self] in self?.installation.flatMap { $0.item.isVisible ? $0.button : nil } }
+        panel?.prepare { current()?.installation.flatMap { $0.item.isVisible ? $0.button : nil } }
     }
 
     // --- [APPEARANCE]
@@ -194,14 +214,21 @@ public import SwiftUI
     public func setHighlight(_ highlighted: Bool) { installation?.button?.highlight(highlighted) }
 
     private func drawLabel() {
-        let button = installation?.button
-        button?.image = label.image(installation?.item.statusBar?.thickness, renderingMode) ?? button?.image
+        switch installation {
+        case let source?:
+            let image = label.image(source.item.statusBar?.thickness, renderingMode, source.scale)
+            switch image {
+            case let image? where source === installation: source.button?.image = image
+            case .some, nil: ()
+            }
+        case nil: ()
+        }
     }
 
     private func followWindow() {
-        installation?.followWindow { [weak self] in
+        placement = StatusItemPlacement(isVisible: installation?.item.isVisible, frame: installation?.frame, menuBars: NSScreen.screens.map(PanelPlacementResolver.statusBand))
+        installation?.followWindow(draw: drawLabel) { [weak self] in
             self?.followWindow()
-            self?.drawLabel()
             self?.panel?.refit(pressedAt: nil)
         }
     }
@@ -209,33 +236,26 @@ public import SwiftUI
     // --- [PRESS]
 
     private func takesPress(_ event: NSEvent) -> Bool {
-        delivered = installation?.contains(event) == true ? StatusItemPress(event) : nil
+        delivered = isEnabled && event.type != .keyDown && installation?.contains(event) == true ? StatusItemPress(event) : nil
         switch delivered?.kind {
         case .context? where popUp(contextMenu, from: installation): return true
-        case .context?, .primary?, nil:
-            closePanel(for: event)
-            return false
-        }
-    }
-
-    private func closePanel(for event: NSEvent) {
-        switch StatusItemPress(event)?.kind {
-        case .primary? where showing?.interface != nil && installation?.contains(event) == true:
-            closedAt = .now
+        case .primary? where showing?.interface != nil:
+            delivered?.closedAt = panel?.eventUptime
             panel?.dismiss(reason: .programmatic, animated: true)
-        case .primary?, .context?, nil: ()
+            return false
+        case .context?, .primary?, nil: return false
         }
     }
-
-    private func takePress() -> StatusItemPress? { delivered.take() ?? StatusItemPress(NSApp.currentEvent) }
 
     fileprivate func activate() {
         let isPointed = NSApp.currentEvent.map { event in [.leftMouseDown, .leftMouseUp].contains(event.type) } == true
         switch primary {
-        case .action(let perform) where isEnabled: perform()
+        case _ where !isEnabled || installation == nil: ()
+        case .action(let perform): perform()
+        case .panel where installation?.item.expandedInterfaceSession != nil: ()
         case .panel(let panel) where !isPointed && panel.isPresented: panel.dismiss(reason: .programmatic, animated: true)
         case .panel where !isPointed: openSession(.accessibilityFocus)
-        case .action, .menu, .panel: ()
+        case .menu, .panel: ()
         }
     }
 
@@ -263,13 +283,20 @@ public import SwiftUI
     }
 
     fileprivate func begin(_ interface: NSStatusItemExpandedInterfaceSession, of item: NSStatusItem) {
+        switch installation?.item {
+        case let active? where active !== item || !isEnabled || item.expandedInterfaceSession !== interface: interface.cancel()
+        case .some where showing?.interface === interface: ()
+        case .some: answer(interface)
+        case nil: interface.cancel()
+        }
+    }
+
+    private func answer(_ interface: NSStatusItemExpandedInterfaceSession) {
         let requested = requestedInput.take()
-        let press = requested == nil ? takePress() : nil
-        let answer = SessionAnswer(
-            isPresented: isPresented, sinceChange: closedAt.take().map { $0.duration(to: .now) }, pressLength: .seconds(NSEvent.doubleClickInterval),
-            opensContextMenu: contextMenu != nil && press?.kind == .context)
+        let press = delivered.take().flatMap { requested == nil && $0.event === NSApp.currentEvent ? $0 : nil }
+        let elapsed: Duration? = press?.closedAt.flatMap { closed in panel.map { .seconds($0.eventUptime - closed) } }
+        let answer = SessionAnswer(isPresented: isPresented, sinceChange: elapsed, pressLength: .seconds(NSEvent.doubleClickInterval), opensContextMenu: contextMenu != nil && press?.kind == .context)
         switch answer {
-        case _ where installation?.item !== item || !isEnabled || item.expandedInterfaceSession !== interface: interface.cancel()
         case .open:
             let input = requested ?? press.map { _ in .pointerDown } ?? (NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .keyDown)
             present(input, pressedAt: press?.point, expanding: interface)
@@ -279,7 +306,7 @@ public import SwiftUI
             interface.cancel()
         case .contextMenu:
             interface.cancel()
-            installation?.popUpLater { [weak self, weak installation, weak menu = contextMenu] in self?.popUp(menu, from: installation) }
+            popUp(contextMenu, from: installation)
         case .keep where isPresented: ()
         case .keep: interface.cancel()
         }
@@ -304,21 +331,26 @@ public import SwiftUI
         ended?.endTracking()
         setHighlight(isShown)
         switch (isShown, panel?.overlays) {
-        case (true, _):
+        case (true, _) where installation != nil:
             let next = StatusItemShowing(in: panel?.panelWindow, expanding: expanding.take())
             showing = next
-            next.follow { [weak self] event in
-                self?.closePanel(for: event)
+            next.follow(since: panel?.eventUptime ?? 0) { [weak self, weak next] event in
+                switch self?.showing {
+                case let current? where current === next: _ = self?.takesPress(event)
+                case .some, nil: ()
+                }
             } escape: { [weak self, weak next] window, event in
-                window.handleMonitoredEscape(event) { self?.consumesEscape(in: next) == true }
+                let interface = next?.interface
+                return window.handleMonitoredEscape(event) { next?.interface === interface && self?.consumesEscape(in: next) == true }
             }
         case (false, let controller?) where controller.hostWindow == nil || controller.hostWindow === ended?.window: controller.dismiss(animated: false)
-        case (false, _): ()
+        case (true, _), (false, _): ()
         }
     }
 
     private func consumesEscape(in current: StatusItemShowing?) -> Bool {
-        let isCurrent = current != nil && showing === current && installation?.item.expandedInterfaceSession === current?.interface && panel?.panelWindow === current?.window
+        let isCurrent =
+            current != nil && installation != nil && isEnabled && showing === current && installation?.item.expandedInterfaceSession === current?.interface && panel?.panelWindow === current?.window
         return isCurrent && panel?.isPresented == true && panel?.isPinned == false && panel?.profile.dismissal.consumesUnhandledEscape == true
     }
 
@@ -334,14 +366,12 @@ public import SwiftUI
 
     private func applyEnabledState() {
         let item = installation?.item
-        let (isPanel, menu): (Bool, NSMenu?) =
+        item?.expandedInterfaceDelegate = isEnabled && panel != nil ? responder : nil
+        item?.menu =
             switch primary {
-            case .panel: (true, nil)
-            case .menu(let menu): (false, menu)
-            case .action: (false, nil)
+            case .menu(let menu) where isEnabled: menu
+            case .panel, .menu, .action: nil
             }
-        item?.expandedInterfaceDelegate = isEnabled && isPanel ? responder : nil
-        item?.menu = isEnabled ? menu : nil
         item?.button?.isEnabled = isEnabled
         updateAccessibilityActions()
         switch item {
@@ -351,14 +381,16 @@ public import SwiftUI
     }
 
     private func withdraw() {
-        delivered = nil
+        (delivered, requestedInput) = (nil, nil)
+        installation?.cancelPopup()
         cancelMenus { _ in true }
         panel?.dismiss(reason: .programmatic, animated: false)
+        installation?.item.expandedInterfaceSession?.cancel()
     }
 
     private func updateAccessibilityActions() {
         let title = String(localized: LocalizedStringResource.showMenu)
-        let action = NSAccessibilityCustomAction(name: title) { [weak self] in MainActor.assumeIsolated { self?.popUp(self?.contextMenu, from: self?.installation) == true } }
+        let action = NSAccessibilityCustomAction(name: title) { [weak self, weak installation, weak menu = contextMenu] in MainActor.assumeIsolated { self?.popUp(menu, from: installation) == true } }
         installation?.button?.setAccessibilityCustomActions(isEnabled && contextMenu != nil ? [action] : [])
     }
 
@@ -376,14 +408,19 @@ public import SwiftUI
     }
 
     @discardableResult private func popUp(_ menu: NSMenu?, from origin: StatusItemInstallation?) -> Bool {
-        switch (origin?.button, menu) {
-        case (let button?, let menu?) where origin === installation && menu === contextMenu && isEnabled && (unsafe button.window) != nil:
-            let offset = panel?.theme.panels.contextMenuVerticalOffset ?? PanelMetrics().contextMenuVerticalOffset
-            let previous = exchange(&poppingMenu, with: menu)
+        switch (origin, menu) {
+        case (let origin?, let menu?) where origin === installation && menu === contextMenu && isEnabled && (unsafe origin.button?.window) != nil:
             delivered = nil
             dismissUnpinnedPanel()
-            defer { poppingMenu = previous }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + offset), in: button)
+            origin.popUpLater { [weak self, weak origin, weak menu] in
+                switch (self, origin?.button, menu) {
+                case (let session?, let button?, let menu?) where session.installation === origin && session.isEnabled && menu === session.contextMenu && (unsafe button.window) != nil:
+                    let previous = exchange(&session.poppingMenu, with: menu)
+                    defer { session.poppingMenu = previous }
+                    menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: button.bounds.maxY + session.theme().panels.contextMenuVerticalOffset), in: button)
+                default: ()
+                }
+            }
             return true
         case (_, _): return false
         }
@@ -430,17 +467,164 @@ public enum StatusItemPlacement: Hashable, Sendable {
 
     func adopt(_ late: NSStatusItemExpandedInterfaceSession) { interface = interface ?? late }
 
-    func follow(clicks: @escaping @MainActor (NSEvent) -> Void, escape: @escaping @MainActor (SurfacePanelWindow, NSEvent) -> Bool) {
-        let opened = ProcessInfo.processInfo.systemUptime
-        let keys = EventMonitor.local(matching: .keyDown) { [weak window] event in
-            window.map { window in EventMonitor.isEscape(event, in: window, since: opened) && escape(window, event) } == true ? nil : event
-        }
-        monitors = [.global(matching: .leftMouseDown, clicks), keys]
+    func follow(since opened: TimeInterval, clicks: @escaping @MainActor (NSEvent) -> Void, escape: @escaping @MainActor (SurfacePanelWindow, NSEvent) -> Bool) {
+        monitors =
+            [.global(matching: .leftMouseDown, clicks)]
+            + (window.map { window in [EventMonitor.escape(in: window, since: opened) { [weak window] event in window.map { escape($0, event) } == true }] } ?? [])
     }
 
     func endTracking() {
         monitors = []
         interface.take()?.cancel()
+    }
+}
+
+private struct StatusItemPress {
+    enum Kind { case primary, context }
+
+    let event: NSEvent
+    let kind: Kind
+    let point: CGPoint
+    var closedAt: TimeInterval?
+
+    @MainActor init?(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            let isPrimary = event.type == .leftMouseDown && (!event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command))
+            (self.event, kind, point) = (event, isPrimary ? .primary : .context, event.screenLocation)
+        default: return nil
+        }
+    }
+}
+
+enum SessionAnswer: Equatable {
+    case open
+    case close
+    case contextMenu
+    case keep
+
+    init(isPresented: Bool, sinceChange elapsed: Duration?, pressLength: Duration, opensContextMenu: Bool = false) {
+        self =
+            switch (opensContextMenu, isPresented, elapsed) {
+            case (true, _, _): .contextMenu
+            case (false, _, let elapsed?) where elapsed < pressLength: .keep
+            case (false, true, _): .close
+            case (false, false, _): .open
+            }
+    }
+}
+
+@MainActor private final class StatusItemInstallation {
+    let item: NSStatusItem
+    private var visibility: NSKeyValueObservation?
+    private var window: WindowObservation?
+    private var frameChange: NotificationCenter.ObservationToken?
+    private var scaleAndThickness: (CGFloat, CGFloat)?
+    var scale: CGFloat? { (unsafe button?.window)?.backingScaleFactor }
+    private var clicks: EventMonitor?
+    private var tokens: [NotificationCenter.ObservationToken] = []
+    private var updates: [Task<Void, Never>] = []
+    private var popup: Task<Void, any Error>? { didSet { oldValue?.cancel() } }
+    private var described: StatusItemDescription?
+
+    init(_ item: NSStatusItem) { self.item = item }
+
+    isolated deinit { stop() }
+
+    var button: NSStatusBarButton? { item.button }
+
+    var frame: CGRect? { button.flatMap { button in (unsafe button.window).map { window in window.convertToScreen(button.convert(button.bounds, to: nil)) } } }
+
+    func contains(_ event: NSEvent) -> Bool {
+        let window = unsafe button?.window
+        return event.window == nil ? frame?.contains(event.screenLocation) == true : event.window === window
+    }
+
+    func followVisibility(_ changed: @escaping @MainActor (Bool) -> Void) {
+        visibility = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { changed(self?.item.isVisible == true) } }
+    }
+
+    func followWindow(draw: () -> Void, _ moved: @escaping @MainActor () -> Void) {
+        let current = unsafe button?.window
+        let dimensions = (scale ?? 0, item.statusBar?.thickness ?? 0)
+        switch scaleAndThickness {
+        case let current? where current == dimensions: ()
+        default:
+            scaleAndThickness = dimensions
+            draw()
+        }
+        frameChange =
+            frameChange
+            ?? button.map { button in
+                button.postsFrameChangedNotifications = true
+                return NotificationCenter.default.addObserver(of: button as NSView, for: NSView.FrameDidChangeMessage.self) { _ in moved() }
+            }
+        window =
+            window?.observer.window === current
+            ? window
+            : current.map { window in
+                WindowObservation(for: window) { event, _ in
+                    switch event {
+                    case .moved, .resized, .changedScreen, .changedBackingProperties, .screenParametersChanged: moved()
+                    default: ()
+                    }
+                }
+            }
+    }
+
+    func followClicks(_ handle: @escaping @MainActor (NSEvent) -> NSEvent?) { clicks = .local(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown], handle) }
+
+    func followMenus(began: @escaping @MainActor (NSMenu) -> Void, ended: @escaping @MainActor (NSMenu) -> Void, terminating: @escaping @MainActor () -> Void) {
+        let center = NotificationCenter.default
+        tokens = [
+            center.addObserver(for: NSMenu.DidBeginTrackingMessage.self) { message in began(message.menu) },
+            center.addObserver(for: NSMenu.DidEndTrackingMessage.self) { message in ended(message.menu) },
+            center.addObserver(of: NSApplication.shared, for: NSApplication.WillTerminateMessage.self) { _ in terminating() }
+        ]
+    }
+
+    func followLabel(_ redraws: AsyncStream<Void>, draw: @escaping @MainActor () -> Void, describing description: @escaping @MainActor () -> StatusItemDescription) {
+        let workspace = NSWorkspace.shared
+        tokens += [
+            NotificationCenter.default.addObserver(of: Locale.self, for: .currentLocaleDidChange) { [weak self] _ in
+                draw()
+                switch self?.described {
+                case let description?: self?.describe(description)
+                case nil: ()
+                }
+            }, workspace.notificationCenter.addObserver(of: workspace, for: .accessibilityDisplayOptionsDidChange) { _ in draw() }
+        ]
+        let descriptions = Observations(description)
+        updates = [
+            Task { @MainActor in await redraws.prefix { _ in !Task.isCancelled }.forEach { _ in draw() } },
+            Task { @MainActor [weak self] in await descriptions.removeDuplicates().prefix { _ in !Task.isCancelled }.forEach { description in self?.describe(description) } }
+        ]
+    }
+
+    func cancelPopup() { popup = nil }
+
+    func popUpLater(_ perform: @escaping @MainActor () -> Void) {
+        popup = Task { @MainActor in
+            try Task.checkCancellation()
+            perform()
+        }
+    }
+
+    private func describe(_ description: StatusItemDescription) {
+        let previous = exchange(&described, with: description)
+        let value = description.value.map { String(localized: $0) }
+        button?.toolTip = description.help.map { String(localized: $0) }
+        button?.setAccessibilityLabel(description.name.map { String(localized: $0) })
+        button?.setAccessibilityValue(value)
+        switch (button, previous) {
+        case (let button?, let previous?) where previous.value.map({ String(localized: $0) }) != value: NSAccessibility.post(element: button, notification: .valueChanged)
+        case (_, _): ()
+        }
+    }
+
+    func stop() {
+        exchange(&updates, with: []).forEach { $0.cancel() }
+        (visibility, window, frameChange, clicks, tokens, popup) = (nil, nil, nil, nil, [], nil)
     }
 }
 

@@ -44,15 +44,37 @@ extension QueueResidency {
         #expect(Set(retentions.resources.map(ObjectIdentifier.init)) == Set([nested, view, texture, tile].map(ObjectIdentifier.init)))
     }
 
-    @Test func aViewOfASparseVolumeHoldsItsRootAndTheHeapOfItsPages() throws {
+    @Test func aViewOfASparseVolumeHoldsItsRootAndTheHeapOfItsPages() async throws {
         let descriptor = MTLTextureDescriptor()
         (descriptor.textureType, descriptor.pixelFormat, descriptor.storageMode, descriptor.usage) = (.type3D, .r32Float, .private, [.shaderRead, .pixelFormatView])
         (descriptor.width, descriptor.height, descriptor.depth, descriptor.placementSparsePageSize) = (64, 64, 64, .size16)
-        let volume = try GPU.current.device.texture(descriptor)
-        try VolumePages.back(volume, over: [scheduling_region(origin: (0, 0, 0), extent: (1, 1, 1))], pageSize: .size16)
-        let nested = try #require(volume.makeTextureView(pixelFormat: .r32Uint)?.makeTextureView(pixelFormat: .r32Float))
-        let heap = try #require(VolumePages.of(volume)?.heap)
-        #expect(QueueResidency.roots(of: [nested, volume]).map(ObjectIdentifier.init) == [ObjectIdentifier(volume), ObjectIdentifier(heap)])
+        let ring = try FrameRing.alone(on: GPU.current.device)
+        weak var root: (any MTLTexture)?
+        weak var pages: (any MTLHeap)?
+        func submitted() async throws -> GPUSubmission {
+            let volume = try ring.device.texture(descriptor)
+            try VolumePages.back(volume, over: [scheduling_region(origin: (0, 0, 0), extent: (1, 1, 1))], pageSize: .size16)
+            let nested = try #require(volume.makeTextureView(pixelFormat: .r32Uint)?.makeTextureView(pixelFormat: .r32Float))
+            let heap = try #require(VolumePages.of(volume)?.heap)
+            #expect(QueueResidency.roots(of: [nested, volume]).map(ObjectIdentifier.init) == [ObjectIdentifier(volume), ObjectIdentifier(heap)])
+            (root, pages) = (volume, heap)
+            return try await ring.submit { graph in graph.retain(nested) }
+        }
+        let ticket = try await ring.commandQueue.held(by: #require(ring.device.makeSharedEvent())) {
+            let ticket = try await submitted()
+            let executor = ManualExecutor()
+            let reader = Task(executorPreference: executor) { try await ticket.completion() }
+            executor.runUntilIdle()
+            reader.cancel()
+            executor.release()
+            await #expect(throws: RenderingError.cancelled) { try await reader.value }
+            #expect(root != nil)
+            #expect(pages != nil)
+            #expect(ring.inFlightCount == 1)
+            return ticket
+        }
+        _ = try await ticket.completion()
+        try await ring.waitForRetirement()
     }
 
     // --- [OWNERS]

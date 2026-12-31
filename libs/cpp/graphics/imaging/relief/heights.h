@@ -112,7 +112,7 @@ static_assert(__builtin_offsetof(imaging_relief, curvature) == 32U && __builtin_
 
 [[gnu::nothrow]] MEANING("Passes that find heights from normals, and from heights their normals and mip levels, the open sky, curvature and the way downhill, and that carry planes along that way. "
                          "It states the work of the wanted roles alone") size_t
-imaging_relief_plan(const imaging_relief* _Nonnull relief, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_relief_plan(const imaging_relief* _Nonnull relief, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

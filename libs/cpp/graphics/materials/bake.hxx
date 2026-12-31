@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -106,7 +107,8 @@ class Bake : public Formation {
 public:
     Bake(Recorder& into, std::shared_ptr<const Program> stated, Domain over, Environment around, double bytes, bool crosses = true);
 
-    static auto make(std::shared_ptr<const Program> stated, Domain over, Environment around, float memory, scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake>, scheduling::Failure>;
+    static auto make(std::shared_ptr<const Program> stated, Domain over, Environment around, float memory, scheduling_pace pace, std::set<id<MTLTexture>> replaced = {})
+        -> std::expected<std::unique_ptr<material_bake>, scheduling::Failure>;
 
     static auto create(const material_program& program,
         std::optional<const material_instance&> instance,
@@ -119,7 +121,7 @@ public:
         -> std::expected<void, scheduling::Failure>;
 
     MEANING("Goes on with a compiled program, and with surroundings measured anew where given") auto take(
-        std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around = std::nullopt) -> std::expected<void, scheduling::Failure>;
+        std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around = std::nullopt, std::set<id<MTLTexture>> replaced = {}) -> std::expected<void, scheduling::Failure>;
 
     auto measure(std::uint64_t rows, Progress progress = {}) -> std::expected<std::optional<material_measure>, scheduling::Failure>;
 
@@ -165,7 +167,7 @@ private:
     auto undone(const scheduling::Failure& cause) -> std::expected<void, scheduling::Failure>;
 
     double budget_;
-    std::vector<id<MTLTexture>> displaced_ MEANING("Pictures the instance replaced, which a comparison must not write over"){};
+    std::set<id<MTLTexture>> displaced_ MEANING("Pictures the instance replaced, which a comparison must not write over"){};
     Memory_plan plan_{};
     std::optional<Output> request_{};
     std::unique_ptr<Bake> overview_{};

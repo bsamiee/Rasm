@@ -72,19 +72,21 @@ public struct StreamedWindowFrame: Sendable {
             }
         }
 
-        private let tools = Mutex<Tools?>(nil)
+        private let tools = Mutex(Disconnected<Tools?>(nil))
 
         public init() {}
 
-        deinit { tools.withLock { held -> Void in held?.invalidate() } }
+        deinit { tools.withLock { $0.exchange(newValue: nil) }?.invalidate() }
 
         fileprivate func copy(_ source: CVReadOnlyPixelBuffer) throws(any Error) -> CVReadOnlyPixelBuffer {
             var attributes = CVPixelBufferCreationAttributes(pixelFormatType: source.pixelFormatType, size: source.size, compatibility: .metalTexture)
             attributes.backing = .ioSurface
-            return try tools.withLock { [attributes] held in
-                let current = try Tools(for: attributes, reusing: held)
-                held = current
-                return try current.copy(source)
+            return try tools.withLock { [attributes] storage in
+                try storage.withValue { held in
+                    let current = try Tools(for: attributes, reusing: held)
+                    held = current
+                    return try current.copy(source)
+                }
             }
         }
     }
@@ -92,7 +94,7 @@ public struct StreamedWindowFrame: Sendable {
     public let scope: Scope
     public let info: ScreenFrameInfo
     public let contentPixels: CGRect
-    private let copier: Copier
+    private let copier: Copier?
     private let pixels: CVReadOnlyPixelBuffer
 
     public init(_ sample: CMSampleBuffer, info: ScreenFrameInfo, scope: Scope, copier: Copier = Copier()) throws(WindowServerError) {
@@ -100,7 +102,7 @@ public struct StreamedWindowFrame: Sendable {
         try self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels), copier: copier)
     }
 
-    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer, copier: Copier) throws(WindowServerError) {
+    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer, copier: Copier? = nil) throws(WindowServerError) {
         let extent = CGRect(origin: .zero, size: CGSize(pixels.size))
         let density = info.scaleFactor ?? 1
         let content = info.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)) ?? extent
@@ -128,7 +130,7 @@ public struct StreamedWindowFrame: Sendable {
         return dirty.isFiniteNonEmpty ? dirty : nil
     }
 
-    public func detached() throws(WindowServerError) -> Self { try Self(scope: scope, info: info, pixels: WindowServerError.catching { try copier.copy(pixels) }, copier: copier) }
+    public func detached() throws(WindowServerError) -> Self { try Self(scope: scope, info: info, pixels: WindowServerError.catching { try (copier ?? Copier()).copy(pixels) }) }
 }
 
 public struct ScreenFrameInfo: Sendable {

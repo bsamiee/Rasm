@@ -8,7 +8,7 @@ Keep the library handle and function wrappers alive through their last call. Det
 
 ## [01]-[RECOGNITION]
 
-Both starts and both blocking calls borrow a `CGImageRef` and counted UTF-8 JSON until return. Supply a byte count that fits Swift `Int`, excluding any terminator. Keep that many bytes readable. Zero permits a null address. Swift offers `Span<UInt8>` overloads that derive the count. Empty input, invalid UTF-8 and a raw NUL anywhere in the count produce a `malformed` reply. JSON strings can contain the escape `\u0000`.
+Both starts and both blocking calls borrow a `CGImageRef` and counted UTF-8 JSON until return. Supply a byte count that fits Swift `Int`, excluding any terminator. Keep that many bytes readable. Zero permits a null address. A count above `Int.max` produces `malformed` before Swift reads the buffer. Swift offers `Span<UInt8>` overloads that derive the count. Empty input, invalid UTF-8 and a raw NUL anywhere in the count produce a `malformed` reply. JSON strings can contain the escape `\u0000`.
 
 ### [01.1]-[RESULTS]
 
@@ -38,7 +38,7 @@ Request release returns without waiting for Vision. Cancellation after the task 
 
 ### [01.3]-[OPTIONS]
 
-Both operations accept `{"languages":[],"words":[]}` as their smallest request. Both arrays take strings. Empty language lists preserve Vision’s preferences without disabling automatic detection. Any unmatched language gives `unsupported` with the unmatched identifiers in request order. Text recognition ignores custom words when language correction is off. Omitted or null optional fields select the request defaults. Decoding ignores unknown keys.
+Both operations accept `{"languages":[],"words":[]}` as their smallest request. Both arrays take strings. Empty language lists preserve Vision’s preferences without disabling automatic detection. Any unmatched language gives `unsupported` with each unmatched language’s `minimalIdentifier` in request order, including duplicates. Text recognition ignores custom words when language correction is off. Omitted or null optional fields select the request defaults. Decoding ignores unknown keys.
 
 - `automaticallyDetectsLanguage` and `usesLanguageCorrection` take booleans
 - `orientation` takes an EXIF value from 1 through 8 and defaults to upright

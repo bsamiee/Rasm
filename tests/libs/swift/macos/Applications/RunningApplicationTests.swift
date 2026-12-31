@@ -41,7 +41,7 @@ struct RunningApplicationTests {
     // --- [RELAUNCH]
 
     @Test func workOverAnApplicationNobodyRunsReopensNothing() async throws {
-        let (value, reopened, failure) = try await RunningApplication.relaunching(bundleIdentifier: "com.example.nobody", within: .seconds(5)) { "done" }
+        let (value, reopened, failure) = try await RunningApplication.relaunching([], within: .seconds(5)) { "done" }
         expectNoDifference(value, "done")
         expectNoDifference(reopened, [])
         expectNoDifference(failure, nil)
@@ -51,7 +51,7 @@ struct RunningApplicationTests {
         await confirmation(expectedCount: 0) { worked in
             let left = Task {
                 Task.cancelCurrent()
-                return try await RunningApplication.relaunching(bundleIdentifier: "com.example.nobody", within: .seconds(5)) { worked() }
+                return try await RunningApplication.relaunching([], within: .seconds(5)) { worked() }
             }
             await #expect(throws: ApplicationError.cancelled) { try await left.value }
         }

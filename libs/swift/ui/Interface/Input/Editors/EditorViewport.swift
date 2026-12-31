@@ -1,3 +1,4 @@
+private import Algorithms
 internal import AppKit
 internal import Foundation
 internal import SwiftUI
@@ -12,7 +13,7 @@ final class EditorViewport: NSScrollView {
 
     let textView: EditorTextView
     private let textContainer: NSTextContainer
-    var motionScale = Motion()
+    var motion = (scale: Motion(), policy: Motion.Policy.system)
     var height = EditorHeight.fills
     var destination = Destination()
 
@@ -29,6 +30,7 @@ final class EditorViewport: NSScrollView {
     private var gutterWidth: CGFloat = 0
     private var observations: [NotificationCenter.ObservationToken] = []
     private var shownMatch: NSRange?
+    private var isSettling = false
 
     init(textContainer: NSTextContainer) {
         self.textContainer = textContainer
@@ -51,6 +53,15 @@ final class EditorViewport: NSScrollView {
     }
 
     required init?(coder _: NSCoder) { nil }
+
+    func detach() {
+        observations.removeAll()
+        textView.controller = nil
+        textView.delegate = nil
+        textView.endInput()
+        textView.documentUndoManager = nil
+        (textView.readers, textView.writers) = ([], [:])
+    }
 
     var scrollPosition: EditorSession.ScrollPosition? {
         let (visible, origin) = (contentView.bounds, textView.textContainerOrigin)
@@ -149,17 +160,21 @@ final class EditorViewport: NSScrollView {
     func begin(at place: EditorSession.ScrollPosition) { (destination, shownMatch) = (Destination(place: place), nil) }
 
     func settle(find match: NSRange?, isReady: Bool) {
-        let isShown = unsafe isReady && window != nil && !contentView.bounds.isEmpty
-        let due = isShown ? exchange(&destination, with: Destination()) : Destination()
-        let unplaced = due.place.flatMap { place in restore(place) ? nil : place }
-        destination.place = due.request == nil ? destination.place ?? unplaced : nil
-        due.request.map { request in scroll(to: request.target, motion: request.motion) }
-        let next = isShown ? match : shownMatch
-        switch next {
-        case shownMatch: ()
-        case let next:
-            shownMatch = next
-            next.map(show)
+        let isShown = unsafe isReady && !isSettling && window != nil && !contentView.bounds.isEmpty
+        switch destination {
+        case let due where isShown && (due.place != nil || due.request != nil || shownMatch != match):
+            isSettling = true
+            defer { isSettling = false }
+            let restored = due.place.map(restore) ?? true
+            switch destination.place {
+            case .some where !restored: break
+            default:
+                destination.place = nil
+                destination.request.take().map { request in scroll(to: request.target, motion: request.motion) }
+                let previous = exchange(&shownMatch, with: match)
+                (previous == match ? nil : match).map(show)
+            }
+        default: break
         }
     }
 
@@ -221,8 +236,8 @@ final class EditorViewport: NSScrollView {
         }
     }
 
-    private func move(to origin: CGPoint, motion: Motion.Timing) {
-        switch motionScale.animation(motion) {
+    private func move(to origin: CGPoint, motion timing: Motion.Timing) {
+        switch motion.scale.animation(timing, policy: motion.policy, fallback: .cut) {
         case let animation?: NSAnimationContext.animate(animation) { contentView.animator().setBoundsOrigin(origin) }
         case nil:
             NSAnimationContext.runAnimationGroup { context in
@@ -243,8 +258,9 @@ final class EditorTextView: NSTextView {
         let session: EditorSession
         let version: EditorDocumentVersion
         let range: NSRange
+        let selections: [EditorSession.Selection]
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.session === rhs.session && lhs.version == rhs.version && lhs.range == rhs.range }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.session === rhs.session && lhs.version == rhs.version && lhs.range == rhs.range && lhs.selections == rhs.selections }
     }
 
     struct PasteboardReader {
@@ -261,13 +277,13 @@ final class EditorTextView: NSTextView {
         (\.detectsData, \.isAutomaticDataDetectionEnabled)
     ]
 
-    weak var controller: EditorTextController?
+    weak var controller: EditorTextController? { didSet { updateToolTip() } }
+    private var tooltip: NSView.ToolTipTag?
     weak var documentUndoManager: UndoManager?
     @Invalidating(.display) var currentLineColor: NSColor? = nil
     @Invalidating(.display) var findMark: Mark? = nil
     @Invalidating(.display) var prompt: String? = nil
     @Invalidating(.display) var isBlank = true
-    @Invalidating(.display) private var others: [EditorSession.Selection] = []
     var promptColor = NSColor.placeholderTextColor
     var completionTriggers: Set<Character> = []
 
@@ -304,6 +320,16 @@ final class EditorTextView: NSTextView {
 
     // --- [RENDERING]
 
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        updateToolTip()
+    }
+
+    private func updateToolTip() {
+        tooltip.map(removeToolTip)
+        tooltip = controller.map { owner in unsafe addToolTip(bounds, owner: owner, userData: nil) }
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         let origin = textContainerOrigin
@@ -315,10 +341,8 @@ final class EditorTextView: NSTextView {
         line?.color.setFill()
         line.map { line in NSRect(x: rect.minX, y: line.frame.minY + origin.y, width: rect.width, height: line.frame.height).intersection(rect).fill() }
 
-        let selected = selectedTextAttributes[.backgroundColor] as? NSColor ?? .selectedTextBackgroundColor
-        let marks = others.flatMap(\.ranges).map { range in Mark(range: range, color: range.length > 0 ? selected : insertionPointColor) } + (findMark.map { mark in [mark] } ?? [])
         let pixel = convertFromBacking(CGSize(width: 1, height: 1)).width
-        marks.forEach { mark in
+        findMark.map { mark in
             mark.color.setFill()
             textLayoutManager.flatMap { manager in manager.textRange(mark.range.lowerBound..<mark.range.upperBound) }.map { range in
                 textLayoutManager?.enumerateTextSegments(in: range, type: .selection, options: .rangeNotRequired) { _, frame, _, _ in
@@ -388,50 +412,59 @@ final class EditorTextView: NSTextView {
     // --- [SELECTION]
 
     var selections: [EditorSession.Selection] {
-        let native = textLayoutManager?.textSelections.first { selection in !selection.isTransient }
-        let secondary = native?.secondarySelectionLocation.flatMap { location in textLayoutManager?.offset(of: location) }
-        let main = EditorSession.Selection(
-            ranges: selectedRanges.map(\.rangeValue), affinity: selectionAffinity, granularity: selectionGranularity, isLogical: native?.isLogical ?? false, secondary: secondary)
-        return [main] + others
+        textLayoutManager.map { manager in
+            manager.textSelections.filter { selection in !selection.isTransient }.map { selection in
+                let ranges = selection.textRanges.map { range in NSRange(manager.offset(of: range.location)..<manager.offset(of: range.endLocation)) }
+                return EditorSession.Selection(
+                    ranges: ranges, affinity: selection.affinity, granularity: selection.granularity, isLogical: selection.isLogical, anchorPositionOffset: selection.anchorPositionOffset,
+                    secondary: selection.secondarySelectionLocation.map(manager.offset))
+            }
+        } ?? [.init(ranges: selectedRanges.map(\.rangeValue), affinity: selectionAffinity == .upstream ? .upstream : .downstream)]
     }
 
+    private var hasMultipleSelections: Bool { textLayoutManager?.textSelections.lazy.filter { selection in !selection.isTransient }.dropFirst().first != nil }
+
     func install(_ next: [EditorSession.Selection]) {
-        switch next.first {
-        case let main? where next != selections:
-            select(main)
-            others = Array(next.dropFirst())
-        case .some, nil: ()
+        switch (next.first, textLayoutManager) {
+        case (nil, _): ()
+        case _ where next == selections: ()
+        case (let main?, nil): select(main)
+        case (.some, let manager?):
+            manager.textSelections = next.compactMap { selection in
+                let ranges = selection.ranges.compactMap { range in manager.textRange(range.lowerBound..<range.upperBound) }
+                return ranges.first.map { first in
+                    let native =
+                        first.isEmpty && ranges.count == 1 && selection.granularity == .character
+                        ? NSTextSelection(first.location, affinity: selection.affinity) : NSTextSelection(ranges, affinity: selection.affinity, granularity: selection.granularity)
+                    native.isLogical = selection.isLogical
+                    native.anchorPositionOffset = selection.anchorPositionOffset
+                    native.secondarySelectionLocation = selection.secondary.flatMap { offset in manager.textRange(offset..<offset)?.location }
+                    return native
+                }
+            }
+            needsDisplay = true
         }
     }
 
-    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        others = []
-        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-    }
-
     private func select(_ selection: EditorSession.Selection) {
-        setSelectedRanges(selection.ranges.map { range in NSValue(range: range) }, affinity: selection.affinity, stillSelecting: false)
-        selectionGranularity = selection.granularity
-        let native = textLayoutManager?.textSelections.first
-        native?.isLogical = selection.isLogical
-        native?.secondarySelectionLocation = selection.secondary.flatMap { offset in textLayoutManager?.textRange(offset..<offset)?.location }
+        setSelectedRanges(selection.ranges.map { range in NSValue(range: range) }, affinity: selection.affinity == .upstream ? .upstream : .downstream, stillSelecting: false)
     }
 
     private func atEachSelection(_ operation: () -> Void) {
-        let held = selections
-        switch held.count {
-        case 1: operation()
-        default:
+        switch selections {
+        case let groups where groups.count > 1:
             handleInput {
-                let placed = held.reversed().reduce(into: [EditorSession.Selection]()) { placed, selection in
+                let edited = groups.sorted { left, right in left.start > right.start }.map { selection in
                     let length = unsafe textStorage?.length ?? 0
                     select(selection)
+                    install([selection])
                     operation()
-                    let change = (unsafe textStorage?.length ?? 0) - length
-                    placed = selections + placed.map { later in later.shifted(by: change) }
+                    return (locations: selections, change: (unsafe textStorage?.length ?? 0) - length)
                 }
-                install(placed)
+                let shifts = edited.reversed().reductions(0) { offset, group in offset + group.change }
+                install(zip(edited.reversed(), shifts).flatMap { group, shift in group.locations.map { location in location.shifted(by: shift) } })
             }
+        default: operation()
         }
     }
 
@@ -460,10 +493,10 @@ final class EditorTextView: NSTextView {
     }
 
     func performAtEachSelection(_ command: Selector) -> Bool {
-        let isShared = !others.isEmpty
+        let isShared = hasMultipleSelections
         switch command {
         case _ where !isShared: ()
-        case #selector(NSResponder.cancelOperation(_:)): handleInput { others = [] }
+        case #selector(NSResponder.cancelOperation(_:)): handleInput { install(Array(selections.prefix(1))) }
         default: atEachSelection { doCommand(by: command) }
         }
         return isShared
@@ -491,20 +524,9 @@ final class EditorTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        let command: CodeEditingCommand? =
-            switch (modifiers, event.specialKey, event.charactersIgnoringModifiers) {
-            case ([.command, .control], .upArrow?, _): .moveLinesUp
-            case ([.command, .control], .downArrow?, _): .moveLinesDown
-            case ([.command, .control], .leftArrow?, _): .toggleFold
-            case ([.command], _, "'"): .nextProblem
-            case ([.command, .shift], _, "'"), ([.command, .shift], _, "\""): .previousProblem
-            default: nil
-            }
-        switch command {
-        case let command? where controller?.perform(command) == true: ()
-        case nil where modifiers == .command && !event.isARepeat && !holdsInput && controller?.receive(event.charactersIgnoringModifiers) == true: ()
-        case .some, nil: super.keyDown(with: event)
+        switch controller {
+        case let owner? where owner.receive(event): break
+        default: super.keyDown(with: event)
         }
     }
 
@@ -534,14 +556,18 @@ final class EditorTextView: NSTextView {
         switch (readers.first { reader in reader.type == type }, controller?.placement) {
         case (nil, _): readText(from: board, type: type)
         case (.some, nil): false
-        case (let reader?, let place?): reader.read(board) { text in insert(text, at: place) } ?? reader.otherwise.map { type in readText(from: board, type: type) } ?? false
+        case (let reader?, let place?):
+            reader.read(board) { text in insert(text, at: place) } ?? reader.otherwise.map { type in controller?.placement == place && readText(from: board, type: type) } ?? false
         }
     }
 
     override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        let source = string as NSString
-        let selected = selections.flatMap(\.ranges).filter { range in range.length > 0 }.map(source.substring).joined(separator: "\n")
-        let written = type == .string && !others.isEmpty ? selected : writers[type]?(selected)
+        func selected() -> String {
+            let source = string as NSString
+            let ranges = EditorSession.Position(selections: selections).ranges
+            return ranges.filter { range in range.length > 0 }.map(source.substring).joined(separator: "\n")
+        }
+        let written = type == .string && hasMultipleSelections ? selected() : writers[type]?(selected())
         return written.map { text in board.setString(text, forType: type) } ?? super.writeSelection(to: board, type: type)
     }
 
@@ -557,11 +583,7 @@ final class EditorTextView: NSTextView {
 
     override func delete(_ sender: Any?) { naming(.delete) { atEachSelection { super.delete(sender) } } }
 
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        var isAccepted = false
-        naming(.drop) { isAccepted = super.performDragOperation(sender) }
-        return isAccepted
-    }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { naming(.drop) { super.performDragOperation(sender) } }
 
     private func ordered(around types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] {
         let own = readers.map(\.type)
@@ -569,21 +591,21 @@ final class EditorTextView: NSTextView {
     }
 
     private func insert(_ text: String, at place: Placement) -> Bool {
-        let range = controller?.placement == place ? (others.isEmpty && selectedRanges.count == 1 ? place.range : NSRange(location: NSNotFound, length: 0)) : nil
+        let range = controller?.placement == place ? (!hasMultipleSelections && selectedRanges.count == 1 ? place.range : NSRange(location: NSNotFound, length: 0)) : nil
         range.map { range in insertText(text, replacementRange: range) }
         return range != nil
     }
 
     private func readText(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        let text = others.isEmpty || type != .string ? nil : board.string(forType: type)
+        let text = hasMultipleSelections && type == .string ? board.string(forType: type) : nil
         text.map { text in insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
         return text != nil || super.readSelection(from: board, type: type)
     }
 
-    private func naming(_ name: LocalizedStringResource, _ edit: () -> Void) {
-        actionName = name
-        edit()
-        actionName = nil
+    private func naming<Result>(_ name: LocalizedStringResource, _ edit: () -> Result) -> Result {
+        let previous = exchange(&actionName, with: name)
+        defer { actionName = previous }
+        return edit()
     }
 
     // --- [COMPLETION]

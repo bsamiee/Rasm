@@ -19,7 +19,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct REFERENCE simulation_library simulation_library;
+typedef struct REFERENCE SENDABLE simulation_library simulation_library;
 
 typedef struct simulation_clock {
     double frame PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time from one state to the next") USUAL(0.004F, 0.042F);
@@ -27,7 +27,7 @@ typedef struct simulation_clock {
 } simulation_clock;
 
 typedef struct REFERENCE SENDABLE simulation_world simulation_world;
-typedef struct REFERENCE simulation_frame simulation_frame;
+typedef struct REFERENCE SENDABLE simulation_frame simulation_frame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ typedef __typeof__(&simulation_interface_verify) simulation_interface_verifier;
 [[gnu::nothrow]] MEANING("Opens on the caller's queue. Each call waits for all earlier work on that queue and holds back all later work, so a texture or buffer needs no event between the caller and "
                          "a solver. Work on another queue does") scheduling_status
 simulation_library_open(METAL_OBJECT(MTL4CommandQueue) queue,
-    const scheduling_shaders* shaders,
+    const scheduling_shaders* COUNTED_BY(count) shaders,
     size_t count,
     const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends"),
     simulation_library* _Nullable* _Nonnull library,

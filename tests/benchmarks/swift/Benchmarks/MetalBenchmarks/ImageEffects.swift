@@ -104,7 +104,7 @@ extension Workload {
         Self(Grade([.mixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85))]), "mixer").shows(light: 0.97...1.01, detail: 0.88...0.93)
         Self(Grade([.gamut(compressing: 1)]), "gamut").shows(light: 0.98...1.03, detail: 0.92...0.98, changed: 0.2...0.35)
         Self(Grade([.cdl(slope: SIMD3(1.1, 1, 0.9))]), "cdl").shows(light: 1.03...1.45, detail: 1.2...1.35)
-        Self(Grade([.selective(chroma: 1.2, within: .canvas.keyed(near: blue, hue: 0.25))]), "selective").shows(detail: 0.9...1.3, changed: 0.02...1)
+        Self("selective") { _ in Grade([.selective(chroma: 1.2, within: try .canvas.keyed(near: blue, hue: 0.25))]) }.shows(detail: 0.9...1.3, changed: 0.02...1)
         Self(Grade([.primary(lift: SIMD3(repeating: 0.05), gamma: SIMD3(repeating: 1.1))]), "primary").shows(light: 0.95...0.99, detail: 0.95...0.99)
         Self(Grade([.curves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)])]), "curves").shows(light: 1.02...1.4, changed: 0.9...1)
         Self("cube") { _ in
@@ -117,9 +117,9 @@ extension Workload {
             }
             return Grade([.cube(try ColorCube(size: side, samples: warmed), in: .light)])
         }.shows(light: 0.96...1.03, detail: 0.96...1.03)
-        Self(Grade([.fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))]), "fill").shows(light: 0.89...0.92, detail: 0.49...0.51)
+        Self("fill") { _ in Grade([try .fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))]) }.shows(light: 0.89...0.92, detail: 0.49...0.51)
         Self(Grade([.gradient(ColorGradient(colors: [PerceptualColor.black, .white], interpolation: .oklab))]), "gradient").shows(light: 0.85...0.98, detail: 0.75...0.85)
-        Self(Grade([.key(blue)]), "key").shows(light: 0.3...0.999, changed: 0.01...0.95)
+        Self("key") { _ in Grade([try .key(blue)]) }.shows(light: 0.3...0.999, changed: 0.01...0.95)
         Self(Grade([.matte(background: .black)]), "matte").shows(light: 0.7...0.83, detail: 1.55...1.85)
         Self(Grade([.vignette()]), "vignette").shows(light: 0.72...0.76, detail: 0.72...0.76)
         Self(Grade([.tone(.aces)]), "aces").shows(light: 0.8...0.84, detail: 0.72...0.77)

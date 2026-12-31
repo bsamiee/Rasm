@@ -24,14 +24,16 @@ extension FilePath {
     }
 
     package init(capacity: Int = Int(MAXPATHLEN), filling fill: (inout [CChar], Int) -> Int32) throws(Errno) {
+        try Errno.require(capacity > 0, .invalidArgument)
         var name = [CChar](repeating: 0, count: capacity)
         _ = try fileCall { fill(&name, capacity) }
+        try Errno.require(name.contains(0), .fileNameTooLong)
         self.init(platformString: name)
     }
 
     public var url: URL { url(isDirectory: false) }
 
-    var ancestors: some Sequence<FilePath> {
+    package var ancestors: some Sequence<FilePath> {
         sequence(first: self) { path in
             let parent = path.removingLastComponent()
             return parent == path ? nil : parent
@@ -59,6 +61,10 @@ extension FilePath {
         _ = try fileCall { unsafe withPlatformString { path in unsafe unlinkat(directory.rawValue, path, 0) } }
     }
 
+    package func setPermissions(_ permissions: FilePermissions, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
+        _ = try fileCall { unsafe withPlatformString { path in unsafe fchmodat(directory.rawValue, path, permissions.rawValue, AT_SYMLINK_NOFOLLOW) } }
+    }
+
     func makeDirectory(permissions: FilePermissions) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe mkdir(path, permissions.rawValue) } } }
 
     func status(followingLinks: Bool = true, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> Stat? {
@@ -76,7 +82,7 @@ extension FilePath {
         }
     }
 
-    func followingLinks(creatingParents: Bool = false) throws(Errno) -> (path: FilePath, links: [FilePath]) {
+    func followingLinks(creatingParents: Bool = false, crossing: (FilePath) -> Void = { _ in }) throws(Errno) -> (path: FilePath, links: [FilePath]) {
         func follow(_ path: FilePath, from directory: FilePath, crossing links: [FilePath]) throws(Errno) -> (path: FilePath, links: [FilePath]) {
             switch path.components.first {
             case nil: return (directory, links)
@@ -90,6 +96,7 @@ extension FilePath {
                 case .regular:
                     switch Result(catching: candidate.linkTarget) {
                     case .success(let target):
+                        crossing(candidate)
                         try Errno.require(links.count < Int(MAXSYMLINKS), .tooManySymbolicLinkLevels)
                         return try follow(target.appending(remaining.components), from: target.isAbsolute ? "/" : directory, crossing: links + [candidate])
                     case .failure(.invalidArgument): return try follow(remaining, from: candidate, crossing: links)
@@ -106,9 +113,7 @@ extension FilePath {
         return try follow(self, from: isAbsolute ? "/" : FilePath(".").resolved(), crossing: [])
     }
 
-    private func linkTarget() throws(Errno) -> FilePath {
-        try FilePath(capacity: Int(MAXPATHLEN) + 1) { buffer, capacity in unsafe withPlatformString { path in Int32(unsafe readlink(path, &buffer, capacity - 1)) } }
-    }
+    private func linkTarget() throws(Errno) -> FilePath { try FilePath { buffer, capacity in unsafe withPlatformString { path in Int32(unsafe readlink(path, &buffer, capacity)) } } }
 
     // --- [TRAVERSAL]
 
@@ -121,8 +126,11 @@ extension FilePath {
             }
         }
         let tree = try unsafe FileError.require(opened, or: .system(Errno(rawValue: code), at: self))
-        defer { unsafe fts_close(tree) }
-        while let entry = try unsafe nextEntry(in: tree, descending: descending) { try visit(entry.path, entry.status) }
+        try FileError.withCleanup { () throws(FileError) in
+            while let entry = try unsafe nextEntry(in: tree, descending: descending) { try visit(entry.path, entry.status) }
+        } cleanup: { () throws(FileError) in
+            try FileError.catching(at: self) { _ = try fileCall { unsafe fts_close(tree) } }
+        }
     }
 
     private func nextEntry(in tree: UnsafeMutablePointer<FTS>, descending: Bool) throws(FileError) -> (path: FilePath, status: Stat)? {
@@ -134,14 +142,17 @@ extension FilePath {
             try FileError.require(code == 0, .system(Errno(rawValue: code), at: self))
             return nil
         case let record?:
-            let path = unsafe FilePath(platformString: record.fts_path)
+            let name = try unsafe FileError.require(record.fts_path, or: .system(.ioError, at: self))
+            let path = unsafe FilePath(platformString: name)
             switch unsafe Int32(record.fts_info) {
             case FTS_DP: return try unsafe nextEntry(in: tree, descending: descending)
-            case FTS_DNR, FTS_ERR, FTS_NS: throw .system(Errno(rawValue: unsafe record.fts_errno), at: path)
+            case FTS_DNR, FTS_ERR, FTS_NS: throw .system(unsafe record.fts_errno == 0 ? .ioError : Errno(rawValue: record.fts_errno), at: path)
             case FTS_DC: throw .system(.tooManySymbolicLinkLevels, at: path)
-            default:
-                _ = unsafe fts_set(tree, entry, descending ? 0 : FTS_SKIP)
-                return (path, unsafe Stat(rawValue: record.fts_statp.pointee))
+            case FTS_D, FTS_DEFAULT, FTS_F, FTS_SL, FTS_SLNONE:
+                let status = try unsafe FileError.require(record.fts_statp, or: .system(.ioError, at: path))
+                try unsafe FileError.require(descending || Int32(record.fts_info) != FTS_D || fts_set(tree, entry, FTS_SKIP) == 0, .system(.ioError, at: path))
+                return (path, unsafe Stat(rawValue: status.pointee))
+            default: throw .system(.ioError, at: path)
             }
         }
     }

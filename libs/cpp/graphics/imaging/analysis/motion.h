@@ -78,7 +78,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_motion_role : uin
 #pragma clang assume_nonnull begin
 
 typedef struct SUBJECT(motion) imaging_motion_stack {
-    const imaging_motion_layer* _Nullable layers MEANING("The lowest first");
+    const imaging_motion_layer* _Nullable COUNTED_BY(count) layers MEANING("The lowest first");
     uint32_t count PARAMETER(parameter_unit_one, 1, imaging_motion_layer_limit, "Layers");
     float seconds PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time the joined motion covers, below 0 to lead back") USUAL(-0.1F, 0.1F);
 } imaging_motion_stack;
@@ -96,14 +96,11 @@ static_assert(sizeof(imaging_motion_layer) == 56U && alignof(imaging_motion_laye
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that find the motion between two pictures, each way") size_t imaging_flow_plan(
-    const imaging_flow* flow, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that find the motion between two pictures, each way") size_t imaging_flow_plan(const imaging_flow* flow, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that show the frame at a moment between two pictures, along the motion the caller holds or the one found here") RECORD(imaging_flow_role) size_t
-    imaging_frame_between_plan(const imaging_frame_between* between, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that show the frame at a moment between two pictures, along the motion the caller holds or the one found here") RECORD(imaging_flow_role) size_t imaging_frame_between_plan(const imaging_frame_between* between, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that joins the motions of one shot, as a clip, a renderer, a fluid and a stroke give them, into one every reader takes") RECORD(imaging_motion_role) size_t
-    imaging_motion_layers_plan(const imaging_motion_stack* stack, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that joins the motions of one shot, as a clip, a renderer, a fluid and a stroke give them, into one every reader takes") RECORD(imaging_motion_role) size_t imaging_motion_layers_plan(const imaging_motion_stack* stack, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

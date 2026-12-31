@@ -19,7 +19,7 @@ const CONJUNCTION = new Intl.ListFormat('en');
 
 interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Image.Type, 'frame' | 'width' | 'height'> {
     readonly image: string;
-    readonly watch: string;
+    readonly watch: Option.Option.Value<ReturnType<AutomationClient['Service']['watchId']>>;
     readonly requested: bigint;
     readonly windows: Array.NonEmptyReadonlyArray<number>;
     readonly documentUrl: string | undefined;
@@ -27,10 +27,11 @@ interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Image.Ty
     readonly isWholeWindow: boolean;
 }
 
-class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
-    static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ images: [] }) });
-    static readonly movieUrl = (movie: URL, index: number) => (index === 0 ? movie : pipe(posix.parse(movie.pathname), ({ name, ...path }) => Url.setPathname(movie, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
+class ShownImages extends Data.Class<{ readonly next: bigint; readonly images: readonly Image[] }> {
+    static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ next: 0n, images: [] }) });
 
+    static readonly reserve = Handle.use((handle) => handle.modify(ShownImages.Current, (current) => [current.next, new ShownImages({ ...current, next: current.next + 1n })] as const));
+    static readonly movieUrl = (movie: URL, index: number) => (index === 0 ? movie : pipe(posix.parse(movie.pathname), ({ name, ...path }) => Url.setPathname(movie, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
     static readonly add = (png: Uint8Array) => ToolCall.use(({ addContent }) => addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })));
 
     static readonly show = Effect.fnUntraced(function* <E>(
@@ -44,28 +45,31 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
             requested,
             before,
             after,
+            recorded = false,
         }: {
             readonly source: Capture['source'];
             readonly documentUrl?: string | undefined;
             readonly frames: readonly Result.Result<typeof Capture.Image.Type, E>[];
-            readonly watch: Option.Option<string>;
+            readonly watch: Option.Option<Image['watch']>;
             readonly opening?: number | undefined;
             readonly requested: bigint;
             readonly before: Instance['state'];
             readonly after: Instance['state'] | undefined;
+            readonly recorded?: boolean;
         },
     ) {
         const [client, handle, random] = yield* Effect.all([AutomationClient, Handle, SecureRandom.SecureRandom]);
         const isWholeWindow = source._tag === 'windows';
         const last = frames.findLastIndex(Result.isSuccess);
-        const keep = Effect.fnUntraced(function* ({ document = documentUrl, ...frame }: Pick<typeof Capture.Image.Type, 'frame' | 'width' | 'height' | 'document'>, windows: Image['windows'], held: string) {
+        const keep = Effect.fnUntraced(function* ({ document = documentUrl, ...frame }: Pick<typeof Capture.Image.Type, 'frame' | 'width' | 'height' | 'document'>, windows: Image['windows'], held: Image['watch']) {
             const image = yield* random.uuidV4();
             const subject = { windows, documentUrl };
-            const bounds = Option.filter(boundsOf(before, subject), (still) => (documentUrl === undefined || document === documentUrl) && Option.contains(boundsOf(after, subject), still));
+            const unchanged = Option.filter(boundsOf(before, subject), (still) => (documentUrl === undefined || document === documentUrl) && Option.contains(boundsOf(after, subject), still));
             return yield* Effect.gen(function* () {
                 const target = yield* handle.get(TargetState.Current);
-                const isHeld = Option.contains(client.watchId(instance), held) && (opening === undefined ? target.hasLease('using', instance) : target.isTarget(instance, opening));
                 return yield* handle.modify(ShownImages.Current, (current): readonly [{ readonly image?: string }, ShownImages] => {
+                    const isHeld = Option.contains(client.watchId(instance), held) && (opening === undefined ? target.hasLease('using', instance) : target.isTarget(instance, opening));
+                    const bounds = Option.filter(unchanged, (still) => recorded || Option.exists(client.instances.latest, (rows) => Option.exists(rows.get(instance), (row) => Option.contains(boundsOf(row.state, subject), still))));
                     const isLatest = !current.images.some((each) => each.instance === instance && each.requested > requested && each.windows.some((number) => windows.includes(number)));
                     return isHeld && isLatest ? [Option.isSome(bounds) ? { image } : {}, current.with({ image, instance, watch: held, requested, bounds, isWholeWindow, ...subject, ...frame })] : [{}, current];
                 });
@@ -86,13 +90,13 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
 
     with(image: Image) {
         const isReplaced = ({ instance, requested, windows, isWholeWindow }: Image) => image.isWholeWindow && isWholeWindow && instance === image.instance && requested !== image.requested && Array.headNonEmpty(windows) === Array.headNonEmpty(image.windows) && windows.every((number) => image.windows.includes(number));
-        return new ShownImages({ images: [...this.images.filter(Predicate.not(isReplaced)), image] });
+        return new ShownImages({ next: this.next, images: [...this.images.filter(Predicate.not(isReplaced)), image] });
     }
 
     screenPointOf({ watch, instance, state, latest }: Pick<Image, 'watch' | 'instance'> & { readonly state: Instance['state']; readonly latest: Instance['state'] | undefined }, { window, space }: { readonly window: Option.Option<number>; readonly space?: string | undefined }) {
         const visible = new Set(Instance.windows(state).filter(Struct.get('onScreen')).map(Struct.get('number')));
         const candidates = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
-        const isUsable = (image: Image) => image.watch === watch && Option.isSome(image.bounds) && image.windows.some((number) => visible.has(number)) && [state, latest ?? state].every((each) => Equal.equals(boundsOf(each, image), image.bounds));
+        const isUsable = (image: Image) => Equal.equals(image.watch, watch) && Option.isSome(image.bounds) && image.windows.some((number) => visible.has(number)) && [state, latest].every((each) => Equal.equals(boundsOf(each, image), image.bounds));
         const preferred = () => {
             const affected = Option.match(window, { onNone: () => Array.dedupe(candidates.flatMap(Struct.get('windows'))), onSome: Array.of });
             const showing = affected.filter((number) => visible.has(number));

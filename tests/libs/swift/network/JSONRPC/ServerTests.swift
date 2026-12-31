@@ -45,8 +45,6 @@ struct Session: Sendable {
     let transport: LineTransport
     let events: AsyncStream<Event>
     let serving: Task<Void, any Error>
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
 
     private init(dialect: Dialect, configuration: Server.Configuration, clock: any Clock<Duration>, onDrop: @escaping @Sendable (JSONRPCError) -> Void) {
         let transport = LineTransport()
@@ -86,35 +84,33 @@ struct Session: Sendable {
     }
 
     static func run(
-        dialect: Dialect = .effect, configuration: Server.Configuration = .init(), clock: any Clock<Duration> = SuspendingClock(), dropping expected: [JSONRPCError]? = [],
+        dialect: Dialect = .effect, configuration: Server.Configuration = .init(), clock: any Clock<Duration> = HeldClock.stopped, dropping expected: [JSONRPCError]? = [],
         _ exercise: (Self) async throws -> Void
     ) async throws {
-        let (drops, drop) = AsyncStream<JSONRPCError>.makeStream()
-        let session = Self(dialect: dialect, configuration: configuration, clock: clock) { failure in drop.yield(failure) }
+        let drops = Recorded<JSONRPCError>()
+        let session = Self(dialect: dialect, configuration: configuration, clock: clock) { failure in drops.append(failure) }
         let test = await Result { try await exercise(session) }
         session.transport.input.finish()
         session.serving.cancel()
         let stopped = await session.serving.result
-        drop.finish()
-        let dropped = await Array(drops.map(\.reason))
-        expected.map { expected in expectNoDifference(dropped, expected.map(\.reason)) }
+        switch expected {
+        case let expected?: expectNoDifference(drops.elements.map(\.reason), expected.map(\.reason))
+        case nil: break
+        }
         try test.get()
         try stopped.get()
     }
 
-    func send(_ message: JSONValue) throws { transport.input.yield(try encoder.encode(message)) }
+    func call(_ id: Int, _ method: String, _ params: [String: JSONValue]) throws { try transport.send(["id": .integer(Int128(id)), "method": .string(method), "params": .object(params)]) }
 
-    func call(_ id: Int, _ method: String, _ params: [String: JSONValue]) throws {
-        try send(.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string(method), "params": .object(params)]))
-    }
+    func signal(_ method: String, _ id: Int) throws { try transport.send(control(method, .integer(Int128(id)))) }
 
-    func control(_ method: String, _ id: Int) throws { try send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object(["requestId": .integer(Int128(id))])])) }
-
-    func reply() async throws -> JSONValue { try await transport.reply() }
-
-    func reply(afterAcknowledging id: Int) async throws -> JSONValue {
-        try control("@effect/rpc/Ack", id)
-        return try await reply()
+    func acknowledge(_ id: Int, count: Int) async throws -> [JSONValue] {
+        try await Array(
+            (0..<count).async.map { _ in
+                try signal("Ack", id)
+                return try await transport.reply()
+            })
     }
 
     func event() async -> Event? { await events.first { _ in true } }
@@ -122,7 +118,7 @@ struct Session: Sendable {
     func closed() async throws -> [JSONValue] {
         transport.input.finish()
         try await serving.value
-        return try await Array(transport.written.map { try decoder.decode(JSONValue.self, from: $0) })
+        return try await Array(transport.decoded(JSONValue.self))
     }
 
     func ended(after replies: [JSONValue] = []) async throws -> Ending { Ending(replies: replies + (try await closed()), events: await Array(events)) }
@@ -195,13 +191,13 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func aThrownErrorIsTheFailCauseItsClientDecodes() async throws {
         try await Session.run { session in
             try session.call(2, "overflow", ["limit": .integer(7)])
-            let overflow = try await session.reply()
+            let overflow = try await session.transport.reply()
             expectNoDifference(
                 try canonical(overflow),
                 #"{"error":{"_tag":"Cause","code":0,"data":[{"_tag":"Fail","error":{"_tag":"JSONRPCError","message":"overflow 7","reason":"overflow","values":["7"]}}],"message":"overflow 7"},"id":2,"jsonrpc":"2.0"}"#
             )
             try session.call(15, "unreadable", [:])
-            let foreign = cause(of: try await session.reply())
+            let foreign = cause(of: try await session.transport.reply())
             expectNoDifference([foreign.id, foreign.reasons.first?["_tag"], foreign.reasons.first?["error"]?["_tag"]], [.integer(15), .string("Fail"), .string("Errno")])
         }
     }
@@ -209,7 +205,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func anUnknownMethodIsNamedInAFailCause() async throws {
         try await Session.run { session in
             try session.call(3, "missing", [:])
-            let reply = cause(of: try await session.reply())
+            let reply = cause(of: try await session.transport.reply())
             let error = try #require(reply.reasons.first?["error"])
             expectNoDifference([reply.id, error["_tag"], error["reason"], error["values"]?[case: \.array]?.first], [.integer(3), .string("JSONRPCError"), .string("malformed"), .string("missing")])
         }
@@ -254,8 +250,8 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             _ = await session.event()
             try session.call(7, "wait", ["id": .integer(70)])
             try session.call(8, "subtract", ["left": .integer(15), "right": .integer(5)])
-            let served = try await session.reply()
-            try session.control("@effect/rpc/Interrupt", 7)
+            let served = try await session.transport.reply()
+            try session.signal("Interrupt", 7)
             let ended = try await session.ended()
             #expect((served, ended.replies.map { reply in cause(of: reply).id }, ended.events) == (answer(8, .integer(10)), [.integer(7)], [.cancelled(7)]))
         }
@@ -269,7 +265,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             return .value(request.sum)
         } _: { wire in
             wire.push(#"{"jsonrpc":"2.0","id":1,"method":"sum","params":10}"#)
-            _ = await stall.taken.outcome()
+            try await stall.taken.value()
             wire.push(#"{"jsonrpc":"2.0","id":1,"method":"sum","params":20}"#)
             _ = await performed.first { sum in sum == 20 }
         }.get()
@@ -311,9 +307,9 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func aStreamInterruptedInABatchLeavesTheAnswersBesideIt() async throws {
         try await Session.run { session in
             session.transport.push(#"[{"jsonrpc":"2.0","id":1,"method":"count","params":{"to":2}},{"jsonrpc":"2.0","id":2,"method":"subtract","params":{"left":5,"right":2}}]"#)
-            let opening = try await session.reply()
-            try session.control("@effect/rpc/Interrupt", 1)
-            let answers = try await session.reply()
+            let opening = try await session.transport.reply()
+            try session.signal("Interrupt", 1)
+            let answers = try await session.transport.reply()
             expectNoDifference([opening, answers], [chunk(1, 1), .array([answer(2, .integer(3))])])
         }
     }
@@ -323,10 +319,10 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func aDiscardedCallIsAnsweredBeforeItsWorkEndsAndHoldsItsIDUntilThen() async throws {
         try await Session.run(dropping: [.unexpected(.call)]) { session in
             session.transport.push(#"[{"jsonrpc":"2.0","id":7,"method":"wait","params":{"id":7},"discard":true},{"jsonrpc":"2.0","id":8,"method":"subtract","params":{"left":5,"right":2}}]"#)
-            let answers = try await session.reply()
+            let answers = try await session.transport.reply()
             let started = await session.event()
             try session.call(7, "subtract", ["left": .integer(1), "right": .integer(1)])
-            try session.control("@effect/rpc/Interrupt", 7)
+            try session.signal("Interrupt", 7)
             let cancelled = await session.event()
             let ended = try await session.ended()
             #expect((answers, [started, cancelled], ended) == (.array([answer(7, .null), answer(8, .integer(3))]), [.started(7), .cancelled(7)], .init()))
@@ -348,11 +344,11 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func sendsEachChunkOnlyAfterTheAckOfTheOneBefore() async throws {
         try await Session.run { session in
             try session.call(4, "count", ["to": .integer(3)])
-            let opening = try await session.reply()
-            try session.control("@effect/rpc/Ack", 40)
+            let opening = try await session.transport.reply()
+            try session.signal("Ack", 40)
             try session.call(5, "subtract", ["left": .integer(3), "right": .integer(1)])
-            let served = try await session.reply()
-            let rest = [try await session.reply(afterAcknowledging: 4), try await session.reply(afterAcknowledging: 4), try await session.reply(afterAcknowledging: 4)]
+            let served = try await session.transport.reply()
+            let rest = try await session.acknowledge(4, count: 3)
             expectNoDifference([opening, served] + rest, [chunk(4, 1), answer(5, .integer(2)), chunk(4, 2), chunk(4, 3), answer(4, .null)])
         }
     }
@@ -360,10 +356,10 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func interruptCancelsAStreamWhoseNextChunkIsPending() async throws {
         try await Session.run { session in
             try session.call(10, "waitInStream", ["id": .integer(71)])
-            let first = try await session.reply()
-            try session.control("@effect/rpc/Ack", 10)
+            let first = try await session.transport.reply()
+            try session.signal("Ack", 10)
             _ = await session.event()
-            try session.control("@effect/rpc/Interrupt", 10)
+            try session.signal("Interrupt", 10)
             let ended = try await session.ended(after: [first])
             expectNoDifference(ended, .init(replies: [chunk(10, 71)], events: [.cancelled(71)]))
         }
@@ -372,7 +368,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func closingTheInputEndsAStreamWithoutItsNextChunk() async throws {
         try await Session.run { session in
             try session.call(9, "count", ["to": .integer(3)])
-            let ended = try await session.ended(after: [session.reply()])
+            let ended = try await session.ended(after: [session.transport.reply()])
             expectNoDifference(ended, .init(replies: [chunk(9, 1)]))
         }
     }
@@ -402,9 +398,9 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
                 })
         } _: { wire in
             wire.push(#"{"jsonrpc":"2.0","id":1,"method":"s"}"#)
-            _ = await stall.taken.outcome()
+            try await stall.taken.value()
             [#"{"jsonrpc":"2.0","id":2,"method":"s"}"#, #"{"jsonrpc":"2.0","method":"@effect/rpc/Ping"}"#, #"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":1}}"#].forEach(wire.push)
-            _ = await second.outcome()
+            try await second.value()
         }.get()
         expectNoDifference(replies.first, chunk(1, 1))
         #expect(replies.contains(.object(["jsonrpc": .string("2.0"), "method": .string("@effect/rpc/Pong")])))
@@ -437,11 +433,11 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             try session.call(1, "wait", ["id": .integer(1)])
             _ = await session.event()
             try session.call(2, "subtract", ["left": .integer(3), "right": .integer(1)])
-            let refused = cause(of: try await session.reply())
-            try session.control("@effect/rpc/Interrupt", 1)
-            let interrupted = cause(of: try await session.reply())
+            let refused = cause(of: try await session.transport.reply())
+            try session.signal("Interrupt", 1)
+            let interrupted = cause(of: try await session.transport.reply())
             try session.call(3, "subtract", ["left": .integer(3), "right": .integer(1)])
-            let served = try await session.reply()
+            let served = try await session.transport.reply()
             #expect((refused.id, refused.reasons.first?["error"]?["reason"]) == (.integer(2), .string("atCapacity")))
             #expect((interrupted.id, interrupted.reasons, served) == (.integer(1), [.object(["_tag": .string("Interrupt"), "fiberId": .null])], answer(3, .integer(2))))
         }
@@ -490,10 +486,10 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func aPeerThatEndedItsCallsStillAcknowledgesTheStreamsItOpened() async throws {
         try await Session.run { session in
             try session.call(4, "count", ["to": .integer(2)])
-            let opening = try await session.reply()
-            try session.send(.object(["jsonrpc": .string("2.0"), "method": .string("@effect/rpc/Eof")]))
+            let opening = try await session.transport.reply()
+            try session.transport.send(["method": .string("@effect/rpc/Eof")])
             try session.call(5, "subtract", ["left": .integer(3), "right": .integer(1)])
-            let rest = [try await session.reply(afterAcknowledging: 4), try await session.reply(afterAcknowledging: 4)]
+            let rest = try await session.acknowledge(4, count: 2)
             try await session.serving.value
             expectNoDifference([opening] + rest, [chunk(4, 1), chunk(4, 2), answer(4, .null)])
         }
@@ -501,7 +497,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
 
     @Test func cancellingTheServerEndsANotificationItNeverAnswers() async throws {
         try await Session.run { session in
-            try session.send(.object(["jsonrpc": .string("2.0"), "method": .string("wait"), "params": .object(["id": .integer(5)])]))
+            try session.transport.send(["method": .string("wait"), "params": .object(["id": .integer(5)])])
             _ = await session.event()
             session.transport.input.finish()
             session.serving.cancel()

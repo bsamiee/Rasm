@@ -2,7 +2,7 @@ internal import Algorithms
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct FramePool<Key: Hashable & Sendable, Element: Sendable>: Sendable {
+struct FramePool<Key: Hashable & Sendable, Element: AnyObject & Sendable>: Sendable {
     private struct Entry: Sendable {
         let element: Element
         let made: UInt64
@@ -26,7 +26,7 @@ struct FramePool<Key: Hashable & Sendable, Element: Sendable>: Sendable {
         let element = try known.map(\.element).value(orMaking: make)
         let entry = Entry(element: element, made: known?.made ?? frame, used: frame, lent: frame)
         entries[key, default: []].replaceSubrange(place..<(known == nil ? place : place + 1), with: [entry])
-        loans[ObjectIdentifier(element as AnyObject)] = shared ? nil : (key, place)
+        loans[ObjectIdentifier(element)] = shared ? nil : (key, place)
         return element
     }
 
@@ -35,7 +35,7 @@ struct FramePool<Key: Hashable & Sendable, Element: Sendable>: Sendable {
             let last = lentCount(of: key) - 1
             entries[key]?[index].lent = 0
             entries[key]?.swapAt(index, last)
-            entries[key]?[index..<last].first.map { moved in loans[ObjectIdentifier(moved.element as AnyObject)] = (key, index) }
+            entries[key]?[index..<last].first.map { moved in loans[ObjectIdentifier(moved.element)] = (key, index) }
         }
     }
 

@@ -10,7 +10,7 @@
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/textures.h"
 #elifdef __cplusplus
-#include <array>
+#include <bit>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,7 +24,7 @@
 #define EXCHANGED
 #else
 #define COLORED ANNOTATED("colored", 1)
-#define SOURCES(...) ANNOTATED("sources", __VA_ARGS__)
+#define SOURCES(...) DESCRIBED("", "sources" __VA_ARGS__)
 #define TRANSFORM(transform) ANNOTATED("transform", material_transform_##transform)
 #define EXCHANGE(first, last) ANNOTATED("exchange", first, last)
 #define EXCHANGED ANNOTATED("exchanged", 1)
@@ -181,18 +181,18 @@
     SEEN(reverse_color, 3, (0.0F, 0.0F, 0.0F), suspended, held.sheet.back.rgb, COLORED PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Color of the sheet from below and along its cut, linear Rec.709")) \
     SEEN(reverse_metalness, 1, (0.0F), suspended, held.sheet.back.a, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Metal share of the underside"))
 
-#define MATERIAL_DERIVED(DERIVED) \
-    DERIVED(color, 4, 256U, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), sent_back(), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
-    DERIVED(geometry_normal, 3, 260U, material_property_sky, (material_property_slope), normal(material_property_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up")) \
-    DERIVED(geometry_coat_normal, 3, 264U, material_property_sky, (material_property_coat_slope), normal(material_property_coat_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up")) \
-    DERIVED(resolved_roughness, 1, 268U, material_property_specular_roughness, (material_property_specular_roughness, material_property_slope_variance), width(resolved(core())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides")) \
-    DERIVED(coat_resolved_roughness, 1, 272U, material_property_coat_roughness, (material_property_coat_roughness, material_property_coat_slope_variance), width(coat()), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides")) \
-    DERIVED(haze_resolved_roughness, 1, 276U, material_property_haze_roughness, (material_property_haze_roughness, material_property_slope_variance), width(resolved(broad())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides")) \
-    DERIVED(direction, 2, 280U, material_property_anisotropy, (material_property_specular_roughness, material_property_anisotropy, material_property_slope_variance, material_property_slope_covariance), direction(resolved(core())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides")) \
-    DERIVED(coat_direction, 2, 284U, material_property_coat_anisotropy, (material_property_coat_roughness, material_property_coat_anisotropy, material_property_coat_slope_variance, material_property_coat_slope_covariance), direction(coat()), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides")) \
-    DERIVED(haze_direction, 2, 288U, material_property_haze_anisotropy, (material_property_haze_roughness, material_property_haze_anisotropy, material_property_slope_variance, material_property_slope_covariance), direction(resolved(broad())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides")) \
-    DERIVED(joined_roughness, 1, 292U, material_property_specular_roughness, (material_property_specular_roughness, material_property_haze_roughness, material_property_haze, material_property_haze_within, material_property_slope_variance), width(resolved(joined())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one")) \
-    DERIVED(joined_direction, 2, 296U, material_property_anisotropy, (material_property_specular_roughness, material_property_anisotropy, material_property_haze_roughness, material_property_haze_anisotropy, material_property_haze, material_property_haze_within, material_property_slope_variance, material_property_slope_covariance), direction(resolved(joined())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up"))
+#define MATERIAL_DERIVED(DERIVED, FROM) \
+    DERIVED(color, 4, 256U, material_property_base, FROM(base) FROM(conductor) FROM(conductor_weight) FROM(haze) FROM(haze_within) FROM(geometry_opacity), sent_back(), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
+    DERIVED(geometry_normal, 3, 260U, material_property_sky, FROM(slope), normal(material_property_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up")) \
+    DERIVED(geometry_coat_normal, 3, 264U, material_property_sky, FROM(coat_slope), normal(material_property_coat_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up")) \
+    DERIVED(resolved_roughness, 1, 268U, material_property_specular_roughness, FROM(specular_roughness) FROM(slope_variance), width(resolved(core())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides")) \
+    DERIVED(coat_resolved_roughness, 1, 272U, material_property_coat_roughness, FROM(coat_roughness) FROM(coat_slope_variance), width(coat()), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides")) \
+    DERIVED(haze_resolved_roughness, 1, 276U, material_property_haze_roughness, FROM(haze_roughness) FROM(slope_variance), width(resolved(broad())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides")) \
+    DERIVED(direction, 2, 280U, material_property_anisotropy, FROM(specular_roughness) FROM(anisotropy) FROM(slope_variance) FROM(slope_covariance), direction(resolved(core())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides")) \
+    DERIVED(coat_direction, 2, 284U, material_property_coat_anisotropy, FROM(coat_roughness) FROM(coat_anisotropy) FROM(coat_slope_variance) FROM(coat_slope_covariance), direction(coat()), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides")) \
+    DERIVED(haze_direction, 2, 288U, material_property_haze_anisotropy, FROM(haze_roughness) FROM(haze_anisotropy) FROM(slope_variance) FROM(slope_covariance), direction(resolved(broad())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides")) \
+    DERIVED(joined_roughness, 1, 292U, material_property_specular_roughness, FROM(specular_roughness) FROM(haze_roughness) FROM(haze) FROM(haze_within) FROM(slope_variance), width(resolved(joined())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one")) \
+    DERIVED(joined_direction, 2, 296U, material_property_anisotropy, FROM(specular_roughness) FROM(anisotropy) FROM(haze_roughness) FROM(haze_anisotropy) FROM(haze) FROM(haze_within) FROM(slope_variance) FROM(slope_covariance), direction(resolved(joined())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up"))
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -247,12 +247,13 @@ struct Material_area {
 #define FOURTH_ROW(name, lanes, member, ...) CHANNEL_ROW(name, lanes, TEXEL_OFFSET(surface.member) + 3U, STATED_BY(shading_surface_properties, member) __VA_ARGS__)
 #define HELD_ROW(name, lanes, start, weight, type, member, ...) CHANNEL_ROW(name, lanes, TEXEL_OFFSET(name), __VA_ARGS__)
 #define SEEN_ROW(name, lanes, start, weight, source, ...) CHANNEL_ROW(name, lanes, TEXEL_OFFSET(name), __VA_ARGS__)
+#define CHANNEL_SOURCE(name) , material_property_##name
 #define DERIVED_ROW(name, lanes, number, source, sources, expression, ...) \
     material_property_##name CHANNEL(source, lanes) \
-    SOURCES sources __VA_ARGS__ = number,
+    SOURCES(sources) __VA_ARGS__ = number,
 
 typedef enum __attribute__((enum_extensibility(closed))) material_property : uint32_t {
-    MATERIAL_SURFACE(SURFACE_ROW, FOURTH_ROW) MATERIAL_PROPERTIES(HELD_ROW, SEEN_ROW, SEEN_ROW) MATERIAL_DERIVED(DERIVED_ROW)
+    MATERIAL_SURFACE(SURFACE_ROW, FOURTH_ROW) MATERIAL_PROPERTIES(HELD_ROW, SEEN_ROW, SEEN_ROW) MATERIAL_DERIVED(DERIVED_ROW, CHANNEL_SOURCE)
 } material_property;
 
 enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
@@ -270,22 +271,24 @@ static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __built
 
 // --- [PROPERTIES]
 
-#ifdef __cplusplus
-static inline bool material_property_is_identity(const uint32_t property) {
-    return (property >= material_property_element && property <= material_property_part) || property == material_property_stage;
-}
+#define MEASURED_CHANNEL(property) ((property) == material_property_sky || (property) == material_property_visibility || (property) == material_property_convexity)
 
-static constexpr bool material_property_is_measured(const uint32_t property) {
-    return property == material_property_sky || property == material_property_visibility || property == material_property_convexity;
-}
+#ifdef __cplusplus
+static constexpr bool material_property_is_measured(const uint32_t property) { return MEASURED_CHANNEL(property); }
 
 static inline bool material_property_is_split(const uint32_t property) { return property >= material_property_element && property < material_property_constituent; }
+
+static inline bool material_property_is_identity(const uint32_t property) {
+#else
+PROPERTY(material_property, isIdentity) static inline bool material_property_is_identity(const material_property property) {
 #endif
+    return (property >= material_property_element && property <= material_property_part) || property == material_property_stage;
+}
 
 // --- [DERIVED]
 
 static inline packed_float3 material_slope_normal(const packed_float2 slope) {
-    const float outward = 1.0F / __builtin_sqrtf(slope.x * slope.x + slope.y * slope.y + 1.0F);
+    const float outward = 1.0F / PRECISE(sqrt)(slope.x * slope.x + slope.y * slope.y + 1.0F);
     const packed_float3 normal = {-slope.x * outward, slope.y * outward, outward};
     return normal;
 }
@@ -294,10 +297,10 @@ static inline material_highlight material_highlight_resolved(const material_high
     const float power = own.roughness * own.roughness * (own.roughness * own.roughness);
     const float whole = power + slope_variance;
     const packed_float2 leaning = {power * own.moment.x + slope_covariance.x, power * own.moment.y + slope_covariance.y};
-    const float length = __builtin_sqrtf(leaning.x * leaning.x + leaning.y * leaning.y);
+    const float length = PRECISE(sqrt)(leaning.x * leaning.x + leaning.y * leaning.y);
     const float most = whole > length ? whole : length;
     const float share = most >= __FLT_MIN__ ? 1.0F / most : 0.0F;
-    const material_highlight resolved = {__builtin_sqrtf(__builtin_sqrtf(whole < 1.0F ? whole : 1.0F)), {leaning.x * share, leaning.y * share}};
+    const material_highlight resolved = {PRECISE(sqrt)(PRECISE(sqrt)(whole < 1.0F ? whole : 1.0F)), {leaning.x * share, leaning.y * share}};
     return resolved;
 }
 
@@ -306,15 +309,15 @@ static inline material_highlight material_highlight_joined(const material_highli
     const float other = second_share * second.roughness * second.roughness * (second.roughness * second.roughness);
     const float power = own + other;
     const float share = power >= __FLT_MIN__ ? 1.0F / power : 0.0F;
-    const material_highlight joined = {__builtin_sqrtf(__builtin_sqrtf(power)), {(own * first.moment.x + other * second.moment.x) * share, (own * first.moment.y + other * second.moment.y) * share}};
+    const material_highlight joined = {PRECISE(sqrt)(PRECISE(sqrt)(power)), {(own * first.moment.x + other * second.moment.x) * share, (own * first.moment.y + other * second.moment.y) * share}};
     return joined;
 }
 
 static inline packed_float2 material_moment_direction(const packed_float2 moment) {
-    const float length = __builtin_sqrtf(moment.x * moment.x + moment.y * moment.y);
+    const float length = PRECISE(sqrt)(moment.x * moment.x + moment.y * moment.y);
     const float strength = length < 1.0F ? length : 1.0F;
     const float turn = PRECISE(atan2)(moment.y, moment.x);
-    const packed_float2 direction = {1.0F - __builtin_sqrtf((1.0F - strength) / (1.0F + strength)), strength > 0.0F ? -0.5F * turn : 0.0F};
+    const packed_float2 direction = {1.0F - PRECISE(sqrt)((1.0F - strength) / (1.0F + strength)), strength > 0.0F ? -0.5F * turn : 0.0F};
     return direction;
 }
 
@@ -331,63 +334,86 @@ static constexpr auto material_stored_rows(Properties... properties) -> uint64_t
 #define CHANNEL_END(name, lanes, ...) material_property_##name + lanes,
 
 static constexpr auto material_property_capacity() -> uint32_t {
-    constexpr uint32_t ends[] = {MATERIAL_DERIVED(CHANNEL_END)};
+    constexpr uint32_t ends[] = {MATERIAL_DERIVED(CHANNEL_END, CHANNEL_SOURCE)};
     return ends[sizeof(ends) / sizeof(ends[0]) - 1U];
 }
-
-struct Material_channels {
-#ifdef __METAL_VERSION__
-    uint8_t rows[material_property_capacity()];
-#else
-    struct Channel {
-        uint8_t lanes;
-        bool stated;
-        uint64_t dependencies;
-    };
-
-    std::array<Channel, material_property_capacity()> rows;
-
-    constexpr auto at(const uint32_t property) const -> Channel { return property < rows.size() ? rows[property] : Channel{}; }
 #endif
+
+#define CHANNEL_BIT(name) (STATIC_CAST(uint64_t, 1U) << (material_property_##name / (sizeof(packed_float4) / sizeof(float))))
+#define SOURCE_BIT(name) | CHANNEL_BIT(name)
+#define STATED_ROW(name, lanes, ...) CHANNEL_AT(name, lanes, true, CHANNEL_BIT(name))
+#define OBSERVED_ROW(name, lanes, ...) CHANNEL_AT(name, lanes, MEASURED_CHANNEL(material_property_##name) || material_property_##name == material_property_runoff || material_property_##name == material_property_region, CHANNEL_BIT(name))
+#define ROWS_ROW(name, lanes, number, source, sources, ...) CHANNEL_AT(name, lanes, false, 0U sources)
+#define LISTED_CHANNELS \
+    MATERIAL_SURFACE(STATED_ROW, STATED_ROW) \
+    MATERIAL_CHANNELS(STATED_ROW, STATED_ROW, OBSERVED_ROW, STATED_ROW, STATED_ROW, STATED_WEIGHT) \
+    MATERIAL_DERIVED(ROWS_ROW, SOURCE_BIT)
+
+#ifdef __METAL_VERSION__
+#define CHANNEL_AT(name, lanes, ...) table.rows[material_property_##name] = lanes;
+struct Material_channels {
+    uint8_t rows[material_property_capacity()];
 
     static constexpr auto listed() -> Material_channels {
         Material_channels table{};
-#ifdef __METAL_VERSION__
-#define LANES_ROW(name, lanes, ...) table.rows[material_property_##name] = lanes;
-        MATERIAL_SURFACE(LANES_ROW, LANES_ROW)
-        MATERIAL_PROPERTIES(LANES_ROW, LANES_ROW, LANES_ROW)
-        MATERIAL_DERIVED(LANES_ROW)
-#else
-        const auto stated = [](material_property property) static { return material_property_is_measured(property) || property == material_property_runoff || property == material_property_region; };
-#define STATED_ROW(name, lanes, ...) table.rows[material_property_##name] = {lanes, true, material_stored_rows(material_property_##name)};
-#define OBSERVED_ROW(name, lanes, ...) table.rows[material_property_##name] = {lanes, stated(material_property_##name), material_stored_rows(material_property_##name)};
-#define ROWS_ROW(name, lanes, number, source, sources, ...) table.rows[material_property_##name] = {lanes, false, material_stored_rows sources};
-        MATERIAL_SURFACE(STATED_ROW, STATED_ROW)
-        MATERIAL_CHANNELS(STATED_ROW, STATED_ROW, OBSERVED_ROW, STATED_ROW, STATED_ROW, STATED_WEIGHT)
-        MATERIAL_DERIVED(ROWS_ROW)
-#endif
+        LISTED_CHANNELS
         return table;
     }
 };
 
 CONSTANT auto material_channels = Material_channels::listed();
 
-#ifdef __METAL_VERSION__
 static inline uint32_t material_property_lanes(const uint32_t property) { return property < material_property_capacity() ? material_channels.rows[property] : 0U; }
 #else
-static constexpr auto material_property_lanes(uint32_t property) -> uint32_t { return material_channels.at(property).lanes; }
+struct material_property_layout {
+    uint8_t lanes;
+    bool stated;
+    uint64_t dependencies;
+};
 
-static constexpr auto material_property_rows(material_property property) -> uint64_t { return material_channels.at(property).dependencies; }
-
-MEANING("One a surface holds and does not work out of others, so a supply, a join and an adjustment can state it") static constexpr auto material_property_is_stated(material_property property)
-    -> bool {
-    return material_channels.at(property).stated;
-}
+#define CHANNEL_AT(name, width, held, rows) \
+    case material_property_##name: { \
+        const struct material_property_layout layout = {.lanes = width, .stated = held, .dependencies = rows}; \
+        return layout; \
+    }
+#ifdef __cplusplus
+#define CHANNEL_GETTER(name) static constexpr
+static constexpr auto material_channel_at(uint32_t property) -> material_property_layout {
+#else
+#define CHANNEL_GETTER(name) PROPERTY(material_property, name) static inline
+static inline struct material_property_layout material_channel_at(const uint32_t property) {
 #endif
+    switch (property) {
+        LISTED_CHANNELS
+        default: {
+            const struct material_property_layout empty = {};
+            return empty;
+        }
+    }
+}
+
+#ifdef __cplusplus
+static constexpr auto material_property_lanes(uint32_t property) -> uint32_t { return material_channel_at(property).lanes; }
+#else
+CHANNEL_GETTER(lanes) uint32_t material_property_lanes(const material_property property) { return material_channel_at(property).lanes; }
+#endif
+CHANNEL_GETTER(rows) uint64_t material_property_rows(const material_property property) { return material_channel_at(property).dependencies; }
+
+MEANING("One a surface holds and does not work out of others, so a supply, a join and an adjustment can state it")
+CHANNEL_GETTER(isStated) bool material_property_is_stated(const material_property property) { return material_channel_at(property).stated; }
+#undef CHANNEL_GETTER
+#endif
+#undef CHANNEL_AT
+
+#ifdef __cplusplus
 
 static inline uint32_t material_row_slice(const uint64_t rows, const uint32_t row) {
     const uint64_t below = rows & ((uint64_t(1U) << row) - 1U);
-    return uint32_t(__builtin_popcount(uint32_t(below))) + uint32_t(__builtin_popcount(uint32_t(below >> 32U)));
+#ifdef __METAL_VERSION__
+    return metal::popcount(uint32_t(below)) + metal::popcount(uint32_t(below >> 32U));
+#else
+    return static_cast<uint32_t>(std::popcount(below));
+#endif
 }
 #endif
 
@@ -475,7 +501,7 @@ static inline auto derived_value(const Read held, const uint32_t property) -> de
 #define VALUE_ROW(name, lanes, number, source, sources, expression, ...) \
     case material_property_##name: \
         return expression;
-        MATERIAL_DERIVED(VALUE_ROW)
+        MATERIAL_DERIVED(VALUE_ROW, CHANNEL_SOURCE)
 #undef VALUE_ROW
     }
     return held(property);

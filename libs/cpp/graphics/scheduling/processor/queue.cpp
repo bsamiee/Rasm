@@ -161,13 +161,16 @@ auto counts_of(const MTLSize& size) -> std::array<std::uint32_t, 3U> {
     return {static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height), static_cast<std::uint32_t>(size.depth)};
 }
 
-auto dispatched_counts(const Pass& pass) -> std::array<std::uint32_t, 3U> {
+auto dispatched_counts(const Pass& pass) -> std::expected<std::array<std::uint32_t, 3U>, Failure> {
     auto grid = counts_of(pass.grid);
-    std::ranges::for_each(pass.counted, [&](const Range& counted) {
+    const auto read = [&](const Range& counted) {
         const auto stored = std::as_writable_bytes(std::span{grid});
-        std::ranges::copy(bytes_of(counted).first(stored.size()), stored.begin());
-    });
-    return grid;
+        const auto source = bytes_of(counted);
+        return valid({{.holds = source.size() >= stored.size(), .reason = "the indirect grid falls outside its buffer"}}).transform([&] {
+            std::ranges::copy(source.first(stored.size()), stored.begin());
+        });
+    };
+    return each(pass.counted, read).transform([&] { return grid; });
 }
 
 auto work_of(const Pass& pass, const std::array<std::uint32_t, 3>& grid) -> double { return std::ranges::fold_left(grid, pass.weight > 0.0 ? pass.weight : 1.0, std::multiplies<double>{}); }
@@ -182,12 +185,6 @@ auto bound(const Pass& pass, const emulation::Kernel& kernel, const std::array<s
     bindings.group = size.group;
     bindings.grid = size.grid;
     bindings.origin = counts_of(pass.origin);
-    std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
-    std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
-    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](auto&& bound) static -> void {
-        auto& [slot, texture] = bound;
-        slot = texture != nil ? &texture.object()->image() : nullptr;
-    });
     const auto bind = [&](Argument& argument) {
         auto& slot = bindings.buffers[argument.slot];
         return argument.value.visit<std::expected<void, Failure>>(Overloaded{
@@ -204,10 +201,17 @@ auto bound(const Pass& pass, const emulation::Kernel& kernel, const std::array<s
             }
         });
     };
-    return (pass.textures.size() <= emulation::Bindings::texture_slots
-                ? each(arguments, bind)
-                : failure(Cause::unsupported, std::format("{} binds {} textures, and a processor takes {}", pass.kernel.name, pass.textures.size(), emulation::Bindings::texture_slots)))
-        .transform([&] { return bindings; });
+    return valid({{.holds = pass.textures.size() <= bindings.textures.size(), .cause = Cause::unsupported, .reason = "the processor has too few texture slots"},
+                     {.holds = std::ranges::all_of(arguments, [&](const Argument& argument) { return argument.slot < bindings.buffers.size(); }), .reason = "no such processor buffer slot"},
+                     {.holds = std::ranges::all_of(pass.memory, [&](const Group_memory& memory) { return memory.slot < bindings.memory.size(); }), .reason = "no such processor memory slot"},
+                     {.holds = std::ranges::all_of(pass.kernel.constants, [&](const Constant& constant) { return constant.index < bindings.constants.size(); }), .reason = "no such processor constant"}})
+        .and_then([&] { return each(arguments, bind); })
+        .transform([&] {
+            std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
+            std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
+            std::ranges::transform(pass.textures, bindings.textures.begin(), [](const auto& texture) static { return texture != nil ? &texture.object()->image() : nullptr; });
+            return bindings;
+        });
 }
 
 // --- [TRANSFERS]
@@ -321,18 +325,17 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
-        const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
-        const auto work = [&] {
-            const auto size = dispatch_size(pass.unit, dispatched_counts(pass), pass.group.transform(counts_of), state_->named(pass.kernel.name));
-            return work_of(pass, size.grid);
-        };
-        const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work()) : 0.0;
-        held.seconds += seconds;
-        held.indivisible = std::max(held.indivisible, seconds);
-        held.unmeasured += known(cost) ? 0U : 1U;
-        return held;
+        return dispatched_counts(pass).transform([&](const auto& counts) {
+            const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
+            const auto work = [&] {
+                const auto size = dispatch_size(pass.unit, counts, pass.group.transform(counts_of), state_->named(pass.kernel.name));
+                return work_of(pass, size.grid);
+            };
+            const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work()) : 0.0;
+            return Demand{.seconds = held.seconds + seconds, .indivisible = std::max(held.indivisible, seconds), .unmeasured = held.unmeasured + (known(cost) ? 0U : 1U)};
+        });
     };
-    return std::ranges::fold_left(passes_of(steps), Demand{}, add);
+    return data::outcomes::fold(passes_of(steps), Demand{}, add);
 }
 
 auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
@@ -365,7 +368,6 @@ auto Recorder::follow(const auto& steps, Portion portion) -> std::expected<void,
 }
 
 auto Recorder::take(const Pass& pass) -> std::expected<void, Failure> {
-    const auto counts = dispatched_counts(pass);
     const auto dispatched = [&](const emulation::Kernel& kernel, Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
         const auto work = work_of(pass, bindings.grid);
         const auto workers = workers_of(submission_.pace);
@@ -380,11 +382,13 @@ auto Recorder::take(const Pass& pass) -> std::expected<void, Failure> {
             })
             .transform_error([](std::string reason) static { return Failure{.cause = Cause::failed, .message = std::move(reason)}; });
     };
-    const auto run = [&](const Queue::State::Loaded& found) {
-        auto arguments = pass.arguments;
-        return bound(pass, found.kernel, counts, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(found.kernel, found.timings, bindings); });
-    };
-    return std::ranges::contains(counts, 0U) ? std::expected<void, Failure>{} : state_.find(pass.kernel).and_then(run);
+    return dispatched_counts(pass).and_then([&](const auto& counts) {
+        const auto run = [&](const Queue::State::Loaded& found) {
+            auto arguments = pass.arguments;
+            return bound(pass, found.kernel, counts, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(found.kernel, found.timings, bindings); });
+        };
+        return std::ranges::contains(counts, 0U) ? std::expected<void, Failure>{} : state_.find(pass.kernel).and_then(run);
+    });
 }
 
 auto Recorder::take(const Step& step) -> std::expected<void, Failure> {

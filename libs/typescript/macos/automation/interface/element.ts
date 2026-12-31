@@ -5,13 +5,14 @@ import { Timestamp } from '#/timestamp';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [VALUES]
+// --- [ATTRIBUTES]
 
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
 const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: Timestamp })]);
 const Unsigned = Schema.String.check(Schema.makeFilter((text) => /^(?:0|[1-9]\d{0,19})$/v.test(text) && BigInt(text) <= 2n ** 64n - 1n, { expected: 'unsigned 64-bit decimal string' }));
 const Integer = Schema.String.check(Schema.makeFilter((text) => /^(?:-?[1-9]\d{0,18}|0)$/v.test(text) && BigInt.asIntN(64, BigInt(text)).toString() === text, { expected: 'signed 64-bit decimal string' }));
+
 const scalars = Schema.TaggedUnion({
     bool: { value: Schema.Boolean },
     real: { value: Schema.Finite },
@@ -47,15 +48,17 @@ const attributeValue = <Reference>(reference: Schema.Codec<Reference>): Schema.C
     ]);
     return value;
 };
-const AttributeValue = attributeValue(Schema.Int);
-
-// --- [ELEMENTS]
 
 const Ref = Schema.Natural;
+const AttributeValue = attributeValue(Ref);
+
+// --- [NODES]
+
 const Locator = Schema.String;
 const TextRange = Schema.Struct({ location: Schema.Natural, length: Schema.Natural }).annotate({ description: 'UTF-16 location and length.' });
 const WindowNumber = Schema.Finite.check(Schema.isUint32());
 const runs = Schema.Struct({ range: TextRange, text: Schema.String, attributes: Schema.Record(Schema.String, AttributeValue), frame: Schema.optionalKey(Frame) }).pipe(Schema.Array, Schema.optionalKey);
+
 const description = {
     label: Schema.Struct({ text: Schema.String, source: Schema.optionalKey(Schema.Literals(['value', 'roleDescription', 'recognized'])) }),
     labels: Schema.Array(Schema.String),
@@ -66,6 +69,7 @@ const description = {
     shortcut: Shortcut,
     separated: Schema.Boolean,
 };
+
 const control = {
     ref: Ref,
     locator: Locator,
@@ -101,6 +105,7 @@ const control = {
     required: Schema.optionalKey(Schema.Boolean),
     current: Schema.optionalKey(Schema.Literals(['true', 'page', 'step', 'location', 'date', 'time'])),
 };
+
 const container = {
     ref: Ref,
     locator: Locator,
@@ -118,15 +123,17 @@ const container = {
     text: omitDefault(Schema.Array(Schema.String), []),
     runs,
 };
+
 const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(description, ['help', 'shortcut']), Schema.optionalKey) };
+const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
 
 interface Branch<Tag extends string> {
     readonly _tag: Tag;
     readonly children: readonly InterfaceElement[];
 }
+
 type InterfaceElement = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
 
-const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
 const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
     AttributeValue,
     attributeValue,

@@ -106,7 +106,7 @@ static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Texels from one arrow to the next along one axis, 0 where the step or the spacing gives none") static inline float chart_flow_pitch(const float spacing, const float step) {
+MEANING("Texels from one arrow to the next along one axis, 0 where the step or the spacing gives none") MEMBER(chart_flow, pitch(spacing:step:)) static inline float chart_flow_pitch(const float spacing, const float step) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -115,25 +115,30 @@ MEANING("Texels from one arrow to the next along one axis, 0 where the step or t
     return distance >= __FLT_MIN__ && pitch <= __FLT_MAX__ ? pitch : 0.0F;
 }
 
-MEANING("Arrows that cover a length of the page along one axis, 0 where there are none, or more than whole texels can number") static inline float chart_flow_count(
+MEANING("Arrows that cover a length of the page along one axis, 0 where there are none, or more than whole texels can number") MEMBER(chart_flow, count(corner:step:spacing:length:)) static inline float chart_flow_count(
     const float corner, const float step, const float spacing, const float length) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
     const float limit = 2147483648.0F;
     const float pitch = chart_flow_pitch(spacing, step);
-    const float count = SCALAR(ceil)(length * (SCALAR(fabs)(step) / pitch)) + 1.0F;
-    const float first = SCALAR(floor)(corner / pitch);
-    const float farthest = SCALAR(fabs)(first) + count + 0.5F;
-    const bool planned = pitch > 0.0F && length > 0.0F && count < 16777216.0F && farthest < limit && farthest * pitch + 0.5F * SCALAR(fmax)(pitch, 1.0F) < limit;
-    return planned ? count : 0.0F;
+    const float intervals = pitch > 0.0F ? SCALAR(ceil)(length * (SCALAR(fabs)(step) / pitch)) : 0.0F;
+    const float first = pitch > 0.0F ? SCALAR(floor)(corner / pitch) : 0.0F;
+    const float last = step < 0.0F ? first - intervals : first + intervals;
+    const float low = SCALAR(fmin)(first, last);
+    const float high = SCALAR(fmax)(first, last);
+    const float radius = 0.5F * SCALAR(fmax)(pitch, 1.0F);
+    const float room = step < 0.0F ? limit + first : limit - first;
+    const bool planned = intervals > 0.0F && intervals < 16777216.0F && (intervals < room || (step < 0.0F && intervals <= room)) && low >= -limit && high < limit
+        && (low + 0.5F) * pitch - radius >= -limit && (high + 0.5F) * pitch + radius < limit;
+    return planned ? intervals + 1.0F : 0.0F;
 }
 
 MEANING("Columns and rows of arrows that cover a page, both 0 where either axis has none") MEMBER(chart_flow, arrows(self:width:height:)) static inline packed_float2 chart_flow_arrows_over(
     const chart_flow flow, const float width, const float height) {
     const float columns = chart_flow_count(flow.corner.x, flow.step.x, flow.spacing, width);
     const float rows = chart_flow_count(flow.corner.y, flow.step.y, flow.spacing, height);
-    const bool planned = columns > 0.0F && rows > 0.0F && columns < 4294967296.0F / rows;
+    const bool planned = columns > 0.0F && rows > 0.0F && STATIC_CAST(uint32_t, columns) <= 0xFFFFFFFFU / STATIC_CAST(uint32_t, rows);
     const packed_float2 arrows = {planned ? columns : 0.0F, planned ? rows : 0.0F};
     return arrows;
 }
@@ -172,7 +177,7 @@ MEMBER(chart_flow_drawing, size(self:width:height:of:)) static inline size_t cha
 }
 
 [[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, the arrows on it, and trails that run along it") size_t chart_flow_plan(
-    const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const chart_flow_drawing* _Nonnull drawing, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

@@ -140,9 +140,10 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
         #expect(delegate.attach(group))
         let running = Task { try await group.run() }
         _ = await starts.first { @Sendable _ in true }
-        #expect(host.applicationShouldHandleReopen?(.shared, hasVisibleWindows: false) == true)
+        #expect(delegate.shouldHandleReopen { true })
+        #expect(!delegate.shouldHandleReopen { false })
         expectNoDifference([delegate.shouldTerminate(), delegate.shouldTerminate()], [.terminateLater, .terminateLater])
-        #expect(host.applicationShouldHandleReopen?(.shared, hasVisibleWindows: false) == false)
+        #expect(!delegate.shouldHandleReopen { true })
         try await running.value
         var answers: [String] = []
         let answer = { delegate.finish(terminate: { answers.append("terminate") }, reply: { answers.append("reply") }) }

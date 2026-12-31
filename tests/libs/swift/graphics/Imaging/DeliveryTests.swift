@@ -18,7 +18,12 @@ extension RenderingError {
         }
     }
 
-    fileprivate var isOfTheDisk: Bool { if case .operationFailed(_, .some) = self { true } else { false } }
+    fileprivate var writeFailure: NSError? {
+        switch self {
+        case .operationFailed(.failed, let error): error
+        default: nil
+        }
+    }
 }
 
 private func delivering(to folder: URL, once ready: () -> Void = {}) async throws(RenderingError) -> [URL] {
@@ -48,14 +53,18 @@ private func texts(in folder: URL) throws -> [String: String] {
         expectNoDifference(try texts(in: folder), ["first": "new first", "second": "new second", "third": "new third"])
     }
 
-    @Test(arguments: [0, 1]) func aFileThatCannotTakeItsPlaceNamesTheOnesBeforeItAndLeavesTheRest(blocked: Int) async throws {
+    @Test(arguments: names.indices) func aFileThatCannotTakeItsPlaceNamesTheOnesBeforeItAndLeavesTheRest(blocked: Int) async throws {
         let obstacle = folder.appending(component: names[blocked])
         try FileManager.default.createDirectory(at: obstacle.appending(component: "inside"), withIntermediateDirectories: true)
-        try Data("old third".utf8).write(to: folder.appending(component: "third"))
+        try names.dropFirst(blocked + 1).forEach { name in try Data("old \(name)".utf8).write(to: folder.appending(component: name)) }
         let delivery = try await #require(throws: RenderingError.self) { try await delivering(to: folder) }.delivery
         expectNoDifference(delivery.published, blocked == 0 ? nil : Array(names.prefix(blocked)))
-        #expect(delivery.cause.isOfTheDisk)
-        expectNoDifference(try texts(in: folder), ["third": "old third"].merging(names.prefix(blocked).map { name in (name, "new \(name)") }) { _, new in new })
+        let failure = try #require(delivery.cause.writeFailure)
+        #expect(failure.domain == NSPOSIXErrorDomain)
+        #expect(failure.code == Int(POSIXErrorCode.EISDIR.rawValue))
+        let remaining = names.enumerated().filter { index, _ in index != blocked }
+        let expected = Dictionary(uniqueKeysWithValues: remaining.map { index, name in (name, (index < blocked ? "new " : "old ") + name) })
+        expectNoDifference(try texts(in: folder), expected)
     }
 
     @Test func aDeliveryCancelledOnceItsFilesAreReadyPublishesNone() async throws {

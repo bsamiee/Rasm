@@ -135,7 +135,7 @@ MEANING("Pixels a sprite covers in full where it is sharp") static inline float 
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] size_t effect_sprites_plan(const effect_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t effect_sprites_plan(const effect_sprites* sprites, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

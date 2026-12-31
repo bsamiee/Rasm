@@ -3,7 +3,7 @@ internal import Fixtures
 internal import Foundation
 internal import Testing
 
-@testable import Relay
+@testable internal import Relay
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -45,6 +45,20 @@ struct RefreshScheduleTests {
         expectNoDifference(wait(schedule(), resets: [-50, 9, 400]), .seconds(10))
         expectNoDifference(wait(schedule(), resets: [-50]), .seconds(180))
         expectNoDifference(wait(schedule(), after: -86_400), .seconds(180))
+    }
+
+    @Test func earlierResetCompetesWithARetryAndAnOfflineSignInExpiry() {
+        var schedule = schedule()
+        let reset = Date.testEpoch + 59
+        let retry = Date.testEpoch + 30
+        let expiry = Date.testEpoch + 9
+        expectNoDifference(schedule.next(resets: [reset], retryAt: retry, changes: [], now: .testEpoch)?.wait, .seconds(30))
+        expectNoDifference(schedule.next(resets: [reset], retryAt: retry, changes: [], now: retry)?.wait, .zero)
+        expectNoDifference(schedule.next(resets: [reset], retryAt: reset + 2, changes: [], now: .testEpoch)?.wait, .seconds(60))
+        schedule.apply(.init(displayIsAwake: true, networkIsReachable: false, savesEnergy: true))
+        let offline = schedule.next(resets: [reset], retryAt: retry, changes: [expiry], now: .testEpoch)
+        expectNoDifference(offline?.reads, false)
+        expectNoDifference(offline?.wait, .seconds(10))
     }
 
     @MainActor @Test(arguments: [(0, false), (1_799, false), (1_800, true), (-60, true)] as [(TimeInterval, Bool)]) func accountIsReadAgainAfterItsRestAndAfterAClockSetBack(

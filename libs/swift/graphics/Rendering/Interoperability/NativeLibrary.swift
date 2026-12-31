@@ -96,7 +96,11 @@ internal import Synchronization
             var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
             let length = unsafe proc_regionfilename(getpid(), UInt64(base), &path, UInt32(MAXPATHLEN))
             let file = path.firstIndex(of: 0).flatMap { end in length > 0 && end > 0 ? String(validating: path[..<end], as: UTF8.self) : nil }
-            return file.flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)) }
+            return file.flatMap { path in
+                NativeLibrary(path, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST).flatMap { provider in
+                    withExtendedLifetime(provider) { keepLoaded ? NativeLibrary(path, mode: RTLD_NOW | RTLD_LOCAL | RTLD_FIRST | RTLD_NODELETE) : provider }
+                }
+            }
         }
     }
 

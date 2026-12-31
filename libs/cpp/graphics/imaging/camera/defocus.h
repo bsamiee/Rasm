@@ -133,7 +133,7 @@ extern "C" {
 
 [[gnu::nothrow]]
 MEANING("Passes that blur a scene as its lens would, from a depth, from radii, from fields, or from one radius for the whole picture, or that draw a sheet of the shapes its points take")
-size_t imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+size_t imaging_defocus_plan(const imaging_defocus_shot* shot, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

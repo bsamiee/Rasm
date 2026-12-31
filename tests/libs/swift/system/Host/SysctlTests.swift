@@ -38,7 +38,7 @@ struct SysctlTests {
         expectNoDifference(Result { () throws(HostError) in try fact.string() }, expected)
     }
 
-    @Test(arguments: [(8, [8]), (32, [8, 16, 32]), (33, [8, 16, 32])]) func makesRoomForAValueThatGrowsAsFarAsItsLimit(needed: Int, rooms: [Int]) {
+    @Test(arguments: [(8, [8]), (16, [8, 16]), (32, [8, 16, 32]), (64, [8, 16, 32, 64]), (65, [8, 16, 32, 64])]) func makesRoomForAValueThatGrowsAsFarAsItsLimit(needed: Int, rooms: [Int]) {
         var offered: [Int] = []
         var fact = Sysctl("tests")
         unsafe fact.query = { _, buffer, size in
@@ -53,9 +53,18 @@ struct SysctlTests {
                 return size >= needed ? 0 : -1
             }
         }
-        let read = Result { () throws(HostError) in try fact.string(limit: 32) }
+        let read = Result { () throws(HostError) in try fact.string(limit: 64) }
         expectNoDifference(offered, rooms)
-        expectNoDifference(read, needed > 32 ? .failure(.system(.sysctl("tests"), .noMemory)) : .success(""))
+        expectNoDifference(read, needed > 64 ? .failure(.system(.sysctl("tests"), .noMemory)) : .success(""))
+    }
+
+    @Test(arguments: [-1, 9]) func aSuccessfulQueryCannotClaimBytesOutsideItsBuffer(reported: Int) {
+        var fact = Sysctl("tests")
+        unsafe fact.query = { _, buffer, size in
+            size = unsafe buffer == nil ? 8 : reported
+            return 0
+        }
+        #expect(throws: HostError.size(.sysctl("tests"), expected: 8, read: reported)) { try fact.string() }
     }
 
     @Test func refusesACountOfAnotherSizeOrSign() {

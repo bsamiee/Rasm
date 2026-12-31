@@ -29,6 +29,14 @@ struct RadialStateTests {
 
     // --- [CHOICE]
 
+    @Test(arguments: [
+        ([0.0], false, RadialState.Release.latched), ([0.0], true, .latched), ([60.0], false, .slot(index: 2, ring: 0)), ([100.0], false, .slot(index: 2, ring: 1)), ([60.0], true, .latched),
+        ([60.0, 0], false, .cancelled), ([60.0, 0], true, .cancelled)
+    ]) func releasingTheTriggerLatchesCommitsOrCancels(travel: [Double], requiresClick: Bool, expected: RadialState.Release) {
+        let state = travel.reduce(RadialState(origin: .zero)) { state, distance in state.moving(to: CGPoint(x: distance, y: 0)).state }
+        expectNoDifference(state.release(acceptingOnClick: requiresClick), expected)
+    }
+
     @Test func aPointerChoosesTheSlotAndRingItPointsAt() async {
         await propertyCheck(
             input: Gen.int(in: 1...16), Gen.int(in: 0...15), Gen.int(in: 0...4), Gen.double(in: -0.2...0.2),
@@ -75,8 +83,8 @@ struct RadialStateTests {
         ] as [(Double?, Double, Bool, Double?)]) func anArrowMovesTheSelectionToWhereItPoints(from: Double?, heading: Double, hasCenter: Bool, to: Double?)
     {
         let state = RadialState(origin: .zero, slotCount: 8, currentSlot: from.map { Int($0 / 45) })
-        let steps = sequence(first: state) { $0.stepping(toward: heading, hasCenter: hasCenter, eligibleSlots: [0, 1, 2, 4, 6]) }
-        expectNoDifference(steps.dropFirst().first { _ in true }?.currentSlot.map { Double($0) * 45 }, to)
+        let next = state.stepping(toward: heading, hasCenter: hasCenter, eligibleSlots: [0, 1, 2, 4, 6])
+        expectNoDifference(next.currentSlot.map { Double($0) * 45 }, to)
     }
 
     @Test func anArrowComesToRestBetweenTwoSlotsAtOneDistance() {
@@ -85,6 +93,11 @@ struct RadialStateTests {
     }
 
     // --- [MAGNIFICATION]
+
+    @Test(arguments: [(Double.greatestFiniteMagnitude, 5), (.infinity, 0), (.nan, 0)]) func aFinitePinchCanOverflowItsStepQuotient(scale: Double, expected: Int) {
+        let state = RadialState(origin: .zero).magnifying(to: scale, maxRings: 5, metrics: RadialMetrics(magnifyStepThreshold: 0.01))
+        expectNoDifference(state.ringIndex, expected)
+    }
 
     @Test(
         arguments: [

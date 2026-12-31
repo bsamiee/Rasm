@@ -47,8 +47,8 @@ public import Observation
         let id: Int
         var revision = 0
         var lines: [Row] = []
-        var matches: [Row] = [] { didSet { errors = matches.filter { $0.line.level == .error } } }
-        private(set) var errors: [Row] = []
+        var matches: [Row] = []
+        var errors: [Row] = []
 
         var numbers: Range<Int> { lines.first.map { first in first.number..<first.number + lines.count } ?? 0..<0 }
     }
@@ -70,20 +70,30 @@ public import Observation
         // --- [BUFFER]
 
         mutating func append(_ lines: some Sequence<LogLine<ID>>, within capacity: Int, by blockSize: Int) {
+            let current = Pattern(pattern.query)
+            switch current {
+            case pattern: ()
+            default: match(current)
+            }
             var arrivals = lines.makeIterator()
             while let first = arrivals.next() {
-                let filled = blocks.last?.lines.count ?? blockSize
-                let opening = filled == blockSize ? [Block(id: opened)] : []
-                let lines = sequence(first: first) { _ in arrivals.next() }.prefix(opening.isEmpty ? blockSize - filled : blockSize)
-                let rows = zip(received..., Array(lines)).map(Row.init)
+                let room = blockSize - (blocks.last?.lines.count ?? blockSize)
+                switch room {
+                case 0:
+                    blocks.append(Block(id: opened))
+                    opened += 1
+                default: ()
+                }
+                let chunk = sequence(first: first) { _ in arrivals.next() }.prefix(room == 0 ? blockSize : room)
+                let rows = zip(received..., chunk).map(Row.init)
                 let evicted = count + rows.count > capacity ? blocks.popFirst() : nil
-                let matches = rows.filter(pattern.matches)
-                blocks += opening
-                (received, opened, revision) = (received + rows.count, opened + opening.count, revision + 1)
+                let matches = pattern.query.isEmpty ? rows : rows.filter(pattern.matches)
+                (received, revision) = (received + rows.count, revision + 1)
                 (count, matchCount) = (count + rows.count - (evicted?.lines.count ?? 0), matchCount + matches.count - (evicted?.matches.count ?? 0))
                 let last = blocks.endIndex - 1
                 blocks[last].lines += rows
                 blocks[last].matches += matches
+                blocks[last].errors += matches.filter { $0.line.level == .error }
                 blocks[last].revision = revision
             }
             settle()
@@ -94,8 +104,9 @@ public import Observation
             pattern = next
             revision += stale.isEmpty ? 0 : 1
             stale.forEach { index in
-                let matches = blocks[index].lines.filter(next.matches)
+                let matches = next.query.isEmpty ? blocks[index].lines : blocks[index].lines.filter(next.matches)
                 matchCount += matches.count - blocks[index].matches.count
+                blocks[index].errors = matches.filter { $0.line.level == .error }
                 (blocks[index].matches, blocks[index].revision) = (matches, revision)
             }
             settle()
@@ -171,10 +182,7 @@ public import Observation
 
     public func append(_ line: LogLine<ID>) { append(contentsOf: CollectionOfOne(line)) }
 
-    public func append(contentsOf lines: some Sequence<LogLine<ID>>) {
-        transcript.match(Pattern(query))
-        transcript.append(lines, within: capacity, by: blockSize)
-    }
+    public func append(contentsOf lines: some Sequence<LogLine<ID>>) { transcript.append(lines, within: capacity, by: blockSize) }
 
     public func removeAll() { transcript.removeAll() }
     public func selectAll() { transcript.selectAll() }

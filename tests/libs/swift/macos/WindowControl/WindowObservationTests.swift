@@ -18,9 +18,10 @@ struct WindowObservationTests {
 
     private func observe(_ record: WindowRecord, after prior: WindowSnapshot? = nil) -> WindowSnapshot {
         let identity = prior.map { window in WindowIdentity(ownerPID: window.pid, process: window.process, title: nil, role: nil, subrole: nil, tabGroupID: window.tabGroupID, documentURL: nil) }
+        let state = DesktopFixtures.makeState(windows: [prior].compactMap(\.self))
         return WindowSnapshot(
-            record, owned: .init(name: "Editor", bundleID: "com.example.Editor", isHidden: false), known: identity, on: DesktopFixtures.primaryDisplay,
-            in: DesktopFixtures.makeState(windows: [prior].compactMap(\.self)))
+            record, owned: .init(name: "Editor", bundleID: "com.example.Editor", isHidden: false), known: identity, on: DesktopFixtures.primaryDisplay, in: state,
+            prior: state.previousWindow(for: record, known: identity))
     }
 
     private func publicRecord(onscreen: Bool) -> WindowRecord {
@@ -37,6 +38,8 @@ struct WindowObservationTests {
         let prior = DesktopFixtures.makeWindow(id: 1, isSticky: true).with { window in (window.isMinimized, window.isFullscreen) = (true, true) }
         let observed = observe(publicRecord(onscreen: false), after: prior)
         expectNoDifference([observed.isMinimized, observed.isFullscreen, observed.isSticky], [true, true, true])
+        expectNoDifference(observed.instance, prior.instance)
+        expectNoDifference(observed.ownerConnection, prior.ownerConnection)
     }
 
     @Test func aWindowOnTheScreenIsNeitherMinimizedNorHidden() {

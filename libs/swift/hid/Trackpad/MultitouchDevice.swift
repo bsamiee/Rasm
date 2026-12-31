@@ -1,4 +1,3 @@
-internal import Algorithms
 public import AppKit
 internal import CoreHID
 internal import Encoding
@@ -81,11 +80,12 @@ internal import MemberwiseInit
 
     public func surfaceDimensions() throws(TrackpadError) -> (widthMillimeters: Double?, heightMillimeters: Double?) {
         let spans = try opened().device.surfaceDimensions
-        func millimeters(_ key: String) -> Double? { (spans?[key] as? Int32).flatMap { word in word > 0 ? Double(word) / 65_536 : nil } }
+        func millimeters(_ key: String) -> Double? { RegistryEntry.integer(spans?[key]).flatMap { (word: Int32) in word > 0 ? Double(word) / 65_536 : nil } }
         return (millimeters(kIOHIDWidthKey), millimeters(kIOHIDHeightKey))
     }
 
     func opened() throws(TrackpadError) -> (device: MTDevice, senderID: UInt64?) {
+        try TrackpadError.require(id != 0, .deviceNotFound(id))
         try TrackpadError.require(MTDevice.canOpen() && (registryID == nil || MTDevice.canReadService()), .unavailable)
         let device = try TrackpadError.require(MTDevice(deviceID: id), or: .deviceNotFound(id))
         let identifiers = device.identifiers
@@ -97,6 +97,7 @@ internal import MemberwiseInit
 
     @discardableResult public func actuate(_ haptic: Haptic = .alignment, allowingFallback: @escaping @Sendable () -> Bool = { true }) throws(TrackpadError) -> Haptic.Outcome {
         do throws(TrackpadError) {
+            try TrackpadError.require(id != 0, .deviceNotFound(id))
             try TrackpadError.require(MTActuator.isAvailable(), .unavailable)
             let verified = try registryID == nil ? nil : opened().device
             defer { extendLifetime(verified) }
@@ -121,13 +122,16 @@ extension MTDevice {
     fileprivate var identifiers: (registryID: UInt64?, senderID: UInt64?) {
         withExtendedLifetime(self) { device in
             let entry = device.registryEntry
-            return (entry.id, entry.senderID)
+            return (entry?.id, entry?.senderID)
         }
     }
 
-    fileprivate var surfaceDimensions: [String: Any]? { withExtendedLifetime(self) { device in device.registryEntry.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] } }
+    fileprivate var surfaceDimensions: [String: Any]? { withExtendedLifetime(self) { device in device.registryEntry?.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] } }
 
-    private var registryEntry: RegistryEntry { RegistryEntry(MTDevice.canReadService() ? service : IO_OBJECT_NULL) }
+    private var registryEntry: RegistryEntry? {
+        let object = MTDevice.canReadService() ? service : IO_OBJECT_NULL
+        return object == IO_OBJECT_NULL ? nil : RegistryEntry(object)
+    }
 }
 
-extension RegistryEntry { fileprivate var senderID: UInt64? { conforms(to: "IOHIDEventService") ? id : parents { parent in parent.senderID }?.firstNonNil(\.self) } }
+extension RegistryEntry { fileprivate var senderID: UInt64? { (conforms(to: "IOHIDEventService") ? id : nil) ?? firstParent(\.senderID) } }

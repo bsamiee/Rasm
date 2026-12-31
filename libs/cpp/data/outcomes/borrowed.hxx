@@ -4,6 +4,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace data::outcomes {
 
@@ -12,6 +13,10 @@ namespace data::outcomes {
 template <typename Value>
 constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
+}
+
+constexpr auto text_of(const char* _Nullable value [[clang::lifetimebound]]) noexcept -> std::string_view {
+    return value != nullptr ? std::string_view{value} : std::string_view{""};
 }
 
 template <std::input_iterator Place, std::sentinel_for<Place> Last>

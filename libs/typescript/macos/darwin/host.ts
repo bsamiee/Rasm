@@ -95,8 +95,6 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
         return { ...readers, pressure: Effect.map(snapshot, report), state: Effect.map(full, withPower), pressureChanges: watchState('pressureChanges', snapshot).pipe(Stream.map(report), Stream.changes), changes: watchState('changes', full, Record.values(notify)).pipe(Stream.map(withPower), Stream.changes) };
     }),
 }) {
-    static readonly layerNoDeps = Layer.effect(this, this.make);
-    static readonly layer = this.layerNoDeps.pipe(Layer.provide([DarwinNotifications.layer, Ffi.layer]));
     static readonly Pressure = Schema.Struct({
         memory: Schema.optionalKey(Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural })),
         thermal: Schema.optionalKey(Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel))),
@@ -104,6 +102,9 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
         lowPowerMode: Schema.Boolean,
         failures: Schema.optionalKey(Schema.Struct(Struct.Record(['memory', 'thermal', 'loadAdvisory'], Schema.optionalKey(Schema.String)))),
     });
+
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([DarwinNotifications.layer, Ffi.layer]));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

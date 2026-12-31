@@ -1,5 +1,4 @@
 internal import CoreGraphics
-internal import CustomDump
 internal import Fixtures
 internal import Imaging
 internal import ImagingLayout
@@ -26,7 +25,7 @@ internal import Testing
             present.passes(pictures[0], into: sheet, at: CGRect(x: 0, y: 0, width: 0.25, height: 0.5))
                 + present.passes(pictures[1], into: sheet, at: CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5), load: .load))
         let expected = Raster(width: 8, height: 4) { x, y in x < 2 && y < 2 ? colors[0] : x >= 4 && y >= 2 ? colors[1] : .zero }
-        expectNoDifference(try sheet.raster(.rgba8), expected)
+        try sheet.raster(.rgba8).expect(matches: expected)
     }
 
     @Test func refusesAPlaceWithoutBounds() throws {
@@ -49,7 +48,7 @@ internal import Testing
         let output = try device.output(.rgba8, 2, 2)
         let present = ImagePresentation(blend: .disabled)
         _ = try await Renderer.shared(for: device).run(present.passes(source, into: drawable) + present.passes(drawable, into: output))
-        expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4(50, 50, 50, 100))
+        try output.raster(.rgba8).expect(matches: Raster(width: 2, height: 2) { _, _ in SIMD4(50, 50, 50, 100) })
     }
 
     @Test func cutsAProjectedPictureByThePlanesOfItsScene() async throws {
@@ -65,6 +64,6 @@ internal import Testing
         let output = try device.output(.rgba8, side, side)
         let passes = try ImagePresentation().projected(picture, into: output, projection: projection, cutBy: [SIMD4(1, 0, 0, -1), SIMD4(0, 1, 0, 0)])
         _ = try await Renderer.shared(for: device).run(passes)
-        expectNoDifference(try output.raster(.rgba8), Raster(width: side, height: side) { x, y in x < 6 && y >= 4 ? color : .zero })
+        try output.raster(.rgba8).expect(matches: Raster(width: side, height: side) { x, y in x < 6 && y >= 4 ? color : .zero })
     }
 }

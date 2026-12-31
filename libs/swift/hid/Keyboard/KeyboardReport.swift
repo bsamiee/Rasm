@@ -4,6 +4,7 @@ internal import Encoding
 internal import Foundation
 public import HIDDevices
 internal import IOKit.hid
+private import OrderedCollections
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -85,7 +86,8 @@ public struct KeyboardReport: Sendable {
             capsLockLEDs = elements.filter { element in
                 element.type == .output && element.usage.canonical == .led(.capsLock) && element.ancestry.contains { collection in collections.contains(collection.id) }
             }
-            let (standard, layout) = (descriptor.standardType, descriptor.keyboardLayoutValue)
+            let standard = descriptor.standardType.flatMap { $0 == Int(kIOHIDStandardTypeUnspecified) ? nil : $0 }
+            let layout = descriptor.keyboardLayoutValue.flatMap { $0 == Int(kIOHIDKeyboardPhysicalLayoutTypeUnknown) ? nil : $0 }
             standardType = StandardType.allCases.first { type in (standard != nil || layout != nil) && (standard ?? type.identifiers.standard, layout ?? type.identifiers.layout) == type.identifiers }
             let numbered = sources.compactMap { source in descriptor.fields[source.index].reportID.map { id in (id, source.index) } }
             reports = Dictionary(grouping: numbered, by: \.0).mapValues { group in group.map(\.1) }
@@ -107,13 +109,22 @@ public struct KeyboardReport: Sendable {
         }
 
         private static func controls(of field: HIDConnection.Descriptor.Field, in bytes: Data, at offset: Int) -> [Control]? {
-            let slots = (0..<field.count).map { position -> (isKnown: Bool, control: Control?) in
-                let value = bytes.bits(at: offset + position * field.size, width: field.size, signed: (field.logicalMinimum ?? 0) < 0).map { bits in bits - (field.logicalMinimum ?? 0) }
-                let usage = value.flatMap { value in field.isVariable ? value == 0 ? nil : field.usage(at: position) : field.usage(at: Int(value)) }?.canonical
-                let control = usage.flatMap { usage in usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage) : nil }
-                return (value != nil && usage?.isKeyboardError != true, control)
+            let lower = field.logicalMinimum ?? 0
+            let upper = field.logicalMaximum ?? 1
+            let complete = field.count <= (bytes.count * 8 - offset) / field.size
+            let slots = (0..<(complete ? field.count : 0)).map { position -> (isKnown: Bool, control: Control?) in
+                let bits = bytes.bits(at: offset + position * field.size, width: field.size, signed: lower < 0)
+                switch bits {
+                case nil: return (false, nil)
+                case let value? where value < lower || value > upper: return (field.hasNullState || !field.isVariable && value == 0, nil)
+                case 0? where field.isVariable: return (true, nil)
+                case let value?:
+                    let usage = field.usage(at: field.isVariable ? position : Int(value - lower))?.canonical
+                    let control = usage.flatMap { usage in usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage) : nil }
+                    return (usage?.isKeyboardError == false, control)
+                }
             }
-            return slots.allSatisfy(\.isKnown) ? Array(slots.compactMap(\.control).uniqued()) : nil
+            return complete && slots.allSatisfy(\.isKnown) ? slots.compactMap(\.control) : nil
         }
 
         // --- [INPUT]
@@ -143,15 +154,17 @@ public struct KeyboardReport: Sendable {
             let received = packets.filter { packet in !packet.updates.isEmpty }
             try DeviceError.require(output == nil || received.allSatisfy { packet in packet.updates.allSatisfy { update in update.controls != nil } }, .inputLost)
             return received.map { timestamp, updates in
-                let changed = Set(updates.map(\.field)).sorted().flatMap { index in samples(of: index, applying: updates.filter { update in update.field == index }, from: event.connectionID) }
-                let ordered = changed.sorted { first, second in (first.priority, first.index) < (second.priority, second.index) }
+                let changed = Dictionary(grouping: updates, by: \.field).sorted { left, right in left.key < right.key }.flatMap { index, values in
+                    samples(of: index, applying: values, from: event.connectionID)
+                }
+                let ordered = changed.sorted { first, second in first.priority < second.priority }
                 return KeyboardReport(event: event, timestamp: timestamp, samples: ordered.map { sample in (fields[sample.index], sample.sample) })
             }
         }
 
         private func controls(on route: Route, in bytes: Data) -> [Control]? {
             switch route.control {
-            case let control?: bytes.first.map { byte in byte == 0 ? [] : [control] }
+            case let control?: bytes.isEmpty ? nil : bytes.contains { $0 != 0 } ? [control] : []
             case nil: Self.controls(of: fields[route.field], in: bytes, at: 0)
             }
         }
@@ -162,12 +175,11 @@ public struct KeyboardReport: Sendable {
             let readings = updates.compactMap(\.controls)
             switch readings.count {
             case updates.count:
-                let controls = readings.flatMap(\.self)
-                let (kept, lifted) = held[index, default: []].partitioned { hold in
-                    updates.contains { update in update.control == nil || update.control == hold.control } && !controls.contains(hold.control)
-                }
-                let landed = controls.filter { control in !kept.contains { hold in hold.control == control } }.map { control in
-                    ordinal += 1
+                let active = OrderedSet(readings.joined())
+                let updated = Set(updates.map(\.control))
+                let (kept, lifted) = held[index, default: []].partitioned { hold in !active.contains(hold.control) && (updated.contains(nil) || updated.contains(hold.control)) }
+                let landed = active.subtracting(kept.lazy.map(\.control)).map { control in
+                    ordinal &+= 1
                     let press = Press(connectionID: connection, ordinal: ordinal, usage: control.usage, offset: control.offset)
                     return (control: control, press: press, output: (swappingISO ? Self.swapped[control.usage] : nil) ?? control.usage)
                 }
@@ -187,9 +199,15 @@ public struct KeyboardReport: Sendable {
         }
 
         public func capsLock(_ enabled: Bool, on id: HIDConnection.Element.ID) throws(DeviceError) -> HIDConnection.Update {
-            let element = try DeviceError.require(capsLockLEDs.first { element in element.id == id }, or: .unsupportedReport)
-            let value = try DeviceError.require(enabled ? element.logicalMaximum : element.logicalMinimum, or: .unsupportedReport)
-            return .write([id: Data((0..<(element.reportSize + 7) / 8).map { index in UInt8(truncatingIfNeeded: value >> (8 * index)) })])
+            let matches = capsLockLEDs.filter { element in element.id == id }
+            let element = try DeviceError.require(matches.count == 1 ? matches.first : nil, or: .unsupportedReport)
+            let low = try DeviceError.require(element.logicalMinimum, or: .unsupportedReport)
+            let high = try DeviceError.require(element.logicalMaximum, or: .unsupportedReport)
+            let (width, value) = (Int(element.reportSize), enabled ? high : low)
+            let bound = Int128(1) << (width - (low < 0 ? 1 : 0))
+            try DeviceError.require((1...Int64.bitWidth).contains(width) && low < high && Int128(low) >= -bound && Int128(high) < bound, .unsupportedReport)
+            let bits = UInt64(bitPattern: value) & (UInt64.max >> (UInt64.bitWidth - width))
+            return .write([id: Data((0..<(width + 7) / 8).map { index in UInt8(truncatingIfNeeded: bits >> (8 * index)) })])
         }
     }
 
@@ -215,11 +233,12 @@ extension HIDUsage {
 
 extension HIDConnection.Descriptor.Field {
     fileprivate var keys: Set<HIDUsage> {
-        let selectors = Int((logicalMaximum ?? 1) - (logicalMinimum ?? 0)) + 1
-        let usages = (0..<(isVariable ? count : max(0, selectors))).map { position in usage(at: position)?.canonical }
-        let isKeyed = !isRelative && (1...32).contains(size) && count > 0 && (!isVariable || (logicalMinimum ?? 0) == 0 && selectors == 2)
-        let isReadable = isKeyed && usages.allSatisfy { usage in usage.map { usage in usage.isKey || usage.usage == 0 || usage.isKeyboardError } == true }
-        return isReadable ? Set(usages.compactMap(\.self).filter(\.isKey)) : []
+        let selectors = Int128(logicalMaximum ?? 1) - Int128(logicalMinimum ?? 0) + 1
+        let covered = isVariable ? (logicalMinimum ?? 0) == 0 && selectors == 2 : selectors > 0 && selectors <= usageCount
+        let extent = isVariable ? min(count, usageCount) : Int(clamping: selectors)
+        let readable = !isRelative && (1...32).contains(size) && count > 0 && covered
+        let keys = (0..<(readable ? extent : 0)).compactMap { position in usage(at: position)?.canonical }
+        return keys.allSatisfy { $0.isKey || $0.usage == 0 || $0.isKeyboardError } ? Set(keys.filter(\.isKey)) : []
     }
 }
 

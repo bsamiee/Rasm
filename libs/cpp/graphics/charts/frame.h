@@ -168,7 +168,7 @@ MEANING("Shares of the two scales under a point of the page") MEMBER(chart_frame
     return shares;
 }
 
-MEANING("Share of a value, infinite for one that is missing or has no place on its scale") static inline float chart_value_share(const shading_value_scale scale, const float value) {
+MEANING("Share of a value, infinite for one that is missing or has no place on its scale") MEMBER(chart_frame, share(on:of:)) static inline float chart_value_share(const shading_value_scale scale, const float value) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -206,6 +206,15 @@ chart_frame_heights(const chart_frame frame, const float from, const float to) {
     return heights;
 }
 
+MEANING("Shares of both ends of a bar, optionally clipped to the vertical scale")
+MEMBER(chart_frame, shares(self:from:to:clipped:)) METAL_INLINE packed_float4 chart_frame_interval(
+    const chart_frame frame, const packed_float2 from, const packed_float2 to, const bool clipped) {
+    const packed_float2 full = {chart_value_share(frame.up, from.y), chart_value_share(frame.up, to.y)};
+    const packed_float2 up = clipped ? chart_frame_heights(frame, from.y, to.y) : full;
+    const packed_float4 shares = {chart_value_share(frame.across, from.x), up.x, chart_value_share(frame.across, to.x), up.y};
+    return shares;
+}
+
 #ifndef __METAL_VERSION__
 
 MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other")
@@ -226,7 +235,7 @@ MEANING("Page whose units are the pixels of a target") MEMBER(chart_page, init(w
 
 // --- [CONTOURS]
 
-MEANING("Box or part of a ring an interval covers") static inline chart_sector chart_sector_over(const chart_frame frame, const chart_interval interval, const chart_edge edge) {
+MEANING("Box or part of a ring an interval covers") MEMBER(chart_frame, sector(self:over:edge:)) METAL_INLINE chart_sector chart_sector_over(const chart_frame frame, const chart_interval interval, const chart_edge edge) {
     const bool turning = frame.layout == chart_layout_round;
     const float across = 0.5F * (interval.low.x + interval.high.x);
     const float up = 0.5F * (interval.low.y + interval.high.y);
@@ -251,7 +260,7 @@ MEANING("Box or part of a ring an interval covers") static inline chart_sector c
     return sector;
 }
 
-MEANING("Radius of the corner nearest a place beside its middle, as far as the sector has room") static inline float chart_sector_rounding(
+MEANING("Radius of the corner nearest a place beside its middle, as far as the sector has room") MEMBER(chart_sector, rounding(self:beside:outward:)) static inline float chart_sector_rounding(
     const chart_sector sector, const float beside, const float outward) {
     const float breadth = sector.layout == chart_layout_round ? sector.middle * sector.extent.x : sector.extent.x;
     const float room = SCALAR(fmax)(SCALAR(fmin)(breadth, sector.extent.y), 0.0F);
@@ -261,7 +270,7 @@ MEANING("Radius of the corner nearest a place beside its middle, as far as the s
     return SCALAR(fmin)(SCALAR(fmax)(outward * sector.sides.y > 0.0F ? high : low, 0.0F), room);
 }
 
-MEANING("Edge of a sector from a place in its own axes, along its heading and a quarter turn on") static inline chart_contour chart_sector_contour(const chart_sector sector, const packed_float2 at) {
+MEANING("Edge of a sector from a place in its own axes, along its heading and a quarter turn on") MEMBER(chart_sector, contour(self:at:)) static inline chart_contour chart_sector_contour(const chart_sector sector, const packed_float2 at) {
     const bool turning = sector.layout == chart_layout_round;
     const float length = turning ? SCALAR(sqrt)(at.x * at.x + at.y * at.y) : 0.0F;
     const float outward = turning ? length - sector.middle : at.y;
@@ -286,7 +295,7 @@ MEANING("Edge of a sector from a place in its own axes, along its heading and a 
     return contour;
 }
 
-MEANING("Edge of a sector from a point of the page") static inline chart_contour chart_sector_edge(const chart_sector sector, const float right, const float down) {
+MEANING("Edge of a sector from a point of the page") MEMBER(chart_sector, contour(self:right:down:)) static inline chart_contour chart_sector_edge(const chart_sector sector, const float right, const float down) {
     const float x = right - sector.center.x;
     const float y = down - sector.center.y;
     const packed_float2 at = {sector.heading.x * x + sector.heading.y * y, sector.heading.x * y - sector.heading.y * x};
@@ -296,7 +305,7 @@ MEANING("Edge of a sector from a point of the page") static inline chart_contour
     return contour;
 }
 
-MEANING("Page from a point to the edge of a bar, below 0 inside. Infinite where the bar covers no page") MEMBER(chart_frame, distance(self:right:down:to:edge:)) static inline float
+MEANING("Page from a point to the edge of a bar, below 0 inside. Infinite where the bar covers no page") MEMBER(chart_frame, distance(self:right:down:to:edge:)) METAL_INLINE float
 chart_interval_distance(const chart_frame frame, const float right, const float down, const chart_interval interval, const chart_edge edge) {
     const chart_sector sector = chart_sector_over(frame, interval, edge);
     return sector.extent.x > 0.0F && sector.extent.y > 0.0F ? chart_sector_edge(sector, right, down).distance : INFINITY;
@@ -423,9 +432,9 @@ MEANING("Number of a row as three parts, 0 in a constant column, not a number wh
     const bool wraps = ring && row >= ahead;
     const uint at = wraps ? row - ahead : column.first + row;
     const bool held = (column.count == 0U || row < column.count) && (ring ? column.first < column.capacity && row < column.capacity : at >= row);
-    const device uchar* const bytes = column.values + size_t(at) * column.stride;
-    const auto half_word = [&] { return as_type<ushort>(uchar2(bytes[0], bytes[1])); };
-    const auto word = [&](const uint first) { return as_type<uint>(uchar4(bytes[first], bytes[first + 1U], bytes[first + 2U], bytes[first + 3U])); };
+    const auto byte = [&](const uint offset) { return column.values[size_t(at) * column.stride + offset]; };
+    const auto half_word = [&](const uint offset) { return as_type<ushort>(uchar2(byte(offset), byte(offset + 1U))); };
+    const auto word = [&](const uint offset) { return as_type<uint>(ushort2(half_word(offset), half_word(offset + 2U))); };
     const auto loaded = [&]() -> float3 {
         switch (column.scalar) {
         case chart_scalar_constant:
@@ -433,30 +442,31 @@ MEANING("Number of a row as three parts, 0 in a constant column, not a number wh
         case chart_scalar_row:
             return whole_parts(long(row));
         case chart_scalar_float16:
-            return float3(float(as_type<half>(half_word())), 0.0F, 0.0F);
+            return float3(float(as_type<half>(half_word(0U))), 0.0F, 0.0F);
         case chart_scalar_float32:
             return float3(as_type<float>(word(0U)), 0.0F, 0.0F);
         case chart_scalar_float64:
             return double_parts(word(0U), word(4U));
         case chart_scalar_int8:
-            return whole_parts(long(as_type<char>(bytes[0])));
+            return float3(float(as_type<char>(byte(0U))), 0.0F, 0.0F);
         case chart_scalar_int16:
-            return whole_parts(long(as_type<short>(half_word())));
+            return float3(float(as_type<short>(half_word(0U))), 0.0F, 0.0F);
         case chart_scalar_int32:
             return whole_parts(long(as_type<int>(word(0U))));
         case chart_scalar_int64:
             return whole_parts(as_type<long>(uint2(word(0U), word(4U))));
         case chart_scalar_uint8:
-            return whole_parts(long(bytes[0]));
+            return float3(float(byte(0U)), 0.0F, 0.0F);
         case chart_scalar_uint16:
-            return whole_parts(long(half_word()));
+            return float3(float(half_word(0U)), 0.0F, 0.0F);
         case chart_scalar_uint32:
             return whole_parts(long(word(0U)));
         case chart_scalar_uint64:
             return whole_parts(as_type<ulong>(uint2(word(0U), word(4U))), 1.0F);
         }
     };
-    return held && (column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U) ? loaded() : float3(NAN);
+    const bool backed = column.values != nullptr || column.scalar == chart_scalar_constant || column.scalar == chart_scalar_row;
+    return backed && held && (column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U) ? loaded() : float3(NAN);
 }
 
 MEANING("Number a constant column states for each of its rows, or that of the parts less its origin") static inline auto column_value(const chart_column column, const float3 parts) -> float {
@@ -467,7 +477,7 @@ MEANING("Number a constant column states for each of its rows, or that of the pa
 static inline auto column_value(const chart_column column, const uint row) -> float { return column_value(column, column_parts(column, row)); }
 
 static inline auto channel_colors(const chart_channel channel, const device field_knot* const knots) -> Value_colors {
-    return {channel.scale, channel.ranks, {{knots + channel.first, channel.knots, 0U}, channel.blend, field_measure_value}};
+    return {channel.scale, channel.ranks, {{channel.knots > 0U ? knots + channel.first : knots, channel.knots, 0U}, channel.blend, field_measure_value}};
 }
 
 static inline auto channel_answer(const chart_channel channel, const device field_knot* const knots, const uint row) -> float4 {

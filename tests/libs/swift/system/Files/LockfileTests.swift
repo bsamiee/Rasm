@@ -1,5 +1,5 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import Clocks
 internal import Concurrency
 internal import CustomDump
 internal import Encoding
@@ -29,66 +29,79 @@ private final class ReadingClock: Clock {
     func sleep(until _: ContinuousClock.Instant, tolerance _: Duration?) async throws { try await Task.waitForCancellation() }
 }
 
-private func abandon(_ lock: FilePath) throws {
-    try lock.url.createDirectory()
-    try FileManager.default.setAttributes([.modificationDate: Date.testEpoch], ofItemAtPath: lock.string)
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct LockfileTests {
+    private let folder: FilePath
+
+    init() throws { folder = try TemporaryFolder.current.path }
+
+    private func abandonedLock(_ name: String = "held.lock") throws -> FilePath {
+        let path = folder.appending(name)
+        try path.url.createDirectory()
+        try FileManager.default.setAttributes([.modificationDate: Date.testEpoch], ofItemAtPath: path.string)
+        return path
+    }
 
     // --- [ACQUISITION]
 
     @Test func aStaleLockHoldingAFileIsRefusedWholeAndTheLocksBeforeItAreReleased() async throws {
-        let folder = try TemporaryFolder.current.url
-        let (first, lock) = (folder.appending(component: "first.lock"), folder.appending(component: "state.lock"))
-        let inside = lock.appending(component: "record")
-        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
-        try Data().write(to: inside)
-        try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-60)], ofItemAtPath: lock.path(percentEncoded: false))
+        let preceding = [Lockfile(folder.appending("first.lock")), Lockfile(folder.appending("second.lock"))]
+        let lock = folder.appending("state.lock")
+        try lock.url.createDirectory()
+        try Data().write(to: lock.appending("record").url)
+        try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-60)], ofItemAtPath: lock.string)
         let failure = await #expect(throws: FileError.self) {
-            try await Lockfile.withLocks([lock, first].map { file in Lockfile(try file.localPath) }, wallClock: { .testEpoch }, { Issue.record("Entered a lock another process filled") })
+            try await Lockfile.withLocks([Lockfile(lock)] + preceding, wallClock: { .testEpoch }, { Issue.record("Entered a lock another process filled") })
         }
         expectNoDifference(failure?.errors.first?[case: \.system]?.0, .directoryNotEmpty)
-        #expect(try FileManager.default.subpathsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == ["state.lock", "state.lock/record"])
-        try await Lockfile.withLocks([Lockfile(first.localPath)], clock: TestClock()) {}
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: folder.string).sorted() == ["state.lock", "state.lock/record"])
+        try await Lockfile.withLocks(preceding, clock: HeldClock.stopped) {}
     }
 
-    @Test(arguments: [(10.0, 1), (10.5, 0)]) func anAbandonedLockIsTakenOnceOlderThanItsStaleAge(age: TimeInterval, refusals: Int) async throws {
-        let path = try TemporaryFolder.current.path.appending("held.lock")
-        try abandon(path)
+    @Test(arguments: [(9.5, false), (10.0, false), (10.5, true)]) func anAbandonedLockIsTakenOnceOlderThanItsStaleAge(age: TimeInterval, acquired: Bool) async throws {
+        let path = try abandonedLock()
         let taken = await Result { () async throws(FileError) in
-            try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10)))], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }) { () async throws(FileError) in
-                true
+            try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10)))], clock: HeldClock.stopped, wallClock: { .testEpoch.addingTimeInterval(age) }) {
+                () async throws(FileError) in true
             }
         }
-        expectNoDifference(taken[case: \.failure]?.errors.compactMap { error in error[case: \.alreadyLocked] } ?? [], Array(repeating: path, count: refusals))
+        expectNoDifference(taken[case: \.success], acquired ? true : nil)
+        expectNoDifference(taken[case: \.failure]?.errors.map { error in error[case: \.alreadyLocked] }, acquired ? nil : [path])
+        #expect(try (path.url.status() == nil) == acquired)
     }
 
     @Test func contendersHoldTheLockOneAtATimeAndMissNoRelease() async throws {
-        let folder = try TemporaryFolder.current.url
-        let count = folder.appending(component: "count")
-        try Data("0".utf8).write(to: count)
-        let lock = Lockfile(try folder.appending(component: "count.lock").localPath, policy: .init(stale: .seconds(3600)))
+        let lock = Lockfile(try abandonedLock("count.lock"))
+        let contenders = 0..<24
+        let count = Mutex(0)
         try await withThrowingTaskGroup { group in
-            (0..<24).forEach { _ in
+            let waiting = contenders.map { _ in Deferred<Void, Never>() }
+            waiting.forEach { arrival in
                 group.addTask {
-                    try await Lockfile.withLocks([lock], within: .seconds(1), clock: TestClock()) {
-                        let held = try Int(String(contentsOf: count, encoding: .utf8)) ?? 0
-                        await Task.yield()
-                        try Data(String(held + 1).utf8).write(to: count)
+                    let clock = HeldClock { _ in
+                        arrival.resolve()
+                        try await Task.waitForCancellation()
+                    }
+                    try await Lockfile.withLocks([lock], within: .seconds(1), clock: clock, wallClock: { .testEpoch }) {
+                        let held = count.withLock(\.self)
+                        try #require(try lock.path.url.status() != nil)
+                        count.withLock { value in value = held + 1 }
                     }
                 }
             }
+            try await waiting.async.forEach { arrival in try await arrival.value() }
+            #expect(count.withLock(\.self) == 0)
+            try lock.path.url.remove()
             try await group.waitForAll()
         }
-        #expect(try String(contentsOf: count, encoding: .utf8) == "24")
+        #expect(count.withLock(\.self) == contenders.count)
+        #expect(try lock.path.url.status() == nil)
     }
 
     @Test func aZeroStaleAgeAdmitsAFreeName() async throws {
-        let path = try TemporaryFolder.current.path.appending("free.lock")
-        let held = try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .zero))], clock: TestClock()) { try path.url.status() != nil }
+        let path = folder.appending("free.lock")
+        let held = try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .zero))], clock: HeldClock.stopped) { try path.url.status() != nil }
         #expect(held)
         #expect(try path.url.status() == nil)
     }
@@ -96,15 +109,14 @@ private func abandon(_ lock: FilePath) throws {
     @Test(arguments: [(.seconds(Int64.max), nil), (.seconds(Int64.max) + .nanoseconds(1), .overflow)] as [(Duration, Errno?)]) func aWaitPastTheLastInstantIsRefusedBeforeItsLockIsTaken(
         limit: Duration, refusal: Errno?
     ) async throws {
-        let path = try TemporaryFolder.current.path.appending("long.lock")
+        let path = folder.appending("long.lock")
         let outcome = await Result { try await Lockfile.withLocks([Lockfile(path)], within: limit, clock: HeldClock.stopped) { true } }
         expectNoDifference(outcome[case: \.success], refusal == nil ? true : nil)
         expectNoDifference((outcome[case: \.failure] as? FileError)?[case: \.system]?.0, refusal)
     }
 
     @Test func aStaleLockThatCannotBeTakenYetIsAskedForOncePerRenewal() async throws {
-        let path = try TemporaryFolder.current.path.appending("held.lock")
-        try abandon(path)
+        let path = try abandonedLock()
         let holder = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: .directory))
         defer { extendLifetime(holder) }
         #expect(try holder.descriptor.tryLock(.exclusive))
@@ -123,8 +135,7 @@ private func abandon(_ lock: FilePath) throws {
     }
 
     @Test func anAttemptAlreadyDueIsMadeWithoutAPause() async throws {
-        let path = try TemporaryFolder.current.path.appending("held.lock")
-        try abandon(path)
+        let path = try abandonedLock()
         let pauses = Recorded<Duration>()
         let attempts = Atomic(0)
         let clock = HeldClock { pause in pauses.append(pause) }
@@ -142,8 +153,7 @@ private func abandon(_ lock: FilePath) throws {
     }
 
     @Test func aCancellationThrownByALiveClockEndsTheWait() async throws {
-        let path = try TemporaryFolder.current.path.appending("held.lock")
-        try abandon(path)
+        let path = try abandonedLock()
         let failure = await #expect(throws: FileError.self) {
             try await Lockfile.withLocks([Lockfile(path)], within: .seconds(20), clock: HeldClock { _ in throw CancellationError() }, wallClock: { .testEpoch }, {})
         }
@@ -151,7 +161,7 @@ private func abandon(_ lock: FilePath) throws {
     }
 
     @Test func anAcquisitionCancelledOnItsWayLeavesNoLock() async throws {
-        let path = try TemporaryFolder.current.path.appending("work.lock")
+        let path = folder.appending("work.lock")
         let claimant = Task {
             let wallClock = { @Sendable in
                 Task.cancelCurrent()
@@ -165,9 +175,7 @@ private func abandon(_ lock: FilePath) throws {
     }
 
     @Test func aFailedReleaseStopsAnAcquisitionWithTimeLeft() async throws {
-        let folder = try TemporaryFolder.current.path
-        let (taken, held) = (folder.appending("a.lock"), folder.appending("b.lock"))
-        try abandon(held)
+        let (taken, held) = (folder.appending("a.lock"), try abandonedLock("b.lock"))
         let clock = ReadingClock { _ = Result { try taken.removeDirectory() } }
         let failure = await #expect(throws: FileError.self) {
             try await Lockfile.withLocks([Lockfile(held), Lockfile(taken)], within: .seconds(10), clock: clock, wallClock: { .testEpoch }, { Issue.record("Entered beside a held lock") })
@@ -178,26 +186,27 @@ private func abandon(_ lock: FilePath) throws {
     // --- [WORK]
 
     @Test func aFailureOfTheWorkIsThrownAndReleasesTheLock() async throws {
-        let lock = try TemporaryFolder.current.path.appending("work.lock")
-        await #expect(throws: Refusal()) { try await Lockfile.withLocks([Lockfile(lock)], clock: TestClock()) { throw Refusal() } }
+        let lock = folder.appending("work.lock")
+        await #expect(throws: Refusal()) { try await Lockfile.withLocks([Lockfile(lock)], clock: HeldClock.stopped) { throw Refusal() } }
         #expect(try lock.url.status() == nil)
     }
 
     @Test func aFailureOfTheWorkComesBeforeThoseOfItsReleasesInReverseOrder() async throws {
-        let folder = try TemporaryFolder.current.path
         let (first, second) = (folder.appending("a.lock"), folder.appending("b.lock"))
         let locks = [Lockfile(first), Lockfile(second)]
+        @Sendable func removeLocks() throws(FileError) {
+            try first.url.remove()
+            try second.url.remove()
+        }
         let typed = await #expect(throws: FileError.self) {
-            try await Lockfile.withLocks(locks, clock: TestClock()) { () async throws(FileError) in
-                try first.url.remove()
-                try second.url.remove()
+            try await Lockfile.withLocks(locks, clock: HeldClock.stopped) { () async throws(FileError) in
+                try removeLocks()
                 throw .invalidPath(first.url)
             }
         }
         let untyped = await #expect(throws: FileError.self) {
-            try await Lockfile.withLocks(locks, clock: TestClock()) {
-                try first.url.remove()
-                try second.url.remove()
+            try await Lockfile.withLocks(locks, clock: HeldClock.stopped) {
+                try removeLocks()
                 throw Refusal()
             }
         }
@@ -209,7 +218,6 @@ private func abandon(_ lock: FilePath) throws {
     // --- [RENEWAL]
 
     @Test func aLockAnotherOwnerReplacedEndsTheWorkAndStaysTheirs() async throws {
-        let folder = try TemporaryFolder.current.path
         let (kept, lost) = (folder.appending("kept.lock"), folder.appending("lost.lock"))
         let replacement = Deferred<Stat.Identity, any Error>()
         let keptWhileWorking = Deferred<Bool, any Error>()
@@ -233,9 +241,9 @@ private func abandon(_ lock: FilePath) throws {
     }
 
     @Test func aLockIsRenewedForAsLongAsItsWorkRunsAfterItsCallerLeft() async throws {
-        let lock = Lockfile(try TemporaryFolder.current.path.appending("work.lock"), policy: .init(stale: .seconds(10), update: .seconds(5)))
-        let (renewals, renewed) = AsyncStream<Duration>.makeStream()
-        let clock = HeldClock { pause in renewed.yield(pause) }
+        let lock = Lockfile(folder.appending("work.lock"), policy: .init(stale: .seconds(10), update: .seconds(5)))
+        let (renewals, pause) = Call<Duration, Void>.held()
+        let clock = HeldClock(pause: pause)
         let (started, finished) = (Deferred<Void, Never>(), Deferred<Void, Never>())
         let holder = Task {
             try await Lockfile.withLocks([lock], clock: clock) {
@@ -247,14 +255,17 @@ private func abandon(_ lock: FilePath) throws {
         }
         defer {
             finished.resolve()
-            renewed.finish()
             holder.cancel()
             _ = await holder.result
         }
-        _ = await started.outcome()
+        try await started.value()
         holder.cancel()
-        let before = await renewals.prefix(3).reduce(0) { count, _ in count + 1 }
-        expectNoDifference(before, 3)
+        let intervals = await Array(
+            renewals.prefix(3).map { renewal in
+                renewal.answer()
+                return renewal.input
+            })
+        expectNoDifference(intervals, Array(repeating: .seconds(5), count: 3))
         #expect(try lock.path.url.status() != nil)
         finished.resolve()
         try await holder.value
@@ -263,14 +274,9 @@ private func abandon(_ lock: FilePath) throws {
 
     @Test(arguments: [([("a", 2), ("a", 4)], 2), ([("a", 4), ("a", 2)], 4), ([("a", 4), ("b", 2)], 2)] as [([(name: String, update: Int)], Int)])
     func renewalsCountFromTheAcquisitionThenFromTheLastOneAtTheShortestInterval(updates: [(name: String, update: Int)], interval: Int) async throws {
-        let folder = try TemporaryFolder.current.path
         let locks = updates.map { lock in Lockfile(folder.appending(lock.name), policy: .init(stale: .seconds(10), update: .seconds(lock.update))) }
-        let (pauses, paused) = AsyncStream<Duration>.makeStream()
-        let resumed = Deferred<Void, Never>()
-        let clock = HeldClock { pause in
-            paused.yield(pause)
-            _ = await resumed.outcome()
-        }
+        let (pauses, pause) = Call<Duration, Void>.held()
+        let clock = HeldClock(pause: pause)
         let wallClock = { @Sendable in
             clock.advance(by: .seconds(1))
             return Date.testEpoch
@@ -278,8 +284,8 @@ private func abandon(_ lock: FilePath) throws {
         let recorded = try await Lockfile.withLocks(locks, clock: clock, wallClock: wallClock) {
             await pauses.prefix(6).reduce(into: [Duration]()) { recorded, pause in
                 clock.advance(by: recorded.isEmpty ? .milliseconds(9500) : .zero)
-                recorded.append(pause)
-                resumed.resolve()
+                recorded.append(pause.input)
+                pause.answer()
             }
         }
         expectNoDifference(recorded, [.seconds(interval - 1)] + Array(repeating: .seconds(interval), count: 5))
@@ -287,7 +293,7 @@ private func abandon(_ lock: FilePath) throws {
 
     @Test(arguments: [(.success(true), nil), (.success(false), .wouldBlock), (.failure(.ioError), .ioError)] as [(Result<Bool, Errno>, Errno?)])
     func aReleaseWaitsOneRenewalForACompetitorAndTriesOnceMore(leaves: Result<Bool, Errno>, refusal: Errno?) async throws {
-        let path = try TemporaryFolder.current.path.appending("work.lock")
+        let path = folder.appending("work.lock")
         let (parked, finish) = (Deferred<Void, Never>(), Deferred<Void, Never>())
         let (competitor, bound) = (Deferred<FileDescriptor, Never>(), Deferred<Duration, Never>())
         let clock = HeldClock { pause in
@@ -301,8 +307,12 @@ private func abandon(_ lock: FilePath) throws {
                 return true
             }
         }
-        defer { holder.cancel() }
-        _ = await parked.outcome()
+        defer {
+            finish.resolve()
+            holder.cancel()
+            _ = await holder.result
+        }
+        try await parked.value()
         let owner = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.directory, .closeOnExec]))
         defer { extendLifetime(owner) }
         try #require(try owner.descriptor.tryLock(.exclusive))

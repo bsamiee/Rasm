@@ -49,9 +49,11 @@ enum EventDispatch: Sendable {
 
     mutating func admit<C: Clock<Duration>>(by deadline: C.Instant?, clock: C) throws(ApplicationError) -> TimeInterval {
         try ApplicationError.require(self == .queued, .cancelled)
-        try ApplicationError.checkDeadline(deadline, clock: clock)
+        try ApplicationError.checkCancellation()
+        let remaining = deadline.map { clock.now.duration(to: $0) }
+        try ApplicationError.require(remaining.map { $0 > .zero } ?? true, .deadlineExpired)
         self = .admitted
-        return deadline.map { clock.now.duration(to: $0) / .seconds(1) } ?? NSAppleEventTimeOutDefault
+        return remaining.map { $0 / .seconds(1) } ?? NSAppleEventTimeOutDefault
     }
 
     mutating func abandon() { self = self == .queued ? .abandoned : self }
@@ -155,7 +157,13 @@ extension NSAppleEventDescriptor {
 
     func answer<Value>(formatOffending: ((NSAppleEventDescriptor) -> String?)? = nil, reading: (NSAppleEventDescriptor) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
         let reported = paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))
-        let status = reported?.coerce(toDescriptorType: DescType(typeIEEE64BitFloatingPoint)).flatMap { code in OSStatus(exactly: code.doubleValue) }
+        let status = reported.flatMap { descriptor -> OSStatus? in
+            let integer = DescType(typeSInt32)
+            let code = descriptor.coerce(toDescriptorType: integer)
+            let exact =
+                descriptor.descriptorType == integer || descriptor.coerce(toDescriptorType: DescType(typeIEEE64BitFloatingPoint)).flatMap { OSStatus(exactly: $0.doubleValue) } == code?.int32Value
+            return exact && code?.data.count == MemoryLayout<OSStatus>.size ? code?.int32Value : nil
+        }
         return switch (reported, status) {
         case (nil, _), (_, noErr?): try reading(paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
         case (_?, nil): throw .invalidReply

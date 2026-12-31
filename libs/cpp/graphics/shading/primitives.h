@@ -20,11 +20,13 @@ extern "C" {
 #ifdef __METAL_VERSION__
 #define SCALAR(function) metal::function
 #define PRECISE(function) metal::precise::function
+#define SHADING_BITS(type, value) as_type<type>(value)
 #define CONSTANT constexpr constant
 constexpr constant float math_golden_angle = 2.39996323F;
 #else
 #define SCALAR(function) __builtin_##function##f
 #define PRECISE(function) __builtin_##function##f
+#define SHADING_BITS(type, value) __builtin_bit_cast(type, value)
 #define CONSTANT static constexpr
 #endif
 
@@ -59,6 +61,22 @@ typedef struct shading_sample_region {
 static_assert(sizeof(shading_sample_region) == 16U && alignof(shading_sample_region) == 4U);
 static_assert(sizeof(shading_texture_table) == 8U && alignof(shading_texture_table) == 8U);
 static_assert(sizeof(shading_texture_volume) == 8U && alignof(shading_texture_volume) == 8U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Unsigned order of the value, with one key for both zeros") METAL_INLINE uint32_t ordered_float(const float value) {
+    const uint32_t sign = 1U << 31U;
+    const uint32_t bits = SHADING_BITS(uint32_t, value);
+    return (bits & sign) != 0U ? 0U - bits : bits | sign;
+}
+
+METAL_INLINE float float_of(const uint32_t key) {
+    const uint32_t sign = 1U << 31U;
+    const uint32_t bits = (key & sign) != 0U ? key ^ sign : 0U - key;
+    return SHADING_BITS(float, bits);
+}
+
+#undef SHADING_BITS
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

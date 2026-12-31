@@ -84,14 +84,16 @@ public final class MaterialViewport: Sendable {
         }
     }
 
+    private struct Rested: Sendable { weak var program: MaterialProgram? }
+
     private struct Stage: Sendable {
         let scene: MaterialScene
-        let rested: [MaterialProgram]
+        let rested: [Rested]
         var canvas: Canvas?
     }
 
     private struct State: Sendable {
-        var invocation: UUID?
+        var invocation: AtomicCell<UInt32>?
         var stage: Stage?
         var canvases: [Canvas] = []
 
@@ -100,20 +102,14 @@ public final class MaterialViewport: Sendable {
             case .done, .cancelled: stage?.canvas = canvas
             case .timed_out:
                 canvases.removeAll { held in held === canvas || held === stage?.canvas }
-                stage?.canvas = nil
+                stage = nil
             default: break
             }
         }
 
-        mutating func canvas(_ form: Canvas.Form, on device: any MTLDevice) throws(RenderingError) -> Canvas {
+        mutating func available(_ form: Canvas.Form) -> Canvas? {
             canvases.removeAll { canvas in canvas.form != form }
-            switch canvases.indices.first(where: { index in isKnownUniquelyReferenced(&canvases[index]) }) {
-            case let index?: return canvases[index]
-            case nil:
-                let made = try Canvas(form, on: device)
-                canvases.append(made)
-                return made
-            }
+            return canvases.indices.first { index in isKnownUniquelyReferenced(&canvases[index]) }.map { index in canvases[index] }
         }
     }
 
@@ -127,16 +123,18 @@ public final class MaterialViewport: Sendable {
         by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil,
         show: @Sendable (Picture) async -> Void
     ) async throws(RenderingError) {
-        let (invocation, revision) = (UUID(), studio?.revision)
-        state.withLock { held in held.invocation = invocation }
+        try RenderingError.checkCancellation()
+        let (invocation, revision) = (AtomicCell<UInt32>(0), studio?.revision)
+        state.withLock { held in exchange(&held.invocation, with: invocation) }?.cancel()
         func requireCurrent() throws(RenderingError) {
             try RenderingError.checkCancellation()
-            try RenderingError.require(state.withLock(\.invocation) == invocation && studio?.revision == revision, .cancelled)
+            try RenderingError.require(state.withLock(\.invocation) === invocation && studio?.revision == revision, .cancelled)
         }
         do throws(RenderingError) {
             try RenderingError.require(width > 0 && height > 0 && framing.count > 0 && width.isMultiple(of: framing.count), .parameters)
             var (latest, isFirst) = (previous(), true)
             var rest: (scene: MaterialScene, shots: [material_shot], pose: CameraPose?)?
+            try requireCurrent()
             let stated = try await shapes()
             try requireCurrent()
             let programs = stated.flatMap(\.surfaces).compactMap(\.source)
@@ -145,6 +143,12 @@ public final class MaterialViewport: Sendable {
             try RenderingError.require(max(width, height) <= device.maximumTexture2DExtent, .capacity(max(width, height), limit: device.maximumTexture2DExtent))
             let form = Canvas.Form(device: ObjectIdentifier(device), size: SIMD2(width, height), isIdentified: isIdentified)
             let (gathers, target) = (library.drawsScenes, quality.samples == 0 ? Quality().samples : quality.samples)
+
+            func allocate() throws(RenderingError) -> Canvas {
+                let canvas = try Canvas(form, on: device)
+                state.withLock { held in held.canvases.append(canvas) }
+                return canvas
+            }
 
             func scene(isRested: Bool) async throws(RenderingError) -> MaterialScene {
                 let shapes = stated.map { shape in shape.formed(at: isRested ? quality.resting : quality.moving) }
@@ -155,13 +159,14 @@ public final class MaterialViewport: Sendable {
                     case let standing?: standing.scene
                     case nil: try await MaterialScene(shapes, in: library)
                     }
-                state.withLock { held in held.stage = Stage(scene: scene, rested: isRested ? programs : [], canvas: standing?.canvas) }
+                let stage = Stage(scene: scene, rested: isRested ? programs.map { program in Rested(program: program) } : [], canvas: standing?.canvas)
+                extendLifetime(state.withLock { held in exchange(&held.stage, with: stage) })
                 return scene
             }
 
             func drawn() async throws(RenderingError) -> Picture {
                 try requireCurrent()
-                let isRested = !isFirst || quality.moving == quality.resting || state.withLock(\.stage)?.rested.elementsEqual(programs, by: ===) == true
+                let isRested = !isFirst || quality.moving == quality.resting || state.withLock(\.stage)?.rested.elementsEqual(programs) { held, program in held.program === program } == true
                 let scene =
                     switch rest {
                     case let rest?: rest.scene
@@ -174,7 +179,12 @@ public final class MaterialViewport: Sendable {
                         case let rest?: (rest.shots, rest.pose)
                         case nil: try framing.shots(of: scene, width: width, height: height)
                         }
-                    let (follows, canvas) = try state.withLock { held throws(RenderingError) in (held.stage?.canvas, try held.canvas(form, on: device)) }
+                    let (follows, available) = state.withLock { held in (held.stage?.canvas, held.available(form)) }
+                    let canvas =
+                        switch available {
+                        case let available?: available
+                        case nil: try allocate()
+                        }
                     var picture = canvas.picture
                     picture.follows = follows?.picture.radiance
                     let sampled = shots.map { stated in
@@ -183,9 +193,12 @@ public final class MaterialViewport: Sendable {
                         (shot.sampling.scale, shot.sampling.settled, shot.focus, shot.restarts) = (quality.scale, target, focus, follows == nil ? 1 : 0)
                         return shot
                     }
-                    try await scene.draw(sampled, by: studio, into: picture, pace: isFirst ? .frame : .shared) { status in state.withLock { held in held.settle(status, into: canvas) } }
+                    try await scene.draw(sampled, by: studio, into: picture, pace: isFirst ? .frame : .shared, until: invocation) { status in
+                        state.withLock { held in held.settle(status, into: canvas) }
+                    }
                     (isFirst, rest) = (false, isRested ? (scene, shots, pose) : nil)
-                    return Picture(isFinished: isRested && (!gathers || scene.samples(in: picture.radiance) >= target), pose: pose, canvas: canvas)
+                    let samples = try isRested && gathers ? scene.samples(in: picture.radiance) : target
+                    return Picture(isFinished: isRested && samples >= target, pose: pose, canvas: canvas)
                 }
             }
 

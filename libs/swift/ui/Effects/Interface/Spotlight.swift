@@ -19,7 +19,7 @@ internal import SwiftUI
     public var presence: CGFloat = 1
 
     public var drivers: EffectDriver { outline.drivers }
-    public var authoredColors: [EffectColor] { [dim, rim] }
+    public var authoredColors: [EffectColor] { [dim, rim] + outline.authoredColors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)

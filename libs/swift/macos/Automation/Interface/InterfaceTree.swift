@@ -37,10 +37,9 @@ public struct InterfaceTree: Encodable, Sendable {
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let keys = try fields.decode([String].self, forKey: .containers)
-            self = try Self(
-                build: fields.decode(forKey: .build), containers: Set(keys.compactMap { key in Result { try Locator(text: key) }.success }),
-                labels: fields.decode(forKey: .labels, as: Set<String>.self, default: []))
+            build = try fields.decode(forKey: .build)
+            containers = try Set(fields.decode([String].self, forKey: .containers).compactMap { try? Locator(text: $0) })
+            labels = try fields.decode(forKey: .labels, as: Set<String>.self, default: [])
         }
     }
 
@@ -91,8 +90,6 @@ public struct InterfaceTree: Encodable, Sendable {
         case pointer
     }
 
-    private static let filePanelButtons: [NSAccessibility.Attribute: String] = [.defaultButton: "OKButton", .cancelButton: "CancelButton"]
-
     public let sequence: Int
     public let containers: [Container]
     let located: [Int: ElementID]
@@ -113,7 +110,8 @@ public struct InterfaceTree: Encodable, Sendable {
 extension InterfaceTree {
     init(
         _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, account: [(name: String, owner: URL)] = Locator.PrivateNames.account, pointer: Pointer? = nil,
-        windowFrameTolerance: CGFloat = SessionPolicy().windowFrameMatchTolerance, ref intern: (Locator) -> Int
+        windowFrameTolerance: CGFloat = SessionPolicy().windowFrameMatchTolerance, filePanelButtonIdentifiers: [NSAccessibility.Attribute: String] = SessionPolicy().filePanelButtonIdentifiers,
+        ref intern: (Locator) -> Int
     ) {
 
         // --- [SNAPSHOT]
@@ -341,12 +339,7 @@ extension InterfaceTree {
 
         // --- [CONTROLS]
 
-        let focus = { (element: ElementSnapshot<ElementID>) -> Bool? in
-            switch (element.flag(.focused), snapshot.focused == element.id) {
-            case (true?, _), (_, true): true
-            default: nil
-            }
-        }
+        let focus = { (element: ElementSnapshot<ElementID>) in element.flag(.focused) == true || snapshot.focused == element.id ? true : nil }
         let runs = snapshot.runs.filter { id, _ in held[id]?.canDisclose == true }.mapValues { lines in lines.map { $0.referring(to: refs, in: held) } }
         let built: [(owner: ElementID, control: Control, located: [(ref: Int, element: ElementID)])] = addressed.map { owner, entry, locator, ref in
             let element = entry.element
@@ -502,7 +495,7 @@ extension InterfaceTree {
             let button = { (attribute: NSAccessibility.Attribute) -> ElementID? in
                 switch (element.observations.first { $0.name == attribute }?.observation, partial) {
                 case (.value(.element(let id))?, _) where lineage[id]?.owner == element.id && kinds[id] == nil: id
-                case (.refused(.noValue)?, false), (.refused(.attributeUnsupported)?, false), (nil, false): Self.filePanelButtons[attribute].flatMap { answers[$0] }
+                case (.refused(.noValue)?, false), (.refused(.attributeUnsupported)?, false), (nil, false): filePanelButtonIdentifiers[attribute].flatMap { answers[$0] }
                 default: nil
                 }
             }

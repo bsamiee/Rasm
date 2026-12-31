@@ -52,11 +52,18 @@ public import SwiftUI
     public var withoutFlashes: Self { with { bolt in bolt.flashesPerSecond = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
+        let counts = [
+            field_branch_bends.refusals(of: Double(depth), at: \.depth), effect_lightning_channel.refusals(of: Double(branches), at: \.forks),
+            effect_lightning_flash.refusals(of: Double(strokes), at: \.strokes)
+        ]
+        return counts.joined().first.map { refusal in EffectDraw.unchanged.refused(by: .refused(refusal)) } ?? lightning(in: frame)
+    }
+
+    private func lightning(in frame: EffectFrame) -> EffectDraw {
         let (block, refusals) = block(in: frame.bounds.size, at: frame.context.time)
         let colors = authoredColors.map { color in color.resolved(in: frame.context) }
         let head = MemoryLayout<effect_lightning_drawing>.size
         return switch block.count {
-        case 0 where way.isEmpty: .unchanged
         case ..<head: EffectDraw.unchanged.refused(by: .refused(.init(.unfit, at: "way", stating: "No lightning runs along these stations. Each names a parent before it, and the way has a length")))
         case _:
             EffectDraw(
@@ -78,16 +85,15 @@ public import SwiftUI
         }
         let way = way.isEmpty ? [station(start, parent: 0), station(end, parent: 1)] : way
         let bends = field_branch_bends(
-            displacement: jitter, roughness: roughness, depth: UInt32(clamping: depth), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
+            displacement: jitter, roughness: roughness, depth: UInt32(depth), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
             seed: .init(seed: seed, draw: UInt32(truncatingIfNeeded: Int64(exactly: event) ?? .max), stream: "lightning"))
         let white = packed_float3(x: 1, y: 1, z: 1)
         var bolt = unsafe effect_lightning()
         unsafe bolt.channel = effect_lightning_channel(
-            width: thickness * side, unevenness: unevenness, taper: taper, forks: UInt32(clamping: branches), chance: branchChance, fork_length: branchReach, spread: Float(spread.radians), speed: 0,
+            width: thickness * side, unevenness: unevenness, taper: taper, forks: UInt32(branches), chance: branchChance, fork_length: branchReach, spread: Float(spread.radians), speed: 0,
             bends: bends)
         unsafe bolt.flash = effect_lightning_flash(
-            strokes: UInt32(clamping: strokes), pause: Float(pause), variety: variety, decay: Float(decay), repeat: restrike, afterglow: afterglow, cooling: Float(cooling), leader: leader,
-            forks: branchLight)
+            strokes: UInt32(strokes), pause: Float(pause), variety: variety, decay: Float(decay), repeat: restrike, afterglow: afterglow, cooling: Float(cooling), leader: leader, forks: branchLight)
         unsafe bolt.gas = effect_lightning_gas(core: white, halo: white, cooling: white)
         unsafe bolt.light = exp2(radiance)
         unsafe bolt.glow = glowStops.map(exp2) ?? 0

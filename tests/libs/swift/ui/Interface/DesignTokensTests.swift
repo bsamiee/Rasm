@@ -43,14 +43,14 @@ struct DesignTokensTests {
     @Test func aThemeNamesEveryTokenOfACircle() throws {
         let read = try tokens(##"{"a":{"$value":"{b}"},"b":{"$value":"{c}"},"c":{"$value":"{a}"},"dark":{"surface":{"$type":"color","$value":"#102030"}}}"##)
         let error = #expect(throws: CodingError.self) { try ThemeDocument(read, name: "Circle", identifier: identifier) }
-        let named: [String] =
-            (error?[case: \.decoding]).map { (failure: DecodingError) -> [String] in
-                switch failure {
-                case .dataCorrupted(let context): context.debugDescription.split(separator: ": ").last?.components(separatedBy: ", ") ?? []
-                default: []
-                }
-            } ?? []
-        expectNoDifference(named, ["a", "b", "c"])
+        let context: DecodingError.Context? =
+            switch error?[case: \.decoding] {
+            case .dataCorrupted(let detail)?: detail
+            default: nil
+            }
+        let detail = try #require(context)
+        expectNoDifference(detail.codingPath.map(\.stringValue), ["a"])
+        #expect(detail.debugDescription.hasSuffix("a, b, c"))
     }
 
     @Test func groupsThatMultiplyEachOtherAreRefused() {

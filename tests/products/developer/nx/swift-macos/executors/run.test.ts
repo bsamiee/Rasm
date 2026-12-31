@@ -132,10 +132,7 @@ it('keeps the crash bundle and runs the identically named test in its sibling su
 import Testing
 
 @Suite struct First {
-    @Test("Ends") func ends() async throws {
-        try await Task.sleep(for: .milliseconds(250))
-        abort()
-    }
+    @Test("Ends") func ends() { abort() }
 }
 
 @Suite struct Second {
@@ -149,12 +146,15 @@ import Testing
 
     const commands = [['xcodebuild', 'build-for-testing', '-scheme', 'Loops', '-derivedDataPath', 'DerivedData', ...shared]];
     const checks = [['xcodebuild', 'test-without-building', ...shared, '-only-testing:LoopsTests', '-parallel-testing-enabled', 'NO']];
-    const reason = { _tag: 'Refused', detail: 'a test process ended', findings: [expect.stringMatching(/^LoopsTests\/First\/ends\(\): /v)] };
+    const reason = { _tag: 'Refused', detail: 'a test process ended during attempt 1', findings: ['LoopsTests/First/ends()'] };
 
     await expect(workspace.capture(() => runExecutor({ commands, checks, results: ['results/Loops'] }, context))).rejects.toHaveProperty('errors', expect.arrayContaining([expect.objectContaining({ reason })]));
 
-    expect(Record.fromEntries(cases(workspace, join(workspace.root, 'results/Loops', '1.xcresult')))).toStrictEqual({ 'First/ends()': 'Failed', 'Second/ends()': 'Passed', 'Second/two(_:)': 'Passed' });
-    expect(readdirSync(join(workspace.root, 'results/Loops')).toSorted()).toStrictEqual(['1.xcresult']);
+    const directory = join(workspace.root, 'results/Loops');
+
+    expect(cases(workspace, join(directory, '1.xcresult'))).toContainEqual(['First/ends()', 'Failed']);
+    expect(Record.fromEntries(cases(workspace, join(directory, '2.xcresult')))).toStrictEqual({ 'Second/ends()': 'Passed', 'Second/two(_:)': 'Passed' });
+    expect(readdirSync(directory).toSorted()).toStrictEqual(['1.xcresult', '2.xcresult']);
 });
 
 test('builds the native library ahead of the one suite configured with it', async ({ workspace, materials: { graph, build, suite, artifact, producer } }) => {
@@ -171,16 +171,31 @@ test('builds the native library ahead of the one suite configured with it', asyn
 });
 
 test('runs each bundle from the products of its plan, with its own library and channels, past one that crashed and failed', async ({ workspace, recordXcode, materials: { build, suite, artifact, folder, publish } }) => {
-    const failures = ['Preview/draw()', 'Preview/inspect()'].map((testIdentifierString) => ({ targetName: 'MaterialsMetalTests', testIdentifierString, failureText: 'Crash: SIGABRT' }));
+    const targetName = 'MaterialsMetalTests';
+    const interrupted = 'Preview/draw()';
+    const survivor = 'Preview/inspect()';
+    const testIdentifierURL = `test://com.apple.xcode/Shading/${targetName}/${interrupted}`;
     const library = `TEST_RUNNER_${artifact.variable}`;
-    const { launches, path } = recordXcode([{ restart: true, status: 65, failures }, { status: 65, failures: failures.slice(1) }, {}, {}, {}], [library, 'MTL_DEBUG_LAYER', 'DISPLAY']);
+    const { launches, path } = recordXcode(
+        [
+            { restart: true, status: 65, failures: [{ targetName, testIdentifierString: interrupted, testIdentifierURL, failureText: 'Crash: SIGABRT' }], details: { testIdentifier: interrupted, testIdentifierURL, testResult: 'Failed' } },
+            { status: 65, failures: [{ targetName, testIdentifierString: survivor, failureText: 'Expectation failed: no material' }] },
+            {},
+            {},
+            {},
+        ],
+        { identifiers: [`${targetName}/${interrupted}`, `${targetName}/${survivor}`, 'EffectsMetalTests/Preview/inspect()'], variables: [library, 'MTL_DEBUG_LAYER', 'DISPLAY'] },
+    );
     vi.stubEnv(library, undefined);
     vi.stubEnv('MTL_DEBUG_LAYER', '1');
     vi.stubEnv('DISPLAY', 'isolated');
     publish();
 
     await expect(workspace.execute(runExecutor, build)).resolves.toStrictEqual({ success: true });
-    await expect(workspace.execute(runExecutor, suite('MaterialsMetalTests'))).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused' } }, { reason: { _tag: 'Exited', code: 65 } }] });
+
+    const material = suite(targetName);
+
+    await expect(workspace.execute(runExecutor, material)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 65 } }, { reason: { _tag: 'Refused', findings: [`${targetName}/${interrupted}`] } }, { reason: { _tag: 'Exited', code: 65 } }] });
 
     const neighbor = suite('EffectsMetalTests');
     const device = suite('MaterialsMetalTests', 'device');
@@ -198,7 +213,14 @@ test('runs each bundle from the products of its plan, with its own library and c
     const native = { [library]: path(folder) };
 
     expect(builds.map(({ args }) => args[args.indexOf('-testPlan') + 1])).toStrictEqual(['Mixed', 'Device']);
-    expect(builds.filter(({ env }) => library in env)).toStrictEqual([]);
+    expect(activity.filter(({ action, env }) => action !== 'test-without-building' && library in env)).toStrictEqual([]);
+    expect(activity.map(({ action }) => action)).toStrictEqual(expect.arrayContaining(['enumerate', 'test-details', 'summary']));
+    expect(tests[1]?.args.filter((word) => word.startsWith('-only-testing:'))).toStrictEqual([`-only-testing:${targetName}/${survivor}`]);
+    expect(
+        Workspace.outputs(material)
+            .flatMap((output) => readdirSync(path(output)))
+            .toSorted(),
+    ).toStrictEqual(['1.xcresult', '2.xcresult']);
     expect(tests.map(({ origin }) => origin)).toStrictEqual([mixed, mixed, mixed, alone, mixed]);
     expect(tests.map(({ env }) => env)).toStrictEqual([{ ...channels, ...native }, { ...channels, ...native }, channels, { ...channels, ...native }, { MTL_DEBUG_LAYER: '1' }]);
     expect([neighbor, device, vision].flatMap(Workspace.outputs).map((output) => readdirSync(path(output)))).toStrictEqual([['1.xcresult'], ['1.xcresult'], ['1.xcresult']]);

@@ -53,7 +53,7 @@ public struct Following: Editable, Equatable, Sendable {
 
 extension Following {
     public var inverted: Self { scaled(from: 1, to: 0) }
-    package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: parameter_unit_one), .varying(\.value, following: self)) }
+    package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: .one), .varying(\.value, following: self)) }
 
     public func scaled(from start: Double, to end: Double) -> Self {
         let place = { (share: SIMD4<Float>) in Float(start) + (Float(end) - Float(start)) * share }

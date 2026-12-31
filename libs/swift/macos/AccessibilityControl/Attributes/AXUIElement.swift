@@ -121,9 +121,9 @@ extension AXValue {
 }
 
 extension AXUIElement {
-    func readOutcome<Value>(_ initial: Value, call: AccessibilityCall = .read, by operation: (inout Value) -> AXError) throws(AccessibilityError) -> (AXError, Value) {
-        try written(initial) { value throws(AccessibilityError) in try ProcessRequests.send(self, call: call) { operation(&value) } }
-    }
+    func readOutcome<Value>(
+        _ initial: Value, call: AccessibilityCall = .read, until deadline: ContinuousClock.Instant? = nil, by operation: (inout Value) -> AXError
+    ) throws(AccessibilityError) -> (AXError, Value) { try written(initial) { value throws(AccessibilityError) in try ProcessRequests.send(self, call: call, until: deadline) { operation(&value) } } }
 
     private func copyNames<Name: RawRepresentable<String>>(by copy: (inout CFArray?) -> AXError) throws(AccessibilityError) -> [Name] {
         let (answer, list) = try readOutcome(nil, by: copy)
@@ -137,8 +137,8 @@ extension AXUIElement {
     package var process: pid_t? { Self.reportedProcess(written(pid_t.zero) { pid in unsafe AXUIElementGetPid(self, &pid) }) }
     package var actualProcess: pid_t? { Self.reportedProcess(written(pid_t.zero) { pid in unsafe _AXUIElementGetActualPid?(self, &pid) ?? .notImplemented }) }
 
-    package func drawingWindow() throws(AccessibilityError) -> CGWindowID? {
-        let (answer, window) = try readOutcome(kCGNullWindowID) { window in unsafe _AXUIElementGetWindow?(self, &window) ?? .notImplemented }
+    package func drawingWindow(until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> CGWindowID? {
+        let (answer, window) = try readOutcome(kCGNullWindowID, until: deadline) { window in unsafe _AXUIElementGetWindow?(self, &window) ?? .notImplemented }
         try answer.check()
         return window == kCGNullWindowID ? nil : window
     }

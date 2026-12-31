@@ -9,8 +9,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let screen = Display(configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800)), usableBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
-private let beside = Display(configuration: .init(id: 2, bounds: CGRect(x: 1000, y: 0, width: 2000, height: 1600)), usableBounds: CGRect(x: 1000, y: 0, width: 2000, height: 1600))
+private let screen = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800)))
+private let beside = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1000, y: 0, width: 2000, height: 1600)))
 private let departure = CGRect(x: 100, y: 100, width: 400, height: 300)
 
 private func placement(at x: Double) -> WindowPlacement { WindowPlacement(frame: CGRect(x: x, y: 0, width: 300, height: 800), bounds: screen.usableBounds) }
@@ -44,7 +44,7 @@ struct WindowLayoutActionTests {
         let parked = WindowPlacement(frame: departure, bounds: screen.usableBounds)
         let decision = try decided(.stash(parked, display: screen, edge: .left, peek: 20), in: state)
         expectNoDifference(decision.effect, .stash(stashed(4), evicting: [stashed(7)]))
-        expectNoDifference(decision.frame, stashed(4).frame(in: screen.usableBounds))
+        expectNoDifference(decision.frame, CGRect(x: -380, y: 100, width: 400, height: 300))
         #expect(throws: AutomationError.outsideDisplays) { try decided(.stash(parked, display: beside, edge: .left, peek: 20), in: state, among: [screen]) }
     }
 

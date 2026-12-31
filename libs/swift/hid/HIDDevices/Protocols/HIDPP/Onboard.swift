@@ -111,18 +111,28 @@ extension HIDPP {
 
         fileprivate func patch(_ changes: [Change]) -> (bytes: Data, issues: [Issue]) {
             let places = changes.map(place)
-            let verdicts = places.enumerated().map { ordinal, place -> Issue? in
-                let owner = places.firstIndex { $0.offset == place.offset && $0.isValid && $0.isSupported } ?? ordinal
-                let isUnsupported = !place.isSupported || place.offset + place.bytes.count > image.count - 2
-                return !place.isValid ? .invalid(ordinal) : isUnsupported ? .unsupported(ordinal) : changes[owner] == changes[ordinal] ? nil : .conflict(owner, ordinal)
+            let supported = places.indices.filter { places[$0].isValid && places[$0].isSupported && places[$0].offset + places[$0].bytes.count <= image.count - 2 }
+            let owners = Dictionary(supported.map { (places[$0].offset, $0) }, uniquingKeysWith: { first, _ in first })
+            let verdicts = places.enumerated().compactMap { ordinal, place -> Issue? in
+                switch owners[place.offset] {
+                case _ where !place.isValid: .invalid(ordinal)
+                case let owner? where place.isSupported: places[owner].bytes == place.bytes ? nil : .conflict(owner, ordinal)
+                default: .unsupported(ordinal)
+                }
             }
-            let accepted = zip(places, verdicts).filter { $1 == nil }.map(\.0)
-            let edited = accepted.reversed().reduce(into: image) { image, place in image.replaceSubrange(place.offset..<(place.offset + place.bytes.count), with: place.bytes) }
-            let unresolved = [1, 2].compactMap { location in places.indices.first { places[$0].offset == location && verdicts[$0] == nil } }.filter { ordinal in
-                edited.dropFirst(3 + Int(places[ordinal].bytes[0]) * 2).prefix(2).allSatisfy { $0 == 0 }
+            var edited = image
+            owners.values.forEach { ordinal in
+                let place = places[ordinal]
+                edited.replaceSubrange(place.offset..<(place.offset + place.bytes.count), with: place.bytes)
             }
-            let issues = isWritable ? verdicts.compactMap(\.self) + unresolved.map(Issue.invalid) : [.image(slot: index)]
-            return (issues.isEmpty ? edited.dropLast(2) + Self.checksum(edited.dropLast(2)).bytesBE : image, issues)
+            let selectors = [owners[1], owners[2]].compactMap(\.self)
+            let unresolved = selectors.filter { ordinal in
+                let offset = 3 + Int(places[ordinal].bytes[0]) * 2
+                return edited.dropFirst(offset).prefix(2).allSatisfy { $0 == 0 }
+            }
+            let issues = isWritable ? verdicts + unresolved.map(Issue.invalid) : [.image(slot: index)]
+            let payload = edited.dropLast(2)
+            return (issues.isEmpty ? payload + Self.checksum(payload).bytesBE : image, issues)
         }
 
         private func place(_ change: Change) -> (offset: Int, bytes: [UInt8], isValid: Bool, isSupported: Bool) {
@@ -131,7 +141,7 @@ extension HIDPP {
             case .defaultDPIIndex(let index): (1, [index], index < 5, true)
             case .shiftedDPIIndex(let index): (2, [index], index < 5, onboard.mechanicalLayout >> 2 & 3 == 2)
             case .resolution(let index, let dpi): (3 + Int(index) * 2, dpi.bytesLE, index < 5 && dpi != 0, true)
-            case .name(let name): (160, name.utf16.flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
+            case .name(let name): (160, name.utf16.prefix(24).flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
             case .button(let index, let shifted, let assignment):
                 ((shifted ? 96 : 32) + Int(index) * 4, assignment.bytes, true, index < min(16, onboard.buttonCount) && (!shifted || onboard.mechanicalLayout & 3 == 2))
             }
@@ -157,7 +167,7 @@ extension HIDPP.Device {
 
     public func selectProfile(_ index: UInt8, expecting state: HIDPP.Onboard, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Onboard, UInt8> {
         let entry = try state.selection(index)
-        try DeviceError.require(entry.enabled, .unsupportedReport)
+        try DeviceError.require(!state.isFactory && entry.sector == UInt16(index) && entry.enabled, .unsupportedReport)
         return try await connection.edit(index, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
             let current = try live.selection(index)
             let isSame = state.revision == live.revision && state.rawSelection == live.rawSelection && state.modeByte == live.modeByte && state.isFactory == live.isFactory
@@ -216,7 +226,7 @@ extension HIDConnection.Edit where Value == HIDPP.Profile, Request == [HIDPP.Pro
 
 extension HIDConnection.Turn {
     fileprivate func onboard() async throws(DeviceError) -> HIDPP.Onboard {
-        let info = try await query(require(0x8100), 0, isLong: true)
+        let info = try await query(0x8100, isLong: true)
         let mode = try await query(info.feature, 2)[0]
         let selection = try await query(info.feature, 4).parameters
         let user = await Result { () async throws(DeviceError) in try await entries(in: 0, count: info[3], of: info) }
@@ -226,7 +236,7 @@ extension HIDConnection.Turn {
             reading: info, modeByte: mode, rawSelection: selection, entries: factory ?? user, isFactory: isFactory && factory?.failure == nil, revision: try directory(target) { $0.profileRevision })
     }
 
-    fileprivate func dpiIndex() async throws(DeviceError) -> HIDPP.DPIIndex { HIDPP.DPIIndex(reading: try await query(require(0x8100), 0x0B), revision: try directory(target) { $0.profileRevision }) }
+    fileprivate func dpiIndex() async throws(DeviceError) -> HIDPP.DPIIndex { HIDPP.DPIIndex(reading: try await query(0x8100, 0x0B), revision: try directory(target) { $0.profileRevision }) }
 
     fileprivate func profile(_ index: UInt8) async throws(DeviceError) -> HIDPP.Profile {
         let state = try await onboard()
@@ -239,11 +249,14 @@ extension HIDConnection.Turn {
     }
 
     private func entries(in sector: UInt16, count: UInt8, of info: HIDPP.Reading) async throws(DeviceError) -> [HIDPP.Onboard.Entry] {
-        func rows(_ read: Data) -> ArraySlice<[UInt8]> { read.chunks(ofCount: 4).map { Array($0) }.prefix { $0.count == 4 && !$0.starts(with: [0xFF, 0xFF]) } }
+        func ends(_ row: Data) -> Bool { row.starts(with: [0xFF, 0xFF]) }
         let directory = try await bytes(count: min(Int(count), max(Int(info.word(7)) - 2, 0) / 4) * 4) { read async throws(DeviceError) in
-            rows(read).count * 4 < read.count ? Data() : try await block(after: read, of: sector, in: info)
+            read.suffix(16).chunks(ofCount: 4).contains(where: ends) ? Data() : try await block(after: read, of: sector, in: info)
         }
-        return rows(directory).map { HIDPP.Onboard.Entry(sector: UInt16($0[0]) << 8 | UInt16($0[1]), status: $0[2], reserved: $0[3]) }
+        return directory.chunks(ofCount: 4).prefix { !ends($0) }.map { entry in
+            let index = entry.startIndex
+            return HIDPP.Onboard.Entry(sector: UInt16(entry[index]) << 8 | UInt16(entry[index + 1]), status: entry[index + 2], reserved: entry[index + 3])
+        }
     }
 
     private func block(after read: Data, of sector: UInt16, in info: HIDPP.Reading) async throws(DeviceError) -> Data {

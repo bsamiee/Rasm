@@ -103,7 +103,7 @@ typedef struct effect_precipitation_population {
 
 typedef struct SUBJECT(form) effect_precipitation_scene {
     double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
-    const shading_light* _Nullable lamps
+    const shading_light* _Nullable COUNTED_BY(lamp_count) lamps
         MEANING("Lamps and suns that light the drops, beside what the picture shows. Their pictures, profiles and masks are bound by resource ID and address, and none has a spectrum");
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;
@@ -161,8 +161,7 @@ MEANING("Width of what falls from the width of the water in it. Graupel weighs n
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]]
-MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_precipitation_plan(
-    const effect_precipitation_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_precipitation_plan(const effect_precipitation_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

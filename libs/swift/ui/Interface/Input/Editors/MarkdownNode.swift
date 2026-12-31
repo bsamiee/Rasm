@@ -20,6 +20,7 @@ struct MarkdownNode: Identifiable, Sendable {
     let children: [Self]
 
     static func parse(_ source: String, baseURL: URL?, depthLimit: Int = 32) -> [Self] {
+        let depthLimit = max(1, depthLimit)
         let text = AttributedString.markdown(source, baseURL: baseURL)
         let runs = text.runs[\.presentationIntent].map { intent, range in
             let path = intent?.components ?? []
@@ -42,11 +43,9 @@ struct MarkdownNode: Identifiable, Sendable {
             let box = opening.runs.first?.markdownSourcePosition.flatMap { position in Range(position, in: source) }.map { range in NSRange(range, in: source).location + 1 }
             runs[0].text = opening[opening.characters.index(opening.startIndex, offsetBy: isCompleted == nil ? 0 : 4)...]
             let (own, nested) = runs.partitioned { run in !run.path.isEmpty }
-            let text = own.reduce(into: AttributedString()) { text, run in
-                text.append(breakingLines(run.text))
-                text.presentationIntent = nil
-                text.markdownSourcePosition = nil
-            }
+            var text = own.reduce(into: AttributedString()) { text, run in text.append(breakingLines(run.text)) }
+            text.presentationIntent = nil
+            text.markdownSourcePosition = nil
             let id = intent.map { ID.intent($0.identity) } ?? .text(offset)
             return Self(
                 id: id, kind: intent?.kind, task: isCompleted.map { isCompleted in (isCompleted, box) }, text: text, picture: nil,
@@ -72,7 +71,7 @@ extension MarkdownNode {
     var plainText: String { children.isEmpty ? String(text.characters) : children.map(\.plainText).joined(separator: " ") }
 
     private var html: String {
-        let nested = children.map(\.html).joined(separator: "\n")
+        var nested: String { children.map(\.html).joined(separator: "\n") }
         return switch kind {
         case .header(let level): "<h\(level)>\(line)</h\(level)>"
         case .codeBlock(let language): "<pre><code\(language.map { language in " class=\"language-\(language.escapedForHTML)\"" } ?? "")>\(String(text.characters).escapedForHTML)</code></pre>"

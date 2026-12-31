@@ -1,3 +1,4 @@
+internal import Color
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -6,11 +7,12 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct PlaceholderMetrics: Hashable, Sendable {
     public var period: TimeInterval = 1.6
     public var bandWidth: CGFloat = 240
-    public var highlight: AdaptiveColor = .init(.white.opacity(0.2))
+    public var highlight: AdaptiveColor? = nil
 }
 
 private struct LoadingPlaceholder: ViewModifier {
     @Environment(\.theme.placeholder) private var metrics
+    @Environment(\.theme.colors) private var colors
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.motionPolicy) private var motionPolicy
@@ -21,17 +23,19 @@ private struct LoadingPlaceholder: ViewModifier {
 
     private var sweep: some View {
         let windowWidth = windowObserver?.frame.width ?? frame.maxX
-        let start = layoutDirection == .rightToLeft ? windowWidth - frame.maxX : frame.minX
-        let width = frame.width.positiveFinite
-        return AmbientCycle(period: metrics.period) { phase in
-            let center = (windowWidth + metrics.bandWidth) * phase - metrics.bandWidth / 2 - start
-            width.map { width in
-                LinearGradient(
-                    stops: [.init(color: .clear, location: 0), .init(color: metrics.highlight.swiftUIColor, location: 0.5), .init(color: .clear, location: 1)],
-                    startPoint: UnitPoint(x: (center - metrics.bandWidth / 2) / width, y: 0.5), endPoint: UnitPoint(x: (center + metrics.bandWidth / 2) / width, y: 0.5))
+        return Group {
+            switch (frame.width.positiveFinite, metrics.bandWidth.positiveFinite, windowWidth.positiveFinite) {
+            case (let width?, let band?, let span?) where !frame.isEmpty:
+                let start = layoutDirection == .rightToLeft ? span - frame.maxX : frame.minX
+                let highlight = (metrics.highlight ?? colors[.highlight]).swiftUIColor
+                AmbientCycle(period: metrics.period) { phase in
+                    let leading = (span + band) * phase - band - start
+                    LinearGradient(colors: [.clear, highlight, .clear], startPoint: UnitPoint(x: leading / width, y: 0.5), endPoint: UnitPoint(x: (leading + band) / width, y: 0.5))
+                } still: {
+                    SwiftUI.Color.clear
+                }
+            default: SwiftUI.Color.clear
             }
-        } still: {
-            Color.clear
         }.onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .global)
         } action: { shown in
@@ -41,7 +45,7 @@ private struct LoadingPlaceholder: ViewModifier {
 
     func body(content: Content) -> some View {
         content.redacted(reason: isActive ? .placeholder : []).disabled(isActive).accessibilityHidden(isActive).overlay { isActive && motionPolicy.permitsMotion ? sweep : nil }.background {
-            isActive ? Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil
+            isActive ? SwiftUI.Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil
         }
     }
 }

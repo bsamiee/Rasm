@@ -163,7 +163,7 @@ extension ClipEncoding.Range {
         case (let peak?, let average?):
             let levels = [peak, min(average, peak)].compactMap { level in UInt16(exactly: level.rounded()) }
             try RenderingError.require(levels.count == 2, .invalid, at: "range", stating: "The light of a clip is written in whole nits up to \(UInt16.max)")
-            return Data(levels.flatMap { level in [UInt8(truncatingIfNeeded: level >> 8), UInt8(truncatingIfNeeded: level)] })
+            return levels.map(\.bigEndian).withUnsafeBytes { bytes in unsafe Data(bytes) }
         default: return nil
         }
     }
@@ -265,7 +265,7 @@ extension ClipEncoding.Stereo {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CMFormatDescription {
-    var clipFormat: (encoding: ClipEncoding, headroom: Float) {
+    func clipFormat(hasLayers: Bool) -> (encoding: ClipEncoding, headroom: Float) {
         let code = mediaSubType.rawValue
         let isHEVC = [AVVideoCodecType.hevc, .hevcWithAlpha].map(\.code).contains(code)
         let record = isHEVC ? (stated(.sampleDescriptionExtensionAtoms, as: [String: Any].self)?["hvcC"] as? Data).map(Array.init) ?? [] : []
@@ -290,7 +290,7 @@ extension CMFormatDescription {
             }
         let side: String? = stated(.heroEye)
         let hero: ImageFrame.Eye? = side == kCMFormatDescriptionHeroEye_Left as String ? .left : side == kCMFormatDescriptionHeroEye_Right as String ? .right : nil
-        let isStereo = [Extensions.Key.hasLeftStereoEyeView, .hasRightStereoEyeView].allSatisfy { key in stated(key, as: Bool.self) == true }
+        let isStereo = hasLayers || [Extensions.Key.hasLeftStereoEyeView, .hasRightStereoEyeView].allSatisfy { key in stated(key, as: Bool.self) == true }
         let isFull = stated(.fullRangeVideo, as: Bool.self) == true && codec.full != nil
         let encoding = ClipEncoding(
             codec: isClear && codec.withAlpha == nil ? .proRes4444 : codec, range: range, alpha: isClear ? isStraight ? .straight : .premultiplied : .opaque, usesFullLevels: !isClear && isFull,

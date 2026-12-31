@@ -95,9 +95,7 @@ extension AccessibilityAssistance {
 
     // --- [ENABLING]
 
-    func enable(_ kind: AccessibilitySwitch.Kind) async -> AutomationError? { await enable(kind) { true } }
-
-    private func enable(_ kind: AccessibilitySwitch.Kind, while isWanted: () -> Bool) async -> AutomationError? {
+    func enable(_ kind: AccessibilitySwitch.Kind, while isWanted: () -> Bool = { true }) async -> AutomationError? {
         do throws(AutomationError) {
             return try await assisting.withLock { () async throws(AutomationError) in
                 switch (kind, switches[kind]) {
@@ -105,7 +103,7 @@ extension AccessibilityAssistance {
                 case (.enhancedUserInterface, _) where assisting.isSuspended:
                     switches[kind] = switches[kind]?.borrowing()
                     return nil
-                case (.enhancedUserInterface, _) where assisting.restorationPending: return await restore(while: isWanted)
+                case (.enhancedUserInterface, _) where assisting.restorationPending: return await restore { needsAssistance && isWanted() }
                 case (_, .available?):
                     switch await Result(catching: { () async throws(AccessibilityError) in try await readAssistance(kind, ignoringCircuit: false) }) {
                     case .success(true):
@@ -125,8 +123,7 @@ extension AccessibilityAssistance {
         let current = await Result(catching: reading)
         let written: Result<Void, AccessibilityError>? =
             switch current {
-            case .success(false) where needsAssistance && isWanted():
-                await Result { () async throws(AccessibilityError) in try await setAssistance(.enhancedUserInterface, enabled: true, ignoringCircuit: true) }
+            case .success(false) where isWanted(): await Result { () async throws(AccessibilityError) in try await setAssistance(.enhancedUserInterface, enabled: true, ignoringCircuit: true) }
             case .success, .failure: nil
             }
         let enabledAt = assistanceClock.now
@@ -167,8 +164,7 @@ extension AccessibilityAssistance {
     // --- [MONITORING]
 
     func completeWebContent(of elements: some Sequence<ElementSnapshot<ElementID>>) async {
-        let isEligible = needsAssistance && completesWebContent
-        let areas = elements.filter { element in isEligible && element.role == .webAreaRole }.map(\.id)
+        let areas = needsAssistance && completesWebContent ? elements.compactMap { $0.role == .webAreaRole ? $0.id : nil } : []
         let isIncomplete = areas.isEmpty ? false : await webAreaReadings(areas).contains { answer in answer.success?.omitsWebContent == true }
         report(isIncomplete ? await enable(.enhancedUserInterface) { completesWebContent } : nil)
     }
@@ -201,8 +197,12 @@ extension AccessibilityAssistance {
     // --- [RELEASE]
 
     func relinquish() async {
-        webContentCompletes = nil
-        await withTaskCancellationShield { _ = try? await assisting.withLock { await AccessibilitySwitch.Kind.allCases.async.forEach(isolation: self) { kind in report(await release(kind)) } } }
+        await withTaskCancellationShield {
+            _ = try? await assisting.withLock {
+                webContentCompletes = needsAssistance ? webContentCompletes : nil
+                await AccessibilitySwitch.Kind.allCases.async.forEach(isolation: self) { kind in report(await release(kind)) }
+            }
+        }
     }
 
     private func release(_ kind: AccessibilitySwitch.Kind) async -> AutomationError? {
@@ -211,6 +211,7 @@ extension AccessibilityAssistance {
         case (.enhancedUserInterface, let held?) where held.isOwed:
             assisting.relinquish()
             return await write(kind, enabled: false)
+        case (.enhancedUserInterface, _) where assisting.restorationPending: return await restore { true }
         case (.manualAccessibility, let held?) where held.isOwed: return await write(kind, enabled: false)
         case (_, _): return nil
         }

@@ -2,12 +2,17 @@ import { Schema, Struct } from 'effect';
 import { AutomationError } from '#/errors';
 import { InterfaceElement } from '#/interface/element';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const elementDetails = ['attributeNames', 'actions', 'actionDescriptions', 'parameterizedAttributes'] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const ElementReference = Schema.Struct({ session: Schema.String.check(Schema.isUUID()), slot: Schema.Natural });
 const Target = Schema.Union([InterfaceElement.Ref, ElementReference]);
-const ElementAction = Schema.Struct({ identifier: Schema.String, description: Schema.NullOr(Schema.String).pipe(AutomationError.Result, Schema.optionalKey) });
 const arrayPage = { maxArrayCount: Schema.optionalKey(Schema.Natural), arrayOffsets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Natural)) };
+const checkingSettable = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'AX names to check for writability without changing their values.' });
+
 const Parameterized = Schema.TaggedUnion({
     ...Struct.Record(['stringForRange', 'boundsForRange', 'attributedStringForRange', 'rtfForRange'], { start: Schema.Natural.annotate({ description: 'Starting UTF-16 offset.' }), end: Schema.Natural.annotate({ description: 'Exclusive ending UTF-16 offset.' }) }),
     ...Struct.Record(['lineForIndex', 'rangeForIndex', 'styleRangeForIndex'], { index: Schema.Natural.annotate({ description: 'Zero-based UTF-16 offset.' }) }),
@@ -19,8 +24,7 @@ const Parameterized = Schema.TaggedUnion({
     ...Struct.Record(['indexForChild', 'indexForChildInNavigationOrder'], { child: ElementReference }),
     convertRelativeFrame: { frame: InterfaceElement.Frame.annotate({ description: 'Relative rectangle as [[x, y], [width, height]] in the source element’s coordinates.' }) },
 }).check(Schema.makeFilter((read) => !('start' in read) || read.start <= read.end || 'end must be at or after start'));
-const elementDetails = ['attributeNames', 'actions', 'actionDescriptions', 'parameterizedAttributes'] as const;
-const checkingSettable = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'AX names to check for writability without changing their values.' });
+
 const Inspection = Schema.Struct({
     ...Struct.Record(['attributes', 'relationships', 'excludedAttributes', 'excludedRoles'], Schema.String.pipe(Schema.Array, Schema.optionalKey)),
     xml: Schema.optionalKey(Schema.Literals(['metadata', 'unprotected'])),
@@ -30,7 +34,10 @@ const Inspection = Schema.Struct({
     checkingSettable,
     details: Schema.Literals(['allAttributes', ...elementDetails]).pipe(Schema.Array, Schema.optionalKey),
 }).check(Schema.makeFilter(({ attributes, details }) => attributes === undefined || details?.includes('allAttributes') !== true || 'allAttributes requires omitting attributes'));
+
+const ElementAction = Schema.Struct({ identifier: Schema.String, description: Schema.NullOr(Schema.String).pipe(AutomationError.Result, Schema.optionalKey) });
 const Observation = Schema.TaggedUnion({ value: { value: InterfaceElement.attributeValue(ElementReference) }, refused: { code: Schema.Int }, unanswered: {}, malformed: {}, protected: {}, null: {}, missing: {} });
+
 const Attribute = Schema.Struct({
     name: Schema.String,
     observation: Observation,
@@ -39,6 +46,7 @@ const Attribute = Schema.Struct({
     referenceErrors: Schema.optionalKey(Schema.Record(Schema.String, AutomationError.Json)),
     truncated: Schema.optionalKey(Schema.Boolean),
 });
+
 const nodeFields = {
     reference: ElementReference,
     attributes: Schema.Array(Attribute),
@@ -46,7 +54,9 @@ const nodeFields = {
     actions: Schema.Array(ElementAction).pipe(AutomationError.Result, Schema.optionalKey),
     writability: Schema.Record(Schema.String, AutomationError.Result(Schema.Boolean)).pipe(Schema.optionalKey),
 };
+
 const Limits = Schema.Array(Schema.Literals(['nodes', 'depth', 'results', 'unavailable', 'edges', 'array', 'attributes', 'deadline']));
+
 const InspectionResult = Schema.Struct({
     root: ElementReference,
     xml: Schema.optionalKey(Schema.String),

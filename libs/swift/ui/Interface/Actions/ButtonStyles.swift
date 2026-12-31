@@ -37,6 +37,7 @@ public enum ControlProminence: Hashable, CaseIterable, Sendable {
         public var delay: Duration = .milliseconds(200)
         public var minimumDuration: Duration = .milliseconds(300)
         public var stopSymbol: String = "xmark"
+        public var isCircular: Bool = true
     }
 
     public static let standard = Self()
@@ -59,7 +60,9 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
     private let explicitTier: SurfaceStyle.Tier?
     private let outline: Outline?
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.colors) private var colors
+    @Environment(\.configuredTheme.controls.pressScaleFactor) private var pressScale
+    @Environment(\.buttonOutline) private var defaultOutline
     @Environment(\.actionExecution) private var actionExecution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
@@ -81,28 +84,30 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
     @ContentBuilder public func makeBody(configuration: Configuration) -> some View {
         switch outline {
         case let outline?: button(configuration, in: outline)
-        case nil: button(configuration, in: theme.surfaceShape(.control))
+        case nil: button(configuration, in: defaultOutline)
         }
     }
 
     private func button(_ configuration: Configuration, in outline: some Shape) -> some View {
-        let fitted = outline.sizeThatFits(ProposedViewSize(width: 2, height: 1))
+        let fitted = outline.sizeThatFits(ProposedViewSize(width: .infinity, height: metrics.minimumDimension))
         let isSquare = fitted.width == fitted.height
         let appearance = self.appearance(for: configuration)
         let target = metrics.minimumDimension
         let isPressed = isEnabled && configuration.isPressed
         let layout = isSquare ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
-        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(.theme(appearance.foreground)).padding(.horizontal, isSquare ? metrics.padding.height : metrics.padding.width)
-            .padding(.vertical, metrics.padding.height).frame(minWidth: target, maxWidth: sizing == .flexible && !isSquare ? .infinity : nil, minHeight: target)
+        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(colors.foreground(colors[appearance.foreground])).padding(
+            .horizontal, isSquare ? metrics.padding.height : metrics.padding.width
+        ).padding(.vertical, metrics.padding.height).frame(minWidth: target, maxWidth: sizing == .flexible && !isSquare ? .infinity : nil, minHeight: target)
         return Group {
             switch appearance.resting {
             case nil, .some(.wash):
                 label.background { (appearance.wash ?? appearance.resting).map { tier in SwiftUI.Color.clear.surface(tier, in: outline).allowsHitTesting(false).accessibilityHidden(true) } }
             case let tier?: label.surface(tier, in: outline)
             }
-        }.contentShape([.interaction, .focusEffect], outline).surfaceInteractionScope(phase: isPressed ? .pressed : .idle, followsPress: false) { isHovered = $0 }.focusEffectDisabled()
-            .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
-                configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
+        }.environment(\.actionHover, isHovered).contentShape([.interaction, .focusEffect], outline).surfaceInteractionScope(in: outline, phase: isPressed ? .pressed : .idle, followsPress: false) {
+            hovered in isHovered = hovered
+        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsMotion ? pressScale : 1.0).motionAnimation(
+            configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
     }
 
     private func appearance(for configuration: Configuration) -> (resting: SurfaceStyle.Tier?, wash: SurfaceStyle.Tier?, foreground: SolvedColorScheme.Role) {
@@ -118,14 +123,14 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
             case (let explicit?, _, _): explicit
             case (nil, _, .subtle): showsBorders ? .control(isInteractive: isEnabled) : nil
             case (nil, false, _): .control(isInteractive: false)
-            case (nil, true, .destructive): .accent(theme.colors.destructive)
-            case (nil, true, .prominent): appearsActive ? .accent(theme.colors.accent) : .control()
+            case (nil, true, .destructive): .accent(colors.destructive)
+            case (nil, true, .prominent): appearsActive ? .accent() : .control()
             case (nil, true, .standard): .control()
             }
         let wash: SurfaceStyle.Tier? =
             switch (resting, isEnabled, configuration.isPressed, isHovered) {
-            case (nil, true, true, _): presentation.feedback.pressed
-            case (nil, true, false, true): presentation.feedback.hovered
+            case (nil, true, true, _), (.wash?, true, true, _): presentation.feedback.pressed
+            case (nil, true, false, true), (.wash?, true, false, true): presentation.feedback.hovered
             default: nil
             }
         let foreground: SolvedColorScheme.Role =
@@ -144,6 +149,33 @@ extension SurfaceButtonStyle where Outline == ConcentricRectangle {
         explicitTier = tier
         outline = nil
     }
+}
+
+struct ActionIconLabel: View {
+    let systemImage: String
+    let title: Text
+
+    @Environment(\.buttonMetrics.minimumDimension) private var target
+
+    var body: some View {
+        Label {
+            title
+        } icon: {
+            SystemSymbol(systemImage).resolved.image.accessibilityHidden(true)
+        }.labelStyle(.iconOnly).accessibilityLabel(title).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
+    }
+}
+
+struct IconButton: View {
+    private let title: Text
+    private let systemImage: String
+    private let role: ButtonRole?
+    private let action: () -> Void
+
+    init(_ title: Text, systemImage: String, role: ButtonRole? = nil, action: @escaping () -> Void) { (self.title, self.systemImage, self.role, self.action) = (title, systemImage, role, action) }
+    init(_ title: LocalizedStringResource, systemImage: String, role: ButtonRole? = nil, action: @escaping () -> Void) { self.init(Text(title), systemImage: systemImage, role: role, action: action) }
+
+    var body: some View { Button(role: role, action: action) { ActionIconLabel(systemImage: systemImage, title: title) }.buttonStyle(.plain).help(title) }
 }
 
 private struct SquareControlLayout: Layout {
@@ -166,8 +198,16 @@ private struct SquareControlLayout: Layout {
 
 extension EnvironmentValues {
     @Entry public var actionPresentation: ActionPresentation = .standard
+    @Entry var actionHover: Bool?
+    @Entry private var explicitButtonMetrics: ButtonMetrics?
+    fileprivate var buttonOutline: ConcentricRectangle { configuredTheme.surfaceShape(.control) }
 
     public var buttonMetrics: ButtonMetrics {
+        get { explicitButtonMetrics ?? fittedButtonMetrics }
+        set { explicitButtonMetrics = newValue }
+    }
+
+    private var fittedButtonMetrics: ButtonMetrics {
         let spacing = configuredTheme.spacing
         let typography = configuredTheme.typography
         let (horizontal, vertical, font): (CGFloat, CGFloat, Font) =

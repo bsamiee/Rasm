@@ -20,7 +20,7 @@ public import ShadingLayout
 extension Storm {
     public init(_ storm: shading_weather_storm, shelter: Shelter? = nil) throws(RenderingError) {
         try RenderingError.require(none: Self.excess(of: Int(storm.count)))
-        self.init(withUnsafeBytes(of: storm.spells) { rows in unsafe Array(rows.bindMemory(to: shading_weather_spell.self).prefix(Int(storm.count))) }, shelter: shelter)
+        self.init(unsafe RecordLayout.read(storm.spells, count: Int(storm.count), as: shading_weather_spell.self), shelter: shelter)
     }
 
     public init(raining millimetersPerHour: Float, wind: SIMD3<Float>, as spell: shading_weather_spell = .shower, shelter: Shelter? = nil) {
@@ -39,6 +39,7 @@ extension Storm {
     }
 
     var drivers: EffectDriver { shelter?.depth.drivers ?? [] }
+    var authoredColors: [EffectColor] { shelter?.depth.authoredColors ?? [] }
 
     func admit() throws(RenderingError) { try RenderingError.require(none: Self.excess(of: spells.count)) }
 
@@ -50,7 +51,7 @@ extension Storm {
             return falling
         }
         var storm = shading_weather_storm()
-        storm.count = falling.laid(in: &storm.spells)
+        storm.count = try unsafe RecordLayout.copying(falling.span, into: &storm.spells)
         return storm
     }
 
@@ -63,13 +64,4 @@ extension Storm {
     }
 
     private static func excess(of count: Int) -> RenderingError.Refusal? { .count(count, within: 0...Int(shading_weather_most_spells), at: "spells") }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Array where Element: BitwiseCopyable {
-    func laid<Rows>(in held: inout Rows) -> UInt32 {
-        Swift.withUnsafeMutableBytes(of: &held) { held in withUnsafeBytes { rows in unsafe held.copyMemory(from: rows) } }
-        return UInt32(count)
-    }
 }

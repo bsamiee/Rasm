@@ -32,16 +32,14 @@ public import VectorLayout
         var isPartial: Bool { positions != nil || slots != nil }
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_domain {
-            var domain = unsafe material_domain()
-            unsafe domain.placement = placement
-            unsafe domain.positions = try positions.map(library.unretained)
-            unsafe domain.charts = try charts.map(library.unretained)
-            unsafe domain.slots = try slots.map(library.unretained)
-            unsafe (domain.continuations, domain.continuation_count) = (arena.buffer(continuations), continuations.count)
-            unsafe (domain.width, domain.height, domain.across, domain.down) = try (UInt32(whole: width, at: "width"), UInt32(whole: height, at: "height"), across, down)
-            unsafe (domain.overlap, domain.feather, domain.stretch) = (overlap, feather, stretch)
-            unsafe (domain.padding, domain.slot) = try (UInt32(whole: padding, at: "padding"), slot)
-            return unsafe domain
+            try RenderingError.require(width > 0 && height > 0, .parameters)
+            let columns = try UInt32(whole: width, at: "width")
+            let rows = try UInt32(whole: height, at: "height")
+            let border = try UInt32(whole: padding, at: "padding")
+            return try unsafe material_domain(
+                placement: placement, positions: positions.map(library.unretained), charts: charts.map(library.unretained), slots: slots.map(library.unretained),
+                continuations: arena.buffer(continuations), continuation_count: continuations.count, width: columns, height: rows, across: across, down: down, overlap: overlap, feather: feather,
+                stretch: stretch, padding: border, slot: slot, reserved: 0)
         }
     }
 
@@ -140,27 +138,25 @@ public import VectorLayout
         }
         try revision.requireCurrent()
         let bindings = Dictionary(uniqueKeysWithValues: resolved)
-        let bound = Dictionary(uniqueKeysWithValues: uses.map { use in (use.place, bindings[use.key]) })
-        try self.init(design) { image in bound[image.place] ?? nil }
+        try self.init(design, bindings: revision.pictures.map { key in key.flatMap { key in bindings[key] } })
         try revision.requireCurrent()
     }
 
     public convenience init(_ design: MaterialDesign, resolving resolve: (MaterialDesign.Image) throws(RenderingError) -> ImageBinding?) throws(RenderingError) {
-        let library = design.library
-        let images = try design.images.map(resolve)
-        let owners: [Any] = [library.storage] + images.compactMap { binding in binding?.owner }
-        let backing = NSArray(array: owners)
-        defer { extendLifetime((design, images, backing)) }
-        let textures = try images.map { binding throws(RenderingError) in try (binding?.texture).map(library.resident) }
-        let handle = try unsafe library.runtime.made { program, error in
-            unsafe library.runtime.design_compile(design.handle, textures, textures.count, Unmanaged.passUnretained(backing).toOpaque(), program, error)
-        }
-        unsafe self.init(handle, showing: design.images, in: library)
+        _ = try design.library.requiredDevice
+        try self.init(design, bindings: design.images.map(resolve))
     }
 
-    @unsafe private init(_ handle: material_program, showing images: [MaterialDesign.Image], in library: MaterialLibrary) {
-        (self.library, self.images) = (library, images)
-        unsafe self.handle = handle
+    private init(_ design: MaterialDesign, bindings: [ImageBinding?]) throws(RenderingError) {
+        let library = design.library
+        let owners: [Any] = [library.storage] + bindings.compactMap { binding in binding?.owner }
+        let backing = NSArray(array: owners)
+        defer { extendLifetime((design, bindings, backing)) }
+        let textures = try bindings.map { binding throws(RenderingError) in try (binding?.texture).map(library.resident) }
+        unsafe handle = try library.runtime.made { program, error in
+            unsafe library.runtime.design_compile(design.handle, textures, textures.count, Unmanaged.passUnretained(backing).toOpaque(), program, error)
+        }
+        (self.library, images) = (library, design.images)
     }
 
     deinit {
@@ -177,14 +173,17 @@ public import VectorLayout
     public var radii: [Float] {
         withExtendedLifetime(self) {
             let count = unsafe library.runtime.program_radii_read(handle, nil, 0)
-            return unsafe [Float](unsafeUninitializedCapacity: count) { radii, filled in filled = unsafe min(count, library.runtime.program_radii_read(handle, radii.baseAddress, count)) }
+            return unsafe count == 0
+                ? [] : [Float](unsafeUninitializedCapacity: count) { radii, filled in filled = unsafe min(count, library.runtime.program_radii_read(handle, radii.baseAddress, count)) }
         }
     }
 
     public func domain(spanning width: Float = 0, texels: SIMD2<Int>) -> Domain {
-        let usual = unsafe withExtendedLifetime(self) { unsafe library.runtime.program_domain_read(handle, width, UInt32(clamping: texels.x), UInt32(clamping: texels.y)) }
+        defer { extendLifetime(self) }
+        let usual = unsafe library.runtime.program_domain_read(handle, width, UInt32(exactly: texels.x) ?? 0, UInt32(exactly: texels.y) ?? 0)
         return unsafe Domain(
-            placement: usual.placement, width: texels.x, height: texels.y, across: usual.across, down: usual.down, overlap: usual.overlap, feather: usual.feather, stretch: usual.stretch)
+            placement: usual.placement, width: texels.x, height: texels.y, across: usual.across, down: usual.down, overlap: usual.overlap, feather: usual.feather, stretch: usual.stretch,
+            padding: Int(usual.padding), slot: usual.slot)
     }
 
     @concurrent public func baked(
@@ -208,12 +207,11 @@ public import VectorLayout
     }
 
     @safe func lending<Answer>(
-        over domain: Domain? = nil, as instance: MaterialBake.Instance?, in environment: Environment?,
-        _ body: (UnsafePointer<material_instance>?, UnsafePointer<material_domain>?, UnsafePointer<material_environment>?) throws(RenderingError) -> Answer
+        as instance: MaterialBake.Instance?, in environment: Environment?,
+        _ body: (RecordArena, UnsafePointer<material_instance>?, UnsafePointer<material_environment>?) throws(RenderingError) -> Answer
     ) throws(RenderingError) -> Answer {
-        defer { extendLifetime((self, domain, instance, environment)) }
-        return try RecordArena.with { arena throws(RenderingError) in try unsafe body(arena.lowered(instance, in: library), arena.lowered(domain, in: library), arena.lowered(environment, in: library))
-        }
+        defer { extendLifetime((self, instance, environment)) }
+        return try RecordArena.with { arena throws(RenderingError) in try unsafe body(arena, arena.lowered(instance, in: library), arena.lowered(environment, in: library)) }
     }
 }
 

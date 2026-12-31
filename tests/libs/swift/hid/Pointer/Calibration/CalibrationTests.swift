@@ -43,6 +43,10 @@ struct CalibrationTests {
         let stops = try PointerCalibration.Resolutions(225...500, step: 50)
         let narrowed = try #require(stops.restricted(to: 260...370))
         expectNoDifference([try narrowed.nearest(to: 200), try narrowed.nearest(to: 400)], [275, 325])
+        let sensor = try PointerCalibration(dpi: 500, backingScale: 1)
+        expectNoDifference(try sensor.matching(pointsPerCount: 0.75, pixelsPerCount: 1, in: stops)?.dpi, 375)
+        expectNoDifference(try sensor.matching(pointsPerCount: 0.75, pixelsPerCount: 1, in: narrowed)?.dpi, nil)
+        expectNoDifference(try sensor.matching(pointsPerCount: 0.65, pixelsPerCount: 1, in: narrowed)?.dpi, 325)
         expectNoDifference(stops.restricted(to: 280...320), nil)
         expectNoDifference(try PointerCalibration.Resolutions([350, 450, 800, 1_000]).nearest(to: 625), 800)
     }

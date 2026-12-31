@@ -44,7 +44,8 @@ extension HIDPP {
             confirming confirm: (@Sendable (HIDReport) throws(DeviceError) -> Void)? = nil
         ) -> HIDConnection.Step {
             HIDConnection.Step { turn async throws(DeviceError) in
-                let sent = try await turn.issue(self, function, arguments, for: .init(operation: .edit, fields: fields, storage: storage, claim: claim))
+                let command = Command(feature: self, function: function, arguments: arguments)
+                let sent = try await turn.issue(command, for: .init(operation: .edit, fields: fields, storage: storage, claim: claim))
                 try confirm?(DeviceError.require(sent.report, or: .unanswered))
             }
         }
@@ -115,7 +116,7 @@ extension HIDPP.Device {
             let directory = try await turn.require(0x0001)
             return try await turn.rows(count: turn.query(directory, 0)[0]) { offset async throws(DeviceError) in
                 let reply = try await turn.query(directory, 1, [offset + 1])
-                let feature = HIDPP.Feature(target: self.target, id: reply.word(0), index: offset + 1, flags: reply[2], version: reply[ifPresent: 3])
+                let feature = HIDPP.Feature(target: self.target, id: reply.word(0), index: offset + 1, flags: reply[2], version: directory.revision > 0 ? reply[ifPresent: 3] : nil)
                 return try turn.directory(self.target) { table throws(DeviceError) in try table.record(feature) }
             }
         }
@@ -146,8 +147,18 @@ extension HIDConnection.Turn {
         }
     }
 
-    func device(_ subject: HIDConnection.Target, version: HIDPP.Version) async throws(DeviceError) -> HIDPP.Device {
-        let status = await Result { () async throws(DeviceError) -> HIDPP.Feature? in version.isLegacy ? nil : try await self.feature(0x1D4B, on: subject) }
+    func device(expecting pairing: HIDPP.Pairing? = nil) async throws(DeviceError) -> HIDPP.Device {
+        let version = try await ping(target)
+        let opened = Result { () throws(DeviceError) in
+            try session(HIDPP.Session.self) { session throws(DeviceError) in
+                switch pairing {
+                case let pairing?: try session.open(target, expecting: pairing, version)
+                case nil: try session.open(version, on: target.connectionID)
+                }
+            }
+        }
+        let subject = try opened.mapError { $0 == .conflict ? retire(target) : $0 }.get()
+        let status = await Result { () async throws(DeviceError) -> HIDPP.Feature? in version.isLegacy ? nil : try await feature(0x1D4B, on: subject) }
         let isObserved = try observesLinks()
         let unit = await outcome(when: subject.position != nil && !version.isLegacy && !isObserved) { () async throws(DeviceError) in try await self.unit(subject) }
         try directory(subject) { _ in () }
@@ -193,32 +204,43 @@ extension HIDConnection.Turn {
 
     // --- [REQUESTS]
 
+    func query(_ id: UInt16, _ function: UInt8 = 0, isLong: Bool = false) async throws(DeviceError) -> HIDPP.Reading {
+        try await query(require(id), function, isLong: isLong)
+    }
+
+    func settings(_ feature: HIDPP.Feature, isLong: Bool = false) async throws(DeviceError) -> (capabilities: HIDPP.Reading, reading: HIDPP.Reading) {
+        let capabilities = try await query(feature, 0, isLong: isLong)
+        return (capabilities, try await query(feature, 1))
+    }
+
     func query(_ feature: HIDPP.Feature, _ function: UInt8, _ arguments: [UInt8] = [], isLong: Bool = false) async throws(DeviceError) -> HIDPP.Reading {
-        let sent = try await issue(feature, function, arguments)
+        let sent = try await issue(.init(feature: feature, function: function, arguments: arguments))
         let report = try DeviceError.require(sent.report, or: .unanswered)
         try DeviceError.require(!isLong || report.wireBytes.count == 20, .malformed(report.wireBytes, offset: report.wireBytes.count))
         return HIDPP.Reading(feature: feature, report: report, receivedAt: sent.event?.receivedAt ?? connection.watch.now())
     }
 
     func issue(
-        _ feature: HIDPP.Feature, _ function: UInt8, _ arguments: [UInt8] = [], for purpose: HIDConnection.Purpose = .query
+        _ command: HIDPP.Command, for purpose: HIDConnection.Purpose = .query, tag: UInt8 = 1
     ) async throws(DeviceError) -> (submission: HIDConnection.Submission, report: HIDReport?, event: HIDConnection.Event?) {
-        let (request, reply) = try exchange(.init(feature: feature, function: function, arguments: arguments))
+        let feature = command.feature
+        let (request, reply) = try exchange(command, tag: tag)
         do throws(DeviceError) { return try await submit(request, to: feature.target, for: purpose, expecting: [purpose.operation == .send ? reply.observation : reply]) } catch .ambiguousReply {
-            return try await issue(feature, function, arguments, for: purpose)
+            let used = request[3] & 15
+            try DeviceError.require(!feature.isRegister && used < 15, .ambiguousReply)
+            return try await issue(command, for: purpose, tag: used + 1)
         }
     }
 
     func exchange(_ command: HIDPP.Command, tag: UInt8 = 1) throws(DeviceError) -> (request: HIDReport, reply: HIDConnection.Expectation) {
         let feature = command.feature
         let (request, expected) = try session(HIDPP.Session.self, for: feature.target) { session throws(DeviceError) -> (HIDReport, HIDConnection.Expectation?) in
-            let request = try session.request(feature, command.function, command.arguments, tag: tag)
+            let request = try session.request(command, tag: tag)
             return (request, try session.expectation(for: request, at: feature.target))
         }
         let origin = HIDConnection.Origin(connection, connection.descriptor)
-        let isBlocked = connection.watch.registry.state.withLock { registry in registry.blocks([expected].compactMap(\.self), from: origin) }
-        switch (expected, isBlocked) {
-        case (let reply?, false): return (request, reply)
+        switch expected {
+        case let reply? where !connection.watch.registry.state.withLock(\.replies).blocks([reply], from: origin): return (request, reply)
         case _ where tag < 15 && !feature.isRegister: return try exchange(command, tag: tag + 1)
         default: throw .ambiguousReply
         }

@@ -1,28 +1,38 @@
 language: swift
 severity: error
 utils:
-    limited: { all: [{ matches: { swift-labelled-call: { label: { regex: '^on$' }, value: { regex: '' } } } }, { has: { nthChild: 1, kind: navigation_expression, regex: '\.run$' } }] }
-rule:
-    pattern: $WAIT
-    not:
+    render:
+        matches: { swift-labelled-call: { label: { regex: '^toRender$' }, value: { regex: '' } } }
+        has: { nthChild: 1, regex: '(^|\.)startTask$' }
+    schedule:
+        matches: { swift-labelled-call: { label: { regex: '^on$' }, value: { regex: '' } } }
+        has: { nthChild: 1, kind: navigation_expression, regex: '\.run$' }
+    awaited: { kind: await_expression, has: { field: expr, matches: schedule } }
+    scheduled-work:
+        kind: lambda_literal
         inside:
-            stopBy: { kind: function_declaration }
-            any:
-                - matches: limited
-                - kind: call_expression
-                  has:
-                      nthChild: 1
-                      any:
-                          - matches: limited
-                          - kind: try_expression, await_expression
-                            has:
-                                field: expr
-                                any:
-                                    - matches: limited
-                                    - kind: await_expression
-                                      has: { stopBy: { not: { kind: await_expression } }, matches: limited }
+            kind: call_suffix
+            inside:
+                kind: call_expression
+                any:
+                    - inside: { kind: await_expression }
+                      any: [{ matches: schedule }, { has: { nthChild: 1, matches: schedule } }]
+                    - has: { nthChild: 1, any: [{ matches: awaited }, { kind: try_expression, has: { field: expr, matches: awaited } }] }
+rule:
+    kind: call_expression
+    pattern: $WAIT
     any:
-        - { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.waitUntil(?:Completed|Scheduled)$' } }
-        - matches: { swift-labelled-call: { label: { regex: '^timeoutMS$' }, value: { regex: '^(?:U?Int(?:64)?)?\.max$' } } }
-          has: { nthChild: 1, kind: navigation_expression, regex: '\.wait$' }
-message: '`$WAIT` blocks its thread until the GPU answers, and a command that never ends leaves its caller waiting for good. Await a completion handler under a deadline (`addCompletedHandler`, `MTL4CommitOptions.addFeedbackHandler`), call `wait(untilSignaledValue:timeoutMS:)` with a time, or stand the wait in the closure of a schedule that answers its caller at a limit (`run(on:)`)'
+        - has: { nthChild: 1, kind: navigation_expression, regex: '\.wait$' }
+          matches: { swift-labelled-call: { label: { regex: '^timeoutMS$' }, value: { regex: '^(?:(?:Swift(?:\.|::))?U?Int(?:64)?)?[\t-\r ]*\.[\t-\r ]*max$' } } }
+        - all:
+              - has: { nthChild: 1, kind: navigation_expression, regex: '\.waitUntil(?:Completed|Scheduled)$' }
+              - not:
+                    all:
+                        - has:
+                              nthChild: 1
+                              regex: '\.waitUntilCompleted$'
+                              has: { field: target, any: [{ matches: render }, { kind: try_expression, has: { field: expr, matches: render } }] }
+                        - inside: { stopBy: { matches: swift-declaration-scope }, matches: scheduled-work }
+labels:
+    WAIT: { style: primary }
+message: '`$WAIT` can block indefinitely, use a completion handler with a deadline or a finite event timeout. Wait for a Core Image render task only inside an awaited `run(on:)` with a deadline'

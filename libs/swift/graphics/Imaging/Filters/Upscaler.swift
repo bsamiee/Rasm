@@ -96,20 +96,31 @@ public struct ImageUpscaler: Sendable {
         let configuration = try configuration(of: side)
         try RenderingError.require(configuration.configurationModelStatus == .ready, .requiredInput)
         let buffers = try RenderingError.require(buffers(for: configuration, of: side), or: .refused(.init(.unsupported, stating: "The enlarger takes no format whose depth is known")))
+        let layout = BitmapLayout(holding: image)
+        let working = layout.needsFullPrecision ? BitmapLayout.rgba32Float : .rgba16Float
+        let pixels = try memory.admit(width: width, height: height, bytesPerPixel: factor * factor)
+        let coverage = image.isOpaque ? 0 : Int128(pixels) * Int128(working.bitsPerComponent / UInt8.bitWidth)
+        let scratch = try memory.admit(width: side.x, height: side.y, bytesPerPixel: working.bytesPerPixel)
         let tiles = product(starts(over: height, by: side.y), starts(over: width, by: side.x)).map { down, across in
             Tile(region: CGRect(x: across.start, y: down.start, width: side.x, height: side.y), shared: CGSize(width: across.shared, height: down.shared))
         }
-        let grant = try await memory.reserve(side.x * side.y * (1 + tiles.count * factor * factor) * MemoryLayout<SIMD4<Float16>>.stride)
-        defer { extendLifetime(grant) }
         nonisolated(unsafe) let input = try buffer(of: side, buffers.format, buffers.source)
-        let outputs = try tiles.map { _ throws(RenderingError) in try buffer(of: side &* factor, buffers.format, buffers.destination) }
+        let first = try buffer(of: side &* factor, buffers.format, buffers.destination)
+        let inputSize = unsafe CVPixelBufferGetDataSize(input)
+        let held = Int128(inputSize) + Int128(tiles.count) * Int128(CVPixelBufferGetDataSize(first))
+        let grant = try await memory.reserve(held + coverage + Int128(scratch))
+        defer { extendLifetime(grant) }
+        let outputs = try tiles.indices.map { index throws(RenderingError) in index == 0 ? first : try buffer(of: side &* factor, buffers.format, buffers.destination) }
         let source = image.transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
         let opaque = image.isOpaque ? source : source.unpremultiplyingAlpha().settingAlphaOne(in: CGRect(x: 0, y: 0, width: width, height: height))
-        let (context, space) = (context ?? ImageResources.bitmapContext(), CGColorSpace(name: CGColorSpace.displayP3))
+        let context = context ?? ImageResources.bitmapContext(for: layout)
+        let sourceSpace = image.colorSpace.flatMap { space in space.model == .rgb ? space : nil }
+        let space = sourceSpace.flatMap(CGColorSpaceCreateExtendedLinearized) ?? PixelColorSpace.extendedLinearDisplayP3.cgColorSpace
         let session = ScalerSession(limit: limit, holding: grant)
         try await session.start(configuration)
         try await zip(tiles, outputs).async.forEach { tile, output async throws(RenderingError) in
             try await session.schedule.run(on: session.queue) { () throws(RenderingError) in
+                defer { extendLifetime(grant) }
                 let destination = unsafe CIRenderDestination(pixelBuffer: input)
                 destination.colorSpace = space
                 _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: opaque, from: tile.region, to: destination, at: .zero).waitUntilCompleted() }
@@ -117,12 +128,13 @@ public struct ImageUpscaler: Sendable {
             try await unsafe session.enlarge(input, into: output)
         }
         let scale = CGAffineTransform(scaleX: CGFloat(factor), y: CGFloat(factor))
-        let joined = zip(tiles, outputs).reduce(CIImage.empty()) { canvas, part in
-            let (tile, output) = part
+        let pictures = tiles.indices.reversed().map { index in
+            let (tile, output) = (tiles[index], outputs[index])
             let shown = CIImage(cvPixelBuffer: output, options: [.colorSpace: space.map { space in space as Any } ?? NSNull()])
             let origin = tile.region.origin.applying(scale)
-            return feathered(shown.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)), of: tile).composited(over: canvas)
+            return feathered(shown.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)), of: tile)
         }
+        let joined = CIImage.composite(pictures[...])
         let covered = image.isOpaque ? joined : try masked(joined, by: source.clampedToExtent().transformed(by: scale).cropped(to: joined.extent))
         return covered.transformed(by: CGAffineTransform(translationX: bounds.minX * CGFloat(factor), y: bounds.minY * CGFloat(factor)))
     }
@@ -154,14 +166,15 @@ public struct ImageUpscaler: Sendable {
     // --- [BUFFERS]
 
     static func depth(of format: OSType) -> Int? {
-        let description = CVPixelFormatDescriptionCreateWithPixelFormatType(nil, format) as? [CFString: Any]
-        let planes = (description?[kCVPixelFormatPlanes] as? [[CFString: Any]]).map { planes in planes.map { plane in plane[kCVPixelFormatBitsPerComponent] as? Int } }
-        let depths = planes ?? [description?[kCVPixelFormatBitsPerComponent] as? Int]
-        return depths.contains(nil) ? nil : depths.compactMap(\.self).min()
+        switch CVPixelFormatDescription.Registry.shared[CVPixelFormatType(rawValue: format)]?.planeConfiguration {
+        case .nonPlanar(let plane)?: plane.bitsPerComponent
+        case .planar(let planes)?: planes.allSatisfy { plane in plane.bitsPerComponent != nil } ? planes.lazy.compactMap(\.bitsPerComponent).min() : nil
+        default: nil
+        }
     }
 
     static func deepest(of formats: [OSType]) -> OSType? {
-        formats.compactMap { format in depth(of: format).map { depth in (format: format, depth: depth) } }.max { first, second in first.depth < second.depth }?.format
+        formats.lazy.compactMap { format in depth(of: format).map { depth in (format: format, depth: depth) } }.max { first, second in first.depth < second.depth }?.format
     }
 
     private func buffers(for configuration: VTSuperResolutionScalerConfiguration, of side: SIMD2<Int>) -> Buffers? {
@@ -223,8 +236,12 @@ private actor ScalerSession {
     }
 
     private func process(_ parameters: VTSuperResolutionScalerParameters, _ answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) {
-        started?.process(parameters: parameters) { @Sendable [self] parameters, error in
-            withExtendedLifetime((self, parameters)) { answer(error.map { error in .failure(.renderFailed(error as NSError)) } ?? .success(())) }
+        switch started {
+        case nil: answer(.failure(.unmet(.requiredInput)))
+        case let processor?:
+            processor.process(parameters: parameters) { @Sendable [self] parameters, error in
+                withExtendedLifetime((self, parameters)) { answer(error.map { error in .failure(.renderFailed(error as NSError)) } ?? .success(())) }
+            }
         }
     }
 }

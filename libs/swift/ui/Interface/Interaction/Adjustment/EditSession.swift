@@ -15,44 +15,32 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
 }
 
 @MainActor public struct EditSession<Value: Equatable> {
-    private let read: () -> (value: Value, origin: Value?)
-    private let start: () -> Self
+    fileprivate let read: () -> (value: Value, origin: Value?)
+    fileprivate let start: () -> Self
     fileprivate let write: ((Value) -> Value, Transaction) -> Void
-    private let finish: (Bool) -> Void
+    fileprivate let finish: (Bool) -> Void
     fileprivate let checkpoint: () -> () -> Void
-    private let generation: UUID?
-    private let live: () -> UUID?
-    private let transaction: Transaction
-
-    init(
-        read: @escaping () -> (value: Value, origin: Value?), start: @escaping () -> Self, write: @escaping ((Value) -> Value, Transaction) -> Void, finish: @escaping (Bool) -> Void,
-        checkpoint: @escaping () -> () -> Void, generation: UUID?, revision: @escaping () -> UUID?, transaction: Transaction
-    ) {
-        (self.read, self.start, self.write, self.finish, self.checkpoint) = (read, start, write, finish, checkpoint)
-        (self.generation, live, self.transaction) = (generation, revision, transaction)
-    }
+    fileprivate let generation: UUID?
+    fileprivate let live: () -> (revision: UUID, held: Bool)
+    fileprivate let transaction: Transaction
 
     public var value: Value { read().value }
-    package var revision: UUID? { live() }
-    package var isActive: Bool { origin != nil && (generation == nil || generation == revision) }
+    package var revision: UUID? { live().revision }
+    package var isActive: Bool {
+        let state = live()
+        return state.held && (generation == nil || generation == state.revision)
+    }
     var origin: Value? { read().origin }
 
-    var binding: Binding<Value> { Binding(get: { @MainActor in value }, set: { @MainActor next, transaction in write({ _ in next }, transaction) }).transaction(transaction) }
+    package var binding: Binding<Value> { Binding(get: { @MainActor in value }, set: { @MainActor next, transaction in write({ _ in next }, transaction) }).transaction(transaction) }
 
     public func map<Part: Equatable>(_ project: @escaping (Value) -> Part, _ embed: @escaping (Part, Value) -> Value) -> EditSession<Part> {
         EditSession<Part>(
             read: {
                 let (value, origin) = read()
                 return (project(value), origin.map(project))
-            }, start: { begin().map(project, embed) },
-            write: { change, transaction in
-                write(
-                    { parent in
-                        let part = project(parent)
-                        let next = change(part)
-                        return Edit.matches(next, part) ? parent : embed(next, parent)
-                    }, transaction)
-            }, finish: finish, checkpoint: checkpoint, generation: generation, revision: live, transaction: transaction)
+            }, start: { begin().map(project, embed) }, write: { change, transaction in write({ parent in embed(change(project(parent)), parent) }, transaction) }, finish: finish,
+            checkpoint: checkpoint, generation: generation, live: live, transaction: transaction)
     }
 
     public func part<Part: Equatable>(_ path: WritableKeyPath<Value, Part>) -> EditSession<Part> {
@@ -97,6 +85,7 @@ extension EditSession: EditSource { public static func edited(_ source: Self) ->
 
     @Environment(\.editCommit) private var commit
     @Environment(\.undoableEdit) private var undoableEdit
+    @Environment(\.editUndoTarget) private var editUndoTarget
     @Environment(\.undoManager) private var undoManager
 
     public init(_ source: Binding<Value>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) { self.init(.root(Root(source: source, changed: onEditingChanged))) }
@@ -131,8 +120,8 @@ extension EditSession: EditSource { public static func edited(_ source: Self) ->
         let (commit, name): (EditCommit, LocalizedStringResource?) = root.checkpoint == nil ? (commit, undoableEdit) : (.continuously, nil)
         let start: () -> EditSession<Value> = {
             let id = owner.begin {
-                EditOwner.Hold(edit: Edit(of: source, commit: commit), changed: root.changed, restore: root.checkpoint?()) { [undoManager] original in
-                    name.map { name in undoManager?.registerUndo(to: original, in: source, named: name) }
+                EditOwner.Hold(edit: Edit(of: source, commit: commit), changed: root.changed, restore: root.checkpoint?()) { [undoManager, editUndoTarget] original in
+                    name.map { name in undoManager?.registerUndo(to: original, in: source, named: name, on: editUndoTarget) }
                 }
             }
             return session(over: root, generation: id)
@@ -145,48 +134,49 @@ extension EditSession: EditSource { public static func edited(_ source: Self) ->
             write: { change, transaction in
                 switch generation {
                 case let id?: owner.update(id) { edit, isCurrent in edit.applying(change, transaction: transaction, while: isCurrent) }
-                case nil:
+                case nil where owner.isFree:
+                    let reservation = owner.revision
                     let before = source.wrappedValue
-                    let next = owner.isFree ? change(before) : before
-                    let isChanged = owner.isFree && !Edit.matches(next, before) && Edit.matches(source.wrappedValue, before)
+                    let next = owner.revision == reservation ? change(before) : before
+                    let isChanged = !Edit.matches(next, before) && Edit.matches(source.wrappedValue, before) && owner.revision == reservation
                     let hold = isChanged ? start() : nil
                     hold?.write({ current in Edit.matches(current, before) ? next : current }, transaction)
                     hold?.end()
+                case nil: ()
                 }
-            }, finish: { reverting in owner.end(generation, reverting: reverting) }, checkpoint: { owner.checkpoint(generation) }, generation: generation, revision: { owner.revision },
-            transaction: source.transaction)
+            }, finish: { reverting in owner.end(generation, reverting: reverting) }, checkpoint: { owner.checkpoint(generation) }, generation: generation,
+            live: { (owner.revision, owner.hold != nil) }, transaction: source.transaction)
     }
 }
-
-extension Edited: EditSource { public static func edited(_ source: Self) -> Self { source } }
 
 @MainActor struct Edit<Value> {
     let source: Binding<Value>
     let origin: Value
     private let commit: EditCommit
-    private let matches: (Value, Value) -> Bool
     private var latest: Value?
     private var transaction: Transaction?
 
-    init(of source: Binding<Value>, commit: EditCommit) where Value: Equatable {
+    init(of source: Binding<Value>, commit: EditCommit) {
         let value = source.wrappedValue
         (self.source, self.commit, origin, latest) = (source, commit, value, .some(value))
-        matches = { first, second in Self.matches(first, second) }
     }
 
+}
+
+extension Edit where Value: Equatable {
     var value: Value { (commit == .atEnd ? undisturbed : nil) ?? source.wrappedValue }
 
-    private var undisturbed: Value? { latest.flatMap { accepted -> Value? in matches(source.wrappedValue, commit == .atEnd ? origin : accepted) ? .some(accepted) : nil } }
+    private var undisturbed: Value? { latest.flatMap { accepted -> Value? in Self.matches(source.wrappedValue, commit == .atEnd ? origin : accepted) ? .some(accepted) : nil } }
 
     mutating func write(_ next: Value) { self = applying({ _ in next }, transaction: source.transaction) }
 
     fileprivate func applying(_ change: (Value) -> Value, transaction: Transaction, while isCurrent: () -> Bool = { true }) -> Self {
         let accepted = undisturbed
-        let proposed = accepted.map(change)
+        let proposed = isCurrent() ? accepted.map(change) : nil
         var next = self
         (next.latest, next.transaction) =
             switch (accepted, proposed, commit) {
-            case (let accepted?, let value?, _) where matches(accepted, value): (.some(accepted), self.transaction)
+            case (let accepted?, let value?, _) where Self.matches(accepted, value): (.some(accepted), self.transaction)
             case (_, let value?, .atEnd): (.some(value), transaction)
             case (_, let value?, .continuously) where isCurrent(): (store(value, transaction: transaction, while: isCurrent), nil)
             default: (nil, nil)
@@ -201,7 +191,7 @@ extension Edited: EditSource { public static func edited(_ source: Self) -> Self
     }
 
     @discardableResult func end(reverting: Bool, while isCurrent: () -> Bool = { true }) -> Value? {
-        let changed = undisturbed.flatMap { latest -> Value? in isCurrent() && !matches(latest, origin) ? .some(latest) : nil }
+        let changed = undisturbed.flatMap { latest -> Value? in isCurrent() && !Self.matches(latest, origin) ? .some(latest) : nil }
         let accepted: Value? =
             switch (changed, commit, reverting) {
             case (nil, _, _), (_, .atEnd, true): nil
@@ -209,17 +199,14 @@ extension Edited: EditSource { public static func edited(_ source: Self) -> Self
             case (let latest?, .continuously, false): .some(latest)
             case (let latest?, .atEnd, false): store(latest, transaction: transaction, while: isCurrent)
             }
-        return accepted.flatMap { accepted -> Value? in reverting || matches(accepted, origin) ? nil : .some(origin) }
+        return accepted.flatMap { accepted -> Value? in reverting || Self.matches(accepted, origin) ? nil : .some(origin) }
     }
 
     private func store(_ next: Value, transaction: Transaction?, while isCurrent: () -> Bool) -> Value? {
         source.transaction(transaction ?? source.transaction).wrappedValue = next
-        let accepted = source.wrappedValue
-        return isCurrent() ? .some(accepted) : nil
+        return isCurrent() ? .some(source.wrappedValue) : nil
     }
-}
 
-extension Edit where Value: Equatable {
     nonisolated static func matches(_ first: Value, _ second: Value) -> Bool {
         func sameLanes<Vector: SIMD>(_ lhs: Vector) -> Bool { (second as? Vector).map { rhs in lhs.indices.allSatisfy { Edit<Vector.Scalar>.matches(lhs[$0], rhs[$0]) } } ?? false }
         return switch first {
@@ -246,13 +233,19 @@ extension Edit where Value: Equatable {
 
     var isFree: Bool { hold == nil && settling == nil }
 
+}
+
+extension EditOwner where Value: Equatable {
     func begin(_ open: () -> Hold) -> UUID {
         let id = UUID()
         end(revision, reserving: id, reverting: false)
-        let opened = open()
-        let isReserved = revision == id
-        hold = isReserved ? opened : hold
-        (isReserved ? opened.changed : nil)?(true)
+        let opened = revision == id ? open() : nil
+        switch opened {
+        case let opened? where revision == id:
+            hold = opened
+            opened.changed(true)
+        default: ()
+        }
         return id
     }
 
@@ -290,11 +283,14 @@ extension Edit where Value: Equatable {
 extension Binding: EditSource where Value: Equatable { @MainActor public static func edited(_ source: Self) -> Edited<Value> { Edited(source, onEditingChanged: { _ in }) } }
 
 extension UndoManager {
-    @MainActor func registerUndo<Value: Equatable>(to previous: Value, in source: Binding<Value>, named name: LocalizedStringResource) {
-        registerUndo(withTarget: self) { manager in
+    @MainActor package func registerUndo<Value: Equatable>(to previous: Value, in source: Binding<Value>, named name: LocalizedStringResource, on target: AnyObject? = nil) {
+        registerUndo(withTarget: target ?? self) { [weak self] target in
             let before = source.wrappedValue
             source.commit(previous)
-            (Edit.matches(source.wrappedValue, before) ? nil : manager)?.registerUndo(to: before, in: source, named: name)
+            switch source.wrappedValue {
+            case let accepted where !Edit.matches(accepted, before): self?.registerUndo(to: before, in: source, named: name, on: target)
+            default: ()
+            }
         }
         setActionName(name)
     }
@@ -303,9 +299,10 @@ extension UndoManager {
 extension EnvironmentValues {
     @Entry public var editCommit = EditCommit.continuously
     @Entry public var undoableEdit: LocalizedStringResource?
+    @Entry fileprivate var editUndoTarget: AnyObject?
 }
 
 extension View {
     public func editCommit(_ commit: EditCommit) -> some View { environment(\.editCommit, commit) }
-    public func undoable(_ name: LocalizedStringResource?) -> some View { environment(\.undoableEdit, name) }
+    public func undoable(_ name: LocalizedStringResource?, on target: AnyObject? = nil) -> some View { environment(\.undoableEdit, name).environment(\.editUndoTarget, target) }
 }

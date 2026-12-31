@@ -27,20 +27,14 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
 
     func driver(changes: AsyncStream<Void>? = nil) -> PointerLockDriver {
         let invalidations: Result<AsyncStream<Void>, DesktopError>? = registrationFailure.map(Result.failure) ?? changes.map(Result.success)
-        @Sendable func invalidated() throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable {
-            switch invalidations {
-            case .success(let stream)?: return stream
-            case .failure(let error)?: throw error
-            case nil: return AsyncStream<Void> { stream in stream.finish() }
-            }
-        }
         return PointerLockDriver(
             events: .owner,
             associateCursor: { connected in
                 self.operations.append(.associate(connected))
                 return self.association
             }, hideCursor: { self.operations.append(.hide) }, unhideCursor: { self.operations.append(.unhide) }, readDelta: { exchange(&self.delta, with: (0, 0)) },
-            isSessionAvailable: { () throws(DesktopError) in try self.available.get() }, sessionInvalidations: invalidations == nil ? nil : invalidated)
+            isSessionAvailable: { () throws(DesktopError) in try self.available.get() },
+            sessionInvalidations: invalidations.map { result in { @Sendable () throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable in try result.get() } })
     }
 }
 
@@ -81,19 +75,15 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
 
     // --- [ENDS]
 
-    @Test(
-        arguments: [
-            (.userAction, { @MainActor (lock: inout PointerLock?) in lock?.unlock() }), (.activityPaused, { @MainActor (lock: inout PointerLock?) in lock?.updateActivity(.paused) }),
-            (nil, { @MainActor (lock: inout PointerLock?) in lock = nil })
-        ] as [(PointerLockReleaseReason?, @MainActor @Sendable (inout PointerLock?) -> Void)]) func theCursorReturnsOnceHoweverALockEnds(
-            reason: PointerLockReleaseReason?, end: @MainActor @Sendable (inout PointerLock?) -> Void
-        )
-    {
+    @Test(arguments: [true, false, nil] as [Bool?]) func theCursorReturnsOnceHoweverALockEnds(pauses: Bool?) {
         let cursor = RecordedCursor()
         var reasons: [PointerLockReleaseReason] = []
         var lock: PointerLock? = PointerLock(driver: cursor.driver())
         lock?.lock(onDelta: { _, _ in }, onRelease: { reasons.append($0) })
-        end(&lock)
+        let reason: PointerLockReleaseReason? = pauses.map { $0 ? .activityPaused : .userAction }
+        lock = pauses == nil ? nil : lock
+        lock?.updateActivity(pauses == true ? .paused : .active)
+        lock?.unlock()
         lock?.unlock()
         expectNoDifference(cursor.operations, [.associate(false), .hide, .associate(true), .unhide])
         expectNoDifference(reasons, [reason].compactMap(\.self))
@@ -108,9 +98,10 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
         let (reasons, report) = AsyncStream<PointerLockReleaseReason>.makeStream()
         let lock = PointerLock(driver: cursor.driver(changes: invalidations))
         lock.lock(onDelta: { _, _ in }, onRelease: { reason in report.yield(reason) })
-        feed.yield()
+        #expect(lock.isLocked)
         cursor.available = available
         feed.yield()
+        feed.finish()
         let released = await reasons.first { @Sendable _ in true }
         expectNoDifference(released, reason)
         #expect(!lock.isLocked)

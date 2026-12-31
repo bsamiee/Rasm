@@ -67,13 +67,23 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     fileprivate struct Map: Hashable, Sendable {
-        let bytes: [UInt8]
+        let words: [UInt32]
+        let byteCount: Int
         let keyboardType: CGEventSourceKeyboardType
+
+        init(data: Data, keyboardType: CGEventSourceKeyboardType) {
+            byteCount = data.count
+            self.keyboardType = keyboardType
+            let stride = MemoryLayout<UInt32>.stride
+            var storage = [UInt32](repeating: 0, count: (data.count + stride - 1) / stride)
+            _ = storage.withUnsafeMutableBytes { buffer in unsafe data.copyBytes(to: buffer) }
+            words = storage
+        }
 
         func read(_ key: CGKeyCode, _ state: UInt32, after pending: UInt32 = 0, action: Int = kUCKeyActionDown, options: Int = 0) -> Translation? {
             withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { units in
                 var (next, length) = (pending, 0)
-                let status = bytes.withUnsafeBytes { bytes in
+                let status = words.withUnsafeBytes { bytes in
                     unsafe UCKeyTranslate(
                         bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self), key, UInt16(action), state, keyboardType, OptionBits(options), &next, units.count, &length, units.baseAddress
                     )
@@ -105,7 +115,6 @@ public struct KeyboardLayout: Equatable, Sendable {
     private static let keys: Range<CGKeyCode> = 0..<128
     private static let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in CGEventFlags(held.map(\.key.flag)) }
     private static let command = CGEventFlags.maskCommand.layoutState
-    private static let combined = Set(columns.dropFirst().map { held in command | held.layoutState })
 
     private let map: Map
     private let index = Index()
@@ -113,7 +122,7 @@ public struct KeyboardLayout: Equatable, Sendable {
     public internal(set) var source: InputSource?
     public internal(set) var selectedSource: InputSource?
 
-    @unsafe public init(data: Data, keyboardType: CGEventSourceKeyboardType) { self.init(Map(bytes: Array(data), keyboardType: keyboardType)) }
+    @unsafe public init(data: Data, keyboardType: CGEventSourceKeyboardType) { self.init(Map(data: data, keyboardType: keyboardType)) }
 
     private init(_ map: Map) { self.map = map }
 
@@ -144,7 +153,7 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     private func input(for key: CGKeyCode, _ state: UInt32) -> (key: CGKeyCode, state: UInt32) {
-        let moved = Self.combined.contains(state) ? index.moves.value(forKey: state) { moves(in: state) }[key] : nil
+        let moved = state & Self.command != 0 && state != Self.command ? index.moves.value(forKey: state) { moves(in: state) }[key] : nil
         return moved.map { moved in (moved, state & ~Self.command) } ?? (key, state)
     }
 
@@ -163,7 +172,8 @@ public struct KeyboardLayout: Equatable, Sendable {
 
     public func strokes(typing character: Character, holding modifiers: Set<Modifier> = []) -> [Stroke]? {
         let held = CGEventFlags(modifiers.map(\.key.flag))
-        return strokes(for: character, holding: modifiers, composing: true)?.reductions((deadKey: DeadKey?.none, stroke: Stroke?.none)) { previous, stroke in
+        return strokes(for: character, holding: modifiers, composing: modifiers.isDisjoint(with: [.command, .control]))?.reductions((deadKey: DeadKey?.none, stroke: Stroke?.none)) {
+            previous, stroke in
             let flags = stroke.flags.union(held)
             let typed = translate(stroke.code, flags: flags, after: previous.deadKey)
             return (typed?.deadKey, Stroke(code: stroke.code, flags: flags, text: typed?.stroke))
@@ -242,8 +252,8 @@ public struct KeyboardLayout: Equatable, Sendable {
         let type = keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType())
         let selected = InputSource.current
         return { input in
-            (input[property: kTISPropertyUnicodeKeyLayoutData] as CFData?).map { data in
-                let map = Map(bytes: Array(data as Data), keyboardType: type)
+            (input[property: kTISPropertyUnicodeKeyLayoutData] as? Data).map { data in
+                let map = Map(data: data, keyboardType: type)
                 var layout = cache.value(forKey: map) { Self(map) }
                 (layout.source, layout.selectedSource) = (input.identity, selected)
                 return layout
@@ -256,17 +266,14 @@ public struct KeyboardLayout: Equatable, Sendable {
 
 extension TISInputSource {
     fileprivate var identity: KeyboardLayout.InputSource? {
-        (self[property: kTISPropertyInputSourceID] as CFString?).map { id in
+        (self[property: kTISPropertyInputSourceID] as? String).map { id in
             KeyboardLayout.InputSource(
-                id: id as String, modeID: (self[property: kTISPropertyInputModeID] as CFString?).map { mode in mode as String },
-                localizedName: (self[property: kTISPropertyLocalizedName] as CFString?).map { name in name as String },
-                languages: (self[property: kTISPropertyInputSourceLanguages] as CFArray?) as? [String] ?? [])
+                id: id, modeID: self[property: kTISPropertyInputModeID] as? String, localizedName: self[property: kTISPropertyLocalizedName] as? String,
+                languages: self[property: kTISPropertyInputSourceLanguages] as? [String] ?? [])
         }
     }
 
-    fileprivate subscript<Value: AnyObject>(property key: CFString) -> Value? {
-        withExtendedLifetime(self) { input in
-            unsafe TISGetInputSourceProperty(input, key).map { (pointer: UnsafeMutableRawPointer) in unsafe Unmanaged<Value>.fromOpaque(pointer).takeUnretainedValue() }
-        }
+    fileprivate subscript(property key: CFString) -> CFTypeRef? {
+        withExtendedLifetime(self) { input in unsafe TISGetInputSourceProperty(input, key).map { pointer in unsafe Unmanaged<CFTypeRef>.fromOpaque(pointer).takeUnretainedValue() } }
     }
 }

@@ -34,11 +34,23 @@ internal import Testing
     }
 
     @Test func refusesAFolderAndAURLThatNamesNoFile() throws {
-        let folder = #expect(throws: FileError.self) { try JSONFile<Int>(url.deletingLastPathComponent()).read() }
-        #expect(folder?.is(\.decoding) == false)
+        let directory = url.deletingLastPathComponent()
+        let folder = #expect(throws: FileError.self) { try JSONFile<Int>(directory).read() }
+        expectNoDifference(folder?[case: \.cocoa]?.filePath.map { path in FilePath(path) }, FilePath(directory))
         let remote = try #require(URL(string: "https://example.invalid/status.json"))
         let failure = #expect(throws: FileError.self) { try JSONFile<Int>(remote).read() }
         expectNoDifference(failure?[case: \.invalidPath], remote)
+    }
+
+    @Test func aFileWithNoReadPermissionIsNeitherMissingNorMalformed() throws {
+        let path = url.path(percentEncoded: false)
+        try Data("4".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { #expect(throws: Never.self) { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) } }
+        let failure = #expect(throws: FileError.self) { try JSONFile<Int>(url).read() }
+        let cause = try #require(failure?[case: \.cocoa])
+        expectNoDifference(cause.code, .fileReadNoPermission)
+        expectNoDifference(cause.filePath, path)
     }
 
     @Test func usesBothSuppliedCoders() throws {

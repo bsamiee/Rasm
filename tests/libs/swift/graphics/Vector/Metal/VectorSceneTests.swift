@@ -52,8 +52,9 @@ private func queried() async throws -> (scene: VectorScene.Prepared, ring: Frame
     return (try await filling(nodes, width: 64, height: 16).prepared(on: ring, using: library), ring)
 }
 
-private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIMD4<Float16>>, sourceLocation: SourceLocation = #Testing::sourceLocation) {
-    expectNoDifference(pages.map { page in page.snapped(to: expected, within: 0.002) }, pages.map { _ in expected }, line: UInt(sourceLocation.line), column: UInt(sourceLocation.column))
+private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIMD4<Float16>>, within tolerance: Float16 = 0.002, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
+    try #require(!pages.isEmpty, sourceLocation: sourceLocation)
+    try pages.forEach { page in try page.expect(matches: expected, within: tolerance, sourceLocation: sourceLocation) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -68,13 +69,18 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
         let scene = try filling([.fill(VectorPath(rectangle(x: 8, y: 4, width: 12, height: 20)), with: VectorPaint(SIMD4(1, 0, 0, 1)))], width: 32, height: 28)
         let first = try await scene.prepared(on: ring, using: library)
+        let cancelled = Task {
+            Task.cancelCurrent()
+            return try await scene.prepared(on: ring, using: library)
+        }
+        await #expect(throws: RenderingError.cancelled) { try await cancelled.value }
         let second = try await scene.prepared(on: other, using: library)
         let segments = try #require(first.kept[.segments]?.buffer)
         #expect(second.kept[.segments]?.buffer === segments)
         let target = try device.output(.rgba16, 32, 28, usage: [.shaderRead, .shaderWrite])
         _ = try await other.submit { graph throws(RenderingError) in try graph.encode(second.passes(into: [.color: target])) }.completion()
         let expected = Raster<SIMD4<Float16>>(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? SIMD4(1, 0, 0, 1) : .zero }
-        expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
+        try target.raster(.rgba16).expect(matches: expected, within: 0.002)
     }
 
     @Test func aDashedStrokeFarFromTheOriginShowsItsImageOnBothRoutes() async throws {
@@ -87,8 +93,8 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         let image = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let path = VectorPath(line, transform: .init(translationX: -origin, y: 4 - origin))
         let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float16(x) / 8, 0, 0, 0.5) : .zero }
-        let routes = try await drawn([.stroke(path, with: VectorPaint(image: image), width: 4, style: style)], width: 24, height: 8).map { $0.snapped(to: expected, within: 0.002) }
-        expectNoDifference(routes, [expected, expected])
+        let routes = try await drawn([.stroke(path, with: VectorPaint(image: image), width: 4, style: style)], width: 24, height: 8)
+        try expect(routes, show: expected)
     }
 
     @Test func aPictureIsNotPaintedIntoItself() async throws {
@@ -111,8 +117,8 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
             let multiplied = (9..<27).contains(x) && (6..<20).contains(y) && !((12..<21).contains(x) && (8..<16).contains(y))
             return covered ? multiplied ? SIMD4(0.65, 0.475, 0.21875, 1) : SIMD4(0.8, 0.5, 0.25, 1) : .zero
         }
-        let routes = try await drawn(nodes, width: 43, height: 29).map { $0.snapped(to: expected, within: 0.004) }
-        expectNoDifference(routes, [expected, expected])
+        let routes = try await drawn(nodes, width: 43, height: 29)
+        try expect(routes, show: expected, within: 0.004)
     }
 
     // --- [VIEWS]
@@ -145,7 +151,7 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         let (green, red) = (tile(x: 0, y: 0, width: 20, height: 16, SIMD4(0, 1, 0, 1)), SIMD4<Float>(1, 0, 0, 1))
         let (crop, pages) = try await repainted([green, tile(x: 8, y: 4, width: 8, height: 8, red)], as: [green, tile(x: 12, y: 4, width: 8, height: 8, red)], in: VectorView(extent: SIMD2(64, 16)))
         #expect(crop.extent.x < 20)
-        expect(pages, show: Raster(width: 64, height: 16) { x, y in x >= 20 ? .zero : x >= 12 && (4..<12).contains(y) ? SIMD4(1, 0, 0, 1) : SIMD4(0, 1, 0, 1) })
+        try expect(pages, show: Raster(width: 64, height: 16) { x, y in x >= 20 ? .zero : x >= 12 && (4..<12).contains(y) ? SIMD4(1, 0, 0, 1) : SIMD4(0, 1, 0, 1) })
     }
 
     @Test(arguments: [(0, 0x1p24, 8), (-1, -0x1p24, -8)] as [(Float, Float, Float)]) func aShapeWhoseFarEdgeNoFloatHoldsIsRepaintedToThatEdge(left: Float, shift: Float, scale: Float) async throws {
@@ -156,7 +162,7 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
         }
         let view = VectorView(extent: SIMD2(16, 16), transform: simd_float3x3(columns: (SIMD3(scale, 0, 0), SIMD3(0, 8, 0), SIMD3(-0x1p27, 0, 1))))
         let (_, pages) = try await repainted([placed(SIMD4(1, 0, 0, 1))], as: [placed(SIMD4(0, 1, 0, 1))], in: view)
-        expect(pages, show: Raster(width: 16, height: 16) { x, y in x < 8 && y < 8 ? SIMD4(0, 1, 0, 1) : .zero })
+        try expect(pages, show: Raster(width: 16, height: 16) { x, y in x < 8 && y < 8 ? SIMD4(0, 1, 0, 1) : .zero })
     }
 
     @Test func aMaskTurnedInsideOutRepaintsWhatLiesFarFromIt() async throws {
@@ -166,7 +172,7 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
             return [VectorNode(.group(VectorGroup(mask: mask), [tile(x: 0, y: 0, width: 32, height: 32, color)]))]
         }
         let (_, pages) = try await repainted(masked(false), as: masked(true), in: VectorView(extent: SIMD2(32, 32)))
-        expect(pages, show: Raster(width: 32, height: 32) { x, y in x < 4 && y < 4 ? .zero : SIMD4(color) })
+        try expect(pages, show: Raster(width: 32, height: 32) { x, y in x < 4 && y < 4 ? .zero : SIMD4(color) })
     }
 
     // --- [QUERIES]
@@ -182,12 +188,22 @@ private func expect(_ pages: [Raster<SIMD4<Float16>>], show expected: Raster<SIM
     }
 
     @Test(
-        arguments: [(0, 0, 0, "query.hit_count"), (0, 4_097, 0, "query.hit_count"), (-1, 1, 0, "query.reach"), (1_025, 1, 0, "query.reach"), (0, 1, -1, "query.view"), (0, 1, 1, "query.view")]
-            as [(Float, Int, Int, String)]) func aQueryPastItsLimitsIsRefusedAtTheControlThatPassesThem(reach: Float, most: Int, view: Int, place: String) async throws
+        arguments: [
+            (0, -1, 0, "query.hit_count"), (0, 0, 0, "query.hit_count"), (0, Int(vector_hit_limit) + 1, 0, "query.hit_count"), (0, Int(UInt32.max) + 1, 0, "query.hit_count"),
+            (0, .max, 0, "query.hit_count"), (-1, 1, 0, "query.reach"), (Float(vector_reach_limit).nextUp, 1, 0, "query.reach"), (0, 1, -1, "query.view"), (0, 1, 1, "query.view")
+        ] as [(Float, Int, Int, String)]) func aQueryPastItsLimitsIsRefusedAtTheControlThatPassesThem(reach: Float, most: Int, view: Int, place: String) async throws
     {
         let (scene, ring) = try await queried()
         let refusal = try await #require(throws: RenderingError.self) { try await scene.hits(at: [SIMD2(4, 8)], within: reach, upTo: most, in: view, on: ring) }.refusal
         #expect(refusal?.place == place)
+    }
+
+    @Test func aQueryThatCannotFitItsHitsIsRefusedBeforeAllocation() async throws {
+        let (scene, ring) = try await queried()
+        let limit = ring.device.maxBufferLength
+        let stride = MemoryLayout<vector_hit>.stride * Int(vector_hit_limit)
+        let points = [SIMD2<Float>](repeating: .zero, count: limit / stride + 1)
+        await #expect(throws: RenderingError.unmet(.capacity(points.count * stride, limit: limit))) { try await scene.hits(at: points, upTo: Int(vector_hit_limit), on: ring) }
     }
 
     @Test func aPointThatIsNoNumberFindsNothingAndIsRefused() async throws {

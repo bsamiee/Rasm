@@ -5,7 +5,7 @@ internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
-internal import Interface
+public import Interface
 public import QuartzCore
 internal import Rendering
 public import SwiftUI
@@ -20,35 +20,48 @@ internal import simd
         fileprivate let region: CGRect
         fileprivate let strands: [RegionStrand]
         fileprivate let scale: CGFloat
-        fileprivate let frameRate: ClosedRange<Float>?
+        fileprivate let frameRate: CAFrameRateRange?
 
-        public init?(_ styles: [LayerStyle], in size: CGSize, along outline: some InsettableShape, over region: CGRect, context: EffectContext, frameRate: ClosedRange<Float>? = nil) {
-            let rows = styles.lowered(in: context.with { still in still.time = frameRate == nil ? still.time : 0 })
+        public init?(
+            _ styles: [LayerStyle], in size: CGSize, along outline: some InsettableShape, over region: CGRect, context: EffectContext, frameRate: ClosedRange<Float>? = nil,
+            activity: RenderActivity = .active
+        ) {
+            let rate: CAFrameRateRange? =
+                switch frameRate {
+                case let range? where !activity.isPaused && !context.reduceHighlightingEffects && range.upperBound.isFinite && range.upperBound > 0:
+                    CAFrameRateRange(minimum: max(0, range.lowerBound), maximum: range.upperBound, preferred: range.upperBound).limited(
+                        to: activity.effectiveHz.map { hz in Float(hz) } ?? range.upperBound)
+                case .some, nil: nil
+                }
+            let rows = styles.lowered(in: rate == nil ? context : context.still)
             let direction: LayoutDirection = context.isRTL ? .rightToLeft : .leftToRight
-            let drawn = zip(styles, rows.styles).compactMap { style, row in RegionStrand(style, row, of: rows, along: outline, over: region, in: size, for: direction) }
-            (self.size, self.region, scale, self.frameRate) = (size, region, 1 / context.pixelLength, frameRate)
+            let drawn = rows.refusals.isEmpty ? zip(styles, rows.styles).compactMap { style, row in RegionStrand(style, row, of: rows, along: outline, over: region, in: size, for: direction) } : []
+            (self.size, self.region, scale, self.frameRate) = (size, region, 1 / context.pixelLength, rate)
             switch drawn.count {
-            case styles.count where rows.refusals.isEmpty: strands = drawn
+            case styles.count: strands = drawn
             default: return nil
             }
         }
     }
 
     private static let epoch = CACurrentMediaTime()
+    private var shown: Drawing?
 
     public let layer = CALayer()
-    private var shown: (drawing: Drawing, lines: [CALayer])?
 
     public init() { layer.isGeometryFlipped = true }
 
     public func show(_ drawing: Drawing?) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let epoch = layer.convertTime(Self.epoch, from: nil)
-        let held = shown.flatMap { shown in shown.drawing == drawing ? shown : nil }
-        shown = held ?? drawing.map { drawing in (drawing: drawing, lines: drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) }) }
-        layer.sublayers = shown?.lines
-        CATransaction.commit()
+        switch drawing {
+        case shown: break
+        default:
+            shown = drawing
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let epoch = layer.convertTime(Self.epoch, from: nil)
+            layer.sublayers = drawing.map { drawing in drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) } }
+            CATransaction.commit()
+        }
     }
 }
 
@@ -67,11 +80,12 @@ private struct RegionStrand: Equatable, Sendable {
     let gamut: Gamut
 
     init?(_ style: LayerStyle, _ row: effect_layer_style, of rows: StyleRows, along outline: some InsettableShape, over region: CGRect, in size: CGSize, for direction: LayoutDirection) {
-        let isPlain = row.side == .over && row.ink == .even && row.offset == .zero && row.spread == 0 && style.curve.isEmpty && style.mode == .normal
+        let isPlain = row.side == .over && row.ink == .even && row.offset == .zero && row.spread == 0 && row.noise == 0 && style.curve.isEmpty && style.mode == .normal
         let drawn = row.line > 0 ? rows.lines[Int(row.line) - 1] : nil
         switch (drawn, style.line, drawn?.course, drawn?.cycles(over: region, in: size)) {
-        case (let line?, let stated?, let course?, let cycles?) where isPlain && cycles <= Self.mostStops / max(1, stated.samplesPerCycle):
-            let own = rows.colors[Int(line.first_color)..<Int(line.first_color + line.color_count)].map(\.displayP3)
+        case (let line?, let stated?, let course?, let cycles?)
+        where isPlain && cycles > 0 && cycles <= (Self.mostStops - 1) / max(1, stated.samplesPerCycle) && Int(line.color_count) <= rows.colors.count - Int(line.first_color):
+            let own = rows.colors.dropFirst(Int(line.first_color)).prefix(Int(line.color_count)).map(\.displayP3)
             let ink = own.isEmpty ? [row.color] : own
             path = outline.inset(by: -CGFloat(line.place + line.side * line.width.y / 2)).path(in: region).applying(outline.layoutDirectionBehavior.transform(in: region, for: direction))
             (self.line, cyclesPerSecond, self.course, gamut) = (line, stated.cyclesPerSecond, course, own.isEmpty ? .sRGB : .displayP3)
@@ -184,11 +198,11 @@ private struct RegionStrand: Equatable, Sendable {
         colors(cycles: cycles) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
     }
 
-    @MainActor private func play(_ motion: CAPropertyAnimation?, on layer: CALayer, at rate: ClosedRange<Float>?, since epoch: CFTimeInterval) {
+    @MainActor private func play(_ motion: CAPropertyAnimation?, on layer: CALayer, at rate: CAFrameRateRange?, since epoch: CFTimeInterval) {
         switch (motion, rate) {
         case (let motion?, let rate?) where cyclesPerSecond != 0 && cyclesPerSecond.isFinite && line.wave.drift != 0:
             (motion.duration, motion.repeatCount, motion.beginTime, motion.isRemovedOnCompletion) = (1 / abs(cyclesPerSecond), .infinity, epoch, false)
-            motion.preferredFrameRateRange = CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound)
+            motion.preferredFrameRateRange = rate
             layer.add(motion, forKey: motion.keyPath)
         case (_, _): ()
         }
@@ -215,6 +229,8 @@ private struct LineLayerView: NSViewRepresentable {
     func makeNSView(context _: Context) -> Host { Host() }
 
     func updateNSView(_ view: Host, context _: Context) { view.line.show(drawing) }
+
+    static func dismantleNSView(_ view: Host, coordinator _: Void) { view.line.show(nil) }
 }
 
 private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
@@ -231,13 +247,16 @@ private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
     }
 
     @ContentBuilder private func lines(over bounds: CGRect) -> some View {
-        let activity = policy.budget().activity
-        let context = EffectContext(resolving: environment, authoredColors: styles.flatMap(\.colors))
-        let ceiling = min(frameRate.upperBound, activity.effectiveHz.map { hz in Float(hz) } ?? .infinity)
-        let rate = activity.isPaused ? nil : min(frameRate.lowerBound, ceiling)...ceiling
-        switch RegionLineLayer.Drawing(styles, in: bounds.size, along: outline, over: bounds, context: context, frameRate: rate) {
+        let activity = policy.budget.activity
+        let held = policy.heldTime ?? (environment.accessibilityDimFlashingLights || environment.accessibilityReduceHighlightingEffects ? 0 : nil)
+        let context = EffectContext(resolving: environment, authoredColors: styles.flatMap(\.colors), time: held ?? 0).with { context in context.headroom = policy.headroom }
+        switch RegionLineLayer.Drawing(styles, in: bounds.size, along: outline, over: bounds, context: context, frameRate: held == nil ? frameRate : nil, activity: activity) {
         case let drawing?: LineLayerView(drawing: drawing)
-        case nil: Color.clear.surfaceEffect(LayerBody(outline: .path(outline.path(in: bounds)), surface: nil, styles: styles))
+        case nil:
+            let transform = outline.layoutDirectionBehavior.transform(in: bounds, for: environment.layoutDirection)
+            let path = outline.path(in: bounds).applying(transform)
+            let cadence = Int(exactly: frameRate.upperBound.rounded(.down)).map { hz in RenderActivity.throttled(hz: hz) } ?? .active
+            Color.clear.surfaceEffect(LayerBody(outline: .path(path), surface: nil, styles: styles)).environment(\.effectTime, held).renderActivity(cadence)
         }
     }
 }

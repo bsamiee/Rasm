@@ -83,7 +83,7 @@ extension ApplicationSession {
             }
         }
 
-        func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> { notified[name]?.stream() ?? .finished }
+        func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> { notified[name]?.stream(bufferingPolicy: .bufferingNewest(1)) ?? .finished }
 
         func receive(_ notification: ElementNotification<AXElementHandle>, at instant: ContinuousClock.Instant) {
             let (name, fields) = (notification.name, notification.fields)
@@ -117,7 +117,9 @@ extension ApplicationSession {
             }
         }
 
-        func pendingMark(on element: AXUIElement) -> NotificationSummary? { pending.withLock { buffer in buffer?.marks[AXElementHandle(element)] } }
+        func hasPendingMark(on elements: Set<AXUIElement>, since asked: ContinuousClock.Instant) -> Bool {
+            pending.withLock { buffer in buffer?.marks.contains { handle, mark in mark.since >= asked && elements.contains(handle.element) } == true }
+        }
         func hasPendingMark(where matches: (NotificationSummary) -> Bool = { _ in true }) -> Bool { pending.withLock { buffer -> Bool in buffer?.marks.values.contains(where: matches) ?? false } }
 
         func finish() -> [InstanceEvent.Change] {

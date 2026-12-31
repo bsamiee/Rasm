@@ -14,7 +14,9 @@ public final class ManualExecutor: TaskExecutor {
         held.withLock { jobs in jobs?.append(job) } ?? globalConcurrentExecutor.enqueue(job)
     }
 
-    public func runUntilIdle() { AnyIterator { self.held.withLock { jobs in jobs?.popFirst() } }.forEach { job in unsafe job.runSynchronously(on: self.asUnownedTaskExecutor()) } }
+    public func runUntilIdle(limit: Int = .max) {
+        AnyIterator { self.held.withLock { jobs in jobs?.popFirst() } }.prefix(limit).forEach { job in unsafe job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
 
     public func release() { held.withLock { $0.take() }?.forEach { job in globalConcurrentExecutor.enqueue(job) } }
 }

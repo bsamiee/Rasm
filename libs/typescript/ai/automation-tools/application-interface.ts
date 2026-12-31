@@ -11,9 +11,8 @@ import type { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import type { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Handle } from '@rasm/mcp/handle';
-import { Array, Context, Data, Effect, Equal, Filter, Function, HashMap, Number, Option, Predicate, Record, Result, Stream, Struct } from 'effect';
+import { Array, Context, Data, Effect, Equal, Filter, Function, HashMap, HashSet, Number, Option, Predicate, Record, Result, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { references } from '#/references';
 import { ShownImages } from '#/shown-images';
 import { TargetState } from '#/target-state';
 import { AutomationTools } from '#/tools';
@@ -25,6 +24,7 @@ type Address = Ref | string | (typeof InterfaceQuery.fields.root.schema.cases.wi
 
 class ApplicationInterface extends Data.Class<{
     readonly application: typeof ApplicationCatalog.Application.Type;
+    readonly connection: number;
     readonly watch: string;
     readonly watched: typeof Instance.Watched.Type;
     readonly opening?: number;
@@ -32,19 +32,62 @@ class ApplicationInterface extends Data.Class<{
 }> {
     static readonly Current = Context.Reference<Option.Option<InterfaceOutline>>('@rasm/automation-tools/application-interface/Current', { defaultValue: Option.none });
 
+    static readonly issue = Effect.fnUntraced(function* (
+        instance: Instance['instance'],
+        refs: readonly Ref[],
+        {
+            target,
+            read,
+            clipboard,
+            replace = true,
+            referenceScope,
+        }: { readonly target?: Pick<ApplicationInterface, 'association' | 'opening'> | undefined; readonly read?: InterfaceOutline | undefined; readonly clipboard?: typeof InterfaceElement.Locator.Type; readonly referenceScope?: Instance['referenceScope']; readonly replace?: boolean } = {},
+    ) {
+        const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
+        const current = yield* handle.get(ApplicationInterface.Current);
+        yield* handle.update(TargetState.Current, (state) => {
+            const held = Option.filter(client.watchId(instance), (each) => (target === undefined ? each.referenceScope === referenceScope : Equal.equals(each, target.association)));
+            const live = target === undefined || (Option.isSome(held) && (target.opening === undefined ? state.hasLease('using', instance) : state.isTarget(instance, target.opening)));
+            const outline = Option.filter(
+                Option.orElse(Option.fromUndefinedOr(read), () => current),
+                (each) => each.instance === instance && Option.exists(held, (active) => active.watch === each.watch && active.referenceScope === each.referenceScope && active.connection === each.connection),
+            );
+            const locatorOf = (ref: Ref) => Option.orElse(Option.fromUndefinedOr(clipboard), () => Option.flatMap(outline, (each) => each.locator(ref)));
+            const originOf = (ref: Ref) => Option.map(locatorOf(ref), (locator) => ({ _tag: clipboard === undefined ? ('element' as const) : ('clipboard' as const), locator }));
+            return live && refs.length > 0 ? state.issue(instance, new Set(refs), { watch: Option.map(held, Struct.get('watch')), originOf, replace }) : state;
+        });
+    }, Effect.tx);
+
     // --- [ATTACHMENT]
+
+    get association() {
+        return { connection: this.connection, watch: this.watch, referenceScope: this.watched.referenceScope };
+    }
 
     get isAttached() {
         return Effect.gen({ self: this }, function* () {
             const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
             const { instance } = this.watched;
             const state = yield* handle.get(TargetState.Current);
-            return state.isTarget(instance, this.opening) && Option.contains(client.watchId(instance), this.watch);
+            return state.isTarget(instance, this.opening) && Option.contains(client.watchId(instance), this.association);
         });
     }
 
     get ensureAttached() {
         return Effect.flatMap(this.isAttached, (attached) => (attached ? Effect.void : Effect.fail(AutomationError.of({ _tag: 'ended' }, this.watched.instance))));
+    }
+
+    get events() {
+        const { connection, watch, watched } = this;
+        return Stream.unwrap(
+            AutomationClient.useSync(({ events, isLive }) =>
+                events.pipe(
+                    Stream.filter((received) => received.connection === connection && received.referenceScope === watched.referenceScope && received.event.instance === watched.instance && Option.contains(received.watch, watch)),
+                    Stream.filterEffect((received) => (received.event.change._tag === 'exited' ? Effect.succeed(isLive(received)) : this.isAttached)),
+                    Stream.map(Struct.get('event')),
+                ),
+            ),
+        );
     }
 
     request<A, E, R>(use: (client: AutomationClient['Service']) => Effect.Effect<A, E, R>) {
@@ -54,19 +97,17 @@ class ApplicationInterface extends Data.Class<{
         );
     }
 
-    get events() {
-        const { watch, watched } = this;
-        return Stream.unwrap(AutomationClient.useSync(({ events, isLive }) => events.pipe(Stream.filterMap((received) => (received.event.instance === watched.instance && Option.contains(received.watch, watch) && isLive(received) ? Result.succeed(received.event) : Result.failVoid)))));
-    }
-
     // --- [READS]
 
     modify<A>(change: (current: Option.Option<InterfaceOutline>) => readonly [A, Option.Option<InterfaceOutline>]) {
         return Effect.gen({ self: this }, function* () {
-            const [attached, handle] = yield* Effect.all([this.isAttached, Handle]);
+            const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
+            const state = yield* handle.get(TargetState.Current);
+            const { instance, referenceScope } = this.watched;
             return yield* handle.modify(ApplicationInterface.Current, (current): readonly [Option.Option<A>, Option.Option<InterfaceOutline>] => {
-                const [value, next] = change(Option.filter(current, ({ watch }) => watch === this.watch));
-                return attached ? [Option.some(value), Option.orElse(next, () => current)] : [Option.none(), current];
+                const attached = state.isTarget(instance, this.opening) && Option.contains(client.watchId(instance), this.association);
+                const changed = attached ? change(Option.filter(current, (each) => each.instance === instance && each.watch === this.watch && each.connection === this.connection && each.referenceScope === referenceScope)) : undefined;
+                return changed === undefined ? [Option.none(), current] : [Option.some(changed[0]), Option.orElse(changed[1], () => current)];
             });
         }).pipe(Effect.tx);
     }
@@ -88,7 +129,7 @@ class ApplicationInterface extends Data.Class<{
 
     read(scope: typeof InterfaceTree.Scope.Type = InterfaceTree.Scope.cases.application.make({})) {
         return this.#scan(scope).pipe(
-            Effect.map(({ tree, outline }) => (scope._tag === 'application' ? outline : outline.narrow(tree))),
+            Effect.map(({ accepted, outline }) => (scope._tag === 'application' ? outline : outline.narrow(accepted))),
             Effect.withSpan('ApplicationInterface.read', { attributes: { application: this.application.identifier, scope: scope._tag } }),
         );
     }
@@ -131,11 +172,11 @@ class ApplicationInterface extends Data.Class<{
         });
     }
 
-    learn(build: InterfaceMap['build'], change: (map: InterfaceMap) => InterfaceMap) {
+    learn(change: (map: InterfaceMap) => InterfaceMap) {
         return Effect.gen({ self: this }, function* () {
-            const [client, maps] = yield* Effect.all([AutomationClient, InterfaceMaps]);
-            const { watch, watched } = this;
-            yield* maps.use(watched, ({ update }) => update((stored) => (Option.contains(client.watchId(watched.instance), watch) && Equal.equals(stored.build, build) ? change(stored) : stored)));
+            const maps = yield* InterfaceMaps;
+            const attached = Effect.provideContext(this.isAttached, yield* Effect.context<Handle | AutomationClient>());
+            yield* (yield* attached) ? maps.use(this.watched, ({ update }) => update((stored) => Effect.map(attached, (current) => (current ? change(stored) : stored)))) : Effect.void;
         });
     }
 
@@ -162,18 +203,19 @@ class ApplicationInterface extends Data.Class<{
                 onSome: (described) => InterfaceDescription.compose(accessible, map.rememberOptions(described)[0], (locators) => this.request((client) => client.intern({ instance, locators }))),
             });
             const merged = yield* this.modify((current) => {
-                const next = Option.getOrElse(current, () => InterfaceOutline.make({ instance, watch: this.watch, map })).merge(model, scope, { map, sourcePaths });
-                return [next, Option.some(next)];
+                const next = Option.getOrElse(current, () => InterfaceOutline.make({ instance, ...this.association, map })).merge(model, scope, { map, sourcePaths });
+                return [next, Option.some(next.outline)];
             });
-            const outline = yield* Effect.fromOption(merged, () => AutomationError.of({ _tag: 'ended' }, instance));
-            const accepted = new Set(outline.narrow(model).containers.flatMap(({ ref }) => Option.toArray(HashMap.get(sourcePaths, ref))));
+            const { outline, accepted, acceptedPointer } = yield* Effect.fromOption(merged, () => AutomationError.of({ _tag: 'ended' }, instance));
+            const paths = HashSet.fromIterable(accepted.flatMap(({ ref }) => Option.toArray(HashMap.get(sourcePaths, ref))));
             const learned = Option.filter(
-                Option.map(description, (described) => ({ ...described, containers: described.containers.filter(({ locator }) => accepted.has(locator)) })),
+                Option.map(description, (described) => ({ ...described, containers: described.containers.filter(({ locator }) => HashSet.has(paths, locator)) })),
                 ({ containers }) => Array.isReadonlyArrayNonEmpty(containers),
             );
-            const pointer = isWhole && outline.pointer === model.pointer ? model.pointer : undefined;
-            yield* Option.isSome(learned) || pointer !== undefined ? this.learn(map.build, (stored) => Option.match(learned, { onNone: () => stored, onSome: (described) => stored.rememberOptions(described)[1] }).observePointer(pointer)) : Effect.void;
-            return { tree: model, outline };
+            const pointer = acceptedPointer ? model.pointer : undefined;
+            yield* Option.isSome(learned) || pointer !== undefined ? this.learn((stored) => (Equal.equals(stored.build, map.build) ? Option.match(learned, { onNone: () => stored, onSome: (described) => stored.rememberOptions(described)[1] }).observePointer(pointer) : stored)) : Effect.void;
+            yield* this.ensureAttached;
+            return { accepted, outline };
         });
     }
 
@@ -194,6 +236,18 @@ class ApplicationInterface extends Data.Class<{
             const last = yield* this.current();
             const found = Option.flatMap(last, (outline) => Result.getSuccess(outline.visible(address)));
             return yield* Option.match(found, { onSome: ({ node }) => Effect.succeed(node), onNone: () => (Predicate.isNumber(address) ? this.#resolveRef(address, last) : this.#resolvePath(address)) });
+        });
+    }
+
+    resolveOrRef(address: Ref | string) {
+        const resolution = Effect.map(this.resolve(address), (node): Result.Result<ReturnType<InterfaceOutline['find']>[number], Ref> => Result.succeed(node));
+        return Predicate.isNumber(address) ? Effect.catchIf(resolution, AutomationError.hasReason('absent'), () => Effect.succeed(Result.fail(address))) : resolution;
+    }
+
+    resolveVisible(address: Ref | string) {
+        return Effect.gen({ self: this }, function* () {
+            const found = Option.flatMap(yield* this.current(), (outline) => Result.getSuccess(outline.visible(address)));
+            return Option.isSome(found) ? found.value : yield* Effect.fromResult((yield* this.read()).visible(address));
         });
     }
 
@@ -222,43 +276,15 @@ class ApplicationInterface extends Data.Class<{
         });
     }
 
-    resolveOrRef(address: Ref | string) {
-        const resolution = Effect.map(this.resolve(address), (node): Result.Result<ReturnType<InterfaceOutline['find']>[number], Ref> => Result.succeed(node));
-        return Predicate.isNumber(address) ? Effect.catchIf(resolution, AutomationError.hasReason('absent'), () => Effect.succeed(Result.fail(address))) : resolution;
-    }
-
-    resolveVisible(address: Ref | string) {
-        return Effect.gen({ self: this }, function* () {
-            const found = Option.flatMap(yield* this.current(), (outline) => Result.getSuccess(outline.visible(address)));
-            return Option.isSome(found) ? found.value : yield* Effect.fromResult((yield* this.read()).visible(address));
-        });
-    }
-
     // --- [REFERENCES]
-
-    static readonly issue = Effect.fnUntraced(function* (result: unknown, { owner = Option.none(), clipboard, read, replace = true }: { readonly owner?: Option.Option<Instance['instance']>; readonly clipboard?: typeof InterfaceElement.Locator.Type; readonly read?: InterfaceOutline; readonly replace?: boolean } = {}) {
-        const [client, handle] = yield* Effect.all([AutomationClient, Handle]);
-        const current = yield* handle.get(ApplicationInterface.Current);
-        yield* handle.update(TargetState.Current, (state) =>
-            Array.fromIterable(Map.groupBy(references(result, owner), ([instance]) => instance)).reduce((issued, [instance, shown]) => {
-                const outline = Option.filter(
-                    Option.orElse(Option.fromUndefinedOr(read), () => current),
-                    (each) => each.instance === instance,
-                );
-                const watch = Option.orElse(Option.flatMapNullishOr(outline, Struct.get('watch')), () => client.watchId(instance));
-                const locatorOf = (ref: Ref) => Option.orElse(Option.fromUndefinedOr(clipboard), () => Option.flatMap(outline, (each) => each.locator(ref)));
-                const originOf = (ref: Ref) => Option.map(locatorOf(ref), (locator) => ({ _tag: clipboard === undefined ? ('element' as const) : ('clipboard' as const), locator }));
-                return issued.issue(instance, new Set(shown.map(([, ref]) => ref)), { watch, originOf, replace });
-            }, state),
-        );
-    }, Effect.tx);
 
     reference(ref: Ref): Effect.Effect<Ref | { readonly clipboard: Ref }, Error, AutomationClient | InterfaceMaps | Handle> {
         const refusal = AutomationError.of({ _tag: 'notOpen' }, `reference ${ref}`);
         return Effect.gen({ self: this }, function* () {
             const { instance } = this.watched;
+            yield* this.ensureAttached;
             const issued = (yield* Handle.use((handle) => handle.get(TargetState.Current))).issuedTo(instance, ref);
-            yield* Option.isNone(issued) ? ApplicationInterface.issue({ instance, ref }, { replace: false }) : Effect.void;
+            yield* Option.isNone(issued) ? ApplicationInterface.issue(instance, [ref], { target: this, replace: false }) : Effect.void;
             const isCurrent = Option.match(issued, { onNone: () => true, onSome: ({ watch }) => Option.contains(watch, this.watch) });
             const origin = Option.flatMap(issued, Struct.get('origin'));
             const restore = Effect.gen({ self: this }, function* () {
@@ -273,11 +299,14 @@ class ApplicationInterface extends Data.Class<{
                 return { _tag, ref: yield* Effect.fromOption(HashMap.get(yield* this.intern([locator]), locator), () => refusal), locator };
             });
             const located = yield* isCurrent ? Effect.succeed({ _tag: Option.getOrUndefined(origin)?._tag, ref }) : restore;
-            const isLocated = (outline: InterfaceOutline, locator: string) => !HashMap.has(outline.staleNodes, located.ref) && outline.locate(locator).every((node, index) => index === 0 && node.live && node.element.ref === located.ref);
+            const isLocated = (outline: InterfaceOutline, locator: string) => {
+                const nodes = outline.locate(locator).filter((node) => node.live && !HashMap.has(outline.staleNodes, node.element.ref));
+                return Predicate.isTupleOf(nodes, 1) && nodes[0].live && nodes[0].element.ref === located.ref;
+            };
             yield* 'locator' in located && located._tag === 'element'
                 ? Effect.filterOrFail(
                       this.read(),
-                      (outline) => outline.isOpen(located.ref) && isLocated(outline, located.locator),
+                      (outline) => isLocated(outline, located.locator),
                       () => refusal,
                   )
                 : Effect.void;
@@ -292,7 +321,7 @@ class ApplicationInterface extends Data.Class<{
     address(address: Address, { state }: Pick<Instance, 'state'>): Effect.Effect<{ readonly window: number } | { readonly element: Ref | string }, Error, AutomationClient | InterfaceMaps | Handle> {
         return Effect.gen({ self: this }, function* () {
             const issued = Predicate.isNumber(address) ? (yield* Handle.use((handle) => handle.get(TargetState.Current))).issuedTo(this.watched.instance, address) : Option.none();
-            const isElement = Option.exists(issued, ({ watch, origin }) => Option.isSome(origin) || !Option.contains(watch, this.watch));
+            const isElement = Option.isSome(issued);
             const window = Predicate.isObjectKeyword(address) ? address.id : address;
             const isWindow = Predicate.isNumber(window) && (Predicate.isObjectKeyword(address) || (!isElement && Instance.windows(state).some(({ number }) => number === window)));
             return isWindow ? { window } : { element: Predicate.isNumber(window) ? yield* this.element(window) : window };
@@ -315,10 +344,10 @@ class ApplicationInterface extends Data.Class<{
             const [images, latest] = yield* this.request((client) =>
                 Effect.map(
                     Handle.use((handle) => handle.get(ShownImages.Current)),
-                    (shown) => [shown, client.listed(instance)] as const,
+                    (shown) => [shown, Option.flatMap(client.instances.latest, (rows) => rows.get(instance))] as const,
                 ),
             );
-            return images.screenPointOf({ watch: this.watch, instance, state, latest: Option.getOrUndefined(latest)?.state }, { window, space });
+            return images.screenPointOf({ watch: this.association, instance, state, latest: Option.getOrUndefined(latest)?.state }, { window, space });
         });
     }
 

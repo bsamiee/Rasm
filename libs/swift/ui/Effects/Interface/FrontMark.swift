@@ -48,7 +48,7 @@ internal import simd
         return [outline.drivers, center, picture?.drivers ?? []]
     }
 
-    public var authoredColors: [EffectColor] { [fill, crest, tint] }
+    public var authoredColors: [EffectColor] { [fill, crest, tint] + outline.authoredColors + (picture?.authoredColors ?? []) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let share = Double(progress).unitClamped

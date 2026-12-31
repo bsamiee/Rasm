@@ -233,26 +233,29 @@ typedef struct MEANING("Ranges a seed draws a rig from. Its light counts before 
 
 // --- [DAYS]
 
-static inline float shading_light_daylight_place(const float* places, const uint32_t count, const float at) {
+static inline float shading_light_daylight_place(const float* COUNTED_BY(count) places __attribute__((noescape)), const uint32_t count, const float at) {
     float place = 0.0F;
     for (uint32_t index = 1U; index < count; ++index) {
-        const float share = (at - places[index - 1U]) / (places[index] - places[index - 1U]);
-        place += share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share;
+        const float start = places[index - 1U];
+        const float end = places[index];
+        place += at <= start ? 0.0F : at >= end ? 1.0F : (at - start) / (end - start);
     }
     return place;
 }
 
-static inline packed_float3 shading_light_daylight_color(const packed_float3* colors, const float height, const float depth, const float fall) {
-    const float highest = shading_light_daylight_heights - 2;
-    const float deepest = shading_light_daylight_depths - 2;
-    const uint32_t low = STATIC_CAST(uint32_t, height < highest ? height : highest);
-    const uint32_t thin = STATIC_CAST(uint32_t, depth < deepest ? depth : deepest);
+static inline packed_float3 shading_light_daylight_color(const packed_float3* COUNTED_BY(shading_light_daylight_heights * shading_light_daylight_depths) colors __attribute__((noescape)),
+    const float height, const float depth, const float fall) {
+    const float level = __builtin_fminf(__builtin_fmaxf(height, 0.0F), shading_light_daylight_heights - 1);
+    const float haze = __builtin_fminf(__builtin_fmaxf(depth, 0.0F), shading_light_daylight_depths - 1);
+    const uint32_t low = STATIC_CAST(uint32_t, __builtin_fminf(level, shading_light_daylight_heights - 2));
+    const uint32_t thin = STATIC_CAST(uint32_t, __builtin_fminf(haze, shading_light_daylight_depths - 2));
     packed_float3 sum = {-fall, -fall, -fall};
     for (uint32_t corner = 0U; corner < 4U; ++corner) {
         const uint32_t row = low + corner / 2U;
         const uint32_t column = thin + corner % 2U;
-        const float share = (1.0F - __builtin_fabsf(height - STATIC_CAST(float, row))) * (1.0F - __builtin_fabsf(depth - STATIC_CAST(float, column)));
-        const packed_float3 color = colors[row * shading_light_daylight_depths + column];
+        const float share = (1.0F - __builtin_fabsf(level - STATIC_CAST(float, row))) * (1.0F - __builtin_fabsf(haze - STATIC_CAST(float, column)));
+        const packed_float3 white = {1.0F, 1.0F, 1.0F};
+        const packed_float3 color = share > 0.0F ? colors[row * shading_light_daylight_depths + column] : white;
         sum.x += share * __builtin_logf(color.x);
         sum.y += share * __builtin_logf(color.y);
         sum.z += share * __builtin_logf(color.z);
@@ -264,14 +267,10 @@ static inline packed_float3 shading_light_daylight_color(const packed_float3* co
 MEANING("Light of a clear day by the elevation of its sun, its haze and altitude. Below the horizon the sky falls to dusk, within 0.3 stops of an almanac down to 6 "
         "degrees") static inline shading_light_day
 shading_light_daylight_read(const shading_light_daylight* days, const float elevation, const float haze, const float altitude) {
-    const float* const elevations = &days->elevations[0];
-    const float* const depths = &days->depths[0];
-    const packed_float3* const suns = &days->sun[0];
-    const packed_float3* const skies = &days->sky[0];
-    const float height = shading_light_daylight_place(elevations, shading_light_daylight_heights, elevation);
-    const float depth = shading_light_daylight_place(depths, shading_light_daylight_depths, days->clear + haze - days->thinning * altitude);
+    const float height = shading_light_daylight_place(days->elevations, shading_light_daylight_heights, elevation);
+    const float depth = shading_light_daylight_place(days->depths, shading_light_daylight_depths, days->clear + haze - days->thinning * altitude);
     const float dusk = elevation < 0.0F ? 0.6F * __builtin_powf(-57.29578F * elevation, 1.2F) : 0.0F;
-    const shading_light_day day = {shading_light_daylight_color(suns, height, depth, 0.0F), shading_light_daylight_color(skies, height, depth, dusk)};
+    const shading_light_day day = {shading_light_daylight_color(days->sun, height, depth, 0.0F), shading_light_daylight_color(days->sky, height, depth, dusk)};
     return day;
 }
 

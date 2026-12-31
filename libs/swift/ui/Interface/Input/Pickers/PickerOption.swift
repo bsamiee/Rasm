@@ -51,14 +51,14 @@ public struct PickerOptionLabel: View {
             Text(verbatim: title).helpWhenTruncated(Text(verbatim: title))
             subtitle.map { Text(verbatim: $0).helpWhenTruncated(Text(verbatim: $0)).font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .secondary : .disabled)) }
         }
-        if let icon {
+        switch icon {
+        case let icon?:
             Label {
                 text
             } icon: {
                 Glyph(icon)
             }
-        } else {
-            text
+        case nil: text
         }
     }
 }
@@ -75,13 +75,14 @@ public struct PickerOptionLabel: View {
     var allowsSeveral: Bool { limit != nil }
     var ids: Set<ID> { binding.wrappedValue }
 
-    func canSelect(_ id: ID) -> Bool {
+    var canSelect: (ID) -> Bool {
         let selected = ids
-        return limit.map { selected.count < $0 || selected.contains(id) } ?? true
+        let hasRoom = limit.map { selected.count < $0 } ?? true
+        return { hasRoom || selected.contains($0) }
     }
 
-    func toggle(_ id: ID?) { select(id.map(toggling) ?? ids) }
-    func choose(_ id: ID?) { select(id.map { allowsSeveral ? toggling($0) : [$0] } ?? ids) }
+    func toggle(_ id: ID?) { id.map { select(toggling($0)) } }
+    func choose(_ id: ID?) { id.map { select(allowsSeveral ? toggling($0) : [$0]) } }
     func select(_ ids: Set<ID>) { binding.commit(ids) }
 
     func bulk(over options: @autoclosure () -> [ID]) -> (selects: Bool, ids: Set<ID>)? {
@@ -99,7 +100,7 @@ public struct PickerOptionLabel: View {
     private func toggling(_ id: ID) -> Set<ID> {
         let selected = ids
         return switch limit {
-        case _ where selected.contains(id): selected.subtracting([id])
+        case _ where !isRequired && selected.contains(id): selected.subtracting([id])
         case nil: [id]
         case let maximum? where selected.count < maximum: selected.union([id])
         case .some: selected

@@ -11,7 +11,7 @@ extension NumericFormatStyle {
         let (style, plain) = (self.locale(locale), FloatingPointFormatStyle<Double>(locale: locale))
         let one = style.format(1).firstMatch(of: plain)?.output ?? 1
         let result = Calculation.result(of: text) { rest in
-            let bytes = rest.utf8.prefix(Calculation.longestNumber)
+            let bytes = rest.utf8.prefix(-Double.leastNonzeroMagnitude.exponent)
             let nested = bytes.dropFirst().firstIndex(of: UInt8(ascii: "(")) ?? bytes.endIndex
             let start = String(decoding: bytes[..<nested], as: UTF8.self)
             let digits = start.contains(where: \.isNumber) ? start : ""
@@ -39,8 +39,6 @@ private struct Calculation {
 
         var result: Double { total + term }
     }
-
-    static let longestNumber = 400
 
     private var groups = [Group()]
     private var expectsValue = true

@@ -34,6 +34,13 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct AdjustmentMetrics: Hashable, Sendable {
+    enum Activation: Equatable {
+        case reset
+        case edit
+        case place
+        case step(at: TimeInterval)
+    }
+
     public var distance: CGFloat? = nil
     public var coarseFactor: Double = 10
     public var fineFactor: Double = 0.1
@@ -68,7 +75,15 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
 
     package func bypassesAttraction(for modifiers: EventModifiers) -> Bool { matches(bypass, in: modifiers) && (bypass != fine || !matches(coarse, in: modifiers)) }
 
-    func resets(for modifiers: EventModifiers) -> Bool { matches(reset, in: modifiers) }
+    func activation(for press: Contact, isRepeat: Bool, canEdit: Bool, canReset: Bool, doubleClickInterval: TimeInterval) -> Activation? {
+        switch press.clickCount {
+        case _ where canReset && matches(reset, in: press.modifiers): press.clickCount == 1 ? .reset : nil
+        case _ where !canEdit: .place
+        case 2 where isRepeat: .edit
+        case 1 where press.modifiers.isDisjoint(with: [.command, .control]): .step(at: press.timestamp + doubleClickInterval)
+        default: nil
+        }
+    }
 
     private func matches(_ required: EventModifiers, in modifiers: EventModifiers) -> Bool { !required.isEmpty && modifiers.isSuperset(of: required) }
 }
@@ -162,15 +177,19 @@ struct AdjustmentTrack: Equatable {
 
     func hold(at point: CGPoint, values: SIMD2<Double>) -> Hold {
         let moving = parts.indices.filter { parts[$0].admitted.canMove }
-        let thumb = isRange ? thumb(near: point, values: values) : nil
         let (held, isRelative): ([Int], Bool) =
             switch pointer {
             case .steps: (moving, true)
-            case .position where isRange: (moving.filter { $0 == rangePart(at: point, values: values, thumb: thumb) }, thumb != nil)
+            case .position where isRange: rangeHold(at: point, values: values, moving: moving)
             case .position: (moving, parts.indices.allSatisfy { separation(from: point, toThumb: $0, values: values) <= thumbRadius })
             }
-        let cursor = held.reduce(values) { cursor, part in cursor.replacing(part, with: isRelative ? cursor[part] : parts[part].scale.value(at: track(of: part).fraction(at: point[parts[part].axis])))
-        }
+        let cursor =
+            isRelative
+            ? values
+            : held.reduce(values) { cursor, part in
+                let fraction = track(of: part).fraction(at: point[parts[part].axis])
+                return cursor.replacing(part, with: parts[part].scale.value(at: fraction))
+            }
         return Hold(parts: held, cursor: cursor, isRelative: isRelative)
     }
 
@@ -178,14 +197,17 @@ struct AdjustmentTrack: Equatable {
         abs(track(of: part).position(at: parts[part].scale.fraction(of: values[part])) - point[parts[part].axis])
     }
 
-    private func rangePart(at point: CGPoint, values: SIMD2<Double>, thumb: Int?) -> Int? {
+    private func rangeHold(at point: CGPoint, values: SIMD2<Double>, moving: [Int]) -> ([Int], Bool) {
+        let thumb = thumb(near: point, values: values)
         let (first, last) = (parts[0].scale.fraction(of: values.x), parts[1].scale.fraction(of: values.y))
         let fraction = track(of: 0).fraction(at: point[parts[0].axis])
-        return switch thumb {
-        case .some where first == last: nil
-        case let part?: part
-        case nil: fraction - first <= last - fraction && fraction < last ? 0 : 1
-        }
+        let selected: Int? =
+            switch thumb {
+            case .some where first == last: nil
+            case let part?: part
+            case nil: fraction - first <= last - fraction && fraction < last ? 0 : 1
+            }
+        return (moving.filter { $0 == selected }, thumb != nil)
     }
 
     // --- [MOVING]
@@ -196,13 +218,13 @@ struct AdjustmentTrack: Equatable {
         let ahead = isUndecided ? travel(of: 0, by: delta, factor: factor) : 0
         let thumb = ahead < 0 ? 0 : 1
         let isFree = ahead != 0 && parts[thumb].admitted.neighbor(of: values[thumb], by: ahead < 0 ? -1 : 1) != nil
-        let held = Hold(
-            parts: isUndecided ? parts.indices.filter { isFree && $0 == thumb } : hold.parts, cursor: hold.factor ?? factor == factor ? hold.cursor : values, isRelative: hold.isRelative,
-            factor: factor)
-        return held.parts.reduce((hold: Hold(parts: held.parts, cursor: held.cursor, factor: factor), values: values)) { moved, part -> (hold: Hold, values: SIMD2<Double>) in
-            let next = push(part, of: held, by: travel(of: part, by: delta, factor: factor), bypass: bypass, value: values[part])
-            return (Hold(parts: held.parts, cursor: moved.hold.cursor.replacing(part, with: next.cursor), factor: factor), moved.values.replacing(part, with: next.value))
+        let held = Hold(parts: isFree ? [thumb] : hold.parts, cursor: hold.factor ?? factor == factor ? hold.cursor : values, isRelative: hold.isRelative, factor: factor)
+        let moved = held.parts.reduce((cursor: held.cursor, values: values)) { moved, part in
+            let movement = isUndecided ? ahead : travel(of: part, by: delta, factor: factor)
+            let next = push(part, of: held, by: movement, bypass: bypass, value: values[part])
+            return (cursor: moved.cursor.replacing(part, with: next.cursor), values: moved.values.replacing(part, with: next.value))
         }
+        return (Hold(parts: held.parts, cursor: moved.cursor, factor: factor), moved.values)
     }
 
     func runsAlong(_ delta: CGSize) -> Bool {

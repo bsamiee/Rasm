@@ -1,4 +1,5 @@
 public import ChartsLayout
+public import Color
 internal import Containers
 internal import Encoding
 internal import MemberwiseInit
@@ -43,13 +44,20 @@ extension ColorScale {
 
     var authoredColors: [EffectColor] { stops.map(\.color) + [missing.color, missing.ink] + [ink].compactMap(\.self) }
 
-    var isDrawable: Bool {
-        let shares = stops.map(\.share)
-        return shares.allSatisfy(\.isFinite) && zip(shares, shares.dropFirst()).allSatisfy { former, latter in former <= latter } && scale.isProjectable && opacity.isFinite
+    var isDrawable: Bool { failure == nil }
+
+    private var failure: RenderingError.Refusal? {
+        let misplaced = stops.indices.first { row in !stops[row].share.isFinite || row > 0 && stops[row - 1].share > stops[row].share }
+        return switch misplaced {
+        case let row?: .init(.invalid, at: "stops[\(row)].share", row: row, stating: "Color stops need finite shares in ascending order")
+        case nil where !scale.isProjectable: .init(.invalid, at: "scale", stating: "The scale must project its endpoints to finite coordinates")
+        case nil where !opacity.isFinite: .init(.invalid, at: "opacity", stating: "A color scale needs finite opacity")
+        case nil: .count(ranks, within: (scale.transfer == .ranked ? 2 : 0)...Int(chart_most_ranks), at: "ranks")
+        }
     }
 
     public func contoured(
-        every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5,
+        every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .theme(.primary), banding: Float = 0.5,
         light: SIMD2<Float> = .zero, gap: Float = 0, minimum: Float = 0.25
     ) -> Self {
         var contoured = self
@@ -59,33 +67,32 @@ extension ColorScale {
     }
 
     public func pass(
-        _ values: any MTLTexture, in channel: field_lane = .x, covering coverage: field_lane = .w, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil,
-        around labels: (any MTLTexture)? = nil, into target: any MTLTexture, resolving context: EffectContext = .idle
+        _ values: any MTLTexture, in channel: field_lane = .x, covering coverage: field_lane = .w, covered: (any MTLTexture)? = nil, weight: field_lane? = nil,
+        lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil, into target: any MTLTexture, resolving context: EffectContext = .idle
     ) throws(RenderingError) -> Pass {
         let stretched = unsafe chart_scaled(scale, columns: UInt32(values.width), rows: UInt32(values.height), width: Float(target.width), height: Float(target.height))
-        return try unsafe pass(values, in: channel, covering: coverage, lit: light, around: labels, into: target, laid: stretched, resolving: context)
+        return try unsafe pass(values, in: channel, covering: coverage, covered: covered, weight: weight, lit: light, around: labels, into: target, laid: stretched, resolving: context)
     }
 
     @unsafe func pass(
-        _ values: any MTLTexture, in channel: field_lane, covering coverage: field_lane, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil,
-        tinted tints: (any MTLTexture)? = nil, into target: any MTLTexture, laid laying: chart_scaled, resolving context: EffectContext
+        _ values: any MTLTexture, in channel: field_lane, covering coverage: field_lane, covered: (any MTLTexture)? = nil, weight: field_lane? = nil,
+        lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil, tinted tints: (any MTLTexture)? = nil, into target: any MTLTexture,
+        laid laying: chart_scaled, resolving context: EffectContext
     ) throws(RenderingError) -> Pass {
-        try RenderingError.require(isDrawable, .parameters)
-        let knots = stops.isEmpty ? [field_knot(at: 0, value: SIMD4<Float>.zero)] : knots(in: context)
+        try RenderingError.require(none: failure)
+        let knots = knots(in: context)
         var record = unsafe laying
         unsafe (record.scale, record.colors, record.lines) = (scale, field_response(of: knots, blend: blend), isolines(in: context) ?? laying.lines)
         unsafe (record.missing, record.hatch, record.hatch_ink) = (missing.color.sRGB(in: context), missing.hatch, missing.ink.sRGB(in: context))
         unsafe (record.value, record.coverage, record.smoothing) = (channel, coverage, smoothing)
+        unsafe (record.weight, record.weighted) = (weight ?? laying.weight, weight == nil ? 0 : 1)
         unsafe record.tones = light?.levels ?? laying.tones
         let width = UInt32(values.width)
         nonisolated(unsafe) let scaled = unsafe record.held
-        let reading: [chart_scaled_role: (any MTLTexture)?] = [.values: values, .labels: labels, .tones: light?.picture, .tints: tints]
+        let reading: [chart_scaled_role: (any MTLTexture)?] = [.values: values, .covered: covered, .labels: labels, .tones: light?.picture, .tints: tints]
         return .plan(
-            Pass.Plan(reading: .pictures(reading), writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary) { [ranks] request, storage, size, refusal in
-                knots.withUnsafeBufferPointer { knots in
-                    let drawing = unsafe chart_scaled_drawing(scaled: scaled, ranks: UInt32(clamping: ranks), width: width, knots: knots.baseAddress, knot_count: knots.count)
-                    return withUnsafePointer(to: drawing) { drawing in unsafe chart_scaled_plan(drawing, request, storage, size, refusal) }
-                }
+            unsafe Pass.Plan(chart_scaled_plan, reading: .pictures(reading), writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary) { [ranks] arena in
+                unsafe chart_scaled_drawing(scaled: scaled, ranks: UInt32(ranks), width: width, knots: arena.buffer(knots), knot_count: knots.count)
             })
     }
 
@@ -94,22 +101,24 @@ extension ColorScale {
         return { value in
             let share = source.map { source in shading_value_scale_share_from(scale, source, value) } ?? scale.share(of: value)
             let banded = scale.interval > 0 && scale.banding > 0 ? share + scale.banding * (shading_value_scale_band(scale, axis, share).share - share) : share
-            let answered = knots.withUnsafeBufferPointer { knots in
-                let rows = unsafe field_knot_rows(first: knots.baseAddress, count: UInt32(knots.count), offset: 0)
-                return unsafe field_response_at(field_response(knots: rows, blend: blend, measure: .value), SIMD4(repeating: banded))
-            }
-            return value.isFinite && banded.isFinite && !knots.isEmpty ? answered : nil
+            return value.isFinite && banded.isFinite
+                ? knots.withUnsafeBufferPointer { knots in
+                    let rows = unsafe field_knot_rows(first: knots.baseAddress, count: UInt32(knots.count), offset: 0)
+                    return unsafe field_response_at(field_response(knots: rows, blend: blend, measure: .value), SIMD4(repeating: banded))
+                } : nil
         }
     }
 
-    func knots(in context: EffectContext) -> [field_knot] { stops.map { stop in field_knot(at: stop.share, value: stop.color.sRGB(in: context).faded(by: opacity)) } }
+    func knots(in context: EffectContext) -> [field_knot] {
+        stops.isEmpty ? [field_knot(at: 0, value: SIMD4<Float>.zero)] : stops.map { stop in field_knot(at: stop.share, value: stop.color.sRGB(in: context).faded(by: opacity)) }
+    }
     func isolines(in context: EffectContext) -> chart_isolines? { lines.map { lines in lines.with { drawn in drawn.ink = ink?.sRGB(in: context) ?? lines.ink } } }
 }
 
 extension ColorScale: Ranged {
     public func refusals(in _: Void) -> [RenderingError.Refusal] {
         let parts: [[RenderingError.Refusal]] = unsafe [scale.refusals, lines.refusals, missing.hatch.refusals, chart_scaled.refusals(of: smoothing, at: \.smoothing)]
-        return Array(parts.joined())
+        return Array(parts.joined()) + [failure].compactMap(\.self)
     }
 }
 

@@ -39,6 +39,8 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     public var interceptKeyChordsWhileTriggered = true
     public var escapeCancelsTrigger = true
     public var trackPointerMovement = true
+    @Seconds public var minimumHold = Duration.milliseconds(5)
+    public var disablePenaltyFraction = 0.4
     @Seconds public var holdLimit = Duration.seconds(1)
     @Seconds public var holdWindow = Duration.seconds(10)
     @Seconds public var recoveryDelay = Duration.seconds(5)
@@ -48,6 +50,7 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     public var drag: DragMonitorPolicy? = .default
     public var clickThrough: Set<MouseButton> = []
     public var scrollToRaise = false
+    public var wheelRouting = WheelRoutingPolicy()
 
     public var tapLocation: CGEventTapLocation {
         get { CGEventTapLocation(rawValue: location) ?? .cgSessionEventTap }
@@ -58,7 +61,9 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
         doubleTapInterval = max(.zero, doubleTapInterval)
         triggerDelay = max(.zero, triggerDelay)
         triggerKeyTimeout = triggerKeyTimeout.map { time in max(.zero, time) }
-        dragThreshold = max(0, dragThreshold)
+        dragThreshold = dragThreshold.clamped(fallback: Self.default.dragThreshold)
+        minimumHold = max(.zero, minimumHold)
+        disablePenaltyFraction = disablePenaltyFraction.clamped(to: 0...1, fallback: Self.default.disablePenaltyFraction)
         holdLimit = max(.milliseconds(10), holdLimit)
         holdWindow = max(holdLimit, holdWindow)
         recoveryDelay = max(.milliseconds(250), recoveryDelay)
@@ -220,13 +225,15 @@ final class EventTapRouter: Sendable {
         var revision: UInt64 = 0
         var pointer: InstalledTap?
         var coordinator: MultitouchRecognizer?
-        var followsPointer = false
+        var readsPointer = false
+        var followsPointer: Bool { readsPointer || machine.tracksPointer }
         var unmet: Set<TapCondition> = []
-        var timer: (deadline: Duration, task: Task<Void, Never>)?
+        var timer: (source: UUID, deadline: Duration, task: Task<Void, Never>)?
         var raising: [UUID: Task<Void, Never>] = [:]
         var outputs = SerialQueue<@Sendable () -> Void>()
 
         var tap: InstalledTap? { machine.replay.origin }
+        var admitsKeys: Bool { tap != nil && machine.admitsKeys }
         var isBlocked: Bool { machine.isCovered || unmet.contains(.onConsole) }
 
         mutating func replace(_ tap: InstalledTap?, pointer: InstalledTap?, id: UUID = UUID(), policy: EventTapPolicy? = nil, modifiers: NSEvent.ModifierFlags = []) -> [InputEvent] {
@@ -234,7 +241,6 @@ final class EventTapRouter: Sendable {
             let events = machine.replace(id: id, policy: policy ?? desired, origin: tap, preservingCaptures: self.tap != nil && tap != nil, modifiers: modifiers)
             (self.pointer, revision) = (pointer, revision &+ 1)
             outputs.append { former.forEach { tap in tap.client.setEnabled(false) } }
-            synchronize()
             return events
         }
 
@@ -242,29 +248,9 @@ final class EventTapRouter: Sendable {
             let taps = [(tap, !machine.isCutOff), (pointer, followsPointer)]
             outputs.append { taps.filter { tap, enabled in tap.map { $0.client.isEnabled() != enabled } == true }.forEach { tap, enabled in tap?.client.setEnabled(enabled) } }
         }
-    }
 
-    private enum Delivery {
-        case native(CGEventType, CGEvent, source: UUID)
-        case wake(source: UUID, flags: CGEventFlags)
-
-        var data: Data? {
-            switch self {
-            case .native(_, let event, _): event.data.map { data in data as Data }
-            case .wake: nil
-            }
-        }
-
-        func sample(in machine: TapRouterState, at entered: Duration) -> TapEventSample? {
-            switch self {
-            case .native(let kind, let event, let source) where source == machine.id:
-                kind.isDisableNotice
-                    ? TapEventSample(kind: kind, location: machine.pointer, timestamp: entered)
-                    : event.getIntegerValueField(.eventSourceUserData) == EventTapClient.replayMarker ? nil : TapEventSample(kind, event, deliveredAt: entered)
-            case .wake(let source, let flags) where source == machine.id && machine.deadline.map { $0 <= entered } == true:
-                TapEventSample(kind: machine.context.secureInputActive ? .flagsChanged : .null, location: machine.pointer, flags: flags, timestamp: entered)
-            case .native, .wake: nil
-            }
+        mutating func step(_ sample: TapEventSample, at now: Duration, acceptsHeldKeys: Bool, copying: () -> Data? = { nil }) -> (events: [InputEvent], routing: TapRouting) {
+            machine.step(sample, at: now, acceptsHeldKeys: acceptsHeldKeys, claim: { [coordinator] sender in coordinator?.claim(of: sender) }, copying: copying)
         }
     }
 
@@ -292,9 +278,9 @@ final class EventTapRouter: Sendable {
     var desktop: TapContext.Desktop { state.withLock(\.machine.context.desktop) }
     var isRunning: Bool { state.withLock { current in current.tap != nil } }
     var isAdmitted: Bool { state.withLock(\.unmet.isEmpty) }
-    var admitsHeldInput: Bool { acceptsHeldKeys() && state.withLock { current in current.tap != nil && current.machine.admitsKeys } }
+    var admitsHeldInput: Bool { acceptsHeldKeys() && state.withLock(\.admitsKeys) }
 
-    func capturedKey(_ code: CGKeyCode) -> Bool { state.withLock { current in current.tap != nil && current.machine.admitsKeys && current.machine.capturedKey(code) } }
+    func capturedKey(_ code: CGKeyCode) -> Bool { state.withLock { current in current.admitsKeys && current.machine.capturedKey(code) } }
 
     // --- [LIFECYCLE]
 
@@ -318,7 +304,7 @@ final class EventTapRouter: Sendable {
         let id = UUID()
         let pointer = try policy.trackPointerMovement ? InstalledTap(pointerTap(at: policy.tapLocation, source: id)) : nil
         let filter = try InstalledTap(
-            client.start(policy.tapLocation, policy.eventMask(keeping: buttons), .defaultTap) { [weak self] kind, event in self?.route(.native(kind, event, source: id)) == .swallow })
+            client.start(policy.tapLocation, policy.eventMask(keeping: buttons), .defaultTap) { [weak self] kind, event in self?.route(kind, event, source: id) == .swallow })
         let modifiers = client.initialModifiers()
         let claimed = mutate { current -> (Set<MouseButton>?, [InputEvent]) in
             let isCurrent = current.revision == revision && current.unmet.isEmpty
@@ -339,14 +325,20 @@ final class EventTapRouter: Sendable {
     }
 
     private func observePointer(_ kind: CGEventType, _ event: CGEvent, source: UUID) {
-        let isReplay = event.getIntegerValueField(.eventSourceUserData) == EventTapClient.replayMarker
+        let isReplay = kind == .mouseMoved && event.getIntegerValueField(.eventSourceUserData) == EventTapClient.replayMarker
         let move = kind == .mouseMoved && !isReplay ? InputEvent.pointerMoved(location: event.location, timestamp: event.uptime(readAt: client.uptime())) : nil
-        let (deliver, disabled) = state.withLock { current in
-            let isFollowing = current.machine.id == source && current.followsPointer && current.unmet.isEmpty
-            return (isFollowing ? pointerMoves.enqueue([move].compactMap(\.self)) : nil, isFollowing && kind.isDisableNotice ? current.pointer : nil)
+        let deliver = state.withLock { current -> (@Sendable () -> Void)? in
+            let follows = current.machine.id == source && current.followsPointer && current.unmet.isEmpty
+            switch move {
+            case .pointerMoved(let location, _) where follows && current.machine.tracksPointer: return broadcast.enqueue(current.machine.movePointer(to: location, holding: event.flags.modifiers))
+            case let move? where follows: return pointerMoves.enqueue([move])
+            case nil where follows && kind.isDisableNotice:
+                let pointer = current.pointer
+                return { pointer?.client.setEnabled(true) }
+            default: return nil
+            }
         }
         deliver?()
-        disabled?.client.setEnabled(true)
     }
 
     func setCondition(_ condition: TapCondition, isMet: Bool) {
@@ -358,7 +350,12 @@ final class EventTapRouter: Sendable {
         }
     }
 
-    func stop() { mutate { current in ((), current.tap == nil && current.timer == nil ? [] : current.replace(nil, pointer: nil)) } }
+    func stop() {
+        mutate { current in
+            current.revision &+= 1
+            return ((), current.tap == nil && current.timer == nil ? [] : current.replace(nil, pointer: nil))
+        }
+    }
 
     // --- [CONTEXT]
 
@@ -371,10 +368,29 @@ final class EventTapRouter: Sendable {
 
     func update(_ edit: @Sendable (inout TapContext) -> Void) { mutate(updatingGestures: true) { current in ((), current.machine.adopt(current.machine.context.with(edit))) } }
 
+    func project(_ state: DesktopState, shortcuts: OrderedDictionary<SystemShortcut, SystemWindowCommand>) {
+        let (prior, keys) = self.state.withLock { current in (current.machine.context.desktop, current.machine.context.switcherShortcuts) }
+        let desktop = TapContext.Desktop(state, reusing: prior)
+        switch (desktop, shortcuts) {
+        case (prior, keys): ()
+        default: update { context in (context.desktop, context.switcherShortcuts) = (desktop, shortcuts) }
+        }
+    }
+
+    func resolveRadial(_ input: RadialInput?, in state: DesktopState) {
+        switch input {
+        case let input? where state.interactionMode[case: \.radial]?.invocation != input.invocation:
+            mutate { current in
+                current.machine.dismiss(input.invocation)
+                return ((), [])
+            }
+        default: ()
+        }
+    }
+
     func followPointer(_ follows: Bool) {
         mutate { current in
-            current.followsPointer = follows
-            current.synchronize()
+            current.readsPointer = follows
             return ((), [])
         }
     }
@@ -399,21 +415,34 @@ final class EventTapRouter: Sendable {
 
     func cancelSwitcher() { mutate { current in ((), current.machine.cancelSwitcher()) } }
 
-    @discardableResult private func route(_ delivery: Delivery) -> TapRouting {
+    private func route(_ kind: CGEventType, _ event: CGEvent, source: UUID) -> TapRouting {
         let entered = client.uptime()
         let accepts = acceptsHeldKeys()
         return mutate { current in
-            current.timer = delivery.data == nil ? nil : current.timer
-            let step =
-                current.tap == nil
-                ? nil
-                : delivery.sample(in: current.machine, at: entered).map { sample in
-                    current.machine.step(sample, at: client.uptime(), acceptsHeldKeys: accepts, claim: { [coordinator = current.coordinator] sender in coordinator?.claim(of: sender) }) {
-                        delivery.data
-                    }
-                }
-            let cut = step == nil ? [] : current.machine.recordHold(client.uptime() - entered, at: entered)
-            return (step?.routing ?? .passThrough, (step?.events ?? []) + cut)
+            let sample: TapEventSample
+            switch kind {
+            case _ where current.tap == nil || current.machine.id != source: return (.passThrough, [])
+            case _ where kind.isDisableNotice: sample = TapEventSample(kind: kind, location: current.machine.pointer, timestamp: entered)
+            case _ where event.getIntegerValueField(.eventSourceUserData) == EventTapClient.replayMarker: return (.passThrough, [])
+            default: sample = TapEventSample(kind, event, deliveredAt: entered)
+            }
+            let step = current.step(sample, at: client.uptime(), acceptsHeldKeys: accepts) { event.data.map { data in data as Data } }
+            return (step.routing, step.events + current.machine.recordHold(client.uptime() - entered, at: entered))
+        }
+    }
+
+    private func wake(source: UUID, deadline: Duration, flags: CGEventFlags) {
+        let entered = client.uptime()
+        let accepts = acceptsHeldKeys()
+        mutate { current in
+            switch current.timer {
+            case let timer? where timer.source == source && timer.deadline == deadline:
+                current.timer = nil
+                let due = current.tap != nil && source == current.machine.id && current.machine.deadline == deadline && deadline <= entered
+                let sample = TapEventSample(kind: current.machine.context.secureInputActive ? .flagsChanged : .null, location: current.machine.pointer, flags: flags, timestamp: entered)
+                return ((), due ? current.step(sample, at: client.uptime(), acceptsHeldKeys: accepts).events : [])
+            default: return ((), [])
+            }
         }
     }
 
@@ -442,7 +471,12 @@ final class EventTapRouter: Sendable {
     @discardableResult private func mutate<Value: Sendable>(updatingGestures: Bool = false, _ change: (inout State) -> (Value, [InputEvent])) -> Value {
         let value = state.withLock { current -> Value in
             let opening = (isBlocked: current.isBlocked, isCutOff: current.machine.isCutOff)
+            let (source, followed) = (current.machine.id, current.followsPointer)
             let (value, events) = change(&current)
+            switch (current.machine.id, current.followsPointer) {
+            case (source, followed): ()
+            default: current.synchronize()
+            }
             settle(&current, since: opening, emitting: events, updatingGestures: updatingGestures)
             return value
         }
@@ -454,14 +488,14 @@ final class EventTapRouter: Sendable {
         let recovery: (enables: Bool, events: [InputEvent]) = current.tap == nil ? (false, []) : current.machine.takeRecovery(at: client.uptime())
         let enabled: Bool? = current.machine.isCutOff && !opening.isCutOff ? false : recovery.enables ? true : nil
         let (tap, coordinator, projection, isBlocked) = (enabled == nil ? nil : current.tap, current.coordinator, current.machine.context.desktop.projection, current.isBlocked)
-        let gestures = updatingGestures || isBlocked != opening.isBlocked ? coordinator : nil
+        let gestures = updatingGestures || isBlocked != opening.isBlocked ? coordinator?.update(projection, isBlocked: isBlocked, at: client.uptime()) : nil
         let packets = current.machine.replay.takeReady()
         let missing = exchange(&current.machine.replay.missingCopies, with: 0)
         let withdrawn = withdrawRaises(&current)
         let (retired, replay, deliver) = (reschedule(&current), replaying(packets, missing: missing), broadcast.enqueue(events + recovery.events))
         current.outputs.append {
             tap?.client.setEnabled(enabled == true)
-            gestures?.update(projection, isBlocked: isBlocked)
+            gestures?()
             withdrawn.forEach { task in task.cancel() }
             replay?()
             retired?.cancel()
@@ -470,15 +504,15 @@ final class EventTapRouter: Sendable {
     }
 
     private func withdrawRaises(_ current: inout State) -> [Task<Void, Never>] {
-        let withdrawn = current.raising.filter { id, _ in !current.machine.replay.isRaising(id) }
-        current.raising = current.raising.filter { id, _ in withdrawn[id] == nil }
-        exchange(&current.machine.replay.raises, with: []).forEach { request in current.raising[request.id] = confirm(request) }
-        return Array(withdrawn.values)
+        let withdrawn = current.raising.keys.filter { id in !current.machine.replay.isRaising(id) }.compactMap { id in current.raising.removeValue(forKey: id) }
+        exchange(&current.machine.replay.raises, with: []).filter { request in current.machine.replay.isRaising(request.id) }.forEach { request in current.raising[request.id] = confirm(request) }
+        return withdrawn
     }
 
     private func replaying(_ packets: [TapReplay.Packet], missing: Int) -> (@Sendable () -> Void)? {
-        let replay: @Sendable () -> Void = { [logger] in
+        let replay: @Sendable () -> Void = { [weak self, logger] in
             let refused: Int = packets.count { packet in packet.origin?.client.replay(packet.data) != true }
+            self?.state.withLock { current in packets.forEach { packet in current.machine.replay.completed(packet.sequence) } }
             let lost: Int = missing + refused
             let level: OSLogType = lost == 0 ? .debug : .error
             logger.log(level: level, "Replayed \(packets.count - refused) saved events and lost \(lost)")
@@ -488,14 +522,17 @@ final class EventTapRouter: Sendable {
 
     private func reschedule(_ current: inout State) -> Task<Void, Never>? {
         let deadline = current.tap == nil ? nil : current.machine.deadline
-        let isCurrent = current.timer?.deadline == deadline
+        let isCurrent = current.timer?.deadline == deadline && (deadline == nil || current.timer?.source == current.machine.id)
         let next = (isCurrent ? nil : deadline).map { deadline in
             let (source, due) = (current.machine.id, clock.now.advanced(by: max(.zero, deadline - client.uptime())))
+            let readsFlags = current.machine.context.secureInputActive
             return (
-                deadline,
+                source, deadline,
                 Task { [weak self, clock, client] in
-                    do { try await clock.sleep(until: due) } catch { return }
-                    self?.route(.wake(source: source, flags: client.heldFlags()))
+                    do {
+                        try await clock.sleep(until: due)
+                        self?.wake(source: source, deadline: deadline, flags: readsFlags ? client.heldFlags() : [])
+                    } catch {}
                 }
             )
         }

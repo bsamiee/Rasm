@@ -20,10 +20,9 @@ internal import ShadingLayout
     public var level: Float = 0
     public var steps: UInt32 = 32
 
-    public var drivers: EffectDriver {
-        let laid = [normals, openness, sunlight].compactMap(\.self).drivers
-        return [.clock, laid, amount.drivers, scene.drivers, storm.drivers]
-    }
+    private var inputs: [FieldPicture] { [normals, openness, sunlight].compactMap(\.self) }
+    public var drivers: EffectDriver { [.clock, inputs.drivers, amount.drivers, scene.drivers, storm.drivers] }
+    public var authoredColors: [EffectColor] { inputs.authoredColors + amount.authoredColors + scene.authoredColors + storm.authoredColors }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let read = scene.reads(in: frame)

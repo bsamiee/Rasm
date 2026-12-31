@@ -44,7 +44,10 @@ private struct Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendabl
 
         mutating func next(isolation actor: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? {
             var current = arrivals ?? EndingIterator(base: Task.isCancelled ? nil : sequence.arrivals(filling: backlog))
-            defer { arrivals = current }
+            defer {
+                (Task.isCancelled ? backlog : nil)?.cancel()
+                arrivals = current
+            }
             return try await backlog.next(after: &current, isolation: actor)?.element
         }
     }
@@ -58,7 +61,7 @@ private struct Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendabl
     private func arrivals(filling backlog: Backlog<Key, Base.Element>) -> ThrowingStream<Void, Base.Failure>.AsyncIterator {
         let arrivals = ThrowingStream<Void, Base.Failure>(bufferingPolicy: .bufferingNewest(1)) { [source, key] arrival async throws(Base.Failure) in
             var elements = source.makeAsyncIterator()
-            while !Task.isCancelled, let element = try await elements.next(isolation: nil) {
+            while !Task.isCancelled, let element = try await elements.next(isolation: nil), !Task.isCancelled {
                 let space = backlog.append(element, for: key(element))
                 arrival.yield(())
                 _ = await space?.outcome()
@@ -91,7 +94,7 @@ extension AsyncSequence where Self: Sendable, Element == Void, Failure == Never 
         _ read: @escaping @Sendable () async -> Value?, removingDuplicates isRepeated: @escaping @Sendable (Value, Value) -> Bool
     ) -> some AsyncSequence<Value, Never> & Sendable {
         chain([()].async, self).compactMap { _ in
-            let value = await read()
+            let value = Task.isCancelled ? nil : await read()
             return Task.isCancelled ? nil : value
         }.removeDuplicates(by: isRepeated)
     }

@@ -16,13 +16,13 @@ struct Capacity: Sendable {
         let rows: Data
         let source: UInt32
         let size: CGSize
-        let pixelLength: CGFloat
+        let pixelSize: CGSize
         let samples: Int
         let isRound: Bool
 
         init(_ edge: LayerEdge, in frame: EffectFrame, isRound: Bool = false) {
             (rows, source, size) = (edge.rows().bytes, edge.source.rawValue, frame.bounds.size)
-            (pixelLength, samples, self.isRound) = (frame.pixelSize.width, frame.budget.silhouetteSamples, isRound)
+            (pixelSize, samples, self.isRound) = (frame.pixelSize, frame.budget.silhouetteSamples, isRound)
         }
     }
 
@@ -54,9 +54,11 @@ struct Capacity: Sendable {
         let silhouette = edge.silhouette(over: key.size)
         let extent = silhouette.boundingRect
         func filled() throws(RenderingError) -> (cells: [Cell], size: SIMD2<Double>) {
-            let scale = min(1 / Double(key.pixelLength), (Double(key.samples) / Double(extent.width * extent.height)).squareRoot())
-            let width = min(key.samples, max(1, Int(exactly: (Double(extent.width) * scale).rounded()) ?? 1))
-            let height = min(key.samples / width, max(1, Int(exactly: (Double(extent.height) * scale).rounded()) ?? 1))
+            let widthInPixels = Double(extent.width / key.pixelSize.width)
+            let heightInPixels = Double(extent.height / key.pixelSize.height)
+            let scale = min(1, (Double(key.samples) / (widthInPixels * heightInPixels)).squareRoot())
+            let width = min(key.samples, max(1, Int(exactly: (widthInPixels * scale).rounded()) ?? 1))
+            let height = min(key.samples / width, max(1, Int(exactly: (heightInPixels * scale).rounded()) ?? 1))
             let cell = SIMD2(Double(extent.width) / Double(width), Double(extent.height) / Double(height))
             let origin = SIMD2(Double(extent.minX), Double(extent.minY)) + 0.5 * cell
             let rows = try Self.filled(silhouette, over: extent, width: width, height: height).chunks(ofCount: width)

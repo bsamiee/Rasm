@@ -28,28 +28,6 @@ struct RelayMenuItems: View {
     }
 }
 
-private struct AccountMenuItems: View {
-    let menuBar: MenuBar
-    let model: AccountModel
-    let remove: () -> Void
-
-    var body: some View {
-        let store = menuBar.store
-        let connected = model.isConnected(at: store.signInsCheckedAt)
-        if connected {
-            Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(
-                !store.accepts(.activate, for: model))
-        }
-        Button(connected ? "Sign In Again" : "Sign In") { store.signIn(model) }.disabled(!store.accepts(.signIn, for: model))
-        Button("Check Usage Now") { store.checkUsage(model) }.disabled(!store.canCheckUsage(model))
-        ReorderButtons(model.id)
-        Divider()
-        Button("Remove Account", role: .destructive, action: remove).disabled(!store.accepts(.remove, for: model))
-        Divider()
-        RelayMenuItems(menuBar: menuBar)
-    }
-}
-
 struct MenuBarExtraContent: View {
     @Environment(\.theme) private var theme
     @Environment(\.panelAvailableSize) private var available
@@ -62,44 +40,36 @@ struct MenuBarExtraContent: View {
 
     var body: some View {
         let store = menuBar.store
-        ActivityTimelineView(.everyMinute) { context in
-            ScrollView(.vertical) {
-                accounts(at: context.date).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading)
-            }.scrollPosition($scrollPosition).refreshable { await store.checkUsage(of: provider) }.scrollIndicatorsFlash(trigger: presentation?.wrappedValue).scrollEdgeEffectStyle(.soft, for: .all)
-                .safeAreaBar(edge: .top, spacing: 0) { tabs.padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
-                    StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
-                }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
-        }.frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }.onChange(of: provider) {
-            scrollPosition.scrollTo(edge: .top)
-        }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }.actionPresentation(.init(prominence: .subtle))
+        let shown = store.accounts.filter { $0.provider == provider }
+        ScrollView(.vertical) {
+            accounts(shown).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading)
+        }.scrollPosition($scrollPosition).refreshable { await store.checkUsage(of: provider) }.scrollIndicatorsFlash(trigger: presentation?.wrappedValue).scrollEdgeEffectStyle(.soft, for: .all)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).padding(
+                    [.horizontal, .top], theme.spacing.sm)
+            }.safeAreaBar(edge: .bottom, spacing: 0) {
+                StatusRow(provider: provider, accounts: shown, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
+            }.fittedScrollHeight(maxHeight: available?.height).frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }
+            .onChange(of: provider) { scrollPosition.scrollTo(edge: .top) }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }.actionPresentation(
+                .init(prominence: .subtle))
     }
 
-    private var tabs: some View {
-        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).tabRowStyle(
-            TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
-    }
-
-    @ContentBuilder private func accounts(at now: Date) -> some View {
+    @ContentBuilder private func accounts(_ shown: IdentifiedArrayOf<AccountModel>) -> some View {
         let store = menuBar.store
-        let shown = store.accounts.filter { model in model.provider == provider }
-        switch store.phase {
-        case .unavailable(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
-        case .connecting, .ready, .stopping:
-            switch shown.count {
-            case 0:
-                ContentUnavailableView {
-                    Label("No \(provider.name) Accounts", image: provider.symbol)
-                } description: {
-                    Text("Add an account to switch between sign-ins and see what is left of each limit.")
-                } actions: {
-                    Button("Add Account") { store.addAccount(provider) }.disabled(!store.canAddAccount)
-                }
-            default:
-                let source = provider
-                AccountCards(accounts: shown, menuBar: menuBar, now: now).reorders(shown, isEnabled: store.phase.is(\.ready) && shown.count > 1) { ids, destination in
-                    store.moveAccounts(provider == source ? ids : [], to: destination, in: source)
-                }.id(source)
+        switch (store.phase, shown.isEmpty) {
+        case (.unavailable(let error), _): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
+        case (_, true):
+            ContentUnavailableView {
+                Label("No \(provider.name) Accounts", image: provider.symbol)
+            } description: {
+                Text("Add an account to switch between sign-ins and see what is left of each limit.")
+            } actions: {
+                Button("Add Account") { store.addAccount(provider) }.disabled(!store.canAddAccount)
             }
+        case (_, false):
+            let source = provider
+            ActivityTimelineView(.everyMinute) { context in AccountCards(accounts: shown, menuBar: menuBar, now: context.date) }.reorders(shown, isEnabled: store.phase.is(\.ready) && shown.count > 1)
+            { ids, destination in store.moveAccounts(provider == source ? ids : [], to: destination, in: source) }.id(source)
         }
     }
 }
@@ -109,13 +79,13 @@ private struct StatusRow: View {
     @Environment(\.theme) private var theme
 
     let provider: Provider
+    let accounts: IdentifiedArrayOf<AccountModel>
     let store: AccountStore
 
     private var balanceTotal: AccountUsage.CreditBalance? {
-        let accounts = store.accounts.filter { model in model.provider == provider }
         let now = store.signInsCheckedAt
-        let balances = accounts.compactMap { model in model.currentUsage(at: now)?.balance }
-        return !balances.isEmpty && balances.count == accounts.count ? .init(remaining: balances.reduce(0) { total, balance in total + balance.remaining }) : nil
+        let balances = accounts.compactMap { $0.currentUsage(at: now)?.balance?.remaining }
+        return !balances.isEmpty && balances.count == accounts.count ? .init(remaining: balances.reduce(0, +)) : nil
     }
 
     var body: some View {
@@ -161,29 +131,27 @@ private struct StatusRow: View {
 struct AccountCards: View {
     @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @State private var removing: AccountModel?
+    @State private var removing: (model: AccountModel, store: LoginStore)?
 
     let accounts: IdentifiedArrayOf<AccountModel>
     let menuBar: MenuBar
     let now: Date
 
-    private var removal: LoginStore? { removing.flatMap { model in menuBar.store.accepts(.remove, for: model) ? model.loginStore : nil } }
-
     var body: some View {
-        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = model }).reorderItem(model.id) }.reorderable() }
-            .task(id: removal) { await confirmRemoval() }.onDisappear { removing = nil }
-    }
-
-    private func confirmRemoval() async {
-        switch (removing, removal) {
-        case (let model?, let store?):
-            let name = model.account.identifyingName
-            let message: LocalizedStringResource = store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
-            let remove = Overlay.Answer("Remove Account", role: .destructive, value: { @MainActor @Sendable in menuBar.store.remove(model, from: store) })
-            await overlays?.ask("Remove Account", message: message, answers: [remove, .init("Cancel", role: .cancel, value: {})])?()
-            removing = Task.isCancelled ? removing : nil
-        default: break
-        }
+        let selection = removing.flatMap { item in item.model.loginStore == item.store && menuBar.store.accepts(.remove, for: item.model) ? item : nil }
+        VStack(spacing: theme.spacing.xl) {
+            ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.loginStore) }).reorderItem(model.id) }.reorderable()
+        }.task(id: selection?.model.id) {
+            defer { removing = Task.isCancelled ? removing : nil }
+            switch selection {
+            case (let model, let store)?:
+                let name = model.account.identifyingName
+                let message: LocalizedStringResource = store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
+                let confirmed = await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive)
+                (confirmed == true && !Task.isCancelled ? menuBar.store : nil)?.remove(model, from: store)
+            case nil: break
+            }
+        }.onDisappear { removing = nil }
     }
 }
 
@@ -202,58 +170,58 @@ struct AccountCard: View {
     var body: some View {
         let role = MeterStyle.labelRole(for: controlSize)
         let signIn = model.signInPresentation(at: now)
+        let plan = [model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)
+        let label = Text([model.account.identifyingName, plan].joined(separator: readingSeparator))
         VStack(alignment: .leading, spacing: theme.spacing.item) {
-            header(signIn)
+            header(plan, label: label, expiresAt: signIn.expiresAt)
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
-                providerGlyph(signIn.cause)
+                providerGlyph(signIn.cause, label: label)
                 VStack(alignment: .leading, spacing: theme.spacing.item) {
-                    let notes = notes(for: signIn.cause)
-                    let status = (notes.isEmpty ? nil : JoinedText(notes.map { note in Text(verbatim: note) })).map { status in
-                        status.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
                     switch model.usage {
                     case let usage? where !usage.windows.isEmpty:
-                        gauges(usage).firstTextMidlineGuide(role: role)
-                        status
-                    case .some(let usage):
-                        usage.balance.map { balance in balanceRow(balance, role: role).firstTextMidlineGuide(role: role) }
-                        status
-                    case nil: status?.firstTextMidlineGuide(role: role)
+                        let current = model.currentUsage(at: now)
+                        ForEach(usage.displayedWindows(at: current == nil ? usage.observedAt : now)) { window in gauge(window, isFresh: current?.isCurrent(window) == true) }
+                    case let usage: usage?.balance.map { balance in balanceRow(balance, role: role) }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                    let notes = notes(for: signIn.cause)
+                    (notes.isEmpty ? nil : JoinedText(notes.map { Text(verbatim: $0) }))?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(
+                        horizontal: false, vertical: true)
+                }.firstTextMidlineGuide(role: role).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.contentShape(.interaction, .rect).contextMenu { AccountMenuItems(menuBar: menuBar, model: model, remove: remove) }.accessibilityElement(children: .contain)
+        }.contentShape(.interaction, .rect).contextMenu { actions }.accessibilityElement(children: .contain)
     }
 
-    private var accountLabel: Text { Text([model.account.identifyingName, model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)) }
-
-    private var operationStatus: Text? {
-        switch model.running?.kind {
-        case .activate: Text("Switching accounts…")
-        case .signIn: Text("Signing in…")
-        case .refresh, .remove, nil: nil
-        }
+    @ContentBuilder private var actions: some View {
+        let store = menuBar.store
+        let selection = model.isConnected(at: store.signInsCheckedAt) ? Binding(get: { model.isActive }, set: { _ in store.activate(model) }) : nil
+        selection.map { Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: $0).disabled(!store.accepts(.activate, for: model)) }
+        Button(selection == nil ? "Sign In" : "Sign In Again") { store.signIn(model) }.disabled(!store.accepts(.signIn, for: model))
+        Button("Check Usage Now") { store.checkUsage(model) }.disabled(!store.canCheckUsage(model))
+        ReorderButtons(model.id)
+        Divider()
+        Button("Remove Account", role: .destructive, action: remove).disabled(!store.accepts(.remove, for: model))
+        Divider()
+        RelayMenuItems(menuBar: menuBar)
     }
 
-    private func header(_ signIn: (cause: SignInCause?, expiresAt: Date?)) -> some View {
+    private func header(_ plan: String, label: Text, expiresAt: Date?) -> some View {
         HStack(spacing: theme.spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                     Text(model.account.personLabel).textRole(.headline).truncationMode(.middle)
-                    Text([model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
-                        .layoutPriority(1)
-                }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityAddTraits(.isHeader).help(accountLabel)
+                    Text(plan).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).layoutPriority(1)
+                }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityAddTraits(.isHeader).help(label)
                 Spacer(minLength: 0)
-                signIn.expiresAt.map { expiry in
+                expiresAt.map { expiry in
                     let tooltip = Text("Sign-in expires \(expiry, format: .detail)")
                     return Text(expiry, format: .monthDay).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).help(tooltip).accessibilityLabel(tooltip)
                 }
             }
             Menu {
-                AccountMenuItems(menuBar: menuBar, model: model, remove: remove)
+                actions
             } label: {
                 Image(systemName: "ellipsis").accessibilityHidden(true)
-            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).controlSize(.small).fixedSize().accessibilityLabel(Text("Actions for \(accountLabel)")).help("Account actions")
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).controlSize(.small).fixedSize().accessibilityLabel(Text("Actions for \(label)")).help("Account actions")
         }
     }
 
@@ -297,10 +265,16 @@ struct AccountCard: View {
         ]
     }
 
-    private func providerGlyph(_ signIn: SignInCause?) -> some View {
+    private func providerGlyph(_ signIn: SignInCause?, label: Text) -> some View {
         let store = menuBar.store
         let extent = metrics.minimumDimension
         let size = max(0, extent - 2 * metrics.padding.height)
+        let progress: Text? =
+            switch model.running?.kind {
+            case .activate: Text("Switching accounts…")
+            case .signIn: Text("Signing in…")
+            case .refresh, .remove, nil: nil
+            }
         return ZStack {
             switch (signIn, model.isActive) {
             case (nil, true):
@@ -313,10 +287,10 @@ struct AccountCard: View {
                     case nil: (model.provider.icon, Text("Switch account"), store.accepts(.activate, for: model), { store.activate($0) })
                     }
                 Button(action: { act(model) }) { Glyph(icon, size: size) }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(
-                    Text("\(title) for \(accountLabel)")
-                ).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(title)
+                    Text("\(title) for \(label)")
+                ).accessibilityValue(progress ?? Text(""), isEnabled: progress != nil).help(title)
             }
-            operationStatus.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
+            progress.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
         }.frame(width: extent, height: extent)
     }
 
@@ -327,13 +301,6 @@ struct AccountCard: View {
             Spacer(minLength: 0)
             Text(balance.formattedRemaining(in: locale)).monospacedDigit().foregroundStyle(theme.colors[value]).layoutPriority(1)
         }.font(theme.typography.font(for: role)).lineLimit(1)
-    }
-
-    private func gauges(_ usage: AccountUsage) -> some View {
-        let current = model.currentUsage(at: now)
-        return VStack(alignment: .leading, spacing: theme.spacing.item) {
-            ForEach(usage.displayedWindows(at: current == nil ? usage.observedAt : now)) { window in gauge(window, isFresh: current?.isCurrent(window) == true) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func gauge(_ window: RateLimitWindow, isFresh: Bool) -> some View {

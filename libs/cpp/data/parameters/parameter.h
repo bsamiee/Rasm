@@ -5,6 +5,10 @@
 #else
 #include <stdint.h>
 
+#if __has_include(<ptrcheck.h>)
+#include <ptrcheck.h>
+#endif
+
 #ifdef __cplusplus
 #include <cmath> // IWYU pragma: export
 #elif __STDC_HOSTED__ && __has_include(<math.h>)
@@ -15,6 +19,14 @@
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+#if !defined(__METAL_VERSION__) && __has_include(<ptrcheck.h>)
+#define COUNTED_BY(count) __counted_by(count)
+#define SIZED_BY(size) __sized_by(size)
+#else
+#define COUNTED_BY(count)
+#define SIZED_BY(size)
+#endif
 
 #ifdef __METAL_VERSION__
 #define DESCRIBED(meaning, ...)
@@ -71,6 +83,8 @@
 #define SURFACE(meaning) DESCRIBED(meaning, "surface", meaning)
 #define WORD(meaning) DESCRIBED(meaning, "word", meaning)
 #define COUNTS(list) ANNOTATED("counts", list)
+#define ACTIVE_WHEN(tag, choice) ANNOTATED("when", #tag, choice)
+#define UNUSED_WHEN_ZERO ANNOTATED("unused", 1)
 #define RECORD(type) ANNOTATED("record", #type)
 #define STATED_BY(record, member) ANNOTATED("stated_by", #record, #member)
 #define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
@@ -90,7 +104,7 @@
 #define PARAMETER_SCALAR(name, type) parameter_scalar_##name ANNOTATED("scalar", PARAMETER_SPELLED(type)),
 #define PARAMETER_SIZE(name, type) parameter_size_##name = sizeof(type),
 
-typedef enum parameter_scalar : uint32_t { PARAMETER_SCALARS(PARAMETER_SCALAR) } parameter_scalar;
+typedef enum __attribute__((enum_extensibility(closed))) parameter_scalar : uint32_t { PARAMETER_SCALARS(PARAMETER_SCALAR) } parameter_scalar;
 
 enum : uint32_t { PARAMETER_SCALARS(PARAMETER_SIZE) };
 
@@ -98,7 +112,7 @@ enum : uint32_t { PARAMETER_SCALARS(PARAMETER_SIZE) };
 #undef PARAMETER_SCALAR
 #undef PARAMETER_SIZE
 
-typedef enum parameter_subject : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) parameter_subject : uint32_t {
     parameter_subject_form MEANING("Size and shape of the thing itself"),
     parameter_subject_pattern MEANING("How pieces, threads or marks are laid out"),
     parameter_subject_joints MEANING("What stands between the pieces"),
@@ -114,7 +128,7 @@ typedef enum parameter_subject : uint32_t {
 
 #define UCUM(code) ANNOTATED("ucum", code)
 
-typedef enum parameter_unit : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) parameter_unit : uint32_t {
     parameter_unit_one UCUM("1"),
     parameter_unit_meter UCUM("m"),
     parameter_unit_micrometer UCUM("um"),
@@ -172,7 +186,7 @@ static_assert(sizeof(parameter_step) == 16U && alignof(parameter_step) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
+PROPERTY(parameter_scalar, size) static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
 #define PARAMETER_MATCH(name, type) scalar == parameter_scalar_##name ? parameter_size_##name:
     return PARAMETER_SCALARS(PARAMETER_MATCH) 0U;
 #undef PARAMETER_MATCH
@@ -180,21 +194,19 @@ static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
 
 #ifdef __METAL_VERSION__
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 template <typename Parameters>
 [[gnu::always_inline]] static inline auto parameters_of(const device uchar* const record) -> Parameters {
     return *reinterpret_cast<const device Parameters*>(record + sizeof(parameter_step));
 }
 
-template <typename T, typename Missing, typename Found>
-[[gnu::always_inline]] static inline auto load_record(const device void* const record, const int size, const Missing& missing, const Found& found) {
+template <typename T, typename Size, typename Missing, typename Found>
+[[gnu::always_inline]] static inline auto load_record(const device void* const record, const Size size, const Missing& missing, const Found& found) {
     const auto copied = [record]() __attribute__((always_inline)) {
         T value{};
         __builtin_memcpy(&value, record, sizeof(T));
         return value;
     };
-    return record != nullptr && size >= static_cast<int>(sizeof(T)) ? found(copied()) : missing();
+    return record != nullptr && size > 0 && size_t(size) >= sizeof(T) ? found(copied()) : missing();
 }
 
 static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device parameter_step*>(record)->stride; }

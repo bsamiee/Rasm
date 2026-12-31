@@ -18,6 +18,8 @@ const Privacy = Context.Reference<keyof typeof PRIVACY>('@rasm/darwin/telemetry/
 
 const toText = (text: string) => text.replaceAll('\0', '\uFFFD');
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const make = Effect.gen(function* () {
     const [{ functions }, handles, privacy] = yield* Effect.all([Ffi, Ffi.scopedStack, Privacy]);
     const write = (handle: bigint, type: number, text: string) => !handles.disposed && functions.darwin_unified_log_write(handle, type, toText(text), PRIVACY[privacy]);
@@ -28,7 +30,8 @@ const make = Effect.gen(function* () {
             const logs = new Map<string, bigint>();
             const openCategory = (category: string) => {
                 const handle = functions.darwin_unified_log_open(subsystem, toText(category));
-                return handle === 0n ? handle : logs.getOrInsert(category, handles.adopt(handle, functions.darwin_unified_log_close));
+                handle !== 0n && logs.set(category, handles.adopt(handle, functions.darwin_unified_log_close));
+                return handle;
             };
             return (category: string, severity: LogLevel.LogLevel, message: () => string) => {
                 const type = handles.disposed ? undefined : LOG_TYPES[severity];
@@ -38,8 +41,6 @@ const make = Effect.gen(function* () {
         }),
     };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layerNoDeps = Layer.effect(SystemLog, make);
 const UnifiedLog = { Privacy, layerNoDeps, layer: layerNoDeps.pipe(Layer.provide(Ffi.layer)) };

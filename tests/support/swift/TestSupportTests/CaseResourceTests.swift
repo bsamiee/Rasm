@@ -28,7 +28,10 @@ internal import Testing
             try await Scoped<TemporaryFolder>(outer).provideScope(for: test, testCase: Test.Case.current) {
                 let inner = try TemporaryFolder.current.url
                 #expect(inner != outer)
-                try Data([2]).write(to: inner.appending(component: "inner"))
+                let directory = inner.appending(component: "inner", directoryHint: .isDirectory)
+                try directory.createDirectory()
+                try Data([2]).write(to: directory.appending(component: "locked"))
+                try directory.localPath.setPermissions(.ownerReadExecute)
                 throw Refusal()
             }
         }
@@ -45,9 +48,10 @@ internal import Testing
 
     // --- [FILE_ARRIVAL]
 
-    @Test func registrationFindsAPreexistingFile() async throws {
+    @Test func registrationFindsAPreexistingFileWithoutReadingItsContents() async throws {
         let file = try TemporaryFolder.current.url.appending(component: "ready")
         try Data().write(to: file)
+        try file.localPath.setPermissions([])
         try await TemporaryFolder.waitForFile(at: file)
     }
 

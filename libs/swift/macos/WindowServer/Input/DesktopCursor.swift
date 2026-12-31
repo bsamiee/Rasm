@@ -74,7 +74,12 @@ private actor SystemCursors {
 
     private static let consecutiveUnknownLimit = 8
 
-    private static let types = Task { @MainActor () -> [(String, Int32)] in
+    @MainActor private static let appearance = NSWorkspace.shared.notificationCenter.addObserver(of: NSWorkspace.shared, for: .accessibilityDisplayOptionsDidChange) { _ in
+        Task { await SystemCursors.shared.invalidate() }
+    }
+
+    private static let types = Task<[(String, Int32)], Never> { @MainActor in
+        _ = appearance
         let cursors: [(String, NSCursor)] = [
             ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
             ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
@@ -83,13 +88,18 @@ private actor SystemCursors {
             ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
             ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
         ]
-        return cursors.compactMap { name, cursor in coreCursorType(of: cursor).flatMap { Int32(exactly: $0) }.map { (name, $0) } }
+        return cursors.compactMap { name, cursor in
+            var value = 0
+            return unsafe coreCursorType(of: cursor, into: &value) ? Int32(exactly: value).map { (name, $0) } : nil
+        }
     }
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
     private var table: (scale: Double, names: [SHA256.Digest: String], last: (seed: Int32, shape: DesktopCursor.Shape)?)?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
+
+    private func invalidate() { table = nil }
 
     func current(connection: ServerConnection, draggingFrame: CGRect?) async -> DesktopCursor? {
         let typed = await Self.types.value

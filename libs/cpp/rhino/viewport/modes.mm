@@ -322,13 +322,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto Displays::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return handle.pool == drawings.serial()    ? drawings.remove(handle)
-           : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
-           : handle.pool == renders.serial()   ? renders.remove(handle)
-                                               : settings.take(handle).and_then(restore_settings);
-}
-
 auto mode_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
     return values::require_main_thread().and_then([&mode] { return present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });
 }
@@ -425,6 +418,13 @@ auto publish(const DisplayAttrsMgrListDesc& description, const ON_UUID& id) -> s
     });
 }
 
+}
+
+auto Displays::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    return handle.pool == drawings.serial()    ? drawings.remove(handle)
+           : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
+           : handle.pool == renders.serial()   ? renders.remove(handle)
+                                               : settings.take(handle).and_then(restore_settings);
 }
 
 extern "C" rhino_status rhino_display_mode_publish(const DisplayAttrsMgrListDesc* description, rhino_mode_publication* publication) noexcept {

@@ -7,6 +7,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+let sheetRoughness = "formed[0].roughness"
+
 extension MaterialLibrary {
     static func built(for queue: (any MTL4CommandQueue)? = nil) throws -> MaterialLibrary {
         let path = try #require(ProcessInfo.processInfo.environment["MATERIALS_LIBRARY"])

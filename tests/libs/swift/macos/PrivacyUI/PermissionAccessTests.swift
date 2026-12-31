@@ -1,8 +1,8 @@
 internal import AppKit
 internal import CustomDump
 internal import Foundation
+internal import Host
 internal import Interface
-internal import Observation
 internal import Privacy
 internal import SwiftUI
 internal import TestSupport
@@ -12,16 +12,16 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let histories: [(readings: [Permission.Status], gains: [Bool])] = [
-    ([.granted, .granted], [false, false]), ([.notDetermined, .granted, .granted], [false, true, false]), ([.unavailable, .granted], [false, false]),
-    ([.denied, .unavailable, .granted], [false, false, true]), ([.granted, .unavailable, .granted], [false, false, false]), ([.granted, .denied, .granted], [false, false, true])
+private let histories: [(readings: [Permission.Status], announcements: [String?])] = [
+    ([.granted, .granted], [nil, nil]), ([.notDetermined, .granted, .granted], [nil, "Camera allowed", nil]), ([.unavailable, .granted], [nil, nil]),
+    ([.denied, .unavailable, .granted], [nil, nil, "Camera allowed"]), ([.granted, .unavailable, .granted], [nil, nil, nil]), ([.granted, .denied, .granted], [nil, nil, "Camera allowed"])
 ]
 
 private let offers: [(status: Permission.Status, isRequestable: Bool, action: PermissionAccess.Action?)] = [
     (.notDetermined, true, .allow), (.notDetermined, false, .settings), (.denied, true, .settings), (.granted, true, nil), (.restricted, true, nil), (.unavailable, true, nil)
 ]
 
-private enum Container: CaseIterable {
+private enum Container: CaseIterable, Codable {
     case form
     case stack
 }
@@ -29,10 +29,7 @@ private enum Container: CaseIterable {
 private struct TriggerStyle: PrimitiveButtonStyle {
     let record: @MainActor (@escaping @MainActor () -> Void) -> Void
 
-    func makeBody(configuration: Configuration) -> some View {
-        record { configuration.trigger() }
-        return configuration.label
-    }
+    func makeBody(configuration: Configuration) -> some View { configuration.label.onAppear { record { configuration.trigger() } } }
 }
 
 private func permission(_ id: String, _ status: Permission.Status = .notDetermined, request: (@Sendable () async -> Void)? = {}) -> Permission {
@@ -45,14 +42,14 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
 
     // --- [READINGS]
 
-    @Test(arguments: histories) func onlyAccessGainedAfterADecisionIsAnnounced(readings: [Permission.Status], gains: [Bool]) {
+    @Test(arguments: histories) func onlyAccessGainedAfterADecisionIsAnnounced(readings: [Permission.Status], announcements: [String?]) {
         var access = PermissionAccess()
         let announced = readings.map { status in
             let previous = access
             access.observe(status)
-            return access.announcement(about: "Camera", since: previous) != nil
+            return access.announcement(about: "Camera", since: previous)
         }
-        expectNoDifference(announced, gains)
+        expectNoDifference(announced, announcements)
     }
 
     @Test(arguments: offers) func aRowOffersOnlyAnActionThatCanChangeItsReading(status: Permission.Status, isRequestable: Bool, action: PermissionAccess.Action?) {
@@ -63,7 +60,7 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         expectNoDifference(access.action(for: camera), action)
     }
 
-    @Test func aQuestionLeftUnansweredLeadsToSettingsUntilTheAnswerChanges() {
+    @Test(arguments: [nil, "Studio"] as [String?]) func aPromptLeadsToSettingsUntilTheAnswerOrPolicyChanges(responsible: String?) {
         let camera = permission("camera")
         var access = PermissionAccess()
         func offered(after status: Permission.Status) -> PermissionAccess.Action? {
@@ -74,8 +71,9 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         access.attempt = .submitted(.allow)
         expectNoDifference(offered(after: .notDetermined), .allow)
         expectNoDifference(access.guidance(for: "Camera"), nil)
-        access.conclude(with: .unanswered(.notDetermined(camera, to: "Studio")))
-        #expect(access.guidance(for: "Camera")?.contains("Studio") == true)
+        access.conclude(with: responsible.map { .unanswered(.notDetermined(camera, to: $0)) })
+        expectNoDifference(access.guidance(for: "Camera"), responsible.map { "Turn on camera for \($0) in System Settings, under Privacy & Security." })
+        expectNoDifference(access.resettingRequest.action(for: camera), .allow)
         let statuses: [Permission.Status] = [.notDetermined, .unavailable, .notDetermined, .granted, .notDetermined]
         expectNoDifference(statuses.map(offered(after:)), [.settings, nil, .settings, nil, .allow])
         access.conclude(with: .unopened)
@@ -84,17 +82,53 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
 
     // --- [OBSERVATION]
 
-    @Test @MainActor func returningToTheApplicationReadsAgain() async throws {
-        let observation = PermissionObservation()
-        let camera = permission("camera", .denied)
-        let following = Task { await observation.follow([camera]) }
-        try #require(await Observations { observation.isReporting }.contains(true))
-        expectNoDifference(observation.entries[camera]?.access.reading, .denied)
-        expectNoDifference(observation.unobserved, [camera])
-        NotificationCenter.default.post(NSApplication.DidBecomeActiveMessage())
-        try #require(await Observations { observation.refreshes }.contains(1))
-        following.cancel()
-        await following.value
+    @Test @MainActor func activationRetriesAFailedObservationAndAWakeRestoresTheSettingsAction() async throws {
+        let center = NotificationCenter()
+        let fallback = Recorded<Bool>()
+        let camera = Permission("camera", title: "Camera", pane: "Tests") {
+            fallback.append(Thread.isMainThread)
+            return .denied
+        }
+        let registrations = Recorded<Set<Permission>>()
+        let (changes, change) = AsyncStream<[Permission: Permission.Status]>.makeStream()
+        let (triggers, trigger) = AsyncStream<@MainActor () -> Void>.makeStream()
+        let (announcements, announce) = AsyncStream<String>.makeStream()
+        let (destinations, open) = AsyncStream<URL>.makeStream()
+        let rows = PermissionList([.init(camera, symbol: .system("camera"))]).rows(
+            observe: { permissions throws(PrivacyError) in
+                registrations.append(permissions)
+                switch registrations.elements.count {
+                case 1: throw .host(HostError.absent(.notification("tests.camera")))
+                default: return (changes, [])
+                }
+            },
+            request: { _, _ in
+                Issue.record("A denied permission must open Settings")
+                return []
+            }, center: center, announce: { message in announce.yield(message) }
+        ).buttonStyle(TriggerStyle { press in trigger.yield(press) }).environment(
+            \.openURL,
+            OpenURLAction { url in
+                open.yield(url)
+                return .handled
+            })
+        try await Offscreen().withWindow(rows, size: CGSize(width: 420, height: 240)) { window in
+            var presses = triggers.makeAsyncIterator()
+            _ = try #require(await presses.next(isolation: #isolation))
+            window.layoutIfNeeded()
+            expectNoDifference(fallback.elements, [false])
+            expectNoDifference(registrations.elements, [[camera]])
+            center.post(NSApplication.DidBecomeActiveMessage())
+            change.yield([camera: .granted])
+            let message = await announcements.first { _ in true }
+            expectNoDifference(message, "Camera allowed")
+            expectNoDifference(registrations.elements, [[camera], [camera]])
+            change.yield([camera: .denied])
+            let press = try #require(await presses.next(isolation: #isolation))
+            press()
+            let destination = await destinations.first { _ in true }
+            expectNoDifference(destination, camera.settingsURL)
+        }
     }
 
     // --- [ROWS]
@@ -111,60 +145,67 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         expectNoDifference(height(spacing: 10) - height(spacing: 0), 40)
     }
 
-    @Test @MainActor func aRowPressedTwiceAsksOnceAndRepeatsNoPermission() async throws {
-        let (reads, read) = AsyncStream<Void>.makeStream()
+    @Test(arguments: [true, false]) @MainActor func aRowPressedTwiceAsksOnceAndRepeatsNoPermission(responsible: Bool) async throws {
+        let (reads, read) = AsyncStream<Set<Permission>>.makeStream()
         let (triggers, trigger) = AsyncStream<@MainActor () -> Void>.makeStream()
-        let (requests, request) = Call<Void, Void>.held()
-        let asked = Recorded<String>()
-        let camera = Permission(
-            "camera", title: "Camera", pane: "Tests",
-            status: {
-                read.yield()
-                return .notDetermined
-            },
-            request: {
-                asked.append("camera")
-                try? await request(())
-            })
+        let (questions, ask) = Call<[Permission], [PrivacyError]>.held()
+        let asked = Recorded<Bool>()
+        let camera = permission("camera")
         let granted = permission("microphone", .granted)
         let items = [granted, camera, granted].map { permission in PermissionList.Item(permission, symbol: .system("lock")) }
         let counts = Recorded<Int>()
         let list = Group(
             subviews: Group {
-                PermissionList(items, forResponsibleProcess: true)
+                PermissionList(items, forResponsibleProcess: responsible).rows(
+                    observe: { permissions in
+                        read.yield(permissions)
+                        return (AsyncStream<[Permission: Permission.Status]> { changes in changes.yield([camera: .notDetermined, granted: .granted]) }, [])
+                    },
+                    request: { permissions, forResponsibleProcess in
+                        asked.append(forResponsibleProcess)
+                        do { return try await ask(permissions) } catch {
+                            Issue.record(error)
+                            return []
+                        }
+                    }, center: NotificationCenter(), announce: { _ in })
                 Text("Own row")
             }
         ) { subviews in VStack { subviews }.onChange(of: subviews.count, initial: true) { _, count in counts.append(count) } }.buttonStyle(TriggerStyle { press in trigger.yield(press) })
         try await Offscreen().withWindow(list, size: CGSize(width: 420, height: 240)) { _ in
-            var (readings, requested, presses) = (reads.makeAsyncIterator(), requests.makeAsyncIterator(), triggers.makeAsyncIterator())
-            let press = try #require(await presses.next(isolation: #isolation))
-            _ = await readings.next()
+            var readings = reads.makeAsyncIterator()
+            let press = try #require(await triggers.first { _ in true })
+            let opening = await readings.next()
+            expectNoDifference(opening, [granted, camera])
+            expectNoDifference(asked.elements, [])
             press()
             press()
-            let question = try #require(await requested.next())
-            _ = await readings.next()
-            question.answer()
-            _ = await readings.next()
-            _ = await readings.next()
-            expectNoDifference(asked.elements, ["camera"])
+            let request = try #require(await questions.first { _ in true })
+            expectNoDifference(request.input, [camera])
+            request.answer([.notDetermined(camera, to: "Studio")])
+            let refreshed = await readings.next()
+            expectNoDifference(refreshed, opening)
+            expectNoDifference(asked.elements, [responsible])
         }
         expectNoDifference(Set(counts.elements), [3])
     }
 
     @Test(arguments: Container.allCases) @MainActor private func eachRowAsksForItsOwnPermissionInAnyContainer(container: Container) async throws {
         let (questions, question) = AsyncStream<String>.makeStream()
-        let granted = Recorded<String>()
-        let items = ["camera", "microphone"].map { id in
-            PermissionList.Item(
-                Permission(
-                    id, title: LocalizedStringResource(stringLiteral: id), pane: "Tests", status: { granted.elements.contains(id) ? .granted : .notDetermined },
-                    request: {
-                        granted.append(id)
-                        question.yield(id)
-                    }), symbol: .system("lock"))
-        }
+        let granted = Recorded<Permission>()
+        let items = ["camera", "microphone"].map { id in PermissionList.Item(permission(id), symbol: .system("lock")) }
         let rows = Group {
-            PermissionList(items, forResponsibleProcess: true)
+            PermissionList(items, forResponsibleProcess: true).rows(
+                observe: { permissions in
+                    let answer = Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, granted.elements.contains(permission) ? Permission.Status.granted : .notDetermined) })
+                    return (AsyncStream<[Permission: Permission.Status]> { changes in changes.yield(answer) }, [])
+                },
+                request: { permissions, _ in
+                    permissions.forEach { permission in
+                        granted.append(permission)
+                        question.yield(permission.id)
+                    }
+                    return []
+                }, center: NotificationCenter(), announce: { _ in })
             Text("Own row")
         }
         let mounted = Group {

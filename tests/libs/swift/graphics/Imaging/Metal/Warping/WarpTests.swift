@@ -1,4 +1,3 @@
-internal import CustomDump
 internal import Fixtures
 internal import Imaging
 internal import ImagingLayout
@@ -31,7 +30,7 @@ private var echo: imaging_echo {
         let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [.init(shift, share: share)] }
         _ = try await Renderer.shared(for: device).run(warp.passes(from: scene, into: picture))
         let expected = Raster(width: 24, height: 4) { x, _ in SIMD4<Float16>(repeating: x == column ? 1 : 0) }
-        expectNoDifference(try picture.raster(.rgba16).snapped(to: expected, within: 0.01), expected)
+        try picture.raster(.rgba16).expect(matches: expected, within: 0.01)
     }
 
     @Test func anEchoAddsEachEarlierPictureWeakerThanTheOneAfterIt() async throws {
@@ -40,7 +39,9 @@ private var echo: imaging_echo {
         let shown = try device.output(.rgba32, 8, 8)
         _ = try await Renderer.shared(for: device).run([.plan(echo.plan(of: pictures[0], earlier: Array(pictures.dropFirst()), into: shown))])
         let middle = try shown.raster(.rgba32)[4, 4]
-        #expect(abs(middle.x - 0.25) < 1e-3 && abs(middle.y - 0.25) < 1e-3 && abs(middle.z - 0.125) < 1e-3, "\(middle)")
+        #expect(abs(middle.x - 0.25) < 1e-3)
+        #expect(abs(middle.y - 0.25) < 1e-3)
+        #expect(abs(middle.z - 0.125) < 1e-3)
     }
 
     @Test func anEchoRefusesMorePicturesThanItHoldsAndAStepBeforeItsStart() throws {

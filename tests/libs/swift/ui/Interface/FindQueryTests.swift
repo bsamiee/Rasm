@@ -2,6 +2,7 @@ internal import AppKit
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -12,18 +13,20 @@ struct FindQueryTests {
     private let endless = String(repeating: "a", count: 64) + "!"
 
     @Test(.timeLimit(.minutes(1))) func aPatternThatNeverFinishesEndsAtItsLimitWithAnError() {
-        var query = FindQuery(pattern: "(a+)+$", options: [.regularExpression], timeLimit: .milliseconds(50))
-        query.search(endless)
+        var query = FindQuery(pattern: "(a+)+$", options: [.regularExpression], timeLimit: .seconds(4))
+        query.search(endless, clock: HeldClock(readStep: .seconds(1)))
         #expect(query.patternError?.is(\.slowPattern) ?? false)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [FindQuery.Replacement.all, .active]) func anUnfinishedSearchReplacesNothing(scope: FindQuery.Replacement) {
         let source = "b " + endless
         var text = source
-        var query = FindQuery(pattern: "b|(a+)+$", replacement: "c", options: [.regularExpression], timeLimit: .milliseconds(50))
-        query.search(text)
-        expectNoDifference(query.matches.first, NSRange(0..<1))
-        let edits = query.replace(in: &text, scope: scope)
+        let clock = HeldClock(readStep: .seconds(1))
+        var query = FindQuery(pattern: "b|(a+)+$", replacement: "c", options: [.regularExpression], timeLimit: .seconds(4))
+        query.search(text, clock: clock)
+        expectNoDifference(query.matches, [NSRange(0..<1)])
+        #expect(query.patternError?.is(\.slowPattern) == true)
+        let edits = query.replace(in: &text, scope: scope, clock: clock)
         expectNoDifference(edits.count, 0)
         expectNoDifference(text, source)
     }
@@ -44,10 +47,11 @@ struct FindQueryTests {
 
     @Test func aRaisedLimitSearchesAgain() {
         var query = FindQuery(pattern: "foo", timeLimit: .zero)
-        query.search("foo foo")
+        let clock = HeldClock()
+        query.search("foo foo", clock: clock)
         #expect(query.patternError?.is(\.slowPattern) ?? false)
         query.timeLimit = .seconds(10)
-        query.search("foo foo")
+        query.search("foo foo", clock: clock)
         expectNoDifference(query.patternError?.localizedDescription, nil)
         expectNoDifference(query.matches.count, 2)
     }

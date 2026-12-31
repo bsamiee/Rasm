@@ -1,10 +1,93 @@
 language: swift
 severity: error
+utils:
+    shadow:
+        any:
+            - { kind: function_declaration, has: { kind: parameter, has: { field: name, pattern: $NAME } } }
+            - kind: lambda_literal
+              any:
+                  - has: { field: type, has: { stopBy: end, kind: lambda_parameter, has: { field: name, pattern: $NAME } } }
+                  - has: { field: captures, has: { kind: capture_list_item, all: [{ has: { field: name, pattern: $NAME } }, { has: { field: value, pattern: $_ } }] } }
+            - inside: { kind: statements }
+              follows:
+                  stopBy: end
+                  any:
+                      - { kind: property_declaration, has: { field: name, has: { stopBy: end, field: bound_identifier, pattern: $NAME } } }
+                      - { kind: guard_statement, has: { field: bound_identifier, pattern: $NAME } }
+            - kind: statements
+              inside:
+                  any:
+                      - { kind: 'if_statement, while_statement', has: { field: bound_identifier, pattern: $NAME } }
+                      - { kind: 'for_statement, switch_entry, catch_block', has: { kind: 'pattern, switch_pattern', has: { stopBy: end, field: bound_identifier, pattern: $NAME } } }
+    member:
+        any:
+            - pattern: self.$NAME
+            - { kind: simple_identifier, pattern: $NAME, not: { inside: { stopBy: { kind: class_body }, matches: shadow } } }
+    environment:
+        any:
+            - matches: member
+            - kind: simple_identifier
+              pattern: $COPY
+              inside:
+                  stopBy: { matches: swift-declaration-scope }
+                  inside: { kind: statements }
+                  follows:
+                      stopBy: end
+                      kind: property_declaration
+                      all:
+                          - has: { field: name, has: { field: bound_identifier, pattern: $COPY } }
+                          - has: { field: value, matches: member }
+    whole:
+        any:
+            - { kind: 'value_argument, capture_list_item', has: { field: value, matches: environment } }
+            - { kind: capture_list_item, not: { has: { field: value, pattern: $_ } }, has: { field: name, matches: environment } }
+            - { kind: 'control_transfer_statement, assignment', has: { field: result, matches: environment } }
+            - { kind: statements, not: { has: { nthChild: 2 } }, has: { matches: environment } }
+    body:
+        any:
+            - kind: computed_property
+              inside:
+                  kind: property_declaration
+                  has: { field: name, has: { field: bound_identifier, regex: '^body$' } }
+                  inside: { kind: class_body, inside: { kind: class_declaration, has: { kind: inheritance_specifier, has: { field: inherits_from, regex: '^(SwiftUI(\.|::))?View$' } } } }
+            - kind: function_declaration
+              all:
+                  - has: { field: name, regex: '^body$' }
+                  - has:
+                        kind: parameter
+                        any:
+                            - has: { field: external_name, regex: '^content$' }
+                            - { has: { field: name, regex: '^content$' }, not: { has: { field: external_name, pattern: $_ } } }
+                  - not: { has: { kind: parameter, nthChild: { position: 2, ofRule: { kind: parameter } } } }
+                  - inside: { kind: class_body, inside: { kind: class_declaration, has: { kind: inheritance_specifier, has: { field: inherits_from, regex: '^(SwiftUI(\.|::))?ViewModifier$' } } } }
 rule:
-    kind: attribute
+    kind: navigation_expression
+    pattern: $READ
     all:
-        - has: { kind: user_type, regex: '^(SwiftUI(\.|::))?Environment$' }
-        - has: { kind: navigation_expression, regex: '\.self$', has: { field: target, kind: key_path_expression } }
-        - inside: { stopBy: { kind: class_body }, kind: property_declaration, has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }
-    not: { inside: { stopBy: end, kind: class_body, has: { stopBy: end, kind: 'value_argument, property_declaration', has: { field: value, any: [{ pattern: $NAME }, { pattern: self.$NAME }] } } } }
-message: '`@Environment(\.self)` subscribes the view body to every environment change in the window, read specific keys unless the view passes the whole environment on'
+        - not: { inside: { kind: call_expression } }
+        - inside: { stopBy: { kind: 'computed_property, function_declaration, class_body' }, matches: body }
+        - has: { field: target, matches: environment }
+        - inside:
+              stopBy: { kind: class_body }
+              kind: class_body
+              all:
+                  - has:
+                        kind: property_declaration
+                        all:
+                            - has: { field: name, has: { field: bound_identifier, pattern: $NAME } }
+                            - has:
+                                  kind: modifiers
+                                  has:
+                                      kind: attribute
+                                      regex: '^@(SwiftUI(\.|::))?Environment\('
+                                      has: { kind: navigation_expression, regex: '\.self$', has: { field: target, kind: key_path_expression, regex: '^\\((SwiftUI(\.|::))?EnvironmentValues)?$' } }
+                  - not:
+                        has:
+                            stopBy:
+                                any:
+                                    - kind: class_declaration
+                                    - { kind: function_declaration, not: { inside: { kind: class_body } } }
+                            matches: whole
+labels:
+    READ: { style: primary }
+message: 'Read `$READ` through its own `@Environment` key path when the view only needs that field'

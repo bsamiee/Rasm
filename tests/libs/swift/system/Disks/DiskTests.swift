@@ -16,17 +16,19 @@ internal import Testing
 private let busy = Disk.Refusal(status: MachStatus(DAReturn(truncatingIfNeeded: kDAReturnBusy)), explanation: "held by Finder", process: 7)
 private let share = Disk.ID.volume(URL(filePath: "/Volumes/Share", directoryHint: .isDirectory))
 private let (own, peer, outsider) = (ProcessInstance(pid: 100, started: 1), ProcessInstance(pid: 101, started: 1), ProcessInstance(pid: 202, started: 1))
+private let archive = ProcessInstance(pid: 102, started: 1)
 
 private struct Record: Sendable {
     let node: String?
     var values: [String: any Sendable]?
 
-    init(_ node: String? = nil, named name: String = "Work", at path: String? = nil, media: String = "IOService:/disk4") {
+    init(_ node: String? = nil, named name: String = "Work", at path: String? = nil, media: String = "IOService:/disk4", whole: Bool? = nil) {
         self.node = node
         let folder = path.map { path in URL(filePath: path, directoryHint: .isDirectory) }
         let facts: [String: (any Sendable)?] = [
             kDADiskDescriptionVolumeNameKey as String: name, kDADiskDescriptionVolumePathKey as String: folder, kDADiskDescriptionMediaPathKey as String: media,
-            kDADiskDescriptionMediaBSDMajorKey as String: 1, kDADiskDescriptionMediaBSDMinorKey as String: 2
+            kDADiskDescriptionMediaBSDMajorKey as String: 1, kDADiskDescriptionMediaBSDMinorKey as String: 2, kDADiskDescriptionMediaBSDNameKey as String: node,
+            kDADiskDescriptionMediaWholeKey as String: whole
         ]
         values = facts.compactMapValues(\.self)
     }
@@ -82,9 +84,22 @@ private final class FakeSession: Sendable {
         expectNoDifference(Disk(node: nil, &unnamed), nil)
     }
 
+    @Test func wrongFieldTypesLeaveOnlyTheValidFacts() throws {
+        var fields = Disk.Fields(values: [
+            kDADiskDescriptionVolumeNameKey as String: "Work", kDADiskDescriptionVolumeMountableKey as String: NSNumber(value: 1), kDADiskDescriptionMediaSizeKey as String: NSNumber(value: true),
+            kDADiskDescriptionAppearanceTimeKey as String: NSNumber(value: Double.nan)
+        ])
+        let disk = try #require(Disk(node: "disk4s1", &fields))
+        #expect(disk.volume.name == "Work")
+        #expect(disk.volume.isMountable == nil)
+        #expect(disk.media.size == nil)
+        #expect(disk.appearanceDate == nil)
+    }
+
     @Test func aRefusalStatesItsReasonAndTheProcessBehindIt() {
         expectNoDifference(busy.description, "held by Finder (process 7)")
         expectNoDifference(Disk.Refusal(status: busy.status, explanation: nil, reporting: 0).description, busy.status.name)
+        expectNoDifference(Disk.Refusal(status: busy.status, explanation: "", reporting: -1).description, "")
     }
 
     // --- [CONNECTIONS]
@@ -117,10 +132,10 @@ private final class FakeSession: Sendable {
         let (drive, share, renamed) = (Record("disk4s1"), Record(at: "/Volumes/Share"), Record("disk4s1", named: "Archive"))
         [drive, share].forEach { record in unsafe Disk.report(in: context) { _ in arbitration.appeared(record) } }
         unsafe Disk.report(in: context) { _ in .listed }
-        var iterator = lists.makeAsyncIterator()
-        let opening = await iterator.next()
         unsafe Disk.report(in: context) { _ in .disappeared(nil) }
         unsafe Disk.report(in: context) { isObserved in arbitration.changed(renamed, keys: [kDADiskDescriptionVolumeNameKey as String], isObserved: isObserved) }
+        var iterator = lists.makeAsyncIterator()
+        let opening = await iterator.next()
         let changed = await iterator.next()
         expectNoDifference([opening, changed], [[try drive.disk(), try share.disk()], [try renamed.disk(), try share.disk()]])
         let fields: [[PartialKeyPath<Disk>]?] = heard.elements.map { fields in fields?.map { field in field as PartialKeyPath<Disk> } }
@@ -137,19 +152,22 @@ private final class FakeSession: Sendable {
         expectNoDifference(schedules, [true, false])
     }
 
-    @Test func aCancelledPullClosesTheSessionOfAListStillHeld() async throws {
+    @Test(arguments: [[], [Disk.Change.listed]]) func aCancelledPullClosesTheSessionOfAListStillHeld(changes: [Disk.Change]) async throws {
         let session = FakeSession()
         let lists = try Disk.connected(observing: nil, through: session.arbitration(), mounted: { [] })
         let context = unsafe UnsafeMutableRawPointer(bitPattern: await session.context.wait().get())
-        let pulling = Task.immediate { await lists.first { _ in true } }
-        pulling.cancel()
-        let pulled = await pulling.value
+        changes.forEach { change in unsafe Disk.report(in: context) { _ in change } }
+        let opening = changes.isEmpty ? nil : await lists.first { _ in true }
+        let reader = Task.immediate { await lists.first { _ in true } }
+        reader.cancel()
+        let pulled = await reader.value
         let schedules = await session.scheduled(2)
         unsafe Disk.report(in: context) { _ in
             Issue.record("Read a change after the list ended")
             return .listed
         }
         expectNoDifference(pulled, nil)
+        expectNoDifference(opening, changes.isEmpty ? nil : [])
         expectNoDifference(schedules, [true, false])
         extendLifetime(lists)
     }
@@ -196,11 +214,17 @@ private final class FakeSession: Sendable {
         expectNoDifference(settled, expected)
     }
 
-    @Test(arguments: [nil, Record("disk4")] as [Record?]) fileprivate func aWholeDiskIsLookedUpFromTheSelectionItself(whole: Record?) throws {
+    @Test(arguments: [nil, Record("disk4", whole: true)] as [Record?]) fileprivate func aWholeDiskIsLookedUpFromTheSelectionItself(whole: Record?) throws {
         let selected = try Record("disk4s1").disk()
         let (same, replaced) = (FakeSession(finding: { _ in Record("disk4s1") }), FakeSession(finding: { _ in Record("disk4s1", media: "IOService:/disk9") }))
         expectNoDifference(try selected.wholeDisk(through: same.arbitration(whole: whole))?.id, whole.map { _ in .device("disk4") })
         #expect(throws: DiskError.absent(.device("disk4s1"))) { try selected.wholeDisk(through: replaced.arbitration(whole: whole)) }
+    }
+
+    @Test(arguments: [nil, false] as [Bool?]) func aPartitionIsNeverAcceptedAsTheWholeDisk(whole: Bool?) throws {
+        let selected = try Record("disk4s1").disk()
+        let session = FakeSession { _ in Record("disk4s1") }
+        #expect(throws: DiskError.unreadable(selected.id)) { try selected.wholeDisk(through: session.arbitration(whole: Record("disk4", whole: whole))) }
     }
 
     @Test func aRefusalDuringItsSubmissionIsReportedOnce() async throws {
@@ -255,34 +279,36 @@ private final class FakeSession: Sendable {
     @Test func anEjectionAsksForTheHoldersOfEveryNodeOfItsMedia() throws {
         let asked = Recorded<FilePath>()
         let inquiry = Disk.Approval.Inquiry(
-            media: { name in [[kIOBSDNameKey: name, kIOBSDMajorKey: 1, kIOBSDMinorKey: 2], [kIOBSDNameKey: "disk4s1"]] },
-            processes: { scope in
+            media: { name in [[kIOBSDNameKey: name, kIOBSDMajorKey: 1, kIOBSDMinorKey: 2], [kIOBSDNameKey: "disk4s1"], [kIOBSDNameKey: "disk4s1"]] },
+            processes: { scope throws(Errno) in
                 switch scope {
-                case .opening(let path, _, _): asked.append(path)
-                case .everyone, .user, .children, .group: ()
+                case .opening(let path, false, false): asked.append(path)
+                default: throw .invalidArgument
                 }
-                return [peer, peer, outsider]
+                return [peer, peer, outsider, archive]
             }, current: { own }, name: { _ in nil })
-        expectNoDifference(try inquiry.holders(of: .eject(Record("disk4").disk())), [peer, outsider])
+        let disk = try Record("disk4", whole: true).disk()
+        expectNoDifference(try inquiry.holders(of: .eject(disk)), [peer, outsider, archive])
         expectNoDifference(asked.elements, ["/dev/disk4", "/dev/rdisk4", "/dev/disk4s1", "/dev/rdisk4s1"])
         let replaced = Disk.Approval.Inquiry(media: { name in [[kIOBSDNameKey: name, kIOBSDMajorKey: 1, kIOBSDMinorKey: 3]] })
-        #expect(throws: Errno.noSuchAddressOrDevice) { try replaced.holders(of: .eject(Record("disk4").disk())) }
+        #expect(throws: Errno.noSuchAddressOrDevice) { try replaced.holders(of: .eject(disk)) }
     }
 
     @Test(
         arguments: [
             (.success([outsider]), nil, nil), (.success([peer, outsider]), kDAReturnBusy, "Finder"), (.success([own]), kDAReturnBusy, nil),
-            (.failure(.ioError), kDAReturnError, Errno.ioError.description)
+            (.success([peer, outsider, archive, peer]), kDAReturnBusy, "Archive, Finder"), (.failure(.ioError), kDAReturnError, Errno.ioError.description)
         ] as [(Result<[ProcessInstance], Errno>, Int?, String?)]) func refusesToUnmountAVolumeItsOwnGroupHolds(holders: Result<[ProcessInstance], Errno>, status: Int?, explanation: String?) throws
     {
         let inquiry = Disk.Approval.Inquiry(
             media: { _ in [] },
             processes: { scope throws(Errno) in
                 switch scope {
-                case .group: [own, peer]
-                default: try holders.get()
+                case .group(own): [own, peer, archive]
+                case .opening("/Volumes/Work", true, false): try holders.get()
+                default: throw .invalidArgument
                 }
-            }, current: { own }, name: { process in process == peer ? "Finder" : nil })
+            }, current: { own }, name: { process in [peer: "Finder", archive: "Archive", outsider: "Other"][process] })
         let disk = try Record("disk4s1", at: "/Volumes/Work").disk()
         let refusal = inquiry.refusal(for: .unmount(disk))
         expectNoDifference(refusal?.status, status.map { code in MachStatus(DAReturn(truncatingIfNeeded: code)) })

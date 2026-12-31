@@ -75,6 +75,10 @@ public import SwiftUI
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
+        switch excess {
+        case let error?: return EffectDraw.unchanged.refused(by: error)
+        case nil: break
+        }
         let flares = flares(in: frame)
         let starts = flares.reductions(0) { (start: Int, look: ImageFlare) in start + look.elements.count }
         let seen = zip(flares, starts).flatMap { look, first in
@@ -85,7 +89,7 @@ public import SwiftUI
         return EffectDraw(
             effect_flare(lamps: UInt32(seen.count)), payload: RecordRows(seen) + RecordRows(flares.flatMap(\.elements)),
             reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true,
-            refusal: excess ?? (flares.contains(where: \.readsTextures) ? .textureInputs : nil))
+            refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 
     // --- [TEXTURES]

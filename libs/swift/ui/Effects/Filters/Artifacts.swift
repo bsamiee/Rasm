@@ -24,6 +24,7 @@ public import Rendering
     public var protection: FieldPicture? = nil
 
     public var drivers: EffectDriver { protection?.drivers ?? [] }
+    public var authoredColors: [EffectColor] { protection?.authoredColors ?? [] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let record = imaging_antialias(light: .init(), threshold: threshold, search: max(1, UInt32(Double(searchLength) * frame.budget.sampleScale)), encoded: 0)

@@ -1,15 +1,24 @@
+internal import Concurrency
 internal import Effects
+internal import Encoding
 internal import Foundation
 internal import Imaging
 public import ImagingLayout
+internal import Interface
 public import Materials
 public import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
+internal import Observation
 internal import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var materialCameraSteps: (turn: Angle, zoom: Double) = (.degrees(15), 1.25)
+    @Entry public var materialTileThickness: Float = 0.06
+}
 
 public struct MaterialPreview: View {
     public enum Form: Hashable, Sendable {
@@ -17,30 +26,22 @@ public struct MaterialPreview: View {
         case sphere
         case cube
 
-        fileprivate func shape(of surface: MaterialSurface, spanning meters: Float) -> MaterialScene.Shape {
-            var shape: MaterialScene.Shape
+        fileprivate func shape(of surface: MaterialSurface, spanning meters: Float, thickness: Float) -> MaterialScene.Shape {
             switch self {
-            case .tile:
-                shape = MaterialScene.Shape(surface, as: .plane)
-                shape.thickness = 0.06 * meters
-            case .sphere:
-                shape = MaterialScene.Shape(surface, as: .sphere)
-                shape.size = SIMD2(repeating: .pi * meters)
-            case .cube:
-                shape = MaterialScene.Shape(surface, as: .cube)
-                shape.size = SIMD2(3, 2) * meters
+            case .tile: .init([surface], as: .plane, thickness: thickness * meters)
+            case .sphere: .init([surface], as: .sphere, size: SIMD2(repeating: .pi * meters))
+            case .cube: .init([surface], as: .cube, size: SIMD2(3, 2) * meters)
             }
-            return shape
         }
     }
 
-    private struct Stage: Equatable, Sendable {
+    fileprivate struct Stage: Equatable, Sendable {
         let form: Form
         let meters: Float?
         let views: [material_view]
     }
 
-    private struct Request: Equatable, Sendable {
+    fileprivate struct Request: Equatable, Sendable {
         let subject: MaterialSubject
         let stage: Stage
         let pose: CameraPose?
@@ -49,28 +50,58 @@ public struct MaterialPreview: View {
         let studio: ObjectIdentifier?
         let lighting: UInt64?
         let size: SIMD2<Int>?
-        let attempt: Int
+        let attempt: UUID
+        let thickness: Float
 
-        func shape() async throws(RenderingError) -> MaterialScene.Shape {
-            let program = try await subject.program
+        func shape(using source: MaterialSubject) async throws(RenderingError) -> MaterialScene.Shape {
+            let program = try await source.program
             let width = stage.meters ?? program.width
-            return stage.form.shape(of: .program(program, extent: SIMD2(repeating: width)), spanning: width)
+            try RenderingError.require(width > 0 && width.isFinite && (stage.form != .tile || thickness >= 0 && (width * thickness).isFinite), .parameters)
+            let shape = stage.form.shape(of: .program(program, extent: SIMD2(repeating: width)), spanning: width, thickness: thickness)
+            try RenderingError.require(shape.size.x.isFinite && shape.size.y.isFinite, .parameters)
+            return shape
         }
     }
 
+    @MainActor @Observable fileprivate final class Drawing {
+        let request: Request
+        let source: MaterialSubject
+        var picture: MaterialViewport.Picture?
+        var presented: MaterialViewport.Picture?
+        var failure: RenderingError?
+        var surfaceError: RenderingError?
+
+        init(_ request: Request) { (self.request, source) = (request, request.subject.observed) }
+    }
+
+    private struct Move {
+        let anchor: CameraPose
+        let height: Double
+        var travel: CGSize = .zero
+        var zoom: Double = 1
+        var isDragging = false
+        var isZooming = false
+
+        var pose: CameraPose? {
+            let angles = SIMD2(Double(travel.width), Double(travel.height)) * (.pi / height)
+            return angles.x.isFinite && angles.y.isFinite && zoom.isFinite && zoom > 0 && (1 / zoom).isFinite ? anchor.orbited(by: angles, vertical: anchor.up).dollied(by: 1 / zoom) : nil
+        }
+    }
+
+    @Environment(MaterialEditing.Session.self) private var session: MaterialEditing.Session?
     @Environment(\.displayScale) private var scale
+    @Environment(\.materialCameraSteps) private var steps
+    @Environment(\.materialTileThickness) private var thickness
 
     @State private var viewport = MaterialViewport()
     @State private var held: CameraPose?
-    @State private var anchor: CameraPose?
-    @State private var isVoided = false
-    @State private var picture: MaterialViewport.Picture?
-    @State private var presented: MaterialViewport.Picture?
-    @State private var failure: (request: Request, error: RenderingError)?
-    @State private var attempt = 0
+    @State private var move: Move?
+    @State private var interaction = UUID()
+    @State private var drawing: Drawing?
+    @State private var attempt = UUID()
 
-    @GestureState private var travel: CGSize?
-    @GestureState private var magnification: CGFloat?
+    @GestureState private var drag: UUID?
+    @GestureState private var zoom: UUID?
 
     private let subject: MaterialSubject
     private let stage: Stage
@@ -94,98 +125,157 @@ public struct MaterialPreview: View {
     ) { (self.subject, stage, self.focus, self.studio, self.quality) = (subject, Stage(form: form, meters: meters, views: views), focus, studio, quality) }
 
     public var body: some View {
-        let isSingle = stage.views.count == 1
+        let single = stage.views.count == 1
         GeometryReader { geometry in
             let height = geometry.size.height
             let request = request(filling: geometry.size)
-            let error: RenderingError? = subject.library.device == nil ? .unavailable(.commandQueue) : failure.flatMap { failure in failure.request == request ? failure.error : nil }
-            ZStack(alignment: .bottom) {
-                picture.map(surface)
-                error.map { error in
-                    VStack {
-                        MaterialFailure(error: error, isBrief: picture != nil)
-                        error.refusesResubmission ? nil : Button(LocalizedStringResource("Retry", bundle: .module)) { attempt += 1 }
-                    }
-                }
-                presented == nil && error == nil && request.size != nil ? ProgressView { Text("Rendering material", bundle: .module) }.frame(maxWidth: .infinity, maxHeight: .infinity) : nil
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).gesture(
-                DragGesture().updating($travel) { value, travel, _ in travel = value.translation }.onEnded { value in held = moved(by: value.translation, over: height) }, isEnabled: isSingle
+            let frame = drawing.flatMap { frame in frame.request == request ? frame : nil }
+            let error: RenderingError? = subject.library.device == nil ? .unavailable(.commandQueue) : frame?.surfaceError ?? frame?.failure
+            let usable = single && (move != nil || frame?.presented?.pose != nil)
+            let token = interaction
+            display(frame, error: error, hasSize: request.size != nil).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).gesture(
+                DragGesture().updating($drag) { _, marker, _ in marker = marker ?? token }.onChanged { value in change(drag ?? token, over: height, travel: value.translation) }.onEnded { value in
+                    change(drag ?? token, over: height, travel: value.translation, ended: true)
+                }, isEnabled: usable
             ).simultaneousGesture(
-                MagnifyGesture().updating($magnification) { value, magnification, _ in magnification = value.magnification }.onEnded { value in held = moved(magnifying: value.magnification) },
-                isEnabled: isSingle
-            ).onTapGesture(count: 2, perform: reset).onChange(of: isMoving) { (anchor, isVoided) = (isMoving ? presented?.pose : nil, false) }.task(id: request) { await draw(request) }
-        }.aspectRatio(CGFloat(max(1, stage.views.count)), contentMode: .fit).focusable(isSingle).onMoveCommand(perform: turn).onKeyPress(characters: ["+", "=", "-", "0"]) { press in
-            press.characters == "0" ? reset() : zoom(by: press.characters == "-" ? 0.8 : 1.25)
+                MagnifyGesture().updating($zoom) { _, marker, _ in marker = marker ?? token }.onChanged { value in change(zoom ?? token, over: height, share: value.magnification) }.onEnded { value in
+                    change(zoom ?? token, over: height, share: value.magnification, ended: true)
+                }, isEnabled: usable
+            ).simultaneousGesture(TapGesture(count: 2).onEnded { reset() }, isEnabled: single).onChange(of: drag) { previous, current in
+                (previous == interaction && current == nil && move?.isDragging == true ? cancel : nil)?()
+            }.onChange(of: zoom) { previous, current in (previous == interaction && current == nil && move?.isZooming == true ? cancel : nil)?() }.task(id: request) { await draw(request) }
+        }.aspectRatio(CGFloat(max(1, stage.views.count)), contentMode: .fit).focusable(single).onMoveCommand(perform: single ? turn : nil).onKeyPress(characters: ["+", "=", "-", "0"]) { press in
+            switch press.characters {
+            case _ where !single || !press.modifiers.subtracting([.shift, .numericPad]).isEmpty: return .ignored
+            case "0": reset()
+            case "-": magnify(by: 1 / steps.zoom)
+            default: magnify(by: steps.zoom)
+            }
             return .handled
         }.onKeyPress(.escape) {
-            isVoided = isMoving
-            return isMoving ? .handled : .ignored
+            let active = move != nil
+            (active ? cancel : nil)?()
+            return active ? .handled : .ignored
         }.accessibilityActions {
-            Button(LocalizedStringResource("Turn left", bundle: .module)) { turn(.left) }
-            Button(LocalizedStringResource("Turn right", bundle: .module)) { turn(.right) }
-            Button(LocalizedStringResource("Zoom in", bundle: .module)) { zoom(by: 1.25) }
-            Button(LocalizedStringResource("Zoom out", bundle: .module)) { zoom(by: 0.8) }
-            Button(LocalizedStringResource("Reset view", bundle: .module), action: reset)
-        }.onChange(of: stage, reset)
+            single
+                ? Group {
+                    Button(LocalizedStringResource("Turn left", bundle: .module)) { turn(.left) }
+                    Button(LocalizedStringResource("Turn right", bundle: .module)) { turn(.right) }
+                    Button(LocalizedStringResource("Turn up", bundle: .module)) { turn(.up) }
+                    Button(LocalizedStringResource("Turn down", bundle: .module)) { turn(.down) }
+                    Button(LocalizedStringResource("Zoom in", bundle: .module)) { magnify(by: steps.zoom) }
+                    Button(LocalizedStringResource("Zoom out", bundle: .module)) { magnify(by: 1 / steps.zoom) }
+                    Button(LocalizedStringResource("Reset view", bundle: .module), action: reset)
+                } : nil
+        }.onChange(of: stage, reset).onChange(of: subject, reset).onDisappear {
+            cancel()
+            drawing = nil
+        }
+    }
+
+    private func display(_ frame: Drawing?, error: RenderingError?, hasSize: Bool) -> some View {
+        ZStack(alignment: .bottom) {
+            if let frame, let picture = frame.picture { surface(picture, for: frame) }
+            if let error {
+                VStack {
+                    MaterialFailure(error: error, isBrief: frame?.presented != nil)
+                    if !error.refusesResubmission { Button(LocalizedStringResource("Retry", bundle: .module)) { attempt = UUID() } }
+                }
+            } else if hasSize, frame?.presented == nil {
+                ProgressView { Text("Rendering material", bundle: .module) }.frame(maxWidth: .infinity, maxHeight: .infinity).transition(OpacityTransition().respectingPolicy())
+            }
+        }
     }
 
     // --- [CAMERA]
 
-    private var isMoving: Bool { travel != nil || magnification != nil }
-
-    private func moved(by travel: CGSize = .zero, over height: CGFloat = 1, magnifying share: CGFloat = 1) -> CameraPose? {
-        let angles = SIMD2(Double(travel.width), Double(travel.height)) * (.pi / Double(max(1, height)))
-        return isVoided ? held : (held ?? anchor ?? presented?.pose).map { pose in pose.orbited(by: angles, vertical: pose.up).dollied(by: 1 / Double(share)) }
+    private func change(_ token: UUID, over height: CGFloat, travel: CGSize? = nil, share: CGFloat? = nil, ended: Bool = false) {
+        let initial = drawing?.presented?.pose.map { pose in Move(anchor: pose, height: Double(height)) }
+        switch move ?? initial {
+        case var next? where interaction == token && next.height.isFinite && next.height > 0 && (!ended || move != nil):
+            (next.travel, next.zoom) = (travel ?? next.travel, share.map(Double.init) ?? next.zoom)
+            (next.isDragging, next.isZooming) = (travel == nil ? next.isDragging : !ended, share == nil ? next.isZooming : !ended)
+            switch next.pose {
+            case nil: cancel()
+            case .some where next.isDragging || next.isZooming: move = next
+            case let pose?:
+                held = next.travel == .zero && next.zoom == 1 ? held : pose
+                cancel()
+            }
+        default: ()
+        }
     }
 
-    private func reset() { (held, isVoided) = (nil, isMoving) }
-    private func zoom(by share: CGFloat) { held = moved(magnifying: share) }
+    private func cancel() { (interaction, move) = (UUID(), nil) }
+    private func reset() {
+        cancel()
+        held = nil
+    }
+
+    private func magnify(by share: Double) { held = move == nil && share.isFinite && share > 0 && (1 / share).isFinite ? (held ?? drawing?.presented?.pose)?.dollied(by: 1 / share) : held }
 
     private func turn(_ direction: MoveCommandDirection) {
-        let step: CGSize =
+        let step: SIMD2<Double> =
             switch direction {
-            case .left: CGSize(width: -1, height: 0)
-            case .right: CGSize(width: 1, height: 0)
-            case .up: CGSize(width: 0, height: -1)
-            case .down: CGSize(width: 0, height: 1)
+            case .left: SIMD2(-1, 0)
+            case .right: SIMD2(1, 0)
+            case .up: SIMD2(0, -1)
+            case .down: SIMD2(0, 1)
             @unknown default: .zero
             }
-        held = moved(by: step, over: 12)
+        held = move == nil && steps.turn.radians.isFinite ? (held ?? drawing?.presented?.pose).map { pose in pose.orbited(by: step * steps.turn.radians, vertical: pose.up) } : held
     }
 
     private func request(filling size: CGSize) -> Request {
-        let pose = isMoving ? moved(by: travel ?? .zero, over: size.height, magnifying: magnification ?? 1) : held
         let pixels = CGSize(width: size.width * scale, height: size.height * scale)
         return Request(
-            subject: subject, stage: stage, pose: stage.views.count == 1 ? pose : nil, focus: focus, quality: quality, studio: studio.map(ObjectIdentifier.init), lighting: studio?.revision,
-            size: subject.library.device.flatMap { device in Self.fitted(pixels, of: stage.views.count, within: device.maximumTexture2DExtent) }, attempt: attempt)
+            subject: subject, stage: stage, pose: stage.views.count == 1 ? move?.pose ?? held : nil, focus: focus, quality: quality, studio: studio.map(ObjectIdentifier.init),
+            lighting: studio?.revision, size: subject.library.device.flatMap { device in Self.fitted(pixels, of: stage.views.count, within: device.maximumTexture2DExtent) }, attempt: attempt,
+            thickness: thickness.isFinite ? thickness : -1)
     }
 
     static func fitted(_ pixels: CGSize, of count: Int, within limit: Int) -> SIMD2<Int>? {
         let shots = max(1, count)
         let shot = min(pixels.width / CGFloat(shots), CGFloat(limit / shots)).rounded(.down)
         let height = min(pixels.height, CGFloat(limit)).rounded(.down)
-        return count > 0 && pixels.width.isFinite && pixels.height.isFinite && min(shot, height) >= 1 ? SIMD2(Int(shot) * shots, Int(height)) : nil
+        return switch (Int(exactly: shot), Int(exactly: height)) {
+        case (let width?, let height?) where count > 0 && pixels.width.isFinite && pixels.height.isFinite && min(width, height) > 0 && width <= limit / count: SIMD2(width * count, height)
+        default: nil
+        }
     }
 
     // --- [DRAWING]
 
     private func draw(_ request: Request) async {
-        let isRefused = failure.map { failure in failure.request == request && failure.error.refusesResubmission } ?? false
         switch request.size {
-        case nil: (picture, presented) = (nil, nil)
-        case .some where isRefused: ()
+        case _ where Task.isCancelled: ()
+        case nil: drawing = nil
+        case .some where drawing?.request == request && drawing?.failure?.refusesResubmission == true: ()
         case let size?:
+            let frame = Drawing(request)
+            let source = frame.source
+            drawing = frame
             do throws(RenderingError) {
                 try await viewport.draw(
-                    [try await request.shape()], request.pose.map(MaterialViewport.Framing.pose) ?? .views(request.stage.views), through: request.focus, by: studio, width: size.x, height: size.y,
-                    quality: request.quality
-                ) { @MainActor drawn in (picture, failure) = (drawn, nil) }
-            } catch { failure = Task.isCancelled ? failure : (request, error) }
+                    [try await request.shape(using: source)], request.pose.map(MaterialViewport.Framing.pose) ?? .views(request.stage.views), through: request.focus, by: studio, width: size.x,
+                    height: size.y, quality: request.quality
+                ) { @MainActor drawn in accept(frame) { latest in (latest.picture, latest.failure) = (drawn, nil) } }
+            } catch { accept(frame) { latest in latest.failure = error } }
         }
     }
 
-    private func surface(_ picture: MaterialViewport.Picture) -> some View {
+    private func accept(_ frame: Drawing, showing picture: MaterialViewport.Picture? = nil, _ update: (Drawing) -> Void) {
+        switch frame.source {
+        case _ where drawing !== frame || Task.isCancelled || frame.request.lighting != studio?.revision || frame.request.studio != studio.map(ObjectIdentifier.init): ()
+        case _ where picture != nil && frame.picture != picture: ()
+        case .design(let design, _) where !frame.source.isCurrent:
+            session?.observe(design)
+            (drawing, attempt) = (nil, UUID())
+        default: update(frame)
+        }
+    }
+
+    private func surface(_ picture: MaterialViewport.Picture, for frame: Drawing) -> some View {
         let program: MetalSurfaceProgram<MaterialViewport.Picture> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
             let color = ImagePresentation.ColorMapping(from: shading_color_pixel(space: .extendedLinearSRGB), to: shading_color_pixel(space: drawing.frame.context.destination))
             graph.retain(drawing.state)
@@ -193,8 +283,16 @@ public struct MaterialPreview: View {
         }
         return MetalSurface(
             MetalSurfaceContent(state: picture, program: program, cadence: .demand, device: picture.texture.device),
-            onPresentation: { shown in presented = shown?.presented == nil ? presented : shown?.state }
-        ).fallback { status in status.error.map { error in MaterialFailure(error: error) } }.accessibilityLabel(Text("Rendered material", bundle: .module)).accessibilityIgnoresInvertColors()
+            onPresentation: { shown in
+                accept(frame, showing: picture) { latest in
+                    switch shown {
+                    case nil: latest.presented = nil
+                    case let sample? where sample.state == picture && sample.presented.map({ time in time.isFinite && time > 0 }) == true: latest.presented = picture
+                    default: ()
+                    }
+                }
+            }, onStatusChange: { status in accept(frame, showing: picture) { latest in latest.surfaceError = status.error } }
+        ).accessibilityLabel(Text("Rendered material", bundle: .module)).accessibilityIgnoresInvertColors()
     }
 }
 
@@ -211,17 +309,31 @@ enum MaterialSubject: Equatable, Sendable {
 
     var program: MaterialProgram {
         get async throws(RenderingError) {
+            try RenderingError.require(library.device != nil, .unavailable(.commandQueue))
+            try RenderingError.checkCancellation()
             switch self {
-            case .design(let design, _): try await design.program
-            case .program(let program): program
+            case .program(let program): return program
+            case .design(let design, let expected):
+                let revision = design.compilationRevision
+                try RenderingError.require(expected == nil || expected == revision, .cancelled)
+                let program = try await design.program
+                try RenderingError.require(!Task.isCancelled && design.compilationRevision == revision, .cancelled)
+                return program
             }
+        }
+    }
+
+    var observed: Self {
+        switch self {
+        case .design(let design, _): .design(design, design.compilationRevision)
+        case .program: self
         }
     }
 
     var isCurrent: Bool {
         switch self {
-        case .design(let design, let revision): design.compilationRevision == revision
-        case .program: true
+        case .design(_, nil), .program: true
+        case .design: self == observed
         }
     }
 

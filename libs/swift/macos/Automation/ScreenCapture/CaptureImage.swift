@@ -10,12 +10,40 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension Capture {
-    @MemberwiseInit(.public) public struct AnnotationStyle: Sendable {
+    @MemberwiseInit(.public) public struct AnnotationStyle: Decodable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case fillColor
+            case textColor
+            case fontSize
+        }
+
+        private enum Component: CodingKey {
+            case red
+            case green
+            case blue
+            case alpha
+        }
+
         public static let standard = Self()
 
         public var fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
         public var textColor: CGColor = CGColor(gray: 1, alpha: 1)
         public var fontSize: CGFloat = 11
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            func color(_ key: CodingKeys, default fallback: CGColor) throws(any Error) -> CGColor {
+                let components = try fields.contains(key) ? fields.nestedContainer(keyedBy: Component.self, forKey: key) : nil
+                return try components.map { channels in
+                    func value(_ channel: Component) throws(any Error) -> CGFloat { try channels.superDecoder(forKey: channel).decode(within: 0...1) }
+                    return try CGColor(srgbRed: value(.red), green: value(.green), blue: value(.blue), alpha: channels.contains(.alpha) ? value(.alpha) : 1)
+                } ?? fallback
+            }
+            fillColor = try color(.fillColor, default: fillColor)
+            textColor = try color(.textColor, default: textColor)
+            fontSize = try fields.decode(forKey: .fontSize, default: fontSize)
+            try DecodingError.require(fontSize.isFinite && fontSize > 0, .dataCorruptedError(forKey: .fontSize, in: fields, debugDescription: "Expected a positive font size"))
+        }
     }
 }
 
@@ -51,12 +79,15 @@ extension CGImage {
             let beside = [
                 CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)
             ]
-            let edges = chain([area.minY], taken.map(\.maxY)).sorted().flatMap { y in chain([area.minX], taken.map(\.maxX)).sorted().map { x in CGPoint(x: x, y: y) } }
             let adjoining = beside.lazy.map { origin in CGRect(origin: origin, size: size) }.first { spot in
                 isFree(spot) && frames.allSatisfy { other in other.contains(frame) || !spot.intersects(other) }
             }
-            let fallback = chain([corner], edges).lazy.map { origin in CGRect(origin: origin, size: size) }.first(where: isFree)
-            let box = adjoining ?? fallback ?? CGRect(origin: corner, size: size)
+            let clamped = CGRect(origin: corner, size: size)
+            func fallback() -> CGRect {
+                let edges = product(chain([area.minY], taken.lazy.map(\.maxY)).sorted(), chain([area.minX], taken.lazy.map(\.maxX)).sorted())
+                return edges.lazy.map { y, x in CGRect(origin: CGPoint(x: x, y: y), size: size) }.first(where: isFree) ?? clamped
+            }
+            let box = adjoining ?? (isFree(clamped) ? clamped : fallback())
             placed.append((box: box, line: line, baseline: bounds.maxY))
         }
         let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)

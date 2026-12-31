@@ -6,12 +6,14 @@ import { AutomationError } from '#/errors';
 import { InterfaceDescription } from '#/interface/description';
 import { InterfaceRpcs } from '#/interface/rpcs';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { Toolbar } = InterfaceDescription;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type LocatorPath = typeof InterfaceDescription.LocatorPath.Type;
 type Tool = Omit<NonNullable<(typeof InterfaceDescription.Control.Type)['options']>[number], 'locator'> & { readonly id: string };
-
-const { Toolbar } = InterfaceDescription;
 
 class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data.Class<{
     readonly roots: Effect.Effect<readonly LocatorPath[], E, R>;

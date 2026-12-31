@@ -1,6 +1,5 @@
 internal import CasePathsCore
 internal import Concurrency
-internal import Darwin
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -29,12 +28,14 @@ final class SocketListener: Sendable {
         let claim = try JSONRPCError.catching(SocketClaim(path), as: refused)
         try JSONRPCError.catching(claim.removeSocket(), as: refused)
         let server = try await bind(path)
-        let bound = Result { () throws(Errno) in try claim.restrictToOwner() }
+        let bound = Result { () throws(Errno) in try Stat(claim.path, flags: .symlinkNoFollow) }
         try await JSONRPCError.withCleanup { () async throws(JSONRPCError) in
             try await JSONRPCError.catching {
                 try await server.executeThenClose { arrivals in
                     await Result { () async throws(any Error) in
-                        _ = try bound.mapError(refused).get()
+                        let status = try bound.mapError(refused).get()
+                        try JSONRPCError.require(status.type == .socket, refused(.notSocket))
+                        try JSONRPCError.catching(claim.path.setPermissions(.ownerReadWrite), as: refused)
                         try Task.checkCancellation()
                         onReady()
                         try await withThrowingDiscardingTaskGroup { group in
@@ -49,7 +50,7 @@ final class SocketListener: Sendable {
             }
         } cleanup: { () async throws(JSONRPCError) in
             await closeUnserved()
-            try bound[case: \.success].map { identity throws(JSONRPCError) in try JSONRPCError.catching(claim.removeSocket(identity), as: refused) }
+            try bound[case: \.success].map { status throws(JSONRPCError) in try JSONRPCError.catching(claim.removeSocket(status.identity), as: refused) }
         }
     }
 
@@ -91,19 +92,12 @@ final class SocketListener: Sendable {
 }
 
 struct SocketClaim: ~Copyable, Sendable {
-    private let path: FilePath
+    let path: FilePath
     private let lock: OwnedFileDescriptor
 
     init(_ path: String) throws(Errno) {
         self.path = FilePath(path)
         lock = try Errno.require(OwnedFileDescriptor.tryOpenLocked(at: FilePath(path + ".lock")), or: .addressInUse)
-    }
-
-    func restrictToOwner() throws(Errno) -> Stat.Identity {
-        let status = try Stat(path, flags: .symlinkNoFollow)
-        try Errno.require(status.type == .socket, .notSocket)
-        _ = try fileCall { unsafe path.withPlatformString { path in unsafe Darwin.fchmodat(AT_FDCWD, path, FilePermissions.ownerReadWrite.rawValue, AT_SYMLINK_NOFOLLOW) } }
-        return status.identity
     }
 
     func removeSocket(_ bound: Stat.Identity? = nil) throws(Errno) {

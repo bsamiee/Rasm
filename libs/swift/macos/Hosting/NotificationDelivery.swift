@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
 public import Foundation
@@ -58,12 +57,16 @@ public final class NotificationDelivery: NSObject, Sendable {
     private let schedules = AsyncLock(keyedBy: String.self)
     private let displayed = Mutex<[String: Set<String>]>([:])
 
-    public convenience init?(_ configuration: Configuration = .init(), categories: Set<UNNotificationCategory> = [], for bundle: Bundle = .main) {
+    public convenience init?(_ configuration: Configuration = .init(), categories: Set<UNNotificationCategory>? = nil, for bundle: Bundle = .main) {
         switch UTType.applicationBundle.preferredFilenameExtension {
         case let suffix? where suffix == bundle.bundleURL.pathExtension:
             self.init(center: .current, configuration)
-            UNUserNotificationCenter.current().setNotificationCategories(categories)
-            UNUserNotificationCenter.current().delegate = self
+            let center = UNUserNotificationCenter.current()
+            switch categories {
+            case let categories?: center.setNotificationCategories(categories)
+            case nil: break
+            }
+            center.delegate = self
         default: return nil
         }
     }
@@ -89,19 +92,17 @@ public final class NotificationDelivery: NSObject, Sendable {
             try HostingError.checkCancellation()
             return try await withTaskCancellationShield { () async throws(HostingError) in
                 let before = displayed.withLock { displayed in displayed[prefix] ?? [] }
-                let additions = requests.filter { request in allowed && (request.trigger != nil || !before.contains(request.identifier)) }
-                var outcomes: [(identifier: String, refusal: HostingError?)] = []
-                await additions.async.forEach { request in
-                    let refusal = await add(request)
-                    outcomes.append((request.identifier, refusal))
+                var failures: [(identifier: String, error: HostingError)] = []
+                await requests.lazy.filter { request in allowed && (request.trigger != nil || !before.contains(request.identifier)) }.async.forEach { request in
+                    do throws(HostingError) { try await HostingError.catching { try await center.add(request) } } catch { failures.append((request.identifier, error)) }
                 }
-                let immediate = Set(requests.lazy.filter { request in allowed && request.trigger == nil }.map { request in request.identifier }).subtracting(Self.refused(outcomes))
+                let immediate = Set(requests.lazy.filter { request in allowed && request.trigger == nil }.map { $0.identifier }).subtracting(failures.lazy.map { $0.identifier })
                 displayed.withLock { displayed in displayed[prefix] = immediate.isEmpty ? nil : immediate }
                 let pending = immediate.union(requests.lazy.filter { request in request.trigger != nil }.map { request in request.identifier })
                 withdraw(Self.stale(await center.pending(), keeping: pending, withPrefix: prefix), by: center.removePending)
                 let identifiers = Set(requests.lazy.map { request in request.identifier })
                 await withdrawDelivered(withPrefix: prefix, keeping: keep ?? { identifier, _ in identifiers.contains(identifier) })
-                try HostingError(outcomes.map { outcome in outcome.refusal })?.raise()
+                try HostingError(failures.map { $0.error })?.raise()
                 return allowed
             }
         }
@@ -114,14 +115,8 @@ public final class NotificationDelivery: NSObject, Sendable {
         }
     }
 
-    static func refused(_ outcomes: [(identifier: String, refusal: HostingError?)]) -> [String] { outcomes.compactMap { identifier, refusal in refusal.map { _ in identifier } } }
-
     static func stale(_ identifiers: some Sequence<String>, keeping kept: Set<String>, withPrefix prefix: String) -> [String] {
         identifiers.filter { $0.utf8.starts(with: prefix.utf8) && !kept.contains($0) }
-    }
-
-    private func add(_ request: UNNotificationRequest) async -> HostingError? {
-        await HostingError.failure { () async throws(HostingError) in try await HostingError.catching { try await center.add(request) } }
     }
 
     private func authorized() async throws(HostingError) -> Bool {

@@ -51,7 +51,7 @@ internal import simd
 }
 
 extension Contrast {
-    public struct Evaluation: ~Sendable {
+    package struct Evaluation: ~Sendable {
         struct Measurement {
             let backdrop: Int
             let algorithm: Algorithm
@@ -103,7 +103,7 @@ extension Contrast {
         private let landmarks: [Double]
         private let view: (PerceptualColor) -> PerceptualColor
 
-        public init(backdrops: [PerceptualColor], backing: PerceptualColor? = nil, view: @escaping (PerceptualColor) -> PerceptualColor = \.self) {
+        package init(backdrops: [PerceptualColor], backing: PerceptualColor? = nil, view: @escaping (PerceptualColor) -> PerceptualColor = \.self) {
             let rendered = backdrops.map { backdrop in backing.map(backdrop.composited) ?? backdrop }
             surfaces = rendered.allSatisfy { color in color.alpha == 1 } ? rendered.map { color in (color, Reading(view(color))) } : nil
             landmarks = rendered.map { color in min(max(color.oklch.lightness, 0), 1) }
@@ -112,11 +112,12 @@ extension Contrast {
 
         // --- [MEASUREMENTS]
 
-        public func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { probe(color, at: 0, minimum.checks).solution.margin }
+        package func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { probe(color, at: 0, minimum.checks).solution.margin }
 
         func measurements(of color: PerceptualColor, _ checks: [(algorithm: Algorithm, minimum: Double)]) -> some Sequence<Measurement> {
-            let opaque = color.alpha == 1 ? Reading(view(color)) : nil
-            return (surfaces ?? []).enumerated().lazy.flatMap { index, surface in
+            let layers = checks.isEmpty ? [] : surfaces ?? []
+            let opaque = !layers.isEmpty && color.alpha == 1 ? Reading(view(color)) : nil
+            return layers.enumerated().lazy.flatMap { index, surface in
                 let reading = opaque ?? Reading(view(color.composited(over: surface.color)))
                 return checks.lazy.map { algorithm, minimum in
                     Measurement(
@@ -134,7 +135,7 @@ extension Contrast {
 
         // --- [SOLVING]
 
-        public func solve(_ minimum: Contrast, from seed: PerceptualColor, in gamut: Gamut? = nil, toward direction: Direction? = nil) -> Solution {
+        package func solve(_ minimum: Contrast, from seed: PerceptualColor, in gamut: Gamut? = nil, toward direction: Direction? = nil) -> Solution {
             let (checks, target) = (minimum.checks, gamut ?? seed.gamut ?? .sRGB)
             func measured(_ color: PerceptualColor) -> Probe { probe(color, at: min(max(color.oklch.lightness, 0), 1), checks) }
             let fitted = seed.gamutMapped(to: target)
@@ -150,7 +151,7 @@ extension Contrast {
                 .solution
         }
 
-        public func tones(_ minimums: [Contrast], from seed: PerceptualColor, in gamut: Gamut = .sRGB, hueShift: Double = 0) -> [Solution] {
+        func tones(_ minimums: [Contrast], from seed: PerceptualColor, in gamut: Gamut = .sRGB, hueShift: Double = 0) -> [Solution] {
             let polar = seed.oklch
             let share = polar.hue.map { hue in min(polar.chroma / (seed.gamut ?? gamut).cusp(hue: hue).chroma, 1) } ?? 0
             func tone(_ lightness: Double) -> PerceptualColor {
@@ -158,14 +159,15 @@ extension Contrast {
                 let chroma = hue.map { hue in share * gamut.maximumChroma(lightness: lightness, hue: hue) } ?? 0
                 return PerceptualColor(oklch: .init(lightness: lightness, chroma: chroma, hue: hue, alpha: seed.alpha), headroom: seed.headroom).gamutMapped(to: gamut)
             }
-            func reach(_ color: PerceptualColor) -> Double { minimums.lazy.map { minimum in margin(of: color, minimum) }.min() ?? 0 }
-
-            let extreme = reach(tone(0)) > reach(tone(1)) ? 0.0 : 1.0
+            let requirements = minimums.map(\.checks)
+            let (dark, light) = (tone(0), tone(1))
+            let checks = requirements.flatMap(\.self)
+            let extreme = probe(dark, at: 0, checks).solution.margin > probe(light, at: 1, checks).solution.margin ? 0.0 : 1.0
             let start = landmarks.min { lhs, rhs in abs(extreme - lhs) < abs(extreme - rhs) } ?? 0.5
-            return minimums.map { minimum in
-                let checks = minimum.checks
-                func measured(_ lightness: Double) -> Probe { probe(tone(lightness), at: lightness, checks) }
-                let initial = measured(start)
+            let origin = tone(start)
+            return requirements.map { checks in
+                func measured(_ lightness: Double) -> Probe { probe(lightness == 0 ? dark : lightness == 1 ? light : tone(lightness), at: lightness, checks) }
+                let initial = probe(origin, at: start, checks)
                 let preferred = search(from: initial, toward: [extreme], landmarks: landmarks, measured)
                 let alternative = preferred.rank >= 1 ? preferred : search(from: initial, toward: [1 - extreme], landmarks: landmarks, measured)
                 return (alternative.rank > preferred.rank ? alternative : preferred).solution
@@ -195,8 +197,10 @@ extension Contrast {
 
             func nearest(toward end: Double) throws(Failure) -> Probe {
                 let regular = (1..<steps).map { step in start + (end - start) * (Double(step) / Double(steps)) } + [end]
-                let points = (regular + landmarks.filter((min(start, end)...max(start, end)).contains)).uniqued().filter { point in point != start }
-                let samples = try [initial] + points.map(probe).sorted(by: isNearer)
+                let points = (regular + landmarks.filter((min(start, end)...max(start, end)).contains)).uniqued().filter { point in point != start }.sorted { lhs, rhs in
+                    abs(lhs - start) < abs(rhs - start)
+                }
+                let samples = try [initial] + points.map(probe)
                 let limit = samples.first { sample in sample.rank >= 1 }.map { sample in abs(sample.point - start) } ?? .infinity
                 let isRising = end > start
                 let crossings = samples.adjacentPairs().filter { near, far in near.isLighter == isRising && far.isLighter == !isRising }.map { near, far in SIMD2(near.point, far.point) }

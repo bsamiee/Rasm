@@ -66,22 +66,28 @@ extension Workload {
             }
             return SeriesLayer(lines, bands: [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: heat))])
         }.shows(moving: [.timed, .instructions])
-        chart("bars-of-\(samples)", in: running) { stage in
-            let values = (0..<samples).map { index -> Float in
-                let place = Float(index)
-                return sin(0.015 * place) * (0.4 + 0.5 * abs(cos(0.002 * place)))
+        let waves: KeyValuePairs<String, ChartAxis> = ["bars": running.up, "shifted-bars": ChartAxis(from: 4_096, to: 4_097)]
+        waves.map { name, up in
+            chart("\(name)-of-\(samples)", in: ChartFrame(across: running.across, up: up)) { stage in
+                let values = (0..<samples).map { index -> Float in
+                    let place = Float(index)
+                    return up == running.up ? sin(0.015 * place) * (0.4 + 0.5 * abs(cos(0.002 * place))) : Float(up.lowest) + (index.isMultiple(of: 2) ? 0.25 : 0.75)
+                }
+                return WaveformLayer(try ChartColumn(values, on: stage.device), playhead: 0.35, played: .light(SIMD4(0.25, 0.85, 0.55, 1)), remaining: .light(SIMD4(0.45, 0.48, 0.54, 0.7)))
             }
-            return WaveformLayer(try ChartColumn(values, on: stage.device), playhead: 0.35, played: .light(SIMD4(0.25, 0.85, 0.55, 1)), remaining: .light(SIMD4(0.45, 0.48, 0.54, 0.7)))
         }
-        Self(passes: SeriesLayer.self, "\(lineCount)-lines-in-chalk-1-live") { stage in
-            let level = { @Sendable (line: Int, count: Int) -> [Float] in
+        let stillLines = { @Sendable (device: any MTLDevice) throws(RenderingError) -> [SeriesLayer.Line] in
+            try (1..<lineCount).map { line throws(RenderingError) in
                 let middle = (2 / Float(lineCount)) * Float(line) - 1
-                return (0..<count).map { index in middle + 0.02 * sin(0.003 * Float(index)) }
+                let values = (0..<(2 * samples)).map { index in middle + 0.02 * sin(0.003 * Float(index)) }
+                return SeriesLayer.Line(try ChartColumn(values, on: device), width: 3, medium: .chalk, color: .light(SIMD4(0.9, 0.9, 0.85, 1)))
             }
-            let still = try (1..<lineCount).map { line throws(RenderingError) in
-                SeriesLayer.Line(try ChartColumn(level(line, 2 * samples), on: stage.device), width: 3, medium: .chalk, color: .light(SIMD4(0.9, 0.9, 0.85, 1)))
-            }
-            let turn = 2 * Double.pi * 63 / Double(samples)
+        }
+        let axis = ChartAxis(from: -1.1, to: 1.1)
+        let period = Double(samples) / 63
+        let chalk = Self(passes: SeriesLayer.self, "\(lineCount)-lines-in-chalk-1-live") { stage in
+            let still = try stillLines(stage.device)
+            let turn = 2 * Double.pi / period
             let wave = (0..<samples).map { index in Float(-1 + 0.02 * sin(turn * Double(index))) }
             let batches = (0..<(samples / batch)).map { index in Array(wave[(index * batch)..<((index + 1) * batch)]) }
             let (signal, session) = (try ChartSignal<Float>(keeping: samples, on: stage.device), ComputeEffectSession(device: stage.device))
@@ -90,14 +96,63 @@ extension Workload {
                 let column = try signal.append(batches[step % batches.count])
                 let start = Double(batch * (step + 1) % samples)
                 let live = SeriesLayer.Line(column, across: .rows.shifted(by: start - Double(column.firstRow)), width: 3, medium: .chalk, color: .light(SIMD4(1, 0.8, 0.3, 1)))
-                let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(samples)), up: ChartAxis(from: -1.1, to: 1.1))
-                return [
-                    .recorded("SeriesLayer") { graph throws(RenderingError) in
-                        try shown.encode([SeriesLayer([live] + still)], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
-                    }
-                ]
+                let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(samples)), up: axis)
+                let layer = SeriesLayer([live] + still)
+                return [.recorded("SeriesLayer") { graph throws(RenderingError) in try shown.encode([layer], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph) }]
             }
-        }.shows(moving: [.timed, .instructions], light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+        }
+        chalk.shows(moving: [.timed, .instructions], light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1) { stage, picture, step in
+            func visible(_ picture: Raster<SIMD4<Float16>>, after number: Int) -> Bool {
+                let start = Double(batch * number)
+                let nearest = ((start + Double(samples) / 2) / period - 0.25).rounded()
+                let x = Int(((nearest + 0.25) * period - start) * Double(picture.width) / Double(samples))
+                let scale = Double(picture.height) / (axis.highest - axis.lowest)
+                let y = Int((axis.highest + 0.98) * scale)
+                let mean = Int((axis.highest + 1) * scale)
+                return picture[x, mean].w == 0
+                    && ((x - 1)...(x + 1)).contains { column in
+                        let ink = picture[column, y]
+                        return ink.w > 0 && ink.x > ink.z
+                    }
+            }
+            let draw = try await chalk.prepare(stage)
+            let wrap = samples / batch
+            try (0..<(wrap - 2)).forEach { step in _ = try draw(step) }
+            func replay(_ number: Int) async throws(any Error) -> Bool {
+                let renderer = number == wrap ? try Renderer(device: stage.device) : stage.renderer
+                let passes = try draw(number - 1)
+                _ = try await renderer.run(number == wrap ? passes + passes : passes, bundle: EffectLibrary.bundle)
+                return try await visible(renderer.reading(stage.output), after: number)
+            }
+            let observations = try await [replay(wrap - 1), replay(wrap), replay(wrap + 1)]
+            return visible(picture, after: step + 1) && observations.allSatisfy { $0 }
+        }
+        let broken = ChartFrame(across: running.across, up: axis)
+        let storage: KeyValuePairs<String, Bool> = ["shared": false, "private": true]
+        storage.map { name, isPrivate in
+            chart("\(lineCount)-lines-in-chalk-broken-\(name)", in: broken) { stage in
+                let split = samples / 2 + samples / (2 * stage.size.x)
+                let values = (0..<samples).map { index -> Float in index == split ? .nan : index < split ? -1.02 : -0.98 }
+                func uploaded() async throws(any Error) -> ChartColumn {
+                    let source = try stage.device.buffer(values)
+                    let target =
+                        switch stage.device.makeBuffer(length: source.length, options: .storageModePrivate) {
+                        case let buffer?: buffer
+                        case nil: throw AllocationError.buffer(bytes: source.length)
+                        }
+                    _ = try await stage.renderer.run([.copy(from: source, to: target, size: source.length)])
+                    return try ChartColumn(target, of: Float.self, count: samples)
+                }
+                let column = isPrivate ? try await uploaded() : try ChartColumn(values, on: stage.device)
+                let line = SeriesLayer.Line(column, width: 3, medium: .chalk, color: .light(SIMD4(1, 0.8, 0.3, 1)))
+                return try SeriesLayer([line] + stillLines(stage.device))
+            }.shows(moving: [.timed, .instructions]) { _, picture, _ in
+                let x = picture.width / 2
+                let scale = Double(picture.height) / (axis.highest - axis.lowest)
+                func alpha(_ level: Double) -> Float16 { picture[x, Int((axis.highest - level) * scale)].w }
+                return alpha(-1.02) > 0 && alpha(-0.98) > 0 && alpha(-1) == 0
+            }
+        }
 
         // --- [MARKS]
 
@@ -106,7 +161,7 @@ extension Workload {
         chart("\(marks)-marks") { stage in
             var rows = try scattered(marks, on: stage.device)
             let kinds = try ChartColumn((0..<marks).map { index in UInt8(index % heat.count) }, on: stage.device)
-            (rows.radius, rows.color) = (.number(4), .colors(kinds, of: heat.map(EffectColor.light)))
+            (rows.radius, rows.color) = (.number(4), .colors(kinds, of: heat.map { color in EffectColor.light(color) }))
             return MarkLayer(rows, cells: ChartCells(size: 16), crowding: chart_crowding(handover: .zero, thinning: 0.5))
         }.shows(moving: [.timed, .instructions])
         let spans: KeyValuePairs<String, Double> = ["cells": 1, "marks": 0.002]
@@ -134,20 +189,49 @@ extension Workload {
             let field = try await stage.waves(SIMD2(128, 128))
             return PictureLayer(ChartPicture(field, across: 0...1, up: 0...1), colors: colors, edge: chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero))
         }
-        let (width, bins) = (256, 512)
-        Self(PictureRing.self, "\(bins)-bins-a-column") { stage in
-            let columns = try [Float(-80), 0].map { level throws(RenderingError) in try ChartColumn([Float](repeating: level, count: bins), on: stage.device) }
-            let committed = CommittedRing(try PictureRing(columns: width, rows: bins, on: stage.device))
-            let session = ComputeEffectSession(device: stage.device)
-            let frame = ChartFrame(across: ChartAxis(from: 0, to: Double(width)), up: ChartAxis(from: 1, to: Double(bins), transfer: .logarithmic))
-            return { step, graph throws(RenderingError) in
-                let (next, pass) = try committed.ring.withLock(\.self).appending(columns[step.isMultiple(of: 8) ? 1 : 0])
-                try graph.encode(pass)
-                graph.onSubmission(of: next.texture) { committed.ring.withLock { ring in ring = next } }
-                let picture = ChartPicture(next.texture, across: 0...Double(width), up: -0.5...(Double(bins) - 0.5), columns: next.columns)
-                try frame.encode([PictureLayer(picture, colors: ColorScale(-80...0, colors: heat))], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
+        let (width, bins, interval) = (256, 512, 8)
+        let history = { @Sendable (width: Int) in
+            Self(PictureRing.self, "\(bins)-bins-a-column") { stage in
+                let columns = try [Float(-80), 0].map { level throws(RenderingError) in try ChartColumn([Float](repeating: level, count: bins), on: stage.device) }
+                let committed = CommittedRing(try PictureRing(columns: width, rows: bins, on: stage.device))
+                let session = ComputeEffectSession(device: stage.device)
+                let frame = ChartFrame(across: ChartAxis(from: 0, to: Double(width)), up: ChartAxis(from: 1, to: Double(bins), transfer: .logarithmic))
+                let colors = ColorScale(-80...0, colors: heat)
+                return { step, graph throws(RenderingError) in
+                    let column = columns[step.isMultiple(of: interval) ? 1 : 0]
+                    let (next, pass) = try committed.ring.withLock { ring throws(RenderingError) in try ring.appending(column) }
+                    try graph.encode(pass)
+                    graph.onSubmission(of: next.texture) { committed.ring.withLock { ring in ring = next } }
+                    let picture = ChartPicture(next.texture, across: 0...Double(width), up: -0.5...(Double(bins) - 0.5), columns: next.columns, revision: next.revision)
+                    try frame.encode([PictureLayer(picture, colors: colors)], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
+                }
             }
-        }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+        }
+        history(width).shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1) { stage, picture, step in
+            func ordered(_ picture: Raster<SIMD4<Float16>>, _ steps: ClosedRange<Int>) -> Bool {
+                steps.allSatisfy { number in
+                    let x = (2 * (number - steps.lowerBound) + 1) * picture.width / (2 * steps.count)
+                    let pixel = picture[x, picture.height / 2]
+                    return pixel.w > 0 && (pixel.x > pixel.z) == number.isMultiple(of: interval)
+                }
+            }
+            let draw = try await history(2).prepare(stage)
+            _ = try await stage.renderer.run(draw(interval - 1), bundle: EffectLibrary.bundle)
+            let discard = Pass.recorded("Discard") { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+            let discarded = await Result { () async throws(RenderingError) in try await stage.renderer.run(draw(interval) + [discard], bundle: EffectLibrary.bundle) }
+            let refused =
+                switch discarded {
+                case .failure(.unmet(.requiredInput)): true
+                case .failure(let error): throw error
+                case .success: false
+                }
+            func shows(_ steps: ClosedRange<Int>) async throws(any Error) -> Bool {
+                _ = try await stage.renderer.run(draw(steps.upperBound), bundle: EffectLibrary.bundle)
+                return try await ordered(stage.renderer.reading(stage.output), steps)
+            }
+            let observed = try await [shows((interval - 1)...interval), shows(interval...(interval + 1))]
+            return refused && ordered(picture, max(0, step + 1 - width)...step) && observed.allSatisfy { $0 }
+        }
         chart("8-points-apart") { stage in
             let flow = FlowField(ChartPicture(try await stage.vortex(), across: 0...1, up: 0...1), second: .down)
             return TrailLayer(flow, time: 0.5, speed: 0.1, spacing: 8, colors: ColorScale(0...1, colors: heat))

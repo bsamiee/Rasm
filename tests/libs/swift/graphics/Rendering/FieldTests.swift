@@ -23,4 +23,16 @@ struct FieldTests {
             (0..<4, .max, "field_picture.weight")
         ] as [(Range<Int>, Int?, String)]) func aLaneNoPictureHoldsIsRefusedAtItsMember(lanes: Range<Int>, weight: Int?, place: String)
     { expectNoDifference(Field.picture(.content, lanes: lanes, weight: weight).refusals.map(\.place), [place]) }
+
+    @Test(arguments: [Int.min, -1, 0, 1, Int(field_limit.stack_depth.rawValue), Int(field_limit.stack_depth.rawValue) + 1, .max])
+    func aShapeKeepsItsDepthOrReportsTheAuthoredIntegerAtTheNearestLimit(_ depth: Int) {
+        let shape = Field.shape([], depth: depth)
+        let limit = Int(field_limit.stack_depth.rawValue)
+        let held = unsafe shape.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_shape.self).depth }
+        let nearest = min(max(depth, 0), limit)
+        #expect(held == nearest)
+        expectNoDifference(shape.refusals, depth == nearest ? [] : [
+            .init(.outside(0...Double(limit)), at: "field_shape.depth", value: Double(exactly: depth), stating: "depth is \(depth), and takes 0 to \(limit)")
+        ])
+    }
 }

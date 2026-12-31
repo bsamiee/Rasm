@@ -26,7 +26,6 @@ package enum WheelDelivery {
     init(_ view: NSView, in window: NSWindow, input: Input) {
         router = .routing(window)
         (self.view, self.input) = (view, input)
-        router.attach(self)
     }
 
     func view(at locationInWindow: CGPoint) -> NSView? {
@@ -37,7 +36,7 @@ package enum WheelDelivery {
         view?.reachable(in: router.window).flatMap { view in input.receive?(.packet(packet, native: native, location: view.convert(locationInWindow, from: nil), onset: onset)) } ?? false
     }
 
-    func magnifies(at locationInWindow: CGPoint) -> Bool { view(at: locationInWindow).flatMap { view in input.magnify?(view.convert(locationInWindow, from: nil)) } ?? false }
+    func magnifies(at locationInWindow: CGPoint) -> Bool { view?.reachable(in: router.window).flatMap { view in input.magnify?(view.convert(locationInWindow, from: nil)) } ?? false }
 
     func interrupt() { _ = input.receive?(.interrupted) }
 
@@ -50,7 +49,13 @@ package enum WheelDelivery {
 
     init(begin: NSEvent, responder: NSView) { (self.begin, self.responder) = (begin, responder) }
 
-    func deliver(_ event: NSEvent) { [begin.take(), event].compactMap(\.self).forEach { packet in responder?.reachable(in: event.window)?.scrollWheel(with: packet) } }
+    func deliver(_ event: NSEvent) {
+        switch begin.take() {
+        case let onset?: responder?.reachable(in: event.window)?.scrollWheel(with: onset)
+        case nil: break
+        }
+        responder?.reachable(in: event.window)?.scrollWheel(with: event)
+    }
 
     func cancel() { responder = nil }
 }
@@ -102,7 +107,7 @@ private struct WheelCandidates {
 }
 
 @MainActor private final class WheelRouter {
-    private static let windows = NSMapTable<NSWindow, WheelRouter>.weakToWeakObjects()
+    private static let windows = WindowRegistry<WheelRouter>()
     private static var shared = SharedInstance<EventMonitor>()
 
     private(set) weak var window: NSWindow?
@@ -119,7 +124,7 @@ private struct WheelCandidates {
 
     // --- [REGISTRATION]
 
-    static func routing(_ window: NSWindow) -> WheelRouter { window.registered(in: windows, creating: Self.init(window:)) }
+    static func routing(_ window: NSWindow) -> WheelRouter { windows.value(for: window, creating: Self.init(window:)) }
 
     func attach(_ target: WheelTarget) { targets.append(target) }
 
@@ -143,17 +148,21 @@ private struct WheelCandidates {
     // --- [ROUTING]
 
     private static func consumes(_ event: NSEvent, in window: NSWindow) -> Bool {
-        switch windows.object(forKey: window) {
-        case let router where window.isBlockedByModalInput:
-            router?.interrupt()
+        switch windows[window] {
+        case let router? where window.isBlockedByModalInput:
+            router.interrupt()
             return false
         case let router?: return router.handles(event)
-        case nil: return event.type == .scrollWheel && event.phase.contains(.began) && routing(window).handles(event)
+        case nil: return false
         }
     }
 
     private func handles(_ event: NSEvent) -> Bool {
-        WheelEvent(event).map { packet in handles(event, packet) } ?? targets(under: event.hitView, at: event.locationInWindow).contains { target in target.magnifies(at: event.locationInWindow) }
+        switch event.type {
+        case .smartMagnify: targets(under: event.hitView, at: event.locationInWindow).contains { target in target.magnifies(at: event.locationInWindow) }
+        case .scrollWheel: WheelEvent(event).map { packet in handles(event, packet) } ?? false
+        default: false
+        }
     }
 
     private func handles(_ event: NSEvent, _ packet: WheelEvent) -> Bool {
@@ -241,8 +250,10 @@ private struct WheelCandidates {
         case (let current?, nil) where current.view != nil && current.view !== view: break
         default:
             let departing = target
-            target = window.map { window in WheelTarget(view, in: window, input: input) }
+            let next = window.map { window in WheelTarget(view, in: window, input: input) }
+            target = next
             departing?.detach()
+            (target === next ? next : nil).map { $0.router.attach($0) }
         }
     }
 }
@@ -303,11 +314,13 @@ private struct WheelSteps: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent, CGPoint) -> Bool) -> some View {
+    public func onWheelScroll(onInterruption: (@MainActor () -> Void)? = nil, _ onScroll: @escaping @MainActor (NSEvent, CGPoint) -> Bool) -> some View {
         onRoutedWheel { delivery in
             switch delivery {
-            case .packet(_, let native, let location, _): onScroll(native, location)
-            case .interrupted: false
+            case .packet(_, let native, let location, _): return onScroll(native, location)
+            case .interrupted:
+                onInterruption?()
+                return false
             }
         }
     }

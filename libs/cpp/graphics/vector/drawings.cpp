@@ -43,6 +43,7 @@ using graphics::scheduling::every;
 using graphics::scheduling::finite;
 using graphics::scheduling::greatest_finite;
 using graphics::scheduling::within;
+using graphics::vector::at_row;
 using graphics::vector::Block;
 using graphics::vector::Box;
 using graphics::vector::channels_of;
@@ -180,11 +181,6 @@ struct Drawing_rows {
 
 // --- [CHECKS]
 
-constexpr auto at_row = [](scheduling_refusal refusal, std::size_t row) static {
-    refusal.row = static_cast<std::uint32_t>(row) + 1U;
-    return refusal;
-};
-
 template <typename Row>
 auto run_of(std::span<const Row> rows [[clang::lifetimebound]], std::uint32_t first, std::uint32_t count) -> std::span<const Row> {
     return rows.subspan(count > 0U ? first : 0U, count);
@@ -290,6 +286,10 @@ auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal
     };
     const auto copies_checked = [&](const vector_instances& copies) {
         return every(run_within("instances.placement_count", copies.first_placement, copies.placement_count, rows.placements.size()),
+            finite("instances.step", copies.step),
+            finite("instances.column", copies.column),
+            finite("instances.row", copies.row),
+            finite("instances.row_shift", copies.row_shift),
             within("instances.step_count", static_cast<double>(std::max(copies.placement_count, 1U)) * std::max(copies.step_count, 1U), 0U, std::uint32_t{vector_instance_limit}));
     };
     const auto stroke_checked = [&](const vector_stroke& stroke) {
@@ -298,17 +298,16 @@ auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal
             run_within("strokes.station_count", stroke.first_station, stroke.station_count, rows.stations.size()));
     };
     const auto paint_checked = [&](const vector_paint& paint) { return every(finite("paints.frame", paint.frame), finite("paints.focal_point", paint.focal_point), checked(paint, rows)); };
-    const auto entries = std::ranges::fold_left(rows.paints | std::views::transform(&vector_paint::count), std::uint64_t{}, std::plus{});
     constexpr auto numbered = vector_none - 1U;
     return every(within("drawing", std::max({rows.nodes.size(), rows.shapes.size(), rows.groups.size(), rows.instances.size(), rows.placements.size(), rows.levels.size()}), 0U, numbered),
-        within("drawing", std::max({rows.strokes.size(), rows.dashes.size(), rows.stations.size(), rows.paints.size(), rows.stops.size(), rows.mesh_points.size(), rows.sites.size()}), 0U, numbered),
-        within("paints.count", entries, 0U, numbered))
+        within("drawing", std::max({rows.strokes.size(), rows.dashes.size(), rows.stations.size(), rows.paints.size(), rows.stops.size(), rows.mesh_points.size(), rows.sites.size()}), 0U, numbered))
         .and_then([&] { return within("inks", rows.inks, rows.process, vector_ink_limit); })
         .and_then([&] { return within("process", rows.process, rows.process <= vector_process_black ? vector_process_none : vector_process_cmy, vector_process_cmyk); })
         .and_then([&] { return each(rows.paints, paint_checked, at_row); })
         .and_then([&] { return each(rows.shapes, shape_checked, at_row); })
         .and_then([&] { return each(rows.groups, group_checked, at_row); })
         .and_then([&] { return each(rows.instances, copies_checked, at_row); })
+        .and_then([&] { return each(rows.placements, [](const vector_placement& copy) static { return finite("placements.transform", copy.transform); }, at_row); })
         .and_then([&] { return each(rows.strokes, stroke_checked, at_row); })
         .and_then([&] { return each(rows.nodes, [&](const vector_node& node) { return checked(node, rows); }, at_row); });
 }
@@ -425,24 +424,29 @@ public:
             stroke.first_station = 0U;
             return look_of(stroke, dashed, shaped);
         });
-        std::ranges::for_each(rows_.paints, [&](vector_paint paint) {
+    }
+
+    auto run() -> std::expected<void, scheduling_refusal> {
+        const auto mix = [&](vector_paint paint) {
             const bool mesh = paint.kind == vector_paint_kind_mesh;
             const bool ramp = vector_paint_has_ramp(paint.kind);
             const bool freeform = paint.kind == vector_paint_kind_freeform;
-            const auto colors = [&](const auto& entries) { return content(run_of(entries, paint.first, paint.count)); };
-            const auto mixed = mesh ? colors(rows_.mesh_points) : ramp ? colors(rows_.stops) : freeform ? colors(rows_.sites) : std::uint64_t{};
+            auto& offset = mesh ? mixed_points_ : ramp ? mixed_stops_ : mixed_sites_;
+            const auto count = mesh || ramp || freeform ? paint.count : 0U;
+            const auto first = std::exchange(paint.first, 0U);
             paint.mixing = rows_.inks == 0U ? paint.mixing : shading_color_mixing_linear;
-            paint.source = std::exchange(paint.first, 0U);
-            paints_.push_back(paint);
-            paints_.back().first = mesh ? mixed_points_ : ramp ? mixed_stops_ : freeform ? mixed_sites_ : 0U;
-            mixed_points_ += mesh ? paint.count : 0U;
-            mixed_sites_ += freeform ? paint.count : 0U;
-            mixed_stops_ += ramp ? paint.count : 0U;
             paint.source = 0U;
-            inks_.push_back(look_of(paint, mixed));
-        });
+            return within("paints.count", std::uint64_t{offset} + count, 0U, vector_none - 1U).transform([&] {
+                const auto colors = [&](const auto& entries) { return content(run_of(entries, first, count)); };
+                inks_.push_back(look_of(paint, mesh ? colors(rows_.mesh_points) : ramp ? colors(rows_.stops) : freeform ? colors(rows_.sites) : std::uint64_t{}));
+                paint.source = first;
+                paint.first = count > 0U ? offset : 0U;
+                paints_.push_back(paint);
+                offset += count;
+            });
+        };
         const auto old = prior<Branch>(&vector_block::branches);
-        std::ranges::for_each(std::views::indices(rows_.nodes.size()), [&](std::size_t row) {
+        const auto remember = [&](std::size_t row) {
             const auto& node = rows_.nodes[row];
             const auto source = look_of(node, source_of(node));
             branches_[row].source = source;
@@ -450,12 +454,12 @@ public:
             const bool blends = node.blend_mode != shading_blend_mode_normal && node.blend_mode != shading_blend_mode_dissolve;
             const bool overprints = rows_.inks != 0U && node.kind == vector_node_kind_shape && rows_.shapes[node.item].overprint != 0U;
             mixing_.push_back(mixing_.back() + (blends || overprints ? 1U : 0U));
-        });
-    }
-
-    auto run() -> std::expected<void, scheduling_refusal> {
-        open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});
-        return visit(0U, rows_.nodes.size(), {.look = look_of(rows_.encoding, std::uint64_t{rows_.inks}, std::uint64_t{rows_.process})}).transform([this] {
+        };
+        return each(rows_.paints, mix, at_row).and_then([&] {
+            std::ranges::for_each(std::views::indices(rows_.nodes.size()), remember);
+            open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});
+            return visit(0U, rows_.nodes.size(), {.look = look_of(rows_.encoding, std::uint64_t{rows_.inks}, std::uint64_t{rows_.process})});
+        }).transform([this] {
             close_batch();
             first_items_.back() = static_cast<std::uint32_t>(items_.size());
         });
@@ -464,8 +468,9 @@ public:
     auto write(std::span<std::byte> room) const -> std::size_t {
         const auto& [source, curves, contours, openings] = rows_.outlines;
         Rows_writer writer{room, sizeof(vector_block), vector_block_alignment};
+        const auto offset = [&] { return writer.fits() ? static_cast<std::uint32_t>(writer.used() / vector_block_alignment) : 0U; };
         const auto measured = [&] {
-            const auto first = static_cast<std::uint32_t>(writer.used() / vector_block_alignment);
+            const auto first = offset();
             const auto space = writer.reserve(curves.size() * sizeof(vector_span));
             auto measured_spans = space.empty() ? std::nullopt : std::optional<std::vector<vector_span>>{std::in_place, curves.size()};
             std::ranges::for_each(measured_spans, [&](std::vector<vector_span>& spans) {
@@ -476,7 +481,7 @@ public:
             return vector_rows{.first = first, .count = static_cast<std::uint32_t>(curves.size())};
         };
         const auto stored = [&](const auto& rows) {
-            const auto first = static_cast<std::uint32_t>(writer.used() / vector_block_alignment);
+            const auto first = offset();
             writer.store(rows);
             return vector_rows{.first = first, .count = static_cast<std::uint32_t>(std::ranges::size(rows))};
         };
@@ -508,12 +513,13 @@ public:
             .encoding = rows_.encoding,
             .depth = static_cast<std::uint16_t>(std::ranges::fold_left(levels_ | std::views::transform(&vector_level::depth), 0U, std::ranges::max)),
             .inks = static_cast<std::uint16_t>(rows_.inks),
-            .length = static_cast<std::uint32_t>(writer.used() / vector_block_alignment),
+            .length = offset(),
             .process = rows_.process,
         };
         std::ranges::for_each(changed_.first(writer.fits() ? changed_.size() : 0UZ), [this](vector_change& into) {
             const auto [box, margin, viewport, drawing] = differing(prior<Look>(&vector_block::looks), looks_);
-            into = {.bounds = box.grown(drawing).corners(), .margin = static_cast<float>(margin), .viewport_margin = static_cast<float>(viewport)};
+            into = box.empty() ? vector_change{.bounds = Box{}.corners()}
+                               : vector_change{.bounds = box.grown(drawing).corners(), .margin = static_cast<float>(margin), .viewport_margin = static_cast<float>(viewport)};
         });
         return writer.finish(block);
     }
@@ -548,6 +554,11 @@ private:
         return previous_ ? previous_->rows<Row>(previous_->header().*member) : std::span<const Row>{};
     }
 
+    auto ink_of(const vector_shape& shape) const -> std::uint64_t {
+        const auto inks = run_of(std::span<const std::uint64_t>{inks_}, shape.paint, rows_.paint_rows());
+        return inks.size() == 1U ? inks.front() : content(inks);
+    }
+
     auto source_of(const vector_node& node) const -> std::uint64_t {
         const auto path = [&](std::uint32_t index) {
             const auto& held = paths_[index];
@@ -556,8 +567,7 @@ private:
         switch (node.kind) {
         case vector_node_kind_shape: {
             const auto& shape = rows_.shapes[node.item];
-            const auto inks = run_of(std::span<const std::uint64_t>{inks_}, shape.paint, rows_.paint_rows());
-            return look_of(shape, path(shape.path), shape.stroke == vector_none ? std::uint64_t{} : pens_[shape.stroke], inks.size() == 1U ? inks.front() : content(inks));
+            return look_of(shape, path(shape.path), shape.stroke == vector_none ? std::uint64_t{} : pens_[shape.stroke], ink_of(shape));
         }
         case vector_node_kind_group: {
             const auto& group = rows_.groups[node.item];
@@ -677,8 +687,7 @@ private:
             .paint_space = shape.paint_space,
             .blend_mode = node.blend_mode,
         };
-        const auto inks = run_of(std::span<const std::uint64_t>{inks_}, shape.paint, rows_.paint_rows());
-        const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, inks.size() == 1U ? inks.front() : content(inks), around.look);
+        const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, ink_of(shape), around.look);
         looks_.push_back(Look::of(look, area.shown(around.clip)));
         measured_.append_range(std::views::repeat(number, lengths ? 1 : 0));
         uneven_.append_range(std::views::repeat(number, lengths && (pen->unit == vector_unit_drawing || !around.space.even()) ? 1 : 0));
@@ -798,16 +807,18 @@ private:
         const vector_placement one{.transform = Projective{}.plane(), .tint = {1.0F, 1.0F, 1.0F, 1.0F}};
         const auto own = stated.placement_count > 0U ? rows_.placements.subspan(stated.first_placement, stated.placement_count) : std::span{&one, 1UZ};
         const auto step = Projective::of(stated.step);
-        const auto stepped = [&](const vector_placement& placement) {
-            std::vector<vector_placement> made{placement};
+        const auto count = std::max(stated.step_count, 1U);
+        std::vector<vector_placement> made;
+        made.reserve(own.size() * count);
+        std::ranges::for_each(own, [&](const vector_placement& placement) {
+            made.push_back(placement);
             auto space = Projective::of(placement.transform);
-            std::ranges::for_each(std::views::indices(std::max(stated.step_count, 1U) - 1U), [&](std::uint32_t) {
+            std::ranges::for_each(std::views::indices(count - 1U), [&](std::uint32_t) {
                 space = space * step;
                 made.push_back({.transform = space.plane(), .tint = placement.tint});
             });
-            return made;
-        };
-        return own | std::views::transform(stepped) | std::views::join | std::ranges::to<std::vector>();
+        });
+        return made;
     }
 
     auto repeated(std::size_t row, const Surroundings& around) -> std::expected<void, scheduling_refusal> {
@@ -904,7 +915,7 @@ std::size_t vector_drawing_write(const vector_drawing* const drawing,
                 return checked(rows).and_then([&] -> std::expected<Preparation, scheduling_refusal> {
                     const auto before = borrowed(static_cast<const vector_block*>(previous)).transform([](const vector_block& header [[clang::lifetimebound]]) static { return Block{header}; });
                     Preparation made{std::move(rows), before, borrowed(changed, 1UZ)};
-                    return made.run().and_then([&] { return within("drawing", made.write({}) / vector_block_alignment, 0U, std::numeric_limits<std::uint32_t>::max()); }).transform([&] {
+                    return made.run().and_then([&] { return within("drawing", made.write({}) / vector_block_alignment, 1U, std::numeric_limits<std::uint32_t>::max()); }).transform([&] {
                         return std::move(made);
                     });
                 });

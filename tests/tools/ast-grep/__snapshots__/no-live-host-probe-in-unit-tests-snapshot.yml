@@ -118,6 +118,26 @@ snapshots:
       style: secondary
       start: 0
       end: 70
+  "import Testing; @Test func shows() { withKnownIssue { panel.orderFrontRegardless() } }":
+    labels:
+    - source: panel.orderFrontRegardless
+      style: primary
+      start: 54
+      end: 80
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: >-
+        import Testing; @Test func shows() { withKnownIssue {
+        panel.orderFrontRegardless() } }
+      style: secondary
+      start: 0
+      end: 86
   "import Testing; @Test func stores() { UserDefaults.standard.set(1, forKey: \"count\") }":
     labels:
     - source: UserDefaults.standard
@@ -154,3 +174,21 @@ snapshots:
       style: secondary
       start: 0
       end: 90
+  "import Testing; @Test(.serialized) func shows() { sheet.orderFront(nil) }":
+    labels:
+    - source: sheet.orderFront
+      style: primary
+      start: 50
+      end: 66
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: import Testing; @Test(.serialized) func shows() { sheet.orderFront(nil) }
+      style: secondary
+      start: 0
+      end: 73

@@ -220,6 +220,8 @@ auto refused(material_refusal kind, const std::string& place, std::string_view r
 
 auto unfit(const glz::generic& value, const std::string& place, std::string_view reason) -> std::unexpected<Refusal>;
 
+auto excess_rows(const std::string& place, std::size_t count, std::size_t most = field_rows_limit) -> std::unexpected<Refusal>;
+
 auto offered(std::string_view wanted, std::vector<std::string> names) -> std::string;
 
 inline auto accepted() -> std::expected<void, Refusal> { return {}; }
@@ -263,7 +265,7 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
 
 auto step_json(const Step& step) -> glz::generic;
 
-auto control_json(const field_control& control, const Source& source) -> glz::generic;
+auto control_json(const field_control& control, const Source& source, const std::string& place) -> std::expected<glz::generic, Refusal>;
 
 auto text_of(const glz::generic& value) -> std::string;
 

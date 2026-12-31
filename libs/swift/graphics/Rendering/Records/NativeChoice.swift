@@ -15,14 +15,12 @@ extension NativeChoice {
     public init?(codingKey key: some CodingKey) {
         func plain(_ name: String) -> String { name.filter { letter in letter != "_" }.lowercased() }
         let name = plain(key.stringValue)
-        self.init(Self.cases.first { choice in plain(choice.name) == name }.map { choice in Int128(choice.value) })
+        self.init(Self.cases.first { choice in plain(choice.name) == name }?.value)
     }
 
-    init(stated: JSONValue) throws(RenderingError) {
-        let names = Self.cases.map(\.name).joined(separator: ", ")
-        self = try RenderingError.require(
-            Self(Self.cases.number(stated, isCombined: Self.isCombined)),
-            or: .refused(.init(.unknown, at: String(describing: Self.self), stating: "\(stated.text) is no \(Self.self), which is one of \(names)")))
+    init(stated: JSONValue, at place: String) throws(RenderingError) {
+        let word = try Self.cases.number(stated, isCombined: Self.isCombined, at: place) { number in RawValue(exactly: number) != nil }
+        self = try RenderingError.require(Self(word), or: .refused(.init(.unknown, at: place, stating: "\(stated.text) is no \(Self.self)")))
     }
 
     private init?(_ number: Int128?) {
@@ -42,35 +40,56 @@ extension NativeChoice {
     }
 
     private static var isCombined: Bool { Self.self is any OptionSet.Type }
-    private var listed: RecordParameter.Case? { Self.cases.first { choice in choice.value == Int64(exactly: rawValue) } }
+    private var listed: RecordParameter.Case? { Self.cases.first { choice in choice.value == rawValue } }
     public var name: String? { listed?.name }
     package var meaning: String? { listed?.meaning }
     public var codingKey: any CodingKey { StringCodingKey(stringValue: name ?? "\(rawValue)") }
     package var stated: JSONValue { Self.cases.stated(Int128(rawValue), isCombined: Self.isCombined) }
 
-    public static func read(from decoder: any Decoder) throws(any Error) -> Self { try Self(stated: JSONValue(from: decoder)) }
+    public static func read(from decoder: any Decoder) throws(any Error) -> Self { try Self(stated: JSONValue(from: decoder), at: DesignParts.path(for: decoder.codingPath)) }
     public func write(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [RecordParameter.Case] {
-    func stated(_ number: Int128, isCombined: Bool) -> JSONValue {
-        let parts = filter { part in isCombined && part.value != 0 && Int128(part.value) & number == Int128(part.value) }
-        let isSum = isCombined && parts.reduce(Int128.zero) { sum, part in sum | Int128(part.value) } == number
-        return first { choice in Int128(choice.value) == number }.map { choice in .string(choice.name) } ?? (isSum ? .array(parts.map { part in .string(part.name) }) : .integer(number))
+    package var mask: Int128 { reduce(0) { bits, choice in bits | choice.value } }
+
+    package func names(for number: Int128, isCombined: Bool) -> [String]? {
+        switch first(where: { choice in choice.value == number }) {
+        case let exact?: return [exact.name]
+        case nil where isCombined:
+            let parts = filter { choice in choice.value != 0 && choice.value & number == choice.value }
+            return parts.mask == number ? parts.map(\.name) : nil
+        case nil: return nil
+        }
     }
 
-    func number(_ stated: JSONValue, isCombined: Bool) -> Int128? {
-        switch stated {
-        case .string(let name): return first { choice in choice.name == name }.map { choice in Int128(choice.value) }
-        case .integer, .unsignedInteger, .number:
-            let mask = reduce(Int128.zero) { mask, choice in mask | Int128(choice.value) }
-            return stated.whole.flatMap { number in contains { choice in Int128(choice.value) == number } || isCombined && number & ~mask == 0 ? number : nil }
+    func stated(_ number: Int128, isCombined: Bool) -> JSONValue {
+        switch names(for: number, isCombined: isCombined) {
+        case let names? where names.count == 1: .string(names[0])
+        case let names?: .array(names.map(JSONValue.string))
+        case nil: .integer(number)
+        }
+    }
+
+    func number(_ stated: JSONValue, isCombined: Bool, at place: String, fitting fits: (Int128) -> Bool) throws(RenderingError) -> Int128 {
+        let mask = isCombined ? self.mask : 0
+        func contribution(_ part: JSONValue, at path: String) throws(RenderingError) -> Int128 {
+            let word: Int128? =
+                switch part {
+                case .string(let name): first { choice in choice.name == name }?.value
+                case .integer, .unsignedInteger, .number:
+                    part.whole.flatMap { number in (isCombined ? number & ~mask == 0 : contains { choice in choice.value == number }) ? number : nil }
+                default: nil
+                }
+            return try RenderingError.require(
+                word.flatMap { number in fits(number) ? number : nil }, or: .refused(.init(.unknown, at: path, stating: "\(part.text) is no choice of \(map(\.name).joined(separator: ", "))")))
+        }
+        return switch stated {
         case .array(let parts) where isCombined:
-            let numbers = parts.compactMap { part in number(part, isCombined: false) }
-            return numbers.count == parts.count ? numbers.reduce(0) { sum, part in sum | part } : nil
-        case .null, .bool, .array, .object: return nil
+            try parts.enumerated().folded(from: Int128.zero) { word, entry throws(RenderingError) in try word | contribution(entry.element, at: "\(place)[\(entry.offset)]") }
+        default: try contribution(stated, at: place)
         }
     }
 }

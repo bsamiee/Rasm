@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/properties.h"
 
 #include "texel.h"
@@ -70,7 +71,7 @@ static inline material_exchange_tint material_exchange_tinted(const material_exc
 
 static inline packed_float2 material_exchange_leaning(const packed_float2 moment, const float whole) {
     const float share = whole > 0.0F ? 1.0F / whole : 0.0F;
-    const float length = __builtin_sqrtf(moment.x * moment.x + moment.y * moment.y) * share;
+    const float length = PRECISE(sqrt)(moment.x * moment.x + moment.y * moment.y) * share;
     const float kept = length > 0.9999F ? share * 0.9999F / length : share;
     const packed_float2 leaning = {moment.x * kept, moment.y * kept};
     return leaning;
@@ -99,15 +100,15 @@ MEANING("Color under daylight up to white, for files that cannot excite a pigmen
     shading_surface_properties held = surface;
     const float weight = surface.base.w;
     const simd_float4 base = {
-        __builtin_fminf(surface.base.x * weight + glow.x, 1.0F),
-        __builtin_fminf(surface.base.y * weight + glow.y, 1.0F),
-        __builtin_fminf(surface.base.z * weight + glow.z, 1.0F),
+        SCALAR(fmin)(surface.base.x * weight + glow.x, 1.0F),
+        SCALAR(fmin)(surface.base.y * weight + glow.y, 1.0F),
+        SCALAR(fmin)(surface.base.z * weight + glow.z, 1.0F),
         1.0F,
     };
     const simd_float4 scattered = {
-        __builtin_fminf(surface.subsurface.x + glow.x, 1.0F),
-        __builtin_fminf(surface.subsurface.y + glow.y, 1.0F),
-        __builtin_fminf(surface.subsurface.z + glow.z, 1.0F),
+        SCALAR(fmin)(surface.subsurface.x + glow.x, 1.0F),
+        SCALAR(fmin)(surface.subsurface.y + glow.y, 1.0F),
+        SCALAR(fmin)(surface.subsurface.z + glow.z, 1.0F),
         surface.subsurface.w,
     };
     held.base = base;
@@ -118,8 +119,8 @@ MEANING("Color under daylight up to white, for files that cannot excite a pigmen
 
 MEANING("Optical depth of the share of a body that turns light aside or absorbs it, where the whole of it leaves light the color passed") static inline float material_exchange_density(
     const float passed, const float taken) {
-    const float share = __builtin_fminf(__builtin_fmaxf(taken, 0.0F), 1.0F);
-    return share * -__builtin_logf(__builtin_fmaxf(passed, __FLT_MIN__));
+    const float share = SCALAR(fmin)(SCALAR(fmax)(taken, 0.0F), 1.0F);
+    return share * -PRECISE(log)(SCALAR(fmax)(passed, __FLT_MIN__));
 }
 
 static inline packed_float3 material_exchange_scattering(const shading_surface_properties surface) {
@@ -136,7 +137,7 @@ MEANING("Share of the light that crosses a clear body on its way straight on, 1 
     const packed_float3 density = material_exchange_scattering(surface);
     const float turned = (density.x + density.y + density.z) / 3.0F;
     const float depths = surface.transmission_depth > 0.0F && surface.thin_wall < 1.0F ? surface.thickness / surface.transmission_depth : 0.0F;
-    return __builtin_expf((surface.scattering.w - 1.0F) * turned * depths);
+    return PRECISE(exp)((surface.scattering.w - 1.0F) * turned * depths);
 }
 
 MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do. Light a clear body turns aside is that of the body, as such a file "
@@ -156,11 +157,11 @@ material_exchanged(const material_texel texel, const packed_float3 glow) {
     const float deep = surface.transmission_depth > 0.0F && surface.thin_wall < 1.0F ? 1.0F : 0.0F;
     const float weight = surface.base.w;
     const material_exchange_tint red = material_exchange_tinted(
-        share, surface.base.x * weight * returned.x, surface.subsurface.x * returned.x, __builtin_fmaxf(surface.transmission.x, deep), surface.conductor.x * surface.conductor_weight, surface.coat.x);
+        share, surface.base.x * weight * returned.x, surface.subsurface.x * returned.x, SCALAR(fmax)(surface.transmission.x, deep), surface.conductor.x * surface.conductor_weight, surface.coat.x);
     const material_exchange_tint green = material_exchange_tinted(
-        share, surface.base.y * weight * returned.y, surface.subsurface.y * returned.y, __builtin_fmaxf(surface.transmission.y, deep), surface.conductor.y * surface.conductor_weight, surface.coat.y);
+        share, surface.base.y * weight * returned.y, surface.subsurface.y * returned.y, SCALAR(fmax)(surface.transmission.y, deep), surface.conductor.y * surface.conductor_weight, surface.coat.y);
     const material_exchange_tint blue = material_exchange_tinted(
-        share, surface.base.z * weight * returned.z, surface.subsurface.z * returned.z, __builtin_fmaxf(surface.transmission.z, deep), surface.conductor.z * surface.conductor_weight, surface.coat.z);
+        share, surface.base.z * weight * returned.z, surface.subsurface.z * returned.z, SCALAR(fmax)(surface.transmission.z, deep), surface.conductor.z * surface.conductor_weight, surface.coat.z);
     const float facing = surface.specular.w * shading_surface_index_reflect(shading_surface_index_cover(surface.ior, share.coat, surface.coat_ior));
     const float coat_roughness = shading_surface_roughness_spread(surface.coat_roughness, texel.coat_slope_variance, 0.0F, 0.0F);
     const material_highlight highlight = material_exchange_highlight(surface);
@@ -176,14 +177,14 @@ material_exchanged(const material_texel texel, const packed_float3 glow) {
         .metal = {red.metal, green.metal, blue.metal},
         .index = surface.ior,
         .reflectance =
-            {__builtin_fminf(surface.specular.x * facing, 1.0F) * red.veil,
-                __builtin_fminf(surface.specular.y * facing, 1.0F) * green.veil,
-                __builtin_fminf(surface.specular.z * facing, 1.0F) * blue.veil},
+            {SCALAR(fmin)(surface.specular.x * facing, 1.0F) * red.veil,
+                SCALAR(fmin)(surface.specular.y * facing, 1.0F) * green.veil,
+                SCALAR(fmin)(surface.specular.z * facing, 1.0F) * blue.veil},
         .opacity = surface.opacity,
         .attenuation =
-            {__builtin_expf(-material_exchange_density(surface.transmission.x, 1.0F - surface.scattering.x)),
-                __builtin_expf(-material_exchange_density(surface.transmission.y, 1.0F - surface.scattering.y)),
-                __builtin_expf(-material_exchange_density(surface.transmission.z, 1.0F - surface.scattering.z))},
+            {PRECISE(exp)(-material_exchange_density(surface.transmission.x, 1.0F - surface.scattering.x)),
+                PRECISE(exp)(-material_exchange_density(surface.transmission.y, 1.0F - surface.scattering.y)),
+                PRECISE(exp)(-material_exchange_density(surface.transmission.z, 1.0F - surface.scattering.z))},
         .transmission = share.transmission,
         .passing = {surface.subsurface.x * filter.x, surface.subsurface.y * filter.y, surface.subsurface.z * filter.z},
         .passed = share.passed,
@@ -221,7 +222,7 @@ material_layers_taken(const material_texel texel, const shading_surface_properti
         seen.reflectance.z + (seen.metal.z - seen.reflectance.z) * seen.metalness,
     };
     const float over = taken.coat.w * shading_surface_index_reflect(taken.coat_ior);
-    const float under = __builtin_fmaxf(faced.x, __builtin_fmaxf(faced.y, faced.z));
+    const float under = SCALAR(fmax)(faced.x, SCALAR(fmax)(faced.y, faced.z));
     const float share = over > 0.0F ? over / (over + under) : 0.0F;
     const material_highlight core = joined ? material_exchange_highlight(taken) : material_exchange_stated(taken.roughness, taken.anisotropy);
     const material_highlight outer = material_exchange_stated(taken.coat_roughness, taken.coat_anisotropy);
@@ -280,19 +281,19 @@ material_open_pbr(const material_texel texel, const bool split, const packed_flo
 
     const bool bounded = surface.transmission_depth > 0.0F;
     const packed_float3 density = material_exchange_scattering(surface);
-    const float strongest = __builtin_fmaxf(1.0F, __builtin_fmaxf(density.x, __builtin_fmaxf(density.y, density.z)));
+    const float strongest = SCALAR(fmax)(1.0F, SCALAR(fmax)(density.x, SCALAR(fmax)(density.y, density.z)));
     const float reach = bounded ? 1.0F / strongest : 0.0F;
     const simd_float4 passed = {
-        __builtin_expf(-material_exchange_density(surface.transmission.x, reach)),
-        __builtin_expf(-material_exchange_density(surface.transmission.y, reach)),
-        __builtin_expf(-material_exchange_density(surface.transmission.z, reach)),
+        PRECISE(exp)(-material_exchange_density(surface.transmission.x, reach)),
+        PRECISE(exp)(-material_exchange_density(surface.transmission.y, reach)),
+        PRECISE(exp)(-material_exchange_density(surface.transmission.z, reach)),
         surface.transmission.w,
     };
     const simd_float4 scattered = {density.x * reach, density.y * reach, density.z * reach, surface.scattering.w};
 
     const float pooled = texel.coat_height - texel.height;
     const float layers = surface.coat_thickness > 0.0F && pooled > 0.0F ? pooled / surface.coat_thickness : 1.0F;
-    const simd_float4 coat = {__builtin_powf(surface.coat.x, layers), __builtin_powf(surface.coat.y, layers), __builtin_powf(surface.coat.z, layers), surface.coat.w};
+    const simd_float4 coat = {PRECISE(pow)(surface.coat.x, layers), PRECISE(pow)(surface.coat.y, layers), PRECISE(pow)(surface.coat.z, layers), surface.coat.w};
     const simd_float2 core_moment = {core.moment.x, core.moment.y};
     const simd_float2 haze_moment = {haze.moment.x, haze.moment.y};
     const simd_float2 coat_moment = {outer.moment.x, outer.moment.y};

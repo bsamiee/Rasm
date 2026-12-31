@@ -15,18 +15,18 @@ import { ChildProcess } from 'effect/process';
 
 const PID = 700;
 const STARTED = { pid: PID, instance: '100123456' };
-const SHELL = '/bin/bash';
-const WAITING = 'echo; read -r line';
+const WAITING = String.raw`printf '%s\n' "$BASH"; IFS= read -r`;
 const PRECISION = Duration.millis(10);
 const { PROC_PIDTASKINFO, PROC_PIDLISTFDS, PROC_PIDVNODEPATHINFO } = sdk.constants;
 const { kinfo_proc, proc_taskinfo, proc_fdinfo, proc_vnodepathinfo } = sdk.structs;
 
 const startChild = Effect.fnUntraced(function* (command: ChildProcess.Command) {
     const child = yield* command;
-    yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.take(1), Stream.runDrain);
-    return child;
+    const ready = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption));
+    return { pid: child.pid, exitStatus: child.exitStatus, ready };
 });
-const shell = (script: string, words: readonly string[] = [], options: ChildProcess.CommandOptions = {}) => startChild(ChildProcess.make(SHELL, ['-c', script, 'shell', ...words], { stdin: 'pipe', stderr: 'inherit', ...options }));
+
+const shell = (script: string, words: readonly string[] = [], options: ChildProcess.CommandOptions = {}) => startChild(ChildProcess.make('bash', ['-c', script, 'bash', ...words], { stdin: 'pipe', stderr: 'inherit', ...options }));
 
 const readPs = Effect.fnUntraced(function* (pid: number) {
     const printed = yield* ChildProcess.make('ps', ['-o', 'ppid=,pgid=,uid=,ruid=,rgid=,vsz=,ucomm=,lstart=', '-p', `${pid}`], { env: { LC_ALL: 'C', TZ: 'UTC' }, extendEnv: true }).pipe(Effect.flatMap(({ stdout }) => stdout.pipe(Stream.decodeText, Stream.mkString)));
@@ -80,10 +80,10 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
         'reads a child as `ps` states it, alone and among all processes',
         Effect.fnUntraced(function* () {
             const processes = yield* Processes;
-            const { pid } = yield* shell(WAITING);
+            const { pid, ready } = yield* shell(WAITING);
             const [instance, entries, psFacts] = yield* Effect.all([processes.instance(pid), processes.list, readPs(pid)]);
             assert.deepStrictEqual({ ...Struct.pick(instance, ['ppid', 'pgid', 'uid', 'ruid', 'rgid', 'comm']), started: DateTime.startOf(instance.started, 'second'), virtual: (yield* processes.taskInfo(instance)).pti_virtual_size }, psFacts);
-            assert.deepStrictEqual(instance.executable, Option.some(SHELL));
+            assert.deepStrictEqual(instance.executable, Option.some(yield* FileSystem.FileSystem.use((fs) => fs.realPath(ready))));
             assert.deepStrictEqual(Array.findFirst(entries, (entry) => entry.pid === pid).pipe(Option.map(Struct.omit(['stat']))), Option.some(Struct.omit(instance, ['stat'])));
             yield* processes.verify(instance);
             assert.include((yield* Effect.flip(processes.verify({ pid, instance: String(BigInt(instance.instance) + 1n) }))).reason, { _tag: 'NotFound', pathOrDescriptor: pid });
@@ -102,15 +102,16 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
     );
 
     suite.effect.each([
-        { subject: 'a program of the system, whose environment macOS withholds', program: SHELL, script: ['-c', WAITING, 'shell'], isShown: false },
-        { subject: 'a program of its own', program: process.execPath, script: ['-e', 'console.log(); process.stdin.resume()'], isShown: true },
+        { subject: 'a program of the system, whose environment macOS withholds', program: '/bin/cat', script: ['-'], isShown: false },
+        { subject: 'a program of its own', program: process.execPath, script: ['-e', 'process.stdin.pipe(process.stdout)'], isShown: true },
     ])(
         'reads the arguments of $subject',
         Effect.fnUntraced(function* ({ program, script, isShown }) {
             const processes = yield* Processes;
             const words = [...script, 'two words', '', 'démo'];
             const environment = { MODE: 'hello=world', EMPTY: '' };
-            const { pid } = yield* startChild(ChildProcess.make(program, words, { stdin: 'pipe', stderr: 'inherit', env: environment, extendEnv: false }));
+            const stdin = Stream.concat(Stream.make(Buffer.from('ready\n')), Stream.never);
+            const { pid } = yield* startChild(ChildProcess.make(program, words, { stdin, stderr: 'inherit', env: environment, extendEnv: false }));
             assert.deepStrictEqual(yield* Effect.flatMap(processes.instance(pid), processes.invocation), { executable: program, arguments: [program, ...words], environment: isShown ? Option.some(environment) : Option.none() });
         }),
     );
@@ -142,13 +143,14 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
         Effect.fnUntraced(function* () {
             const processes = yield* Processes;
             const input = yield* Queue.make<Uint8Array, Cause.Done>();
-            const { pid } = yield* shell(`${WAITING}; exec /bin/cat`, [], { stdin: Stream.fromQueue(input) });
+            const { pid, ready } = yield* shell(`${WAITING}; exec /bin/cat`, [], { stdin: Stream.fromQueue(input) });
+            const initial = yield* FileSystem.FileSystem.use((fs) => fs.realPath(ready));
             const executables = yield* processes.watch(pid).pipe(
                 Stream.map(({ executable }) => Option.getOrThrow(executable)),
-                Stream.tap((executable) => (executable === SHELL ? Queue.offer(input, Buffer.from('\n')) : Queue.end(input))),
+                Stream.tap((executable) => (executable === initial ? Queue.offer(input, Buffer.from('\n')) : Queue.end(input))),
                 Stream.runCollect,
             );
-            assert.deepStrictEqual(executables, [SHELL, '/bin/cat']);
+            assert.deepStrictEqual(executables, [initial, '/bin/cat']);
         }),
     );
 

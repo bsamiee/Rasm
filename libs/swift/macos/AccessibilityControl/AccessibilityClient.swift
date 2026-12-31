@@ -36,6 +36,8 @@ public final class AccessibilityClient: Sendable {
         public var circuitBreakerCooldown: Duration = .seconds(5)
         public var maxConcurrentRequests: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)
         public var roleCacheCapacity: Int = 16_384
+        public var valueDepth: Int = 128
+        public var boundedValueItems: Int = 16_384
 
         func cleanupTimeout(for request: Duration? = nil) -> Duration {
             switch request ?? messagingTimeout {
@@ -84,7 +86,11 @@ public final class AccessibilityClient: Sendable {
     public static func permission(for bundleIdentifiers: [String] = []) -> Permission { .accessibility(of: bundleIdentifiers) }
 
     public static func setSystemMessagingTimeout(_ timeout: Duration?, file: StaticString = #fileID, line: UInt = #line) throws(AccessibilityError) {
-        do throws(AccessibilityError) { try HostCalls.live.setTimeout(ProcessRequests.system, Float((timeout ?? .zero) / .seconds(1))).check() } catch { throw error.located(file: file, line: line) }
+        do throws(AccessibilityError) {
+            let value = timeout ?? .zero
+            try AccessibilityError.require(value >= .zero, .init(.illegalArgument))
+            try HostCalls.live.setTimeout(ProcessRequests.system, Float(value / .seconds(1))).check()
+        } catch { throw error.located(file: file, line: line) }
     }
 
     // --- [ELEMENTS]
@@ -182,8 +188,9 @@ public final class AccessibilityClient: Sendable {
         _ requests: [(element: Element, request: ElementSnapshotRequest)], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil, file: StaticString = #fileID,
         line: UInt = #line
     ) async -> [Result<ElementSnapshot<Element>, AccessibilityError>] {
-        await snapshots(
-            binding: requests.map { (.success($0.element), $0.request) }, priority: priority, maxConcurrent: maxConcurrent, timeout: timeout, startingAt: currentInstant(), file: file, line: line)
+        let start = currentInstant()
+        return await snapshots(
+            binding: requests.map { (.success($0.element), $0.request) }, priority: priority, maxConcurrent: maxConcurrent, timeout: timeout, startingAt: start, file: file, line: line)
     }
 
     package func snapshots(
@@ -198,7 +205,8 @@ public final class AccessibilityClient: Sendable {
                 return SnapshotKey(element: element, request: request.request, timeout: element.requestTimeout(limitedTo: timeout))
             },
             { [self] (key: SnapshotKey) async throws(AccessibilityError) in
-                try AccessibilityError.require(key.timeout == .zero || currentInstant() < start.advanced(by: key.timeout), .system(.timedOut))
+                let end = ProcessRequests.deadline(after: key.timeout, startingAt: start)
+                try AccessibilityError.require(end.map { currentInstant() < $0 } ?? true, .system(.timedOut))
                 _ = try key.element.handle(in: self)
                 return try await worker(for: key.element.process).read(key.element, requesting: key.request, priority: priority, timeout: key.timeout, startingAt: start)
             })
@@ -252,9 +260,11 @@ public final class AccessibilityClient: Sendable {
 
     public func finish() async {
         close()
-        await lifetime.withLock { $0.registrations.values }.concurrentForEach { worker, exit in
-            await worker.finish()
-            await exit?.value
+        await withTaskCancellationShield {
+            await lifetime.withLock { $0.registrations.values }.concurrentForEach { worker, exit in
+                await worker.finish()
+                await exit?.value
+            }
         }
         extendLifetime(lifetime.withLock { exchange(&$0.registrations, with: [:]) })
     }

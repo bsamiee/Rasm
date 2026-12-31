@@ -41,14 +41,13 @@ describe('Sparkle feeds through nx-release-publish', () => {
         workspace.commands({
             rclone: String.raw`
 printf '%s | %s\n' "$RCLONE_S3_PROVIDER" "$*" >> "${workspace.root}/rclone.log"
-[ "$1" = sync ] && [ -d "$2" ] && /bin/ls "$2" > "${workspace.root}/uploaded.txt"
+[[ $1 == sync && -d $2 ]] && cd "$2" && printf '%s\n' * > "${workspace.root}/uploaded.txt"
 exit 0
 `,
             generate_appcast: String.raw`
 /bin/cat > "${workspace.root}/appcast-key.txt"
 printf '%s\n' "$@" > "${workspace.root}/appcast-args.txt"
-for last; do :; done
-printf '<rss />' > "$last/appcast.xml"
+printf '<rss />' > "${'$'}{!#}/appcast.xml"
 `,
         });
 

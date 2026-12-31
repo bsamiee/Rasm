@@ -57,7 +57,7 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
 
     // --- [DEADLINES]
 
-    @Test func expiresAtTheDeadlineAndCancelsTheWork() async throws {
+    @Test func expiresAtTheDeadlineAndJoinsTheCancelledWork() async {
         let scheduled = Deferred<Duration, Never>()
         let expire = Deferred<Void, Never>()
         let clock = HeldClock { remaining in
@@ -67,17 +67,29 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
         let limit = Duration.seconds(5)
         let deadline = clock.now.advanced(by: limit)
         let started = Deferred<Void, Never>()
-        let ended = Deferred<Int, Never>()
-        async let bounded = Task.withDeadline(in: limit, clock: clock, endless(1, started: started, ended: ended))
+        let cleaning = Deferred<Bool, Never>()
+        let release = Deferred<Void, Never>()
+        let returned = Deferred<Int?, Never>()
+        async let bounded: Bool = returned.resolve(
+            await Task.withDeadline(in: limit, clock: clock) {
+                started.resolve()
+                _ = await Result(catching: Task.waitForCancellation)
+                cleaning.resolve(Task.isCancelled)
+                _ = await release.wait()
+                return 1
+            })
         _ = await started.outcome()
         #expect(await scheduled.outcome() == .success(limit))
         clock.advance(by: .seconds(4))
-        #expect(!ended.isResolved)
+        #expect(!cleaning.isResolved)
         expire.resolve()
-        let value = try await bounded
+        #expect(await cleaning.outcome() == .success(true))
+        #expect(!returned.isResolved)
+        release.resolve()
+        let published = await bounded
+        #expect(published)
         #expect(clock.now == deadline)
-        #expect(value == nil)
-        #expect(ended.isResolved)
+        #expect(returned.result == .success(nil))
     }
 
     @Test(arguments: [2, 3, 4], [false, true]) func comparesBothDeadlinesBeforeReturningAnOptionalOrThrowing(ticks: Int, fails: Bool) async {
@@ -154,10 +166,14 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
     }
 
     @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {
-        let clock = HeldClock()
+        let clock = HeldClock.stopped
         let starts = Atomic(0)
-        let value: Void? = await Task.withDeadline(in: remaining, clock: clock) { starts.add(1, ordering: .relaxed) }
-        #expect(value == nil)
+        let work = { @Sendable in starts.add(1, ordering: .relaxed).newValue }
+        let instant = clock.now.advanced(by: remaining)
+        let absolute = await Task.withDeadline(at: instant, clock: clock, work)
+        let relative = await Task.withDeadline(in: remaining, clock: clock, work)
+        #expect(absolute == nil)
+        #expect(relative == nil)
         #expect(starts.load(ordering: .relaxed) == 0)
     }
 
@@ -167,7 +183,7 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
         let executor = ManualExecutor()
         defer { executor.release() }
         let waiter = Task(executorPreference: executor) { await Result(catching: Task.waitForCancellation) }
-        (parked ? [executor.runUntilIdle] : []).forEach { $0() }
+        executor.runUntilIdle(limit: parked ? .max : 0)
         waiter.cancel()
         executor.runUntilIdle()
         await #expect(throws: CancellationError.self) { try await waiter.value.get() }

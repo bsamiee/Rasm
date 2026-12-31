@@ -1,5 +1,7 @@
 """Materials formed, folded and compared by the native shader library of this workspace."""
 
+import copy
+import ctypes
 from pathlib import Path
 import shutil
 import sys
@@ -9,7 +11,7 @@ import numpy
 import pytest
 
 from rasm.bindings.errors import NativeFailure
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.listings import material_library
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.designs import Design, Varying
@@ -44,6 +46,13 @@ def built() -> Path:
 def library(built: Path) -> MaterialLibrary:
     """Open the library built last."""
     return settled(MaterialLibrary.open(path=built))
+
+
+@pytest.fixture(scope="module")
+def designs(library: MaterialLibrary) -> tuple[Design, Design]:
+    """Edit height before roughness, in the opposite order to the stages that hold them."""
+    first = settled(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": 0.3}, {"stage": "material_displacement", "height": 0.003}]}))
+    return first, settled(first.edited({"formed[1].height": 0.002, "formed[0].roughness": 0.6}))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -85,12 +94,41 @@ def test_an_unknown_name_is_answered_with_the_names_held(library: MaterialLibrar
     assert "photograph" in str(fault.cause)
 
 
-def test_changes_name_every_place_where_two_designs_differ(library: MaterialLibrary) -> None:
+def test_changes_name_every_place_where_two_designs_differ(designs: tuple[Design, Design]) -> None:
     """List places as the document states them, whatever order they were edited in, and those that leave their presets without another design."""
+    first, second = designs
     places = ("formed[0].roughness", "formed[1].height")
-    first = settled(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": 0.3}, {"stage": "material_displacement", "height": 0.003}]}))
-    second = settled(first.edited({places[1]: 0.002, places[0]: 0.6}))
-    assert [settled(first.changes(other)) for other in (second, first, None)] == [places, (), places]
+    assert settled(first.changes(second)) == places
+    assert settled(first.changes(first)) == ()
+    assert settled(first.changes()) == places
+
+
+@pytest.mark.parametrize(
+    "written, reply, fault",
+    [
+        (1, (b"formed[0].roughness",), Fault(reason=Reason.OUTSIDE, subject="Design change count", member="2", cause=1)),
+        (3, (b"formed[0].roughness", b"formed[1].height"), Fault(reason=Reason.OUTSIDE, subject="Design change count", member="2", cause=3)),
+        (2, (None, b"formed[1].height"), Fault(reason=Reason.ABSENT, subject="Design change 1", member="place")),
+        (2, (b"formed[0].roughness", None), Fault(reason=Reason.ABSENT, subject="Design change 2", member="place")),
+    ],
+    ids=["count shrank", "count grew", "missing first place", "missing second place"],
+)
+def test_an_incomplete_native_comparison_never_returns_a_partial_list(designs: tuple[Design, Design], written: int, reply: tuple[bytes | None, ...], fault: Fault) -> None:
+    """Size for two places, then supply a different count or a missing name through the listed native signature."""
+    first, second = designs
+    native, name = first.library.native, "material_design_changes_read"
+    interface = native.records.listing.interface
+    done = interface.cases[interface.functions[name].result.type]["done"]
+
+    def incomplete(_left: object, _right: object, places: "ctypes._Pointer[ctypes.c_char_p]", capacity: int, count: "ctypes._Pointer[ctypes.c_size_t]", _error: object, /) -> int:
+        count[0] = written if capacity else 2
+        for index, place in enumerate(reply[:capacity]):
+            places[index] = place
+        return done
+
+    altered = copy.replace(native, functions={name: type(native.functions[name])(incomplete)})
+    receiver = copy.replace(first, library=copy.replace(first.library, native=altered))
+    assert refused(receiver.changes(second), fault.reason) == (fault,)
 
 
 def test_designs_of_two_libraries_are_not_compared(built: Path, library: MaterialLibrary) -> None:

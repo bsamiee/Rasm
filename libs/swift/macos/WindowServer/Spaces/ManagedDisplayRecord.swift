@@ -176,7 +176,9 @@ extension ServerTransport {
             return matches.count == 1 ? record.recovering(from: matches[0]) : record
         }
         let displays = recovered + described.filter { sources[$0.displayUUID] == nil }
-        return displays.map { display in display.typed { id in SpaceRecord.directType(of: id, on: connection) } }
+        let missing = Set(displays.flatMap { $0.spaces.compactMap { $0.type == nil ? $0.id : nil } })
+        let types = Dictionary(uniqueKeysWithValues: missing.compactMap { id in SpaceRecord.directType(of: id, on: connection).map { (id, $0) } })
+        return displays.map { display in display.typed { types[$0] } }
     }
 
     private static func iteratedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {
@@ -202,7 +204,7 @@ extension ServerTransport {
             (description["Display Identifier"] as? String).flatMap { identifier in
                 managedDisplayUUID(identifier).map { uuid in
                     let rows = (description["Spaces"] as? [[String: Any]] ?? []).compactMap { row in
-                        spaceID(row).map { id in SpaceRecord(id: id, type: (row["type"] as? UInt32).map { SpaceRecord.TypeCode(source: .dictionary, code: $0) }) }
+                        spaceID(row).map { id in SpaceRecord(id: id, type: ServerTransport.integer(row["type"]).map { SpaceRecord.TypeCode(source: .dictionary, code: $0) }) }
                     }
                     let current = (description["Current Space"] as? [String: Any]).flatMap(spaceID)
                     return ManagedDisplayRecord(uuid, spaces: IdentifiedArray(rows) { first, _ in first }, identifier: identifier, on: connection, current: current)
@@ -211,5 +213,5 @@ extension ServerTransport {
         }
     }
 
-    private static func spaceID(_ row: [String: Any]) -> SpaceRecord.ID? { [row["ManagedSpaceID"], row["id64"]].firstNonNil { ($0 as? UInt64).flatMap(SpaceRecord.identifier) } }
+    private static func spaceID(_ row: [String: Any]) -> SpaceRecord.ID? { [row["ManagedSpaceID"], row["id64"]].firstNonNil { ServerTransport.integer($0).flatMap(SpaceRecord.identifier) } }
 }

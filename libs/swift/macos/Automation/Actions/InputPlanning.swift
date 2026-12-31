@@ -75,9 +75,9 @@ extension ActionStep.PressSurface {
 extension ActionStep.Execution {
     func pointing(
         _ input: Input<ActionStep.PointerTarget>, in windows: [CGWindowID], after scrolled: ActionStep.ScrollArea?,
-        delivering deliver: (ActionStep.PreparedStep, IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome
+        delivering deliver: (ActionStep.PlannedStep, IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> ActionStep.StepOutcome
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
-        let (contact, path, modifiers, process) = (input.contact, input.path, input.modifiers, self.process)
+        let (contact, path, modifiers) = (input.contact, input.path, input.modifiers)
         let rows = try InstanceState.Window.listed(in: session.connection, among: records, where: \.onScreen)
         let namedWindows = Set(windows)
         let scoped = rows.filter { row in namedWindows.contains(row.number) }
@@ -98,7 +98,7 @@ extension ActionStep.Execution {
                 case let current? where visible.contains(current.window): focus = current
                 default:
                     let main = try await session.applicationRoot.observations(\.mainWindow, retryingOmissions: true).observedValue?.reportedWindow
-                    focus = (visible.first { $0 == main } ?? document()).map { ($0, nil) }
+                    focus = (main.flatMap { visible.contains($0) ? $0 : nil } ?? document()).map { ($0, nil) }
                 }
             } catch { throw AutomationError(error) }
         }
@@ -109,122 +109,116 @@ extension ActionStep.Execution {
             case let menuRef?:
                 let item = ElementReference.control(menuRef)
                 return try await pressing(item).targeting(item) { prepared, records async throws(AutomationError) in
-                    var ready = prepared
-                    ready.planned.window = ready.planned.window ?? document()
-                    return try await deliver(ready, records)
+                    try await deliver(prepared.with { $0.window = $0.window ?? document() }, records)
                 }
             case nil: ()
             }
         default: ()
         }
-        let reached = try await AutomationError.catching {
-            try await Array(
-                path.async.map {
-                    point async throws(any Error) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [ActionStep.StepOutcome.Attempt], scrolled: ActionStep.StepOutcome.Scrolled?) in
-                    switch point {
-                    case .point(let sample): (sample, nil, [], nil)
-                    case .element(let reference): try await reach(session.actionElement(reference), by: contact)
+        var progress = ActionStep.StepOutcome(proof: .unanswered, route: .accessibility)
+        do throws(AutomationError) {
+            var samples: [ActionStep.Sample] = []
+            var numbers = requested
+            try await path.async.forEach { point async throws(AutomationError) in
+                try AutomationError.checkCancellation()
+                switch point {
+                case .point(let sample): samples.append(sample)
+                case .element(let reference):
+                    let reached = try await reach(session.actionElement(reference), by: contact, recording: &progress)
+                    samples.append(reached.sample)
+                    switch reached.window {
+                    case let number? where windows.isEmpty && visible.contains(number): numbers.append(number)
+                    default: ()
                     }
-                })
-        }
-        let scrolls = reached.compactMap(\.scrolled)
-        switch Result(catching: AutomationError.checkCancellation) {
-        case .failure(let cancelled) where !scrolls.isEmpty:
-            let plan = ActionStep.PlannedStep(window: scrolled?.window, plan: .proven(.unanswered), tried: reached.flatMap(\.tried), observationFailure: cancelled)
-            return try await deliver(ActionStep.PreparedStep(planned: plan, revealed: scrolls.last, aimed: step.aimed), records)
-        case .failure(let cancelled): throw cancelled
-        case .success: ()
-        }
-        let samples = reached.map(\.sample)
-        let numbers = windows.isEmpty ? reached.compactMap(\.window).filter(visible.contains) : requested
-        let landing: ActionStep.WindowLanding? =
-            switch samples.first {
-            case nil: nil
-            case let start?: try await self.landing(holding: start, among: numbers)
-            }
-        try AutomationError.require(samples.isEmpty || landing != nil, .outsideWindow)
-        let pointed: ElementReference? = samples.count == 1 ? path.first?.element : nil
-        let aimed: ElementReference? =
-            switch step.aimed {
-            case let reference?: reference
-            case nil:
-                try await AutomationError.catching {
-                    let ascent = await Result { () async throws(AccessibilityError) in
-                        try await landing?.element?.firstAncestor(reading: .init(attributes: [.role]), includingRoot: true, budget: session.policy.limits.lineage) { ancestor async in
-                            await session.reference(of: ancestor.id.element)
-                        }
-                    }
-                    return try ascent.flatMapError { error in error.cause.is(\.incomplete) ? .success(nil) : .failure(error) }.get().map(ElementReference.control)
                 }
             }
-        let window = focus?.window ?? scrolled?.window ?? landing?.number ?? numbers.first
-        let drawing = focus?.drawing ?? window
-        switch contact {
-        case .button, .wheel: try await session.requireReachable(control: aimed, window: window, point: path.first?.point?.point)
-        case .hover, .key, .text, .modifiers: ()
-        }
-        let hosted = landing.map { landing in landing.owner != process && front != process } == true
-        let semantic =
-            (pointed != nil || hosted) && isAccessible && contact == .button(.left) && samples.count == 1 && samples.first?.pressure == nil && samples.first?.tilt == nil && input.pacing.isSinglePress
-            && modifiers.isEmpty
-        let startElement: Element? =
-            switch pointed {
-            case let reference? where semantic && landing?.element == nil: try await session.actionElement(reference)
-            case .some, nil: semantic ? landing?.element : nil
-            }
-        let meant: (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)? =
-            switch startElement {
-            case let start?:
-                try await AutomationError.catching {
-                    try await start.firstAncestor(reading: .init(attributes: [.role], details: .actions), includingRoot: true, budget: session.policy.limits.lineage) {
-                        ancestor async throws(AccessibilityError) -> (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)?? in
-                        switch try ancestor.value(\.role) {
-                        case .window, .application: .some(nil)
-                        case _ where try ancestor.metadata.actions.required(or: .missing).get().contains(.press): .some((ancestor.id, .pressed))
-                        case .row: .some((ancestor.id, .selected))
-                        default: nil
-                        }
-                    }.flatMap(\.self)
+            try AutomationError.checkCancellation()
+            let landing: ActionStep.WindowLanding? =
+                switch samples.first {
+                case nil: nil
+                case let start?: try await self.landing(holding: start, among: numbers)
                 }
-            case nil: nil
+            try AutomationError.require(samples.isEmpty || landing != nil, .outsideWindow)
+            let pointed: ElementReference? = samples.count == 1 ? path.first?.element : nil
+            let aimed: ElementReference? =
+                switch step.aimed {
+                case let reference?: reference
+                case nil:
+                    try await AutomationError.catching {
+                        let ascent = await Result { () async throws(AccessibilityError) in
+                            try await landing?.element?.firstAncestor(reading: .init(attributes: [.role]), includingRoot: true, budget: session.policy.limits.lineage) { ancestor async in
+                                await session.reference(of: ancestor.id.element)
+                            }
+                        }
+                        return try ascent.flatMapError { error in error.cause.is(\.incomplete) ? .success(nil) : .failure(error) }.get().map(ElementReference.control)
+                    }
+                }
+            let window = focus?.window ?? scrolled?.window ?? landing?.number ?? numbers.first
+            let drawing = focus?.drawing ?? window
+            switch contact {
+            case .button, .wheel: try await session.requireReachable(control: aimed, window: window, point: path.first?.point?.point)
+            case .hover, .key, .text, .modifiers: ()
             }
-        let named: (element: Element, resolution: ActionStep.StepOutcome.Resolved)? =
+            let hosted = landing.map { landing in landing.owner != process && front != process } == true
+            let semantic =
+                (pointed != nil || hosted) && isAccessible && contact == .button(.left) && samples.count == 1 && samples.first?.usesPen == false && input.pacing.isSinglePress && modifiers.isEmpty
+            let startElement: Element? =
+                switch pointed {
+                case let reference? where semantic && landing?.element == nil: try await session.actionElement(reference)
+                case .some, nil: semantic ? landing?.element : nil
+                }
+            let meant: (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)? =
+                switch startElement {
+                case let start?:
+                    try await AutomationError.catching {
+                        try await start.firstAncestor(reading: .init(attributes: [.role], details: .actions), includingRoot: true, budget: session.policy.limits.lineage) {
+                            ancestor async throws(AccessibilityError) -> (element: Element, effect: ActionStep.StepOutcome.Resolved.Effect)?? in
+                            switch try ancestor.value(\.role) {
+                            case .window, .application: .some(nil)
+                            case _ where try ancestor.metadata.actions.required(or: .missing).get().contains(.press): .some((ancestor.id, .pressed))
+                            case .row: .some((ancestor.id, .selected))
+                            default: nil
+                            }
+                        }.flatMap(\.self)
+                    }
+                case nil: nil
+                }
+            let (pressed, resolution): (ActionStep.PlannedStep?, ActionStep.StepOutcome.Resolved?)
             switch meant {
-            case let meant?: await session.reference(of: meant.element.element).map { ref in (element: meant.element, resolution: ActionStep.StepOutcome.Resolved(ref: ref, effect: meant.effect)) }
-            case nil: nil
+            case let meant?:
+                let ref = await session.reference(of: meant.element.element)
+                let candidate = try await ref == nil ? nil : pressing(ref.map(ElementReference.control)).plan(on: meant.element, menuBudget: session.policy.limits.walk)
+                (pressed, resolution) =
+                    switch candidate?.plan {
+                    case .proven, .answered, .uncertain, .pressing: (candidate, ref.map { ActionStep.StepOutcome.Resolved(ref: $0, effect: meant.effect) })
+                    case .posting: (candidate, nil)
+                    case .opening, nil: (nil, nil)
+                    }
+            case nil: (pressed, resolution) = (nil, nil)
             }
-        let (pressed, resolution): (ActionStep.PlannedStep?, ActionStep.StepOutcome.Resolved?)
-        switch named {
-        case let named?:
-            let candidate = try await pressing(.control(named.resolution.ref)).plan(on: named.element, menuBudget: session.policy.limits.walk)
-            (pressed, resolution) =
-                switch candidate.plan {
-                case .proven, .answered, .uncertain, .pressing: (candidate, named.resolution)
-                case .posting: (candidate, nil)
-                case .opening: (nil, nil)
+            let planned: ActionStep.PlannedStep =
+                switch (pressed, drawing) {
+                case (let pressed?, _): pressed
+                case (_, let drawing?):
+                    ActionStep.PlannedStep(
+                        plan: .posting(window: drawing, inputs: [input.along(samples)], readBack: scrolled?.readBack ?? ActionStep.ReadBack(of: input, observing: policy.observations)),
+                        needsPromotion: focus != nil && focus?.drawing == nil)
+                case (_, nil): throw AutomationError.absent
                 }
-        case nil: (pressed, resolution) = (nil, nil)
-        }
-        let tried = reached.flatMap(\.tried)
-        let planned: ActionStep.PlannedStep =
-            switch (pressed, drawing) {
-            case (let pressed?, _):
-                pressed.with { planned in
-                    planned.window = pressed.window ?? window
-                    planned.tried = tried + pressed.tried
-                }
-            case (_, let drawing?):
-                ActionStep.PlannedStep(
-                    window: window, plan: .posting(window: drawing, inputs: [input.along(samples)], readBack: scrolled?.readBack ?? ActionStep.ReadBack(of: input, observing: policy.observations)),
-                    tried: tried, needsPromotion: focus != nil && focus?.drawing == nil)
-            case (_, nil): throw AutomationError.absent
-            }
-        return try await deliver(ActionStep.PreparedStep(planned: planned, landing: landing, resolution: resolution, revealed: scrolls.last, aimed: aimed), records)
+            return try await deliver(planned.with { ready in
+                ready.window = ready.window ?? window
+                ready.tried.insert(contentsOf: progress.tried, at: 0)
+                ready.landing = landing
+                ready.resolution = resolution
+                ready.revealed = progress.scrolled
+                ready.aimed = aimed
+            }, records)
+        } catch where progress.scrolled != nil || error == .unansweredMayHaveRun { return progress.with { $0.observationFailure = error } }
     }
 }
 
 extension Element {
-    var reportedWindow: CGWindowID? { get async throws(AccessibilityError) { try await access { raw throws(AccessibilityError) in try raw.reportedWindow } } }
+    var reportedWindow: CGWindowID? { get async throws(AccessibilityError) { try await access { raw throws(AccessibilityError) in try raw.associatedWindow() } } }
 
     fileprivate var enclosingWindow: Element? {
         get async throws(AutomationError) {
@@ -283,8 +277,6 @@ extension Element {
         }
     }
 }
-
-extension AXUIElement { var reportedWindow: CGWindowID? { get throws(AccessibilityError) { do throws(AccessibilityError) { return try drawingWindow() } catch where error.isAbsent { return nil } } } }
 
 extension WindowRecord {
     func serves(_ process: pid_t) -> Bool { ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process) }

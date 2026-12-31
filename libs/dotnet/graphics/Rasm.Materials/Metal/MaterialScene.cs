@@ -141,7 +141,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
     public uint Cut { get; init; }
 
     internal Contents Held => new(
-        Form is SceneForm.Mesh mesh ? Some(mesh.Body with { Origin = default, Frame = default }) : None,
+        Form is SceneForm.Mesh mesh ? Some(Placeless(mesh.Body)) : None,
         Optional(Form as SceneForm.Positions),
         Form is SceneForm.Strands strands ? Some(strands.Rows) : None,
         Materials.Map(static material => material switch {

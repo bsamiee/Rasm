@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CasePathsCore
+internal import Concurrency
 public import Configuration
 internal import Encoding
 public import Foundation
@@ -96,6 +97,7 @@ public struct AppIdentity: Sendable {
     public let state: URL
     public let settings: ConfigReader
     let unrecognized: UnrecognizedSettings
+    let changes = Broadcast<Void>()
     private let stored: MutableInMemoryProvider
 
     public init(configuration: Configuration) {
@@ -112,10 +114,9 @@ public struct AppIdentity: Sendable {
         self.identifier = identifier
         version = configuration.version
         build = configuration.build
-        logs =
-            settings.string(forKey: configuration.outputDirectoryKey).map { path in URL(filePath: path, directoryHint: .isDirectory).appending(components: name, "logs", directoryHint: .isDirectory) }
-            ?? configuration.defaultLogsDirectory
-        state = settings.string(forKey: configuration.stateDirectoryKey).map { path in URL(filePath: path, directoryHint: .isDirectory) } ?? configuration.defaultStateDirectory
+        func directory(_ key: ConfigKey) -> URL? { settings.string(forKey: key).flatMap { path in path.isEmpty ? nil : URL(filePath: path, directoryHint: .isDirectory) } }
+        logs = directory(configuration.outputDirectoryKey)?.appending(components: name, "logs", directoryHint: .isDirectory) ?? configuration.defaultLogsDirectory
+        state = directory(configuration.stateDirectoryKey) ?? configuration.defaultStateDirectory
         self.settings = settings
         self.unrecognized = unrecognized
         self.stored = stored
@@ -129,6 +130,7 @@ public struct AppIdentity: Sendable {
         try HostingError.require(value.map { value in CFPropertyListIsValid(value as AnyObject, .binaryFormat_v1_0) } ?? true, .source(CocoaError(.propertyListWriteInvalid)))
         defaults.set(value, forKey: key.description)
         syncPreferences(from: defaults)
+        changes.yield(())
     }
 
     func syncPreferences(from defaults: UserDefaults = .standard) { stored.withValues { $0 = defaults.configValues(of: identifier) } }

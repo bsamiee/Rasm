@@ -45,15 +45,22 @@ extension ChartPicture {
             across: horizontal, up: vertical, columns: UInt32(shown.count), rows: UInt32(texture.height), first: UInt32(shown.lowerBound % texture.width), cell: shape, merged: .init(), area: 0)
     }
 
-    func texel(by pointer: ChartPointer, shaped shape: chart_cell = .rectangular) async throws(RenderingError) -> (cell: SIMD2<UInt32>, lattice: chart_lattice, held: SIMD4<Float>)? {
+    func texel(
+        by pointer: ChartPointer, shaped shape: chart_cell = .rectangular, drawing draw: ((ChartPage, inout PassGraph) throws(RenderingError) -> [Pass])? = nil
+    ) async throws(RenderingError) -> (cell: SIMD2<UInt32>, lattice: chart_lattice, held: SIMD4<Float>)? {
         let lattice = try lattice(on: pointer.frame, shaped: shape)
         switch lattice.cell(at: pointer.values, in: pointer.frame) {
         case let cell?:
             let place = SIMD2((cell.x + lattice.first) % UInt32(texture.width), cell.y)
-            let held = try await Self.reads.value(for: Cell(texture: ObjectIdentifier(texture), revision: revision, place: place)) { [texture] () async throws(RenderingError) in
-                try await pointer.texel(at: place, of: texture)
-            }
-            return (cell, lattice, held)
+            let held: SIMD4<Float>? =
+                switch draw {
+                case let draw?: try await pointer.pick(reading: (place, texture), draw)
+                case nil:
+                    try await Self.reads.value(for: Cell(texture: ObjectIdentifier(texture), revision: revision, place: place)) { [texture] () async throws(RenderingError) in
+                        try await pointer.texel(at: place, of: texture)
+                    }
+                }
+            return held.map { (cell, lattice, $0) }
         case nil: return nil
         }
     }
@@ -67,6 +74,8 @@ extension ChartPicture {
     public var sizing: Float = 0
     public var channel: field_lane = .x
     public var coverage: field_lane = .w
+    public var covered: ChartPicture? = nil
+    public var weight: field_lane? = nil
 }
 
 extension PictureLayer {
@@ -75,19 +84,19 @@ extension PictureLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { unsafe colors.refusals + edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        try page.scaled(picture.texture, over: picture.lattice(on: page.frame, shaped: shape), colors: colors, edge: edge, sizing: sizing, in: channel, covering: coverage, graph: &graph)
+        try page.scaled(
+            picture.texture, over: picture.lattice(on: page.frame, shaped: shape), colors: colors, edge: edge, sizing: sizing, in: channel, covering: coverage, covered: covered?.texture,
+            weight: weight, graph: &graph)
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
         func read(_ channel: field_lane, of texel: SIMD4<Float>) -> Float {
             channel == .luminance ? (SIMD3(texel.x, texel.y, texel.z) * Gamut.sRGB.luminanceWeights).sum() : texel[Int(channel.rawValue) & 3]
         }
-        let isInked = try await pointer.isInked { page, graph throws(RenderingError) in try passes(on: page, graph: &graph) }
-        return try await isInked
-            ? picture.texel(by: pointer, shaped: shape).map { cell, lattice, held in
-                let value = read(channel, of: held)
-                return lattice.hit(in: cell, rows: 1, value: value.isFinite ? Double(value) : nil, on: pointer.frame)
-            } : nil
+        return try await picture.texel(by: pointer, shaped: shape, drawing: passes(on:graph:)).map { cell, lattice, texel in
+            let value = read(channel, of: texel)
+            return lattice.hit(in: cell, rows: 1, value: value.isFinite ? Double(value) : nil, on: pointer.frame)
+        }
     }
 }
 

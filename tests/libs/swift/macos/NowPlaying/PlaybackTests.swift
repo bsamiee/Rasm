@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
@@ -40,13 +41,8 @@ private let progressions: [(changes: [(at: TimeInterval, payload: String)], at: 
     ([(0, #""durationMicros":0,\#(measured(290))"#)], 60, 350), ([(30, #""playing":false,\#(measured(10, at: 32))"#)], 40, 10), ([(30, #""playing":false,\#(measured(10, at: 32.25))"#)], 40, 30)
 ]
 
-private enum Reply {
-    case accepted(UInt64)
-    case refused(UInt64)
-}
-
-private let replies: [(replies: [Reply], seconds: TimeInterval)] = [
-    ([], 110), ([.refused(1)], 110), ([.refused(2)], 210), ([.refused(1), .refused(2)], 40), ([.refused(2), .refused(1)], 40), ([.accepted(1), .refused(2)], 210), ([.accepted(2), .refused(1)], 110)
+private let replies: [(replies: [Playback.Report.Event], seconds: TimeInterval)] = [
+    ([], 110), ([.seekRefused(id: 1)], 110), ([.seekRefused(id: 2)], 210), ([.seekRefused(id: 1), .seekRefused(id: 2)], 40), ([.seekRefused(id: 2), .seekRefused(id: 1)], 40), ([.seekSucceeded(id: 1), .seekRefused(id: 2)], 210), ([.seekSucceeded(id: 2), .seekRefused(id: 1)], 110)
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -80,7 +76,31 @@ struct PlaybackReportTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Playback.Report.Message.self, from: Data(text.utf8)) }
     }
 
+    @Test func changingTheParentKeepsTheTrackButAPlayerHandoffRetiresIt() throws {
+        let playing = report([(0, try song()), (1, try message(#""parentApplicationBundleIdentifier":"browser","artworkData":"AQI=""#))])
+        #expect(playing.playback?.application == "browser")
+        #expect(playing.playback?.artist == "Band")
+        #expect(playing.playback?.artwork == Data([1, 2]))
+        let damaged = playing.applying(try message(#""artworkData":"???","album":"Live""#), at: moment(2))
+        expectNoDifference(damaged.playback?.artwork, nil)
+        expectNoDifference(damaged.playback?.album, "Live")
+        let cleared = playing.applying(try message(#""bundleIdentifier":null,"parentApplicationBundleIdentifier":null"#), at: moment(2))
+        #expect(cleared.playback == nil)
+        let next = cleared.applying(try message(#""bundleIdentifier":"radio","title":"News""#), at: moment(3))
+        expectNoDifference(next.playback, Playback(application: "radio", title: "News"))
+    }
+
     // --- [PROGRESS]
+
+    @Test(
+        arguments: [(2, 30, 25, 25), (-2, 30, 25, 0), (0, 30, 25, 10), (1, -20, nil, 0), (1, 30, 0, 40), (1, 30, .infinity, 40), (.infinity, 30, 25, nil)]
+            as [(Double, TimeInterval, TimeInterval?, TimeInterval?)]) func progressRespectsTheRateAndOnlyAFinitePositiveEnd(
+            rate: Double, offset: TimeInterval, duration: TimeInterval?, expected: TimeInterval?
+        )
+    {
+        let playback = Playback(application: "player", title: "Song", duration: duration, position: .init(seconds: 10, date: .testEpoch, rate: rate), isPlaying: true)
+        expectNoDifference(playback.elapsed(at: Date.testEpoch.addingTimeInterval(offset)), expected)
+    }
 
     @Test(arguments: progressions) func timeRunsOnFromTheLastMeasurement(changes: [(at: TimeInterval, payload: String)], at offset: TimeInterval, seconds: TimeInterval) throws {
         let opening: [(at: TimeInterval, event: Playback.Report.Event)] = [(0, try song())]
@@ -98,22 +118,19 @@ struct PlaybackReportTests {
         expectNoDifference(report([(0, .seek(id: 1, to: 50))]).playback, nil)
     }
 
-    @Test(arguments: replies) private func eachReplySettlesItsOwnSeek(replies: [Reply], seconds: TimeInterval) throws {
-        let answered = replies.map { reply -> (at: TimeInterval, event: Playback.Report.Event) in
-            switch reply {
-            case .accepted(let id): (30, .seekSucceeded(id: id))
-            case .refused(let id): (30, .seekRefused(id: id))
-            }
-        }
-        let steps: [(at: TimeInterval, event: Playback.Report.Event)] = [(0, try song()), (30, .seek(id: 1, to: 200)), (30, .seek(id: 2, to: 100))]
-        expectNoDifference(report(steps + answered).playback?.elapsed(at: moment(40).date), seconds)
+    @Test(arguments: replies) func eachReplySettlesItsOwnSeek(replies: [Playback.Report.Event], seconds: TimeInterval) throws {
+        let steps: [(at: TimeInterval, event: Playback.Report.Event)] = [(0, try song()), (30, .seek(id: 1, to: 200)), (30, .sent(id: 1)), (30, .seek(id: 2, to: 100)), (30, .sent(id: 2))]
+        expectNoDifference(report(steps + replies.map { (30, $0) }).playback?.elapsed(at: moment(40).date), seconds)
     }
 
     @Test(arguments: [("", 104), (#""playbackRate":2"#, 108), (#""playing":false"#, 100)] as [(String, TimeInterval)]) func aQueuedSeekRunsFromItsDispatchAtTheSpeedOfTheMoment(
         change: String, seconds: TimeInterval
     ) throws {
-        let queued = report([(0, try song()), (30, .seek(id: 1, to: 200)), (30, .sent(id: 1)), (31, .seek(id: 2, to: 100)), (36, .sent(id: 2)), (36, try message(change))])
+        let queued = report([(0, try song()), (30, .seek(id: 1, to: 200)), (30, .sent(id: 1)), (31, .seek(id: 2, to: 100)), (34, try message(change)), (36, .sent(id: 2))])
         expectNoDifference(queued.playback?.elapsed(at: moment(40).date), seconds)
+        let accepted = queued.applying(.seekSucceeded(id: 2), at: moment(37))
+        expectNoDifference(accepted.playback?.elapsed(at: moment(40).date), seconds)
+        #expect(!queued.canDispatch(2))
     }
 
     @Test func refusedSeeksKeepThePauseTheyOverlapped() throws {
@@ -121,9 +138,10 @@ struct PlaybackReportTests {
             (0, try song()), (30, .seek(id: 1, to: 200)), (30, .seek(id: 2, to: 100)), (35, try message(#""playing":false"#)), (60, try message(#""playing":true"#)), (60, .seekRefused(id: 1)),
             (60, .seekRefused(id: 2))
         ]
-        expectNoDifference(report(steps).playback?.elapsed(at: moment(70).date), 45)
+        let refused = report(steps)
+        expectNoDifference(refused.playback?.elapsed(at: moment(70).date), 45)
         expectNoDifference([1, 2].map(report(Array(steps.prefix(3))).canDispatch), [true, true])
-        expectNoDifference([1, 2].map(report(steps).canDispatch), [false, false])
+        expectNoDifference([1, 2].map(refused.canDispatch), [false, false])
     }
 
     @Test(arguments: [(-15, 285), (30, 300), (-400, 0)] as [(Int, TimeInterval)]) func aSkipStopsAtEitherEnd(offset: Int, target: TimeInterval) throws {
@@ -133,70 +151,93 @@ struct PlaybackReportTests {
 }
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct PlaybackAdapterTests {
-    private func adapter(_ script: String) throws -> Playback.Adapter {
-        let file = try TemporaryFolder.current.url.appending(component: "adapter.sh")
-        try Data(script.utf8).write(to: file)
-        return Playback.Adapter(script: file, framework: URL(filePath: "/Library/Adapter.framework"), options: .init(interpreter: "/bin/sh"))
+    private var calls: String {
+        get throws { try String(contentsOf: TemporaryFolder.current.url.appending(component: "calls.log"), encoding: .utf8) }
+    }
+
+    private func adapter(_ script: String = "") async throws -> Playback.Adapter {
+        let file = try TemporaryFolder.current.url.appending(component: "playback adapter.bash")
+        let bash = try await Executable.name("bash").resolveExecutablePath(in: .inherit)
+        try Data(("cd -- \"${0%/*}\" || exit\nprintf '%s\\n' \"$*\" >> calls.log\n" + script).utf8).write(to: file)
+        return Playback.Adapter(script: file, framework: URL(filePath: "/Library/Media Adapter.framework"), options: .init(interpreter: bash))
     }
 
     @Test func aReaderSkipsRepeatsAndTheLastStatePrecedesTheFailure() async throws {
         let gate = try NamedPipe("gate")
         let full = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.example.player","title":"Song","artist":"A","playing":false,\#(measured(1, at: 0))}}"#
-        let adapter = try adapter(
+        let adapter = try await adapter(
             """
-            echo '\(full)'
-            IFS= read -r _ < '\(gate.path)'
-            echo '\(full)'
-            echo '{"type":"data","diff":true,"payload":{"artist":"B"}}'
-            echo '{"type":"data","diff":true,"payload":{"album":"C"}}'
-            IFS= read -r _ < '\(gate.path)'
+            printf '%s\\n' '\(full)'
+            IFS= read -r action < gate
+            [[ $action == stop ]] && exit 3
+            printf '%s\\n' '\(full)'
+            printf '%s\\n' '{"type":"data","diff":true,"payload":{"artist":"B"}}'
+            IFS= read -r _ < gate
+            printf '%s\\n' '{"type":"data","diff":true,"payload":{"album":"C"}}'
+            IFS= read -r _ < gate
             exit 3
             """)
         func fields(_ playback: Playback??) -> [String?] { [playback??.artist, playback??.album] }
-        var (prompt, slow) = (adapter.states().makeAsyncIterator(), adapter.states().makeAsyncIterator())
-        let opening = try await [fields(prompt.next()), fields(slow.next())]
-        expectNoDifference(opening, [["A", nil], ["A", nil]])
+        var prompt = adapter.states().makeAsyncIterator()
+        let opening = fields(try await prompt.next())
+        expectNoDifference(opening, ["A", nil])
+        let (first, updates) = await adapter.subscribe()
+        var slow = updates
         gate.send()
-        let changes = try await [fields(prompt.next()), fields(prompt.next())]
-        expectNoDifference(changes, [["B", nil], ["B", "C"]])
+        let artist = fields(try await prompt.next())
+        gate.send()
+        let album = fields(try await prompt.next())
+        expectNoDifference([artist, album], [["B", nil], ["B", "C"]])
         gate.send()
         let ended = try await #require(throws: ProcessError.self) { _ = try await prompt.next() }
         expectNoDifference(ended[case: \.exit]?.1, .exited(3))
+        let initial = fields(try await first.value())
+        expectNoDifference(initial, ["A", nil])
         let latest = fields(try await slow.next())
         expectNoDifference(latest, ["B", "C"])
-        await #expect(throws: ProcessError.self) { _ = try await slow.next() }
+        let delayed = try await #require(throws: ProcessError.self) { _ = try await slow.next() }
+        expectNoDifference(delayed[case: \.exit]?.1, .exited(3))
+        var restarted = adapter.states().makeAsyncIterator()
+        let fresh = fields(try await restarted.next())
+        expectNoDifference(fresh, ["A", nil])
+        gate.send("stop")
+        let again = try await #require(throws: ProcessError.self) { _ = try await restarted.next() }
+        expectNoDifference(again[case: \.exit]?.1, .exited(3))
     }
 
     @Test func aLateReaderAndASkipBothStartFromThePresentState() async throws {
         let gate = try NamedPipe("gate")
-        let log = try TemporaryFolder.current.url.appending(component: "calls.log")
         let paused = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.example.player","title":"Song","artist":"A","durationMicros":300000000,"playing":false,\#(measured(83, at: 0))}}"#
-        let adapter = try adapter(
+        let adapter = try await adapter(
             """
-            case "$2" in
-            seek) echo "$@" >> '\(log.path(percentEncoded: false))' ;;
-            *) echo '\(paused)'; IFS= read -r _ < '\(gate.path)' ;;
-            esac
+            [[ $2 == stream ]] || exit 0
+            printf '%s\\n' '\(paused)'
+            IFS= read -r _ < gate
             """)
         var early = adapter.states().makeAsyncIterator()
         let opening = try await early.next()
         let late = try await adapter.states().first { _ in true }
         expectNoDifference([opening??.artist, late??.artist], ["A", "A"])
         #expect(try await adapter.seek(by: .seconds(-15)))
-        expectNoDifference(try String(contentsOf: log, encoding: .utf8), "/Library/Adapter.framework seek 68000000\n")
+        let skipped = try await early.next()
+        expectNoDifference(skipped??.position?.seconds, 68)
+        expectNoDifference(try calls, "/Library/Media Adapter.framework stream --micros\n/Library/Media Adapter.framework seek 68000000\n")
         gate.send()
-        withExtendedLifetime(early) {}
+        let end = try await early.next()
+        #expect(end == nil)
     }
 
     @Test func onlyAnOptionThatChangesStartsAReaderOfItsOwn() async throws {
         let gate = try NamedPipe("gate")
-        let log = try TemporaryFolder.current.url.appending(component: "calls.log")
+        let withoutArtwork = try NamedPipe("without-artwork")
         let song = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.example.player","title":"Song","playing":false,\#(measured(1, at: 0))}}"#
-        let adapter = try adapter(
+        let adapter = try await adapter(
             """
-            echo "$@" >> '\(log.path(percentEncoded: false))'
-            echo '\(song)'
-            IFS= read -r _ < '\(gate.path)'
+            printf '%s\\n' '\(song)'
+            case "$4" in
+            --no-artwork) IFS= read -r _ < without-artwork ;;
+            *) IFS= read -r _ < gate ;;
+            esac
             """)
         let opened = adapter.states()
         var (unchanged, edited) = (adapter, adapter)
@@ -207,20 +248,71 @@ struct PlaybackReportTests {
         let shared = try await second.next()
         let own = try await third.next()
         expectNoDifference([original??.title, shared??.title, own??.title], ["Song", "Song", "Song"])
-        let framework = "/Library/Adapter.framework"
-        expectNoDifference(try String(contentsOf: log, encoding: .utf8), "\(framework) stream --micros\n\(framework) stream --micros --no-artwork\n")
-        (0..<2).forEach { _ in gate.send() }
-        withExtendedLifetime((first, second, third)) {}
+        let framework = "/Library/Media Adapter.framework"
+        expectNoDifference(try calls, "\(framework) stream --micros\n\(framework) stream --micros --no-artwork\n")
+        gate.send()
+        withoutArtwork.send()
+        let ends = try await [first.next(), second.next(), third.next()]
+        #expect(ends == [nil, nil, nil])
     }
 
     @Test func anAbsoluteSeekNeedsNoReader() async throws {
-        let log = try TemporaryFolder.current.url.appending(component: "calls.log")
-        let adapter = try adapter(#"echo "$@" >> '\#(log.path(percentEncoded: false))'"#)
+        let adapter = try await adapter()
         try await adapter.seek(to: 90.5)
         try await adapter.seek(to: -4)
         #expect(try await adapter.seek(by: .seconds(15)) == false)
-        expectNoDifference(try String(contentsOf: log, encoding: .utf8), "/Library/Adapter.framework seek 90500000\n/Library/Adapter.framework seek 0\n")
-        await #expect(throws: ProcessError.self) { try await adapter.seek(to: .nan) }
-        expectNoDifference(try String(contentsOf: log, encoding: .utf8).split(separator: "\n").count, 2)
+        let failure = try await #require(throws: ProcessError.self) { try await adapter.seek(to: .nan) }
+        expectNoDifference(failure[case: \.system], .invalidArgument)
+        expectNoDifference(try calls, "/Library/Media Adapter.framework seek 90500000\n/Library/Media Adapter.framework seek 0\n")
+    }
+
+    @Test func anEmptyStreamEndsWithoutPublishingSilenceAndCanRestart() async throws {
+        let adapter = try await adapter()
+        let states = adapter.states()
+        let openings = try await [states.first { _ in true }, states.first { _ in true }]
+        #expect(openings == [nil, nil])
+        expectNoDifference(try calls, String(repeating: "/Library/Media Adapter.framework stream --micros\n", count: 2))
+    }
+
+    @Test(arguments: [(true, 200, ""), (false, 100, "/Library/Media Adapter.framework seek 100000000\n")] as [(Bool, TimeInterval, String)])
+    func aQueuedSeekIsProjectedBeforeDispatchAndCanBeWithdrawn(withdraw: Bool, position: TimeInterval, dispatch: String) async throws {
+        let stream = try NamedPipe("stream")
+        let entered = try NamedPipe("entered")
+        let release = try NamedPipe("release")
+        let adapter = try await adapter(
+            """
+            case "$2" in
+            stream)
+                printf '%s\\n' '{"diff":false,"payload":{"bundleIdentifier":"player","title":"Song","playing":false,"elapsedTimeMicros":0}}'
+                IFS= read -r _ < stream ;;
+            seek)
+                [[ $3 == 200000000 ]] || exit 0
+                printf 'started\\n' > entered
+                IFS= read -r _ < release ;;
+            esac
+            """)
+        var reader = adapter.states().makeAsyncIterator()
+        defer { stream.send() }
+        let opening = try await reader.next()
+        try #require(opening??.title == "Song")
+        async let first: Void = adapter.seek(to: 200, within: .seconds(15))
+        defer { release.send() }
+        let start = try await entered.line(within: .seconds(10))
+        try #require(start == "started")
+        let queued = Task { await Result { () async throws(ProcessError) in try await adapter.seek(to: 100) } }
+        defer { queued.cancel() }
+        let projection = try await adapter.states().first { $0?.position?.seconds == 100 }
+        expectNoDifference(projection??.position?.seconds, 100)
+        let withdrawn = withdraw ? queued : nil
+        withdrawn?.cancel()
+        release.send()
+        try await first
+        let outcome = await queued.value
+        expectNoDifference(outcome[case: \.failure]?.is(\.cancelled), withdraw ? true : nil)
+        let latest = try await adapter.states().first { _ in true }
+        expectNoDifference(latest??.position?.seconds, position)
+        let dispatched = "/Library/Media Adapter.framework stream --micros\n/Library/Media Adapter.framework seek 200000000\n"
+        expectNoDifference(try calls, dispatched + dispatch)
+        withExtendedLifetime(reader) {}
     }
 }

@@ -33,7 +33,7 @@ public struct CaptureStream: Sendable {
 
     public enum Source: ~Sendable {
         case window(CGWindowID, ownerPID: pid_t? = nil)
-        case filter(SCContentFilter)
+        case filter(SCContentFilter, requiring: [SCWindow] = [])
     }
 
     @MemberwiseInit(.public) public struct Recording: ~Sendable {
@@ -69,14 +69,14 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 
     private let copier = StreamedWindowFrame.Copier()
     private let recorded = Deferred<Void, WindowServerError>()
-    private let signals: ThrowingStream<Void, WindowServerError>
+    private let signals: SingleReader<ThrowingStream<Void, WindowServerError>>
     private let state: Mutex<State>
     private let scope: StreamedWindowFrame.Scope
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
 
     init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil) {
         let (stream, signal) = ThrowingStream<Void, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        (self.scope, self.sound, signals) = (scope, sound, stream)
+        (self.scope, self.sound, signals) = (scope, sound, stream.singleReader())
         state = Mutex(State(signal: signal))
     }
 
@@ -98,14 +98,14 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         switch (isRunning ? type : nil, info) {
         case (.screen?, let info?): receive(sample, info: info)
         case (.screen?, nil): state.withLock { $0.isMoving = false }
-        case (.audio?, _), (.microphone?, _): sound?(sample, type)
+        case (.audio?, _) where valid, (.microphone?, _) where valid: sound?(sample, type)
         default: ()
         }
     }
 
     func finish(_ failure: WindowServerError? = nil) {
         let signal = state.withLock { held in
-            held.failures.append(contentsOf: [failure].compactMap(\.self).filter { !held.failures.contains($0) })
+            held.failures.append(contentsOf: failure?.errors ?? [])
             return held.signal.take()
         }
         signal?.yield(())
@@ -151,9 +151,12 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 
     // --- [ENDING]
 
-    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue, movie: (output: SCRecordingOutput, timeout: Duration)?) async -> [WindowServerError] {
+    func disconnect(
+        from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue, movie: (output: SCRecordingOutput, timeout: Duration)?, clock: some Clock<Duration> = SuspendingClock()
+    ) async -> [WindowServerError] {
         defer { extendLifetime((self, stream, movie)) }
         finish()
+        extendLifetime(state.withLock { $0.pending.take() })
         let stopped = stream.isCapturing ? await stop(stream) : nil
         let detached = types.compactMap { type in WindowServerError.failure { () throws(WindowServerError) in try WindowServerError.catching { try stream.removeStreamOutput(self, type: type) } } }
         await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
@@ -161,12 +164,14 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         let removed = WindowServerError.failure { () throws(WindowServerError) in
             try WindowServerError.catching { try (remove ? movie : nil).map { movie in try stream.removeRecordingOutput(movie.output) } }
         }
-        let written: WindowServerError? =
-            switch movie {
-            case let movie?: await failureToWrite(within: movie.timeout)
-            case nil: nil
+        let written: Result<Void, WindowServerError> =
+            switch (movie, recorded.result) {
+            case (.some, let completed?): completed
+            case (let movie?, nil) where state.withLock(\.observedStart):
+                await Task.withDeadline(in: movie.timeout, clock: clock) { [recorded] in await recorded.outcome() }.flatMap(\.self) ?? .failure(.unansweredMayHaveRun)
+            default: .success(())
             }
-        return [stopped, removed, written].compactMap(\.self) + state.withLock(\.failures) + detached
+        return [stopped, removed, written[case: \.failure]].compactMap(\.self) + state.withLock(\.failures) + detached
     }
 
     private func stop(_ stream: SCStream) async -> WindowServerError? {
@@ -177,19 +182,6 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing { return nil } catch { return WindowServerError(error) }
     }
 
-    private func failureToWrite(within limit: Duration) async -> WindowServerError? {
-        let result: Result<Void, WindowServerError>?
-        switch recorded.result {
-        case let completed?: result = completed
-        case nil where state.withLock(\.observedStart): result = await Task.withDeadline(in: limit) { [recorded] in await recorded.outcome() }.flatMap(\.self)
-        case nil: return nil
-        }
-        return switch result {
-        case .success?: nil
-        case .failure(let failure)?: failure
-        case nil: .unansweredMayHaveRun
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -204,7 +196,7 @@ extension CaptureService {
         let configuration =
             switch configured {
             case let supplied?: supplied
-            case nil: try fitting(filter)
+            case nil: try filter.streamConfiguration()
             }
         let audio: [SCStreamOutputType] = (configuration.capturesAudio ? [.audio] : []) + (configuration.captureMicrophone ? [.microphone] : [])
         try WindowServerError.require(audio.isEmpty || sound != nil || recording != nil, .init(CGError.illegalArgument))
@@ -225,13 +217,11 @@ extension CaptureService {
                 try WindowServerError.catching { try stream.addStreamOutput(output, type: type, sampleHandlerQueue: receiving) }
                 attached.append(type)
             }
-            switch recording {
-            case let recording?:
+            movie = try recording.map { recording throws(WindowServerError) in
                 try WindowServerError.checkCancellation()
                 let file = SCRecordingOutput(configuration: recording.configuration, delegate: output)
                 try WindowServerError.catching { try stream.addRecordingOutput(file) }
-                movie = (file, recording.finishTimeout)
-            case nil: break
+                return (file, recording.finishTimeout)
             }
             try await turns.take { () async throws(WindowServerError) in
                 try WindowServerError.checkCancellation()
@@ -249,7 +239,7 @@ extension CaptureService {
         let teardown = await withTaskCancellationShield { await output.disconnect(from: stream, types: attached, receiving: receiving, movie: movie) }.flatMap(\.errors)
         let outcome = result.flatMap { Task.isCancelled ? .failure(.cancelled) : .success($0) }
         let reported = outcome[case: \.failure]?.errors ?? []
-        let failures = teardown.reduce(into: [WindowServerError]()) { distinct, error in distinct += reported.contains(error) || distinct.contains(error) ? [] : [error] }
+        let failures = teardown.indexed().compactMap { index, failure -> WindowServerError? in reported.contains(failure) || teardown[..<index].contains(failure) ? nil : failure }
         return try outcome.joined(with: WindowServerError(failures))
     }
 
@@ -258,15 +248,16 @@ extension CaptureService {
     ) async throws(WindowServerError) -> (filter: SCContentFilter, windows: [SCWindow], owners: [ProcessInstance], region: Shot.Source) {
         try WindowServerError.checkCancellation()
         switch source {
-        case .filter(let filter):
-            let (windows, region) = try filter.captureSelection
+        case .filter(let filter, let required):
+            let (included, applications, region) = try filter.captureSelection
+            let windows = included + required
             let pids = try windows.map { window throws(WindowServerError) in try WindowServerError.require(window.owningApplication?.processID, or: .absent) }
-            return (filter, windows, try pids.uniqued().map(ServerTransport.live.processInstance), region)
+            return (filter, windows, try (pids + applications).uniqued().map(ServerTransport.live.processInstance), region)
         case .window(let id, let ownerPID):
             let listed = try WindowServerError.require(ownerPID == nil ? ServerTransport.publicWindows(.ids([id])) : [], or: .unanswered)
             let pid = try WindowServerError.require(ownerPID ?? listed.first { $0.id == id }?.ownerPID, or: .absent)
             let owner = try ServerTransport.live.processInstance(pid)
-            let content = try await Shot.Screen(turns.shareableContent())
+            let content = try await Screen(turns.shareableContent())
             try owner.requireLiving()
             let window = try WindowServerError.require(content.window(id, ownedBy: pid), or: .absent)
             return (SCContentFilter(desktopIndependentWindow: window), [window], [owner], .window(window))
@@ -281,8 +272,11 @@ extension CaptureService {
         try WindowServerError.checkCancellation()
     }
 
-    private static func fitting(_ filter: SCContentFilter) throws(WindowServerError) -> SCStreamConfiguration {
-        let size = try WindowServerError.require(fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil), or: .init(CGError.illegalArgument))
+}
+
+extension SCContentFilter {
+    package func streamConfiguration(for frame: CGRect? = nil, longestSide: Int? = nil) throws(WindowServerError) -> SCStreamConfiguration {
+        let size = try WindowServerError.require(fittedPixelSize(for: frame ?? contentRect, at: CGFloat(pointPixelScale), longestSide: longestSide), or: .init(CGError.illegalArgument))
         let configuration = SCStreamConfiguration()
         (configuration.width, configuration.height) = (size.width, size.height)
         return configuration

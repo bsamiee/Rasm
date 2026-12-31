@@ -79,17 +79,18 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
     };
 
     const auto normal = [&](std::uint32_t corner) {
-        const auto vector = [](const packed_float3& held) static { return simd_make_float3(held.x, held.y, held.z); };
+        const auto vector = [](const packed_float3& held) static { return simd_double(simd_make_float3(held.x, held.y, held.z)); };
         const auto place = [&](std::uint32_t at) { return vector(positions[vertices[at]]); };
         const auto flat = [&] { return simd_cross(place(after(corner)) - place(corner), place(after(after(corner))) - place(corner)); };
-        const auto stored = normals.empty() ? simd_float3{} : vector(normals[shared ? vertices[corner] : corner]);
-        const auto leaning = simd_length_squared(stored) > 0.0F ? stored : flat();
-        return leaning / simd_length(leaning);
+        const auto stored = normals.empty() ? simd_double3{} : vector(normals[shared ? vertices[corner] : corner]);
+        const auto leaning = simd_length_squared(stored) > 0.0 ? stored : flat();
+        const auto length = simd_length(leaning);
+        return length > 0.0 ? leaning / length : simd_double3{};
     };
     const auto alike = [&](std::uint32_t one, std::uint32_t other) {
         const auto level = normal(one);
         const auto beside = normal(other);
-        return simd_length(simd_cross(level, beside)) <= 0x1p-18F && simd_dot(level, beside) > 0.0F;
+        return simd_length_squared(simd_cross(level, beside)) <= 0x1p-36 && simd_dot(level, beside) > 0.0;
     };
     const auto is_smooth = [&](auto uses) {
         const auto one = uses.front().place;
@@ -119,7 +120,7 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
     std::ranges::for_each(std::views::zip(std::views::iota(0U), edges()), [&](const auto& row) {
         const auto& [at, same] = row;
         const auto before = drawn[at];
-        const auto edge = drawn[at + 1UZ] > before ? before : drawn.back() + at - before;
+        const auto edge = drawn[at + 1UZ] > before ? before : drawn.back() + (at - before);
         const auto faces = std::ranges::subrange{same.begin(), std::ranges::lower_bound(same, corners, {}, &Edge_use::place)};
         const auto triangles = faces | std::views::transform([](const Edge_use& use) static { return use.place / 3U; });
         auto spanning = triangles | std::views::filter(spans) | std::views::take(2);
@@ -135,11 +136,17 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
 
 }
 
-extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> viewport_edge_counts {
+extern "C" auto viewport_edges_write(const viewport_mesh* mesh [[clang::noescape]], viewport_edge* _Nullable edges [[clang::noescape]], std::uint32_t* _Nullable sides [[clang::noescape]], std::uint32_t* _Nullable marks [[clang::noescape]]) noexcept -> viewport_edge_counts {
     return scheduling::contain([&] -> std::expected<viewport_edge_counts, scheduling::Failure> {
         const auto corners = 3UZ * mesh->triangle_count;
         const auto places = corners + mesh->line_count;
-        return std::in_range<std::uint32_t>(places) ? edged(*mesh, borrowed(edges, places), borrowed(sides, corners), borrowed(marks, places)) : viewport_edge_counts{};
+        const auto indexed = [&](const std::uint32_t* _Nullable indices, std::size_t count) {
+            const auto vertices = borrowed(indices, count);
+            return vertices.size() == count && std::ranges::all_of(vertices, [&](std::uint32_t index) { return index < mesh->vertex_count; });
+        };
+        const bool readable = places != 0UZ && std::in_range<std::uint32_t>(places) && edges != nullptr && mesh->positions != nullptr && mesh->vertex_count <= viewport_turning
+                              && indexed(mesh->triangles, corners) && indexed(mesh->lines, 2UZ * mesh->line_count);
+        return readable ? edged(*mesh, borrowed(edges, places), borrowed(sides, corners), borrowed(marks, places)) : viewport_edge_counts{};
     }).value_or(viewport_edge_counts{});
 }
 

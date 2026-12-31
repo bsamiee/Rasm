@@ -108,20 +108,9 @@ extension ActionStep.Delivery {
         case .posting where kind == .accessibility: return .init(proof: .accepted)
         case .posting: return .init(proof: .posted)
         case .change, .pixels:
-            let found: ActionStep.StepOutcome.Evidence? =
-                switch readBack {
-                case .change:
-                    try await settling(after: delivered) { end async throws(AutomationError) in
-                        try await session.policy.next(
-                            { (message: ApplicationSession.Message) async -> ActionStep.StepOutcome.Evidence? in
-                                let evidence = await session.evidence(of: message, target: target)
-                                let isPrepared = ignoringFocusAndSelection && (evidence?.change == .focused || evidence?.change == .selection)
-                                return isPrepared ? nil : evidence
-                            }, in: events, clock: clock, until: end
-                        ).flatMap(\.self)
-                    }
-                case .posting, .pixels, .value, .position: nil
-                }
+            let found: ActionStep.StepOutcome.Evidence? = try await readBack.change == nil ? nil : observing(events, after: delivered) { _, evidence in
+                ignoringFocusAndSelection && (evidence.change == .focused || evidence.change == .selection) ? nil : evidence
+            }
             let missing = ActionStep.StepOutcome(proof: .unanswered, observationFailure: .noChangeSeen)
             let textChange: Result<ActionStep.StepOutcome.Evidence.Change?, AutomationError>? =
                 switch (found, textCheck) {
@@ -165,24 +154,12 @@ extension ActionStep.Delivery {
                 }
             }
             let first = try await read()
-            let awaited: Result<AttributeScalar?, AutomationError>? =
-                try await matches(first)
-                ? .success(first)
-                : settling(after: delivered) { end async throws(AutomationError) in
-                    try await session.policy.next(
-                        { (message: ApplicationSession.Message) async -> Result<AttributeScalar?, AutomationError>? in
-                            switch await session.evidence(of: message, target: target) {
-                            case .some:
-                                switch await Result(catching: read) {
-                                case .success(let value) where matches(value): .success(value)
-                                case .success: nil
-                                case .failure(let failure): .failure(failure)
-                                }
-                            case nil: nil
-                            }
-                        }, in: events, clock: clock, until: end
-                    ).flatMap(\.self)
+            let awaited: Result<AttributeScalar?, AutomationError>? = try await matches(first) ? .success(first) : observing(events, after: delivered) { _, _ in
+                switch await Result(catching: read) {
+                case .success(let value) where !matches(value): nil
+                case let matched: matched
                 }
+            }
             let value: AttributeScalar? =
                 switch awaited {
                 case let awaited?: try awaited.get()
@@ -227,20 +204,35 @@ extension ActionStep.Delivery {
                         let isWithheld = try attributes.isProtected()
                         let characters = try attributes.value(.numberOfCharacters)?.index
                         let indexed = try attributes.value(.selectedTextRange)?.characterRange
-                        let markers = try indexed == nil && !isWithheld ? selected.textMarkerRange(on: element) : nil
-                        let selection: Range<Int>? =
-                            switch (indexed, markers) {
-                            case (let range?, _): range
-                            case (nil, let markers?): try selected.textOffsets(of: markers, on: element)
-                            case (nil, nil): nil
+                        let clear =
+                            try isWithheld
+                            ? nil
+                            : element.unprotected { () throws(AccessibilityError) -> TextState in
+                                let markers = try indexed == nil ? selected.textMarkerRange(on: element) : nil
+                                let selection = try markers.flatMap { range throws(AccessibilityError) in try selected.textOffsets(of: range, on: element) }
+                                let value = try element.value(.value)?.scalar
+                                let isBlank = (value == nil || value == .text("")) && (characters ?? 0) == 0
+                                let content = try isBlank ? element.markerText().map(AttributeScalar.text) ?? value : value
+                                return TextState(element: selected, value: content, characters: characters, selection: indexed ?? selection)
                             }
-                        let value = try isWithheld ? nil : element.unprotected { () throws(AccessibilityError) in try element.value(.value)?.scalar }.flatMap(\.self)
-                        let isBlank = !isWithheld && (value == nil || value == .text("")) && (characters ?? 0) == 0
-                        let content = try isBlank ? element.markerText().map(AttributeScalar.text) ?? value : value
-                        return TextState(element: selected, value: content, characters: characters, selection: selection)
+                        return clear ?? TextState(element: selected, value: nil, characters: characters, selection: indexed)
                     }
                 }
             }
+        }
+    }
+
+    private func observing<Value: Sendable>(
+        _ events: AsyncStream<ApplicationSession.Message>, after delivered: @escaping @Sendable () async -> Bool = { true },
+        _ match: @escaping @Sendable (ApplicationSession.Message, ActionStep.StepOutcome.Evidence) async -> Value?
+    ) async throws(AutomationError) -> Value? {
+        try await settling(after: delivered) { end async throws(AutomationError) in
+            try await session.policy.next({ message in
+                switch await session.evidence(of: message, target: target) {
+                case let evidence?: await match(message, evidence)
+                case nil: nil
+                }
+            }, in: events, clock: environment.clock, until: end).flatMap(\.self)
         }
     }
 
@@ -249,9 +241,10 @@ extension ActionStep.Delivery {
     ) async throws(AutomationError) -> Value? {
         let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.timing.messaging)
         let start = clock.now
+        let deadline = start.advanced(by: limit + settle)
         let settled = await session.quiescence()
         return try await Task.race(
-            { () async throws(AutomationError) -> Value? in try await wait(start.advanced(by: limit + settle)) },
+            { () async throws(AutomationError) -> Value? in try await wait(deadline) },
             against: { () async -> Result<Value?, AutomationError>? in
                 let quiet = { @Sendable () async throws(any Error) in extendLifetime(await settled.debounce(for: settle, clock: clock).first(where: \.self)) }
                 let expiry = { @Sendable () async throws(any Error) in try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) }
@@ -270,11 +263,7 @@ extension ActionStep.Delivery {
     // --- [ACCESSIBILITY_OUTCOMES]
 
     func confirmAccessibility(_ readBack: ActionStep.ReadBack, seeing changes: AsyncStream<ApplicationSession.Message>, uncertain: Bool = false) async -> ActionStep.StepOutcome {
-        let evidence: ActionStep.ReadBack =
-            switch readBack {
-            case .posting where uncertain: .change
-            default: readBack
-            }
+        let evidence: ActionStep.ReadBack = uncertain && readBack.is(\.posting) ? .change : readBack
         let result =
             switch await Result(catching: { () async throws(AutomationError) in try await confirm(evidence, through: .accessibility, seeing: changes) }) {
             case .success(let outcome): outcome
@@ -283,23 +272,12 @@ extension ActionStep.Delivery {
         return result.with { $0.tried = (uncertain ? [.accessibility(.unansweredMayHaveRun)] : []) + $0.tried }
     }
 
-    func acceptedOutcome(activation: ApplicationSession.ActivationState?, amid changes: AsyncStream<ApplicationSession.Message>) async -> ActionStep.StepOutcome {
-        switch await Result(catching: { () async throws(AutomationError) in
-            try await settling(
-                after: { true },
-                { end async throws(AutomationError) in
-                    try await session.policy.next(
-                        { message in
-                            await session.evidence(of: message, target: target).map { evidence in
-                                ActionStep.StepOutcome(proof: .change, activation: activation ?? message.event?.change.prompting?.activation, evidence: evidence)
-                            }
-                        }, in: changes, clock: environment.clock, until: end
-                    ).flatMap(\.self)
-                })
-        }) {
-        case .success(let observed): observed ?? ActionStep.StepOutcome(proof: .accepted)
-        case .failure(let failure): accessibilityOutcome(failure, fallback: .accepted)
-        }
+    func acceptedOutcome(amid changes: AsyncStream<ApplicationSession.Message>) async -> ActionStep.StepOutcome {
+        do throws(AutomationError) {
+            return try await observing(changes) { message, evidence in
+                ActionStep.StepOutcome(proof: .change, activation: prepared.activation ?? message.event?.change.prompting?.activation, evidence: evidence)
+            } ?? ActionStep.StepOutcome(proof: .accepted)
+        } catch { return accessibilityOutcome(error, fallback: .accepted) }
     }
 
     private func accessibilityOutcome(_ failure: AutomationError, fallback: ActionStep.StepOutcome.Proof) -> ActionStep.StepOutcome {

@@ -28,9 +28,12 @@ static inline id scheduling_associated(id owner, SEL key, id(NS_NOESCAPE ^ open)
     const auto attach = [&] {
         @synchronized(owner) {
             const id raced = objc_getAssociatedObject(owner, key);
-            const id value = raced != nil ? raced : open();
-            objc_setAssociatedObject(owner, key, value, OBJC_ASSOCIATION_RETAIN);
-            return value;
+            const auto create = [&] {
+                const id value = open();
+                objc_setAssociatedObject(owner, key, value, OBJC_ASSOCIATION_RETAIN);
+                return value;
+            };
+            return raced != nil ? raced : create();
         }
     };
     const id found = objc_getAssociatedObject(owner, key);

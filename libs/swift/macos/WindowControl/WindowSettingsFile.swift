@@ -101,14 +101,9 @@ struct WindowSettingsFile: Sendable {
                 case (.some, .some): throw DecodingError.typeMismatch([String: JSONValue].self, .init(codingPath: [], debugDescription: "The stored settings cannot contain object edits."))
                 }
             }
-            let previous: JSONValue
-            switch loaded?.settings {
-            case let prior? where !ids.isEmpty:
-                let persistable = prior.excludingDisplays(ids)
-                previous = persistable == prior ? current ?? .object([:]) : try tree(persistable)
-            default: previous = current ?? .object([:])
-            }
-            return try (base, previous, tree(updated))
+            let persisted = ids.isEmpty ? nil : loaded?.settings.excludingDisplays(ids)
+            let previous = try persisted.flatMap { value in value == loaded?.settings ? nil : try tree(value) }
+            return try (base, previous ?? current ?? .object([:]), tree(updated))
         }
         return try Revision(file: self, base: base, previous: previous, written: written, diagnostic: write(written))
     }
@@ -129,11 +124,10 @@ struct WindowSettingsFile: Sendable {
     // --- [PATCHES]
 
     private func document(_ settings: WindowSettings) throws(CodingError) -> JSONValue { try JSONValue.object([:]).applying(JSONValue(encoding: settings)) }
-    private func settings(from value: JSONValue) throws(CodingError) -> WindowSettings { try clamped(value.decoded()) }
     private func object(containing fields: [String: JSONValue]) -> JSONValue? { fields.isEmpty ? nil : .object(fields) }
 
-    private func clamped(_ stated: WindowSettings) -> WindowSettings {
-        var settings = stated
+    private func settings(from value: JSONValue) throws(CodingError) -> WindowSettings {
+        var settings: WindowSettings = try value.decoded()
         settings.clamp()
         return settings
     }
@@ -170,10 +164,10 @@ struct WindowSettingsFile: Sendable {
             func read(_ candidate: JSONValue) -> (accepted: JSONValue?, refused: JSONValue?, decoded: WindowSettings?)? {
                 let wrapped = path.reversed().reduce(candidate) { inner, key in .object([key: inner]) }
                 do throws(CodingError) {
-                    let stated: WindowSettings = try base.applying(wrapped).decoded()
+                    let stated = try settings(from: base.applying(wrapped))
                     let projected = try document(stated)
                     let (accepted, refused) = recognized(candidate, over: held, as: path.reduce(Optional(projected)) { value, key in value?[key] })
-                    return (accepted, refused, path.isEmpty && refused == nil ? clamped(stated) : nil)
+                    return (accepted, refused, path.isEmpty && refused == nil ? stated : nil)
                 } catch { return nil }
             }
             switch (read(patch), patch) {

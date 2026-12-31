@@ -26,7 +26,7 @@ internal import ShadingLayout
     public var id: Int = 0
 
     public var drivers: EffectDriver { EffectDriver([food?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
-    public var authoredColors: [EffectColor] { [color] }
+    public var authoredColors: [EffectColor] { [color] + (food?.authoredColors ?? []) + (starts?.authoredColors ?? []) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { trails.refusals }
 
@@ -36,10 +36,8 @@ internal import ShadingLayout
         hasher.combine(id)
     }
 
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
-
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try textures.inked(by: authoredColors, in: frame, label: "Effects.TrailAgents", into: &graph) { inks, graph throws(RenderingError) in
+        try textures.inked(by: [color], in: frame, label: "Effects.TrailAgents", into: &graph) { inks, graph throws(RenderingError) in
             let level = try field(.density, of: textures, in: frame, into: &graph)
             return Field.value(exp(Float(-1))).combined(.power, with: level).inverted.combined(.product, with: .value(inks[0]))
         }
@@ -80,6 +78,6 @@ internal import ShadingLayout
                     return [.plan(plan(step, on: stream, reading: fed.map { fed in [effect_trails_role.food: .texture(fed)] } ?? [:]))]
                 }
             })
-        return grid.field(of: try grown.state.recorded(in: graph).textures(of: effect_trails_role.density, at: grown.last), share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
+        return grid.field(of: try grown.state.recorded(in: graph).textures(of: effect_trails_role.density, at: grown.last), share: grown.share, lanes: 0..<1, unit: .one)
     }
 }

@@ -1,92 +1,44 @@
 id: no-environment-self
 snapshots:
+  "struct Chart: View { @SwiftUI::Environment(\\.self) var settings; var body: some View { Swatch(self.settings.tint) } }":
+    labels:
+    - source: self.settings.tint
+      style: primary
+      start: 94
+      end: 112
+  "struct Column: View { @Environment(\\.self) var env; var body: some View { LabelView(locale: env.locale).environment(\\.self, other) } }":
+    labels:
+    - source: env.locale
+      style: primary
+      start: 92
+      end: 102
   "struct Exporting: ViewModifier { @Environment(\\.self) var first; @Environment(\\.self) var second; func body(content: Content) -> some View { content.overlay(Text(first.locale.identifier)).environment(\\.self, second) } }":
     labels:
-    - source: "@Environment(\\.self)"
+    - source: first.locale
       style: primary
-      start: 33
-      end: 53
-    - source: Environment
-      style: secondary
-      start: 34
-      end: 45
-    - source: \
-      style: secondary
-      start: 46
-      end: 47
-    - source: \.self
-      style: secondary
-      start: 46
-      end: 52
-    - source: first
-      style: secondary
-      start: 58
-      end: 63
-    - source: first
-      style: secondary
-      start: 58
-      end: 63
-    - source: "@Environment(\\.self) var first"
-      style: secondary
-      start: 33
-      end: 63
+      start: 162
+      end: 174
   "struct Label: View { @Environment(\\.self) private var environment; var body: some View { Text(environment.locale.identifier) } }":
     labels:
-    - source: "@Environment(\\.self)"
+    - source: environment.locale
       style: primary
-      start: 21
-      end: 41
-    - source: Environment
-      style: secondary
-      start: 22
-      end: 33
-    - source: \
-      style: secondary
-      start: 34
-      end: 35
-    - source: \.self
-      style: secondary
-      start: 34
-      end: 40
-    - source: environment
-      style: secondary
-      start: 54
-      end: 65
-    - source: environment
-      style: secondary
-      start: 54
-      end: 65
-    - source: "@Environment(\\.self) private var environment"
-      style: secondary
-      start: 21
-      end: 65
+      start: 94
+      end: 112
+  "struct Row: View { @Environment(\\.self) var env; var body: some View { Text(env.locale.identifier) }; struct Icon: View { let env = Sample(); var body: some View { Draw(env) } } }":
+    labels:
+    - source: env.locale
+      style: primary
+      start: 76
+      end: 86
+  "struct Row: View { @Environment(\\.self) var environment; var body: some View { let copy = environment; Text(copy.locale.identifier) } }":
+    labels:
+    - source: copy.locale
+      style: primary
+      start: 108
+      end: 119
   "struct Row: View { @SwiftUI.Environment(\\.self) private var values; var body: some View { LabelView(locale: self.values.locale) } }":
     labels:
-    - source: "@SwiftUI.Environment(\\.self)"
+    - source: self.values.locale
       style: primary
-      start: 19
-      end: 47
-    - source: SwiftUI.Environment
-      style: secondary
-      start: 20
-      end: 39
-    - source: \
-      style: secondary
-      start: 40
-      end: 41
-    - source: \.self
-      style: secondary
-      start: 40
-      end: 46
-    - source: values
-      style: secondary
-      start: 60
-      end: 66
-    - source: values
-      style: secondary
-      start: 60
-      end: 66
-    - source: "@SwiftUI.Environment(\\.self) private var values"
-      style: secondary
-      start: 19
-      end: 66
+      start: 108
+      end: 126

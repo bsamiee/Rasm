@@ -90,17 +90,16 @@ typedef struct imaging_match_region {
 
 typedef struct imaging_match {
     imaging_match_fit fit;
-    const imaging_match_region* _Nullable regions;
+    const imaging_match_region* _Nullable COUNTED_BY(region_count) regions;
     size_t region_count;
-    const imaging_color_move* _Nullable anchors
+    const imaging_color_move* _Nullable COUNTED_BY(anchor_count) anchors
         MEANING("Oklab color in the picture, the color it is in the reference, and how far around it the rest follows. An infinite reach carries the whole region. No protection holds an anchor back");
     size_t anchor_count;
 } imaging_match;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Gives each region of a picture the colors of its own references, in one pass over the picture") size_t imaging_match_plan(
-    const imaging_match* match, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Gives each region of a picture the colors of its own references, in one pass over the picture") size_t imaging_match_plan(const imaging_match* match, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

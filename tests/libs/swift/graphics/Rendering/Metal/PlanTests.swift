@@ -24,7 +24,7 @@ private enum Role: UInt32 {
 }
 
 extension scheduling_resource {
-    @unsafe fileprivate init(_ kind: scheduling_resource_kind, _ source: scheduling_source, _ role: Role, format: scheduling_format = scheduling_format_any, side: UInt32 = 0, identity: UInt64 = 1) {
+    @unsafe fileprivate init(_ kind: scheduling_resource_kind, _ source: scheduling_source, _ role: Role, format: scheduling_format = .any, side: UInt32 = 0, identity: UInt64 = 1) {
         unsafe self.init()
         unsafe (self.kind, self.source, self.role, self.format, self.identity) = (kind, source, role.rawValue, format, identity)
         unsafe (extent, bytes) = kind == .buffer ? ((0, 0, 0), UInt64(MemoryLayout<UInt32>.stride)) : ((side, side, 1), 0)
@@ -180,17 +180,13 @@ extension scheduling_plan {
         #expect(SIMD2(picture.width, picture.height) == SIMD2(4, 4))
     }
 
-    @Test(
-        arguments: [(.invalid, .plane, scheduling_format_any), (.rgba16Float, .plane, scheduling_format_rgba8_unorm), (.rgba16Float, .buffer, scheduling_format_any)]
-            as [(MTLPixelFormat, scheduling_resource_kind, scheduling_format)]) func aFormatThePlanCannotWriteIsRefused(
-            format: MTLPixelFormat, kind: scheduling_resource_kind, stated: scheduling_format
-        ) async throws
-    {
+    @Test(arguments: [(.invalid, .plane, .any), (.rgba16Float, .plane, .rgba8_unorm), (.rgba16Float, .buffer, .any)] as [(MTLPixelFormat, scheduling_resource_kind, scheduling_format)])
+    func aFormatThePlanCannotWriteIsRefused(format: MTLPixelFormat, kind: scheduling_resource_kind, stated: scheduling_format) async throws {
         let ring = try FrameRing.alone(on: kernels.device)
         await #expect(throws: RenderingError.unmet(.pixelFormat(format))) { try await painting(.destination(format: format), as: kind, in: stated).run(label: "Painted", on: ring) }
     }
 
-    private func painting(_ picture: Pass.Plan.Resource, as kind: scheduling_resource_kind = .plane, in format: scheduling_format = scheduling_format_any) -> Pass.Plan {
+    private func painting(_ picture: Pass.Plan.Resource, as kind: scheduling_resource_kind = .plane, in format: scheduling_format = .any) -> Pass.Plan {
         Pass.Plan(size: SIMD2(4, 4), writing: [Role.number: picture], library: .pipeline(kernels)) { _, storage, _, _ in
             unsafe scheduling_plan.write("painted", over: 4, binding: [(scheduling_resource(kind, .caller, .number, format: format, side: 4), .written)], at: storage)
         }
@@ -207,13 +203,26 @@ extension scheduling_plan {
         ) throws
     {
         let results = Pass.Plan.Results(resources: [Role.number.rawValue: .buffer(try kernels.device.buffer([UInt32(98), 98, 11, 23, 47, 99]), offset: offset, length: length)])
-        let read = Result { () throws(RenderingError) in try unsafe results.rows(of: UInt32.self, for: Role.number, in: rows) }
-        #expect(read == expected)
+        let copied = Result { () throws(RenderingError) in try unsafe results.rows(of: UInt32.self, for: Role.number, in: rows) }
+        let borrowed = Result { () throws(RenderingError) in try unsafe results.withRows(of: UInt32.self, for: Role.number, in: rows) { words in words.indices.map { index in words[index] } } }
+        #expect(copied == expected)
+        #expect(borrowed == expected)
+    }
+
+    @Test func unalignedRowsCanBeCopiedButCannotBeBorrowed() throws {
+        let buffer = try kernels.device.buffer([UInt8(0), 7, 7, 11, 11])
+        let copied = try unsafe buffer.rows(of: UInt16.self, offset: 1)
+        #expect(copied == [0x0707, 0x0B0B])
+        #expect(throws: RenderingError.unmet(.region)) { try unsafe buffer.withRows(of: UInt16.self, offset: 1) { $0.count } }
+        let empty = try unsafe buffer.withRows(of: UInt16.self, offset: 1, count: 0) { $0.count }
+        #expect(empty == 0)
     }
 
     @Test func aResultNobodyWroteOrCanReadIsRefused() throws {
         let results = Pass.Plan.Results(resources: [Role.number.rawValue: .buffer(try kernels.device.buffer(of: UInt32.self, count: 1, options: .storageModePrivate))])
         #expect(throws: RenderingError.unmet(.storageMode(.shared))) { try unsafe results.rows(of: UInt32.self, for: Role.number) }
         #expect(throws: RenderingError.unavailable(.plan)) { try unsafe results.rows(of: UInt32.self, for: Role.digit) }
+        #expect(throws: RenderingError.unmet(.storageMode(.shared))) { try unsafe results.withRows(of: UInt32.self, for: Role.number) { $0.count } }
+        #expect(throws: RenderingError.unavailable(.plan)) { try unsafe results.withRows(of: UInt32.self, for: Role.digit) { $0.count } }
     }
 }

@@ -2,17 +2,25 @@ internal import Algorithms
 internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
+internal import Darwin
 internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import MacOSSPI
+internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum PendingSpaceMembership: Sendable {
+struct PendingSpaceMembership: Sendable {
+    let request: UUID
+    let owner: WindowOwner
+    var goal: Set<SpaceRecord.ID>?
+
+    var reservation: UUID? { goal == nil ? request : nil }
+
     struct Window: Sendable {
         let record: WindowRecord
         let process: ProcessInstance
@@ -26,6 +34,7 @@ enum PendingSpaceMembership: Sendable {
         }
 
         func removing(_ spaces: Set<SpaceRecord.ID>, retaining required: SpaceRecord.ID? = nil) throws(WindowServerError) -> Set<SpaceRecord.ID> {
+            let current = current
             let remaining = current.subtracting(spaces)
             let isKept = required.map(remaining.contains) != false && !spaces.contains(0)
             try WindowServerError.require(isKept && (remaining == current || (!remaining.isEmpty && record.isSticky == false)), .refused)
@@ -33,29 +42,7 @@ enum PendingSpaceMembership: Sendable {
         }
     }
 
-    case reserved(UUID)
-    case submitted(UUID, Window, Set<SpaceRecord.ID>)
-
-    var reservation: UUID? {
-        switch self {
-        case .reserved(let request): request
-        case .submitted: nil
-        }
-    }
-
-    func isSettled(by window: Window) -> Bool {
-        switch self {
-        case .reserved: false
-        case .submitted(_, let held, let goal): goal == window.current || !held.owner.agrees(with: window.owner)
-        }
-    }
-
-    func kept(by successor: WindowOwner) -> Self? {
-        switch self {
-        case .submitted(_, let held, _) where !held.owner.agrees(with: successor): nil
-        case .reserved, .submitted: self
-        }
-    }
+    func isSettled(by window: Window) -> Bool { goal == window.current || !owner.agrees(with: window.owner) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,10 +73,11 @@ extension ServerConnection {
         return try await changeSpaceMembership(
             of: windows, by: .adding, including: destination, leaving: removals, settlingWithin: timeout, clock: clock,
             expecting: { member, spaces throws(WindowServerError) in
-                let keepsAll = member.current == [destination] || removals?.isDisjoint(with: member.current) == true
+                let current = member.current
+                let keepsAll = current == [destination] || removals?.isDisjoint(with: current) == true
                 let isUnmanaged = spaces[destination]?.kind == .unmanaged && sources?.contains(0) != true
-                try WindowServerError.require(isUnmanaged && (removals != nil || member.current.count == 1) && (keepsAll || member.record.isSticky == false), .refused)
-                return member.current.union([destination])
+                try WindowServerError.require(isUnmanaged && (removals != nil || current.count == 1) && (keepsAll || member.record.isSticky == false), .refused)
+                return current.union([destination])
             })
     }
 
@@ -104,18 +92,15 @@ extension ServerConnection {
         let pending = spaceMembershipChanges.withLock { $0[window.id] }
         let current = try currentWindow(matching: window)
         switch pending {
-        case nil: return
-        case .reserved?: throw .unansweredMayHaveRun
-        case .submitted(let request, let held, _)?:
+        case nil: ()
+        case let held?:
+            try WindowServerError.require(held.goal != nil, .unansweredMayHaveRun)
             let owner = try WindowOwner(current, process: transport.processInstance(current.ownerPID))
             let membership = try WindowServerError.require(spaceMembership(of: current.id), or: .unanswered)
-            try WindowServerError.require(held.owner.agrees(with: owner) && !observed.isEmpty && observed == Set(membership), .unansweredMayHaveRun)
+            try WindowServerError.require(held.owner.agrees(with: owner) && !observed.isEmpty && !observed.contains(0) && observed == Set(membership), .unansweredMayHaveRun)
             try spaceMembershipChanges.withLock { pending throws(WindowServerError) in
-                switch pending[window.id] {
-                case .submitted(request, _, _)?: pending[window.id] = nil
-                case .reserved?, .submitted?: throw .unansweredMayHaveRun
-                case nil: return
-                }
+                try WindowServerError.require(pending[window.id].map { $0.request == held.request } != false, .unansweredMayHaveRun)
+                pending[window.id] = nil
             }
         }
     }
@@ -126,12 +111,12 @@ extension ServerConnection {
     ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
         try WindowServerError.checkCancellation()
         let request = UUID()
-        let ids = Array(windows.map(\.id).uniqued())
-        let requested = Dictionary(grouping: windows, by: \.id)
+        let requested = OrderedDictionary(grouping: windows, by: \.id)
+        let ids = Array(requested.keys)
         let prior = try spaceMembershipChanges.withLock { pending throws(WindowServerError) -> [CGWindowID: PendingSpaceMembership] in
             let submitted = pending.filter { requested[$0.key] != nil }
             try WindowServerError.require(submitted.values.allSatisfy { $0.reservation == nil }, .unansweredMayHaveRun)
-            pending.merge(requested.mapValues { _ in .reserved(request) }) { _, next in next }
+            pending.merge(requested.compactMap { id, rows in rows.first.map { (id, PendingSpaceMembership(request: request, owner: WindowOwner($0, process: nil))) } }) { _, next in next }
             return submitted
         }
         let unresolved = Mutex(prior)
@@ -148,6 +133,10 @@ extension ServerConnection {
             let process = try WindowServerError.require(owners[record.ownerPID], or: .unanswered).get()
             let member = try PendingSpaceMembership.Window(record: record, process: process, observed: WindowServerError.require(spaceMembership(of: id), or: .unanswered))
             try WindowServerError.require(prior[id]?.isSettled(by: member) != false, .unansweredMayHaveRun)
+            try spaceMembershipChanges.withLock { pending throws(WindowServerError) in
+                try WindowServerError.require(pending[id]?.reservation == request, .absent)
+                pending[id] = PendingSpaceMembership(request: request, owner: member.owner)
+            }
             unresolved.withLock { $0[id] = nil }
             return member
         }
@@ -166,9 +155,10 @@ extension ServerConnection {
             try requireOpen()
             try WindowServerError.require(spaceMembershipChanges.withLock { pending in ids.allSatisfy { pending[$0]?.reservation == request } }, .absent)
             let changed = moving.flatMap { member, goal -> Set<SpaceRecord.ID> in change == .removing ? member.current.subtracting(goal) : goal.subtracting(member.current) }
-            let status: CGError = moving.isEmpty ? .success : transport.changeMembership(sharedConnectionID, ids, Set(changed).sorted(), change)
+            let backend: skylight_space_backend = moving.allSatisfy { $0.member.record.ownerPID == getpid() } ? .preferred : .fallback
+            let status: CGError = moving.isEmpty ? .success : transport.changeMembership(sharedConnectionID, ids, Set(changed).sorted(), change, backend)
             try WindowServerError.checkSubmission(status, awaitingObservation: true)
-            unresolved.withLock { $0 = Dictionary(uniqueKeysWithValues: moving.map { ($0.member.record.id, .submitted(request, $0.member, $0.goal)) }) }
+            unresolved.withLock { $0 = Dictionary(uniqueKeysWithValues: moving.map { ($0.member.record.id, PendingSpaceMembership(request: request, owner: $0.member.owner, goal: $0.goal)) }) }
             do throws(WindowServerError) {
                 return try await moving.isEmpty
                     ? members
@@ -177,6 +167,7 @@ extension ServerConnection {
                         let confirmed = spaceMembershipChanges.withLock { pending in windows.filter { pending[$0.record.id]?.reservation == request } }
                         unresolved.withLock { pending in confirmed.forEach { pending[$0.record.id] = nil } }
                         try failure?.raise()
+                        try WindowServerError.require(spaceMembershipChanges.withLock { pending in choices.allSatisfy { pending[$0.member.record.id]?.reservation == request } }, .absent)
                         return confirmed.count == choices.count ? confirmed : nil
                     }
             } catch { throw error.afterSubmission }

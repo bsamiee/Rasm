@@ -1,5 +1,4 @@
 internal import AsyncAlgorithms
-internal import CasePathsCore
 public import Concurrency
 internal import Dispatch
 internal import Encoding
@@ -30,7 +29,9 @@ public actor ThemeStore {
 
         public let entries: [UUID: Entry]
         public let resolutions: [UUID: Result<ThemeDocument.Resolved, InterfaceError>]
+        public let themes: [UUID: ThemeDocument.Resolved]
         public let issues: [Issue]
+        let ordered: [ThemeDocument.Resolved]
         fileprivate let contents: [URL: Revision]
 
         public init(reading directory: URL) throws(InterfaceError) { try self.init(reading: directory, reusing: nil) }
@@ -40,43 +41,31 @@ public actor ThemeStore {
             let names = (listed ?? []).lazy.filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }.map(
                 \.lastPathComponent
             ).sorted()
-            let reads = names.map { name in
+            let known = Dictionary(uniqueKeysWithValues: (previous?.entries ?? [:]).values.map { ($0.file, $0) })
+            let documents = names.map { name in
                 let file = directory.appending(component: name)
-                return (file: file, data: Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) })
-            }
-            let known = Dictionary((previous?.entries ?? [:]).values.map { ($0.file, $0) }) { first, _ in first }
-            let documents = reads.map { file, data in
+                let data = Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) }
                 let entry = data.flatMap { contents in
                     known[file].flatMap { $0.contents == contents ? .success($0) : nil }
                         ?? Result { () throws(InterfaceError) in Entry(document: try ThemeDocument(contents, from: file), file: file, contents: contents) }
                 }
-                return (file: file, entry: entry)
+                let revision = data.success.map(Revision.data) ?? .unreadable(try? file.status(followingLinks: false))
+                return (file: file, entry: entry, revision: revision)
             }
-            let saved = documents.compactMap { _, entry in entry[case: \.success] }
-            let entries = Dictionary(grouping: saved, by: \.document.id).compactMapValues { matches in matches.count == 1 ? matches.first : nil }
+            let saved = Dictionary(grouping: documents.compactMap(\.entry.success), by: \.document.id)
+            let entries = saved.compactMapValues { matches in matches.count == 1 ? matches.first : nil }
             var memo: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = [:]
-            let resolved = saved.map { entry -> (UUID, Result<ThemeDocument.Resolved, InterfaceError>) in
-                let id = entry.document.id
-                return switch entries[id] {
-                case let only?: (id, only.document.resolve(lookingUp: { id in entries[id]?.document }, memo: &memo))
-                case nil: (id, .failure(.duplicateDocument(id)))
-                }
-            }
-            let resolutions = Dictionary(resolved) { first, _ in first }
+            let resolutions = saved.mapKeyedValues { id, _ in entries[id]?.document.resolve(lookingUp: { id in entries[id]?.document }, memo: &memo) ?? .failure(.duplicateDocument(id)) }
             self.entries = entries
             self.resolutions = resolutions
-            issues = documents.compactMap { file, entry in
-                let theme = entry.flatMap { entry in resolutions[entry.document.id] ?? .failure(.staleDocument(entry.document.id)) }
-                return theme[case: \.failure].map { error in Issue(file: file, error: error) }
+            themes = resolutions.compactMapValues(\.success)
+            ordered = themes.values.sorted(using: [KeyPathComparator(\ThemeDocument.Resolved.document.name, comparator: .localizedStandard), KeyPathComparator(\.document.id.uuidString)])
+            issues = documents.compactMap { file, entry, _ in
+                let failure = entry.failure ?? entry.success.flatMap { resolutions[$0.document.id]?.failure }
+                return failure.map { Issue(file: file, error: $0) }
             }
-            contents = Dictionary(
-                uniqueKeysWithValues: reads.map { file, data in
-                    let revision = data[case: \.success].map(Revision.data) ?? .unreadable(try? file.status(followingLinks: false))
-                    return (file, revision)
-                })
+            contents = Dictionary(uniqueKeysWithValues: documents.map { ($0.file, $0.revision) })
         }
-
-        public var themes: [UUID: ThemeDocument.Resolved] { resolutions.compactMapValues { resolution in resolution[case: \.success] } }
 
         public func copy(of document: ThemeDocument) -> ThemeDocument {
             let names = Set(entries.values.map(\.document.name))
@@ -135,7 +124,7 @@ public actor ThemeStore {
 
     public func versions(of entry: Entry) -> [(date: Date?, document: ThemeDocument)] {
         Self.versions(of: entry.file).compactMap { version in
-            Result { () throws(InterfaceError) in try ThemeDocument(contentsOf: version.url) }[case: \.success].map { document in (date: version.modificationDate, document: document) }
+            Result { () throws(InterfaceError) in try ThemeDocument(contentsOf: version.url) }.success.map { document in (date: version.modificationDate, document: document) }
         }
     }
 

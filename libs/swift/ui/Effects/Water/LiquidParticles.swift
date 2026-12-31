@@ -28,7 +28,7 @@ public import SimulationLayout
     public var id: Int = 0
 
     public var drivers: EffectDriver { body.drivers.union([.clock, container?.drivers ?? []]) }
-    public var authoredColors: [EffectColor] { body.authoredColors }
+    public var authoredColors: [EffectColor] { body.authoredColors + (container?.authoredColors ?? []) }
     public var withoutTransparency: Self { with { liquid in liquid.body = body.withoutTransparency } }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { liquid.refusals + body.refusals(in: frame) }
@@ -36,7 +36,7 @@ public import SimulationLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let destination = textures.destination
         let (size, bounds) = (SIMD2(destination.width, destination.height), frame.bounds.size.extent)
-        let (length, cell) = (Float(frame.points(span)), max(Float(frame.pixelSize.width), Float(frame.points(cellSize))))
+        let (length, cell) = (Float(frame.points(span)), max(Float(frame.pixelSpan), Float(frame.points(cellSize))))
         try RenderingError.require(length > 0 && length < .infinity && cell < .infinity, .parameters)
         let numbers: [[RenderingError.Refusal]] = [
             simulation_liquid_frame.refusals(of: Double(count), at: \.count), simulation_liquid_frame.refusals(of: Double(substeps), at: \.substeps),
@@ -56,11 +56,11 @@ public import SimulationLayout
             interval: 0, time: 0, before: 0, scale: length, seed: seed, count: UInt32(count), substeps: UInt32(substeps), cycles: UInt32(cycles))
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, within walls: (any MTLTexture)? = nil) -> Pass.Plan {
             let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in Pass.Plan.Resource.texture(walls) }]
-            return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: EffectLibrary.planLibrary) { request, storage, bytes, refusal in
+            return unsafe Pass.Plan(simulation_liquid_plan, size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: EffectLibrary.planLibrary) { _ in
                 var moving = unsafe simulation_liquid_step(frame: scene, sources: .init(), follows: .init())
                 unsafe moving.frame.interval = Float(step.seconds)
                 unsafe moving.frame.time = Float(step.time)
-                return unsafe simulation_liquid_plan(&moving, request, storage, bytes, refusal)
+                return unsafe moving
             }
         }
         let session = try textures.session.solver(
@@ -77,11 +77,12 @@ public import SimulationLayout
         let slopes = stream.states(of: simulation_liquid_role.affine, at: poured.last.index).current
         let contour = try graph.effectTexture(like: destination, format: .r16Float, label: "Liquid.Outline")
         let before = Float((1 - poured.share) * poured.last.seconds)
-        let outline = Pass.Plan(reading: [simulation_liquid_role.particles: particles, .affine: slopes], writing: [.outline: .texture(contour)], library: .bundle(EffectLibrary.bundle)) {
-            request, storage, bytes, refusal in
+        let outline = unsafe Pass.Plan(
+            simulation_liquid_plan, reading: [simulation_liquid_role.particles: particles, .affine: slopes], writing: [.outline: .texture(contour)], library: EffectLibrary.planLibrary
+        ) { _ in
             var drawn = unsafe simulation_liquid_step(frame: scene, sources: .init(), follows: .init())
             unsafe drawn.frame.before = before
-            return unsafe simulation_liquid_plan(&drawn, request, storage, bytes, refusal)
+            return unsafe drawn
         }
         try graph.encode(outline)
         try body.with { body in body.outline = body.outline.drawn(by: .texture(contour)) }.encode(textures, in: frame.inClip, into: &graph)

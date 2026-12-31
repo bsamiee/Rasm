@@ -103,6 +103,10 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var repositionOnDisplayChange = true
     public var displayOrder = DisplaySelector.Order.clockwise
     public var wrapDisplays = true
+    public var minimumDisplayAlignment: Double?
+    public var minimumStashOverlap: Double?
+    public var frameWrite = FrameWritePolicy()
+    public var trackingFrameWrite = FrameWritePolicy(settlingDelays: [])
     public var cascade = WindowArrangement.Cascade()
     public var fallbackWindowCornerRadii = BezelRadii.uniform(16)
     public var undoDepth = 128
@@ -138,12 +142,17 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         switcherProfiles = switcherProfiles.isEmpty ? Self.standard.switcherProfiles : switcherProfiles
         switcherColumns = max(1, switcherColumns)
         maximumTileStack = max(1, maximumTileStack)
-        minimumDragOpacity = min(1, max(0, minimumDragOpacity))
-        minimumRuleOpacity = min(1, max(0, minimumRuleOpacity))
-        directionalProjectionThreshold = max(0, directionalProjectionThreshold)
-        dragOpacity = min(1, max(minimumDragOpacity, dragOpacity))
-        cooperativeResizeTolerance = max(0, cooperativeResizeTolerance)
-        minimumWindowSize = CGSize(width: max(1, minimumWindowSize.width), height: max(1, minimumWindowSize.height))
+        minimumDragOpacity = minimumDragOpacity.clamped(to: 0...1, fallback: Self.standard.minimumDragOpacity)
+        minimumRuleOpacity = minimumRuleOpacity.clamped(to: 0...1, fallback: Self.standard.minimumRuleOpacity)
+        minimumDisplayAlignment = minimumDisplayAlignment.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
+        minimumStashOverlap = minimumStashOverlap.flatMap { $0.isFinite ? max(0, $0) : nil }
+        directionalProjectionThreshold = directionalProjectionThreshold.clamped(fallback: Self.standard.directionalProjectionThreshold)
+        dragOpacity = dragOpacity.clamped(to: minimumDragOpacity...1, fallback: Self.standard.dragOpacity)
+        undoDepth = max(0, undoDepth)
+        cooperativeResizeTolerance = cooperativeResizeTolerance.clamped(fallback: Self.standard.cooperativeResizeTolerance)
+        minimumWindowSize = CGSize(
+            width: minimumWindowSize.width.clamped(to: 1...CGFloat.greatestFiniteMagnitude, fallback: Self.standard.minimumWindowSize.width),
+            height: minimumWindowSize.height.clamped(to: 1...CGFloat.greatestFiniteMagnitude, fallback: Self.standard.minimumWindowSize.height))
         flashDuration = max(.zero, flashDuration)
         flashDurationPerWord = max(.zero, flashDurationPerWord)
         spaceSwitchTimeout = max(.zero, spaceSwitchTimeout)

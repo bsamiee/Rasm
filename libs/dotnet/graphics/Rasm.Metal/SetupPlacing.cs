@@ -33,7 +33,7 @@ public static class SetupPlacing {
                 shading_light_rig* rig = pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins));
                 shading_light_daylight* daylight = pins.Of<shading_light_daylight>(s_daylight);
                 return Standing(setup, ShadingTypes.shading_light_rig_exposed(rig, daylight).illuminance, ShadingTypes.shading_light_rig_sky(rig, daylight),
-                    [.. toSeq(Range(0, setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps)).Map(index => ShadingTypes.shading_light_rig_lamp_at(rig, daylight, (uint)index))],
+                    toSeq(Range(0, setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps)).Map(index => ShadingTypes.shading_light_rig_lamp_at(rig, daylight, (uint)index)),
                     setup.Mirrored ? setup.Cards.Map(static card => card with { Azimuth = -card.Azimuth }) : setup.Cards);
             }
         }
@@ -66,16 +66,16 @@ public static class SetupPlacing {
             imaging_light_accent[] accents = [.. palette.Colors.Skip(1).Map(static entry => new imaging_light_accent {
                 place = entry.Place.IfNone(new Vector2(0.5f)), color = Gamut.StandardRgb.Linear(entry.Color).AsVector3(),
             })];
-            shading_light_rig_lamp[] lamps = new shading_light_rig_lamp[int.Clamp(most, 0, setup.Lamps.Count + accents.Length + 1)];
+            shading_light_rig_lamp[] lamps = new shading_light_rig_lamp[(int)long.Clamp(most, 0, setup.Lamps.Count + 1L + accents.Length)];
             shading_light_rig_card[] cards = new shading_light_rig_card[setup.Cards.Count];
             shading_light_rig followed = NativeMethods.imaging_rig_follow(pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins)), pins.Of<shading_light_daylight>(s_daylight), &light,
                 pins.Of<imaging_light_accent>(accents), (nuint)accents.Length, (uint)lamps.Length, pins.Of<shading_light_rig_lamp>(lamps), pins.Of<shading_light_rig_card>(cards));
-            return Standing(setup, followed.illuminance, followed.sky, lamps.AsSpan(0, (int)followed.lamps.count).ToArray(),
+            return Standing(setup, followed.illuminance, followed.sky, toSeq(lamps).Take((int)followed.lamps.count),
                 setup.Cards.Map((card, index) => card with { Azimuth = Angle.FromRadians(cards[index].azimuth) }));
         }
     }
 
-    private static LightingSetup Standing(LightingSetup setup, float illuminance, shading_light_sky sky, shading_light_rig_lamp[] lamps, Seq<LightRigCard> cards)
+    private static LightingSetup Standing(LightingSetup setup, float illuminance, shading_light_sky sky, Seq<shading_light_rig_lamp> lamps, Seq<LightRigCard> cards)
         => setup with {
             Illuminance = Illuminance.FromLux(illuminance),
             Mirrored = false,
@@ -83,7 +83,7 @@ public static class SetupPlacing {
             GradientAcross = 0f,
             GradientUp = 0f,
             Rim = LightingSetup.Unlit.Rim,
-            Lamps = toSeq(lamps).Map(LightRigLamp.Of).Filter(static lamp => float.IsFinite(lamp.Stops)).Strict(),
+            Lamps = lamps.Map(LightRigLamp.Of).Filter(static lamp => float.IsFinite(lamp.Stops)).Strict(),
             Cards = cards.Strict(),
         };
 }

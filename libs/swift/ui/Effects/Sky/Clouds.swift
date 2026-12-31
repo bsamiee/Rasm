@@ -96,6 +96,7 @@ extension Clouds {
         return EffectDriver(decks.map(\.drivers) + [textures.drivers, settles ? .clock : []])
     }
 
+    var authoredColors: [EffectColor] { textures.authoredColors + decks.flatMap(\.authoredColors) }
     var readsContent: Bool { textures.readsContent || decks.contains(where: \.readsContent) }
 
     private var excess: [RenderingError.Refusal] {
@@ -131,6 +132,7 @@ extension Clouds {
 
 extension Clouds.Deck: @unsafe FieldFollower {
     fileprivate var refusals: [RenderingError.Refusal] { stated.refusals }
+    fileprivate var authoredColors: [EffectColor] { unsafe members.flatMap { member in unsafe member.part.authoredColors } }
 
     fileprivate var drivers: EffectDriver {
         let deck = form

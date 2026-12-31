@@ -60,7 +60,13 @@ private struct RunAttributes {
             }
         }
         let key = NSAttributedString.Key.accessibilityAnnotationTextAttribute.rawValue
-        return kept.count == annotations.count ? shared : shared.merging([key: .list(values: kept.map(\.value))]) { _, clipped in clipped }
+        switch kept.count {
+        case annotations.count: return shared
+        default:
+            var clipped = shared
+            clipped[key] = kept.isEmpty ? nil : .list(values: kept.map(\.value))
+            return clipped
+        }
     }
 }
 
@@ -99,6 +105,7 @@ private final class TextReader {
     }
 
     init(_ element: AXUIElement, in requested: Range<Int>?) throws(AccessibilityError) {
+        try AccessibilityError.require(requested.map { AttributeValue<AXElementHandle>.characterRange($0) != .malformed } ?? true, .init(.illegalArgument))
         (self.element, self.requested) = (element, requested)
         offered = requested?.isEmpty == true ? [] : try element.parameterizedAttributes()
         metadata = requested == nil ? try element.attributes([.visibleCharacterRange, .numberOfCharacters]).answered() : nil
@@ -222,15 +229,15 @@ private final class TextReader {
         }
     }
 
-    private func pieces(of extract: Extract, startingLinesAt starts: [Int]) -> [(range: Range<Int>, attributes: RunAttributes)] {
+    private func pieces(of extract: Extract, startingLinesAt starts: [Int]) -> some Sequence<(range: Range<Int>, attributes: RunAttributes)> {
         let (origin, local) = (extract.window.lowerBound, 0..<extract.window.count)
-        return extract.styled.runs.filter { $0.range.overlaps(local) }.flatMap { run in
+        return extract.styled.runs.lazy.filter { $0.range.overlaps(local) }.flatMap { run in
             let attributes = RunAttributes(run.attributes, over: (origin + run.range.lowerBound)..<(origin + run.range.upperBound))
             let range = run.range.clamped(to: local)
             let span = (origin + range.lowerBound)..<(origin + range.upperBound)
             let first = starts.partitioningIndex { $0 > span.lowerBound }
             let last = starts.partitioningIndex { $0 >= span.upperBound }
-            return chain(chain([span.lowerBound], starts[first..<last]), [span.upperBound]).adjacentPairs().map { start, end in (range: start..<end, attributes: attributes) }
+            return chain(chain([span.lowerBound], starts[first..<last]), [span.upperBound]).adjacentPairs().lazy.map { start, end in (range: start..<end, attributes: attributes) }
         }
     }
 

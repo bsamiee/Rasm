@@ -92,7 +92,13 @@ private final class Recorder: Sendable {
             return connection
         }
         await #expect(throws: DeviceError.closed) { try await previous.report(.input, id: HIDReportID(rawValue: 4), until: deadline) }
-        #expect(try await devices.open(attachment) { connection in connection.id } != previous.id)
+        let reopened = try await devices.open(attachment) { connection in
+            previous.removed()
+            try connection.confirm()
+            return connection.id
+        }
+        #expect(reopened != previous.id)
+        #expect(devices.revision == 1)
         expectNoDifference(recorder.log, ["open", "monitor []", "close", "open", "monitor []", "close"])
     }
 

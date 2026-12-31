@@ -60,7 +60,8 @@ struct ContainersTests {
         expectNoDifference(host.bounds.height - wide.maxY, 10)
         let (above, below) = (flush.minY - inset.maxY, wide.minY - flush.maxY)
         expectNoDifference(above, below)
-        #expect(above > 8 && above < 10)
+        #expect(above > 8)
+        #expect(above < 10)
     }
 
     @MainActor @Test(arguments: [(40, 60, 240, 60), (40, nil, 156, 144), (200, nil, 212, 88)] as [(CGFloat, CGFloat?, CGFloat, CGFloat)]) func aControlEndsAtTheEdgeOfItsRowAndTakesNoMoreThanItsShare(
@@ -73,7 +74,8 @@ struct ContainersTests {
     @MainActor @Test func aLongLabelWrapsBesideItsControlAndStacksWithoutALimit() throws {
         let label = Text(verbatim: "A label that is much too long to stand on one line of a row that is three hundred points wide")
         let limited = try frames(ofRow: label, control: 60, contentLimit: 0.5)
-        #expect(limited.label.maxX <= 228 && limited.label.height > 24)
+        #expect(limited.label.maxX <= 228)
+        #expect(limited.label.height > 24)
         expectNoDifference(limited.control.minX, 240)
         let stacked = try frames(ofRow: label, control: 60, contentLimit: nil)
         expectNoDifference(stacked.control.minX, stacked.label.minX)

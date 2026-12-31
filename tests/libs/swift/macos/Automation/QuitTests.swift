@@ -1,7 +1,9 @@
 internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
+internal import Foundation
 internal import Processes
+internal import TestSupport
 internal import Testing
 
 @testable internal import Automation
@@ -20,7 +22,7 @@ private func running(prompting: Bool = false) -> InstanceState {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct QuitTests {
-    private func settled(_ mode: ApplicationSession.QuitMode, after states: [InstanceState], clock: some Clock<Duration> = TestClock()) async -> Result<InstanceState?, AutomationError> {
+    private func settled(_ mode: ApplicationSession.QuitMode, after states: [InstanceState], clock: some Clock<Duration> = HeldClock.stopped) async -> Result<InstanceState?, AutomationError> {
         let (messages, feed) = AsyncStream<ApplicationSession.Message>.makeStream()
         states.forEach { state in feed.yield(.state(state)) }
         return await Result { () async throws(AutomationError) in try await mode.settled(in: messages, until: clock.now.advanced(by: .seconds(30)), clock: clock) }
@@ -29,6 +31,17 @@ private func running(prompting: Bool = false) -> InstanceState {
     @Test(arguments: modes) func waitsPastAnExitForItsReport(mode: ApplicationSession.QuitMode) async {
         let state = await settled(mode, after: [running(), ending, ended])
         expectNoDifference(state, .success(ended))
+    }
+
+    @Test func askingReturnsTheLastRunningStateAsSoonAsAPromptArrives() async throws {
+        let clock = HeldClock.stopped
+        let (messages, feed) = AsyncStream<ApplicationSession.Message>.makeStream()
+        let change = InstanceEvent.Change.prompting(container: 7, kind: .prompt, title: nil, text: [], answers: [], default: nil, cancel: nil, close: nil, secure: nil, activation: nil)
+        feed.yield(.state(running()))
+        feed.yield(.event(InstanceEvent(instance: ProcessInstance(pid: 501, started: 1), sequence: 7, at: .distantPast, change: change)))
+        feed.finish()
+        let state = try await ApplicationSession.QuitMode.asking.settled(in: messages, until: clock.now.advanced(by: .seconds(30)), clock: clock)
+        expectNoDifference(state, running())
     }
 
     @Test(arguments: modes) func onlyForcingWaitsPastAPromptAndAFailure(mode: ApplicationSession.QuitMode) async {

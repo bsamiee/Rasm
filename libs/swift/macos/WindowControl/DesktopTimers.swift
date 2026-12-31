@@ -5,7 +5,6 @@ internal import Desktop
 internal import Foundation
 internal import Interface
 internal import Logging
-internal import Processes
 internal import Tagged
 internal import WindowServer
 
@@ -23,13 +22,17 @@ final class DesktopTimers {
 
     deinit { running.values.forEach { entry in entry.task.cancel() } }
 
-    func schedule(_ wanted: [DesktopTimer: Request], start: (DesktopTimer, Request, UUID) -> Task<Void, Never>) {
-        let stale = running.filter { timer, entry in wanted[timer].map(entry.request.matches) != true }
-        stale.values.forEach { entry in entry.task.cancel() }
-        running = running.filter { timer, _ in stale[timer] == nil }
-        wanted.filter { timer, _ in running[timer] == nil }.forEach { timer, request in
-            let id = UUID()
-            running[timer] = (request, id, start(timer, request, id))
+    func schedule(_ wanted: Set<DesktopTimer>, request: (DesktopTimer) -> Request, start: (DesktopTimer, Duration, UUID) -> Task<Void, Never>?) {
+        running.keys.filter { timer in !wanted.contains(timer) }.forEach { timer in running.removeValue(forKey: timer)?.task.cancel() }
+        wanted.forEach { timer in
+            let next = request(timer)
+            switch running[timer] {
+            case let prior? where prior.request.matches(next): ()
+            case let prior:
+                prior?.task.cancel()
+                let id = UUID()
+                running[timer] = start(timer, next.delay, id).map { task in (next, id, task) }
+            }
         }
     }
 
@@ -48,13 +51,12 @@ final class DesktopTimers {
 
 extension WindowController {
     func schedule() {
-        let wanted = stop.isResolved ? [] : state.timers
-        timers.schedule(Dictionary(uniqueKeysWithValues: wanted.map { timer in (timer, request(for: timer)) })) { timer, request, id in
+        timers.schedule(stop.isResolved ? [] : state.timers, request: request(for:)) { timer, delay, id in
             switch timer {
-            case .stripMotion(let key, _): (supplied == nil ? state.layoutWorkspaces[key]?.stripMotion : nil).map { motion in animate(motion, of: key) } ?? Task {}
+            case .stripMotion(let key, _): (supplied == nil ? state.layoutWorkspaces[key]?.stripMotion : nil).map { motion in animate(motion, of: key) }
             case .stashReveal, .hoverFocus, .placementExpiry:
-                Task { [weak self, clock] in
-                    do { try await clock.sleep(for: request.delay) } catch { return }
+                Task { [weak self, clock, deadline = clock.now.advanced(by: delay)] in
+                    do { try await clock.sleep(until: deadline, tolerance: nil) } catch { return }
                     await self?.fire(timer, id)
                 }
             }
@@ -71,23 +73,23 @@ extension WindowController {
     }
 
     private func fire(_ timer: DesktopTimer, _ id: UUID) async {
-        let request = timers.request(for: timer, id)
+        let target = timers.request(for: timer, id)?.window
         let (front, spaces) = (state.frontmost, state.activeSpaceByDisplay)
         let isHit =
-            switch (timer, request?.window) {
+            switch (timer, target) {
             case (.hoverFocus, let target?): await isHovered(target)
             default: false
             }
         await observe {
             let isDue = timers.request(for: timer, id) != nil && state.timers.contains(timer)
-            let live = request?.window.flatMap(state.current)
+            let live = target.flatMap(state.current)
             let events: [DesktopEvent]
             switch (timer, live) {
             case _ where !isDue: events = []
             case (.stashReveal, let window?): events = [.stashRevealDue(window: window)]
             case (.hoverFocus, let window?):
                 let isSettled = state.hover == HoveredWindow(window: window.id, spaces: spaces) && state.activeSpaceByDisplay == spaces && state.frontmost == front
-                let isReachable = isSettled && isHit && !state.isParked(window.id) && state.isProjectedVisible(window) && window.process?.hasExited != true
+                let isReachable = isSettled && isHit && state.projectedTarget(window) != nil
                 events = [.hoverFocusDue(window: window, isReachable: isReachable)]
             case (.placementExpiry(let revision), _):
                 let observed =
@@ -104,7 +106,7 @@ extension WindowController {
     }
 
     private func isHovered(_ target: WindowSnapshot) async -> Bool {
-        do throws(WindowControlError) { return try await operations().hover(target, state.frontmostPID) } catch {
+        do throws(WindowControlError) { return try await activeOperations?.hover(target, state.frontmostPID) == true } catch {
             logger.warning("Pointer focus is unavailable", error: error)
             return false
         }
@@ -112,7 +114,8 @@ extension WindowController {
 
     private func animate(_ motion: StripMotion, of key: LogicalWorkspaceKey) -> Task<Void, Never> {
         Task { @MainActor [weak self] in
-            switch NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : motion.display.id.screen {
+            let paced = motion.display.configuration.isCurrentAttachment && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            switch paced ? motion.display.id.screen : nil {
             case let screen?:
                 let (ticks, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let pacer = FramePacer { tick in _ = continuation.yield(tick.elapsed) }
@@ -121,7 +124,11 @@ extension WindowController {
                     pacer.stop()
                     continuation.finish()
                 }
-                await ticks.filter { _ in !motion.display.isRetired }.forEach { elapsed in await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed)) }
+                _ = await ticks.first { elapsed in
+                    let retired = motion.display.isRetired
+                    await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed))
+                    return retired || elapsed >= motion.duration || Task.isCancelled
+                }
             case nil: await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: motion.duration))
             }
         }

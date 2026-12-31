@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Containers
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import ParametersLayout
@@ -91,16 +92,22 @@ extension VectorNode {
 }
 
 public final class VectorDrawing: Sendable {
+    final class Counts: Sendable {
+        let words: [UInt32]
+
+        init(_ words: [UInt32]) { self.words = words }
+    }
+
     public let changed: vector_change
     public let inks: UInt32
     public let process: vector_process
 
     let block: [SIMD4<UInt32>]
     let images: [any MTLTexture]
-    let counts: Mutex<[UInt32]>
+    let counts: Mutex<Counts?>
 
     private let nodes: [vector_node]
-    private let uploads = Mutex(BoundedCache<ObjectIdentifier, any MTLBuffer>())
+    private let upload = Mutex(BoundedCache<ObjectIdentifier, any MTLBuffer>(capacity: 1))
 
     public init(
         _ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), inks: UInt32 = 0, process: vector_process = .none, after previous: VectorDrawing? = nil
@@ -109,8 +116,8 @@ public final class VectorDrawing: Sendable {
         self.process = process
         let rows = try VectorRows(nodes, inks: inks)
         self.nodes = rows.nodes
-        images = rows.images.uniqued(on: ObjectIdentifier.init)
-        counts = Mutex(previous?.counts.withLock { counts in counts } ?? [])
+        images = rows.tables.images.uniqued(on: ObjectIdentifier.init)
+        counts = Mutex(previous?.counts.withLock { counts in counts })
         (block, changed) = try rows.written(in: encoding, process: process, after: previous?.block ?? [])
     }
 
@@ -124,14 +131,15 @@ public final class VectorDrawing: Sendable {
     }
 
     func buffer(on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        try uploads.value(forKey: ObjectIdentifier(device)) { () throws(RenderingError) in try device.buffer(copying: block.span, label: "VectorDrawing") }
+        try upload.value(forKey: ObjectIdentifier(device)) { () throws(RenderingError) in try device.buffer(copying: block.span, label: "VectorDrawing") }
     }
 }
 
 struct VectorRows {
     private enum Step {
-        case node(VectorNode)
-        case counted(WritableKeyPath<VectorRows, UInt32>, from: Int)
+        case siblings(ArraySlice<VectorNode>)
+        case descendants(of: Int)
+        case mask(group: Int, from: Int)
     }
 
     private(set) var paths: [VectorPath] = []
@@ -144,7 +152,6 @@ struct VectorRows {
     private(set) var paints: [vector_paint] = []
     private(set) var tables = VectorPaintTables()
     private(set) var levels: [Float] = []
-    private(set) var images: [any MTLTexture] = []
 
     private var known: [VectorPath: UInt32] = [:]
 
@@ -153,101 +160,125 @@ struct VectorRows {
 
     init(_ nodes: [VectorNode], inks: UInt32 = 0) throws(RenderingError) {
         self.inks = inks
-        extraRows = max(Int(min(inks, UInt32(vector_drawing.ink_limit))) - 1, 0) / 3
-        var steps = nodes.reversed().map(Step.node)
-        while let step = steps.popLast() { steps.append(contentsOf: try taken(step).reversed()) }
+        try RenderingError.require(inks <= vector_drawing.ink_limit, .capacity(Int(inks), limit: Int(vector_drawing.ink_limit)))
+        extraRows = max(Int(inks) - 1, 0) / 3
+        var steps: [Step] = [.siblings(nodes[...])]
+        while let step = steps.popLast() {
+            let place = self.nodes.count
+            switch step {
+            case .descendants(let parent): self.nodes[parent].count = try UInt32(rows: place - parent - 1)
+            case .mask(let group, let start): groups[group].mask_count = try UInt32(rows: place - start)
+            case .siblings(let rows) where !rows.isEmpty:
+                let node = rows[rows.startIndex]
+                steps.append(.siblings(rows.dropFirst()))
+                let kind: vector_node_kind
+                let item: UInt32
+                switch node.content {
+                case .shape(let shape): (kind, item) = (.shape, try append(shape))
+                case .instances(let copies, let children):
+                    (kind, item) = (.instances, try append(copies))
+                    steps.append(.descendants(of: place))
+                    steps.append(.siblings(children[...]))
+                case .group(let group, let children):
+                    (kind, item) = (.group, try append(group))
+                    steps.append(.descendants(of: place))
+                    steps.append(.siblings(children[...]))
+                    switch group.mask {
+                    case nil: break
+                    case let mask?:
+                        steps.append(.mask(group: Int(item), from: place + 1))
+                        steps.append(.siblings(mask.nodes[...]))
+                    }
+                }
+                let row = vector_node(transform: node.transform, opacity: node.opacity, kind: kind, blend_mode: node.blendMode, item: item, count: 0, id: node.id)
+                _ = try Self.push(row, onto: &self.nodes)
+            case .siblings: break
+            }
+        }
     }
 
     func written(in encoding: shading_color_encoding, process: vector_process, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
         try RecordArena.with { arena throws(RenderingError) in
-            let (pens, dashes, stations) = VectorStroke.columns(of: strokes)
+            let (pens, dashes, stations) = try VectorStroke.columns(of: strokes)
+            let paths = try unsafe VectorPath.lent(paths, by: arena)
             let drawing = unsafe arena.value(
                 vector_drawing(
-                    paths: VectorPath.lent(paths, by: arena), nodes: arena.buffer(nodes), node_count: nodes.count, shapes: arena.buffer(shapes), shape_count: shapes.count,
-                    groups: arena.buffer(groups), group_count: groups.count, instances: arena.buffer(instances), instances_count: instances.count, placements: arena.buffer(placements),
-                    placement_count: placements.count, strokes: arena.buffer(pens), stroke_count: pens.count, dashes: arena.buffer(dashes), dash_count: dashes.count, stations: arena.buffer(stations),
-                    station_count: stations.count, paints: arena.buffer(paints), paint_count: paints.count, stops: arena.buffer(tables.stops), stop_count: tables.stops.count,
-                    mesh_points: arena.buffer(tables.meshPoints), mesh_point_count: tables.meshPoints.count, sites: arena.buffer(tables.sites), site_count: tables.sites.count,
-                    levels: arena.buffer(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks, process: process))
+                    paths: paths, nodes: arena.buffer(nodes), node_count: nodes.count, shapes: arena.buffer(shapes), shape_count: shapes.count, groups: arena.buffer(groups), group_count: groups.count,
+                    instances: arena.buffer(instances), instances_count: instances.count, placements: arena.buffer(placements), placement_count: placements.count, strokes: arena.buffer(pens),
+                    stroke_count: pens.count, dashes: arena.buffer(dashes), dash_count: dashes.count, stations: arena.buffer(stations), station_count: stations.count, paints: arena.buffer(paints),
+                    paint_count: paints.count, stops: arena.buffer(tables.stops), stop_count: tables.stops.count, mesh_points: arena.buffer(tables.meshPoints),
+                    mesh_point_count: tables.meshPoints.count, sites: arena.buffer(tables.sites), site_count: tables.sites.count, levels: arena.buffer(levels), level_count: levels.count, images: nil,
+                    image_count: 0, encoding: encoding, inks: inks, process: process))
             var changed = vector_change()
-            func filled(_ count: Int) throws(RenderingError) -> [SIMD4<UInt32>] {
-                var block = [SIMD4<UInt32>](repeating: .zero, count: count)
+            let stride = MemoryLayout<SIMD4<UInt32>>.stride
+            func fill(_ capacity: Int) throws(RenderingError) -> (block: [SIMD4<UInt32>], needed: Int) {
+                var block = [SIMD4<UInt32>](repeating: .zero, count: capacity)
                 let bytes = try unsafe RenderingError.written { refusal in
                     block.withUnsafeMutableBytes { room in
-                        previous.withUnsafeBytes { held in unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room.baseAddress, room.count, refusal) }
+                        previous.withUnsafeBytes { held in
+                            unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room.isEmpty ? nil : room.baseAddress, room.count, refusal)
+                        }
                     }
                 }
-                let needed = RecordArena.aligned(bytes) / MemoryLayout<SIMD4<UInt32>>.stride
-                block.removeLast(max(count - needed, 0))
-                return try needed > count ? filled(needed) : block
+                let (rows, tail) = bytes.quotientAndRemainder(dividingBy: stride)
+                let needed = rows + (tail == 0 ? 0 : 1)
+                try RenderingError.require(needed > 0 && needed <= Int.max / stride, .parameters)
+                return (needed > capacity ? [] : needed == capacity ? block : Array(block.prefix(needed)), needed)
             }
-            return (block: try filled(previous.count), changed: changed)
+            let first = try fill(previous.count)
+            let final = try first.block.isEmpty ? fill(first.needed) : first
+            try RenderingError.require(final.block.count == final.needed, .unavailable(.plan))
+            return (block: final.block, changed: changed)
         }
     }
 
-    private static func push<Row>(_ row: Row, onto rows: inout [Row]) -> UInt32 {
+    private static func push<Row>(_ row: Row, onto rows: inout [Row]) throws(RenderingError) -> UInt32 {
+        let index = try UInt32(rows: rows.count, adding: 1)
         rows.append(row)
-        return UInt32(clamping: rows.count - 1)
-    }
-
-    private mutating func taken(_ step: Step) throws(RenderingError) -> [Step] {
-        let place = nodes.count
-        switch step {
-        case .counted(let count, let first):
-            self[keyPath: count] = UInt32(clamping: place - first)
-            return []
-        case .node(let node):
-            let (kind, item, masks, inside): (vector_node_kind, UInt32, [VectorNode], [VectorNode]) =
-                switch node.content {
-                case .shape(let shape): (.shape, try append(shape), [], [])
-                case .group(let group, let nodes): (.group, append(group), group.mask?.nodes ?? [], nodes)
-                case .instances(let copies, let nodes): (.instances, append(copies), [], nodes)
-                }
-            nodes.append(vector_node(transform: node.transform, opacity: node.opacity, kind: kind, blend_mode: node.blendMode, item: item, count: 0, id: node.id))
-            let masked: [Step] = masks.isEmpty ? [] : [.counted(\.groups[groups.count - 1].mask_count, from: place + 1)]
-            let steps: [[Step]] = [masks.map(Step.node), masked, inside.map(Step.node), [.counted(\.nodes[place].count, from: place + 1)]]
-            return steps.flatMap(\.self)
-        }
+        return index
     }
 
     private mutating func append(_ shape: VectorShape) throws(RenderingError) -> UInt32 {
         let later = shape.paint.laterInks
-        let plates: [VectorPaint] = [shape.paint] + later
         let fits = later.count <= extraRows && later.allSatisfy(\.laterInks.isEmpty)
         try RenderingError.require(fits, .unfit, at: "shapes.paint[\(shapes.count)]", stating: "\(inks) inks take at most \(extraRows) later paints, none with paints of its own")
-        let rows = plates.map { plate in plate.record(into: &tables) }
-        let blank = rows[rows.count - 1].with { row in row.tint = SIMD4(0, 0, 0, row.tint.w) }
-        let stroke = shape.stroke.map { stroke in Self.push(stroke, onto: &strokes) } ?? UInt32(vector_shape.absent_index)
-        let record = vector_shape(path: append(shape.path), stroke: stroke, paint: UInt32(clamping: paints.count), overprint: shape.overprint, fill_rule: shape.fillRule, paint_space: shape.paintSpace)
-        images += plates.compactMap(\.image)
-        paints += rows
+        let stroke = try shape.stroke.map { stroke throws(RenderingError) in try Self.push(stroke, onto: &strokes) } ?? UInt32(vector_shape.absent_index)
+        let record = vector_shape(
+            path: try append(shape.path), stroke: stroke, paint: try UInt32(rows: paints.count, adding: 1 + extraRows), overprint: shape.overprint, fill_rule: shape.fillRule,
+            paint_space: shape.paintSpace)
+        try chain(CollectionOfOne(shape.paint), later).forEach { plate throws(RenderingError) in paints.append(try plate.record(into: &tables)) }
+        let blank = paints[paints.count - 1].with { row in row.tint = SIMD4(0, 0, 0, row.tint.w) }
         paints += repeatElement(blank, count: extraRows - later.count)
-        return Self.push(record, onto: &shapes)
+        return try Self.push(record, onto: &shapes)
     }
 
-    private mutating func append(_ group: VectorGroup) -> UInt32 {
+    private mutating func append(_ group: VectorGroup) throws(RenderingError) -> UInt32 {
         let mask = group.mask ?? VectorGroup.Mask([])
-        let clip = group.clip.map { clip in append(clip) } ?? UInt32(vector_shape.absent_index)
+        let clip = try group.clip.map { clip throws(RenderingError) in try append(clip) } ?? UInt32(vector_shape.absent_index)
         let record = vector_group(
             clip: clip, clip_rule: group.clipRule, knockout: group.knockout, isolated: group.isIsolated ? 1 : 0, opacity_is_shape: group.opacityIsShape ? 1 : 0, mask_source: mask.source,
-            mask_inverted: mask.isInverted ? 1 : 0, mask_count: 0, first_level: UInt32(clamping: levels.count), level_count: UInt32(clamping: mask.curve.count), mask_backdrop: mask.backdrop,
-            mask_weights: packed_float3(mask.weights))
+            mask_inverted: mask.isInverted ? 1 : 0, mask_count: 0, first_level: try UInt32(rows: levels.count, adding: mask.curve.count), level_count: UInt32(mask.curve.count),
+            mask_backdrop: mask.backdrop, mask_weights: packed_float3(mask.weights))
         levels += mask.curve
-        return Self.push(record, onto: &groups)
+        return try Self.push(record, onto: &groups)
     }
 
-    private mutating func append(_ copies: VectorInstances) -> UInt32 {
+    private mutating func append(_ copies: VectorInstances) throws(RenderingError) -> UInt32 {
         let record = vector_instances(
-            first_placement: UInt32(clamping: placements.count), placement_count: UInt32(clamping: copies.placements.count), step: copies.step, step_count: copies.stepCount, column: copies.column,
-            row: copies.row, row_shift: copies.rowShift)
+            first_placement: try UInt32(rows: placements.count, adding: copies.placements.count), placement_count: UInt32(copies.placements.count), step: copies.step, step_count: copies.stepCount,
+            column: copies.column, row: copies.row, row_shift: copies.rowShift)
         placements += copies.placements
-        return Self.push(record, onto: &instances)
+        return try Self.push(record, onto: &instances)
     }
 
-    private mutating func append(_ path: VectorPath) -> UInt32 {
-        let place = known[path] ?? Self.push(path, onto: &paths)
-        known[path] = place
-        return place
+    private mutating func append(_ path: VectorPath) throws(RenderingError) -> UInt32 {
+        switch known[path] {
+        case let index?: return index
+        case nil:
+            let index = try Self.push(path, onto: &paths)
+            known[path] = index
+            return index
+        }
     }
 }
 
@@ -261,6 +292,11 @@ extension vector_change {
     public func union(_ other: Self) -> Self {
         let corners = SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf))
         let joined = Self(bounds: corners, margin: max(margin, other.margin), viewport_margin: max(viewport_margin, other.viewport_margin))
-        return isEmpty ? other : other.isEmpty ? self : joined
+        return switch (isEmpty, other.isEmpty) {
+        case (true, true): .empty
+        case (true, false): other
+        case (false, true): self
+        case (false, false): joined
+        }
     }
 }

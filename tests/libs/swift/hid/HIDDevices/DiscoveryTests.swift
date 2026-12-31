@@ -144,16 +144,41 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
         let fixture = DeviceFixture()
         let stops = Atomic(0)
         var unread: HIDDiscovery? = fixture.discovery { stops.add(1, ordering: .relaxed) }
-        let saved = try unread?.attach()
+        let producer = try #require(unread?.watch)
+        let saved = try #require(try unread?.attach())
         unread = nil
         #expect(stops.load(ordering: .relaxed) == 1)
+        #expect(throws: DeviceError.closed) { try producer.presence(of: saved) }
+        producer.finish()
         let devices = fixture.discovery { stops.add(1, ordering: .relaxed) }
         let attachment = try devices.attach()
         #expect(try await devices.map(Presence.init).first { _ in true } == .matched(attachment.id))
         #expect(devices.revision == nil)
         devices.cancel()
         #expect(stops.load(ordering: .relaxed) == 2)
-        extendLifetime(saved)
+    }
+
+    @Test func aReaderOwnsTheWatchUntilItDrainsTheLastChange() async throws {
+        let stops = Atomic(0)
+        var devices: HIDDiscovery? = DeviceFixture().discovery { stops.add(1, ordering: .relaxed) }
+        let producer = try #require(devices?.watch)
+        let original = try #require(try devices?.attach())
+        var reader = try #require(devices?.makeAsyncIterator())
+        var rival = try #require(devices?.makeAsyncIterator())
+        devices = nil
+        await #expect(throws: DeviceError.busy) { try await rival.next() }
+        let refused = try await rival.next()
+        #expect(refused == nil)
+        let first = try await reader.next().map(Presence.init)
+        expectNoDifference(first, .matched(original.id))
+        producer.remove(deviceID: 41)
+        #expect(stops.load(ordering: .relaxed) == 0)
+        producer.finish()
+        let last = try await reader.next().map(Presence.init)
+        expectNoDifference(last, .removed(original.id))
+        let ended = try await reader.next()
+        #expect(ended == nil)
+        #expect(stops.load(ordering: .relaxed) == 1)
     }
 
     @Test func cancellingASuspendedPullThrowsAndReleasesTheRegistration() async {

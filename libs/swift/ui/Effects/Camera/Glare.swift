@@ -39,8 +39,9 @@ internal import SwiftUI
     public var dirt: Varying = 0
     public var veil: Float = 0
 
-    public var drivers: EffectDriver { [Varying(1, follows: from), Varying(1, follows: air?.depth), dirt].reduce([]) { held, number in held.union(number.drivers) } }
-    public var authoredColors: [EffectColor] { [tint] }
+    private var inputs: [Varying] { [Varying(1, follows: from), Varying(1, follows: air?.depth), dirt] }
+    public var drivers: EffectDriver { EffectDriver(inputs.map(\.drivers)) }
+    public var authoredColors: [EffectColor] { [tint] + inputs.flatMap(\.authoredColors) }
 
     private func record(
         in frame: EffectFrame, stored encoding: shading_color_encoding = .init()
@@ -129,7 +130,7 @@ internal import SwiftUI
 extension Glare.Cause {
     fileprivate func stated(in frame: EffectFrame) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
         let side = Double(max(1, min(frame.bounds.width, frame.bounds.height)))
-        let least = Float(frame.pixelSize.width / side) / 1024
+        let least = Float(min(frame.pixelSize.width, frame.pixelSize.height) / side) / 1024
         let length = { (length: EffectLength) in max(Float(frame.points(length) / side), least) }
         let lengths = { (size: EffectLength, channels: SIMD3<Float>) in packed_float3(pointwiseMax(length(size) * channels, SIMD3(repeating: least))) }
         var cause = imaging_glare_cause()

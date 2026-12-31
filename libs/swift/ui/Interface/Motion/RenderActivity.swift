@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -54,14 +55,25 @@ public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: V
 
     public init(_ schedule: Schedule, @ContentBuilder content: @escaping (TimelineViewDefaultContext) -> Content) { (self.schedule, self.content) = (schedule, content) }
 
-    public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content) }
+    public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused, minimumInterval: renderActivity.frameInterval), content: content) }
 }
 
 struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
     let base: Base
     let isPaused: Bool
+    var minimumInterval: TimeInterval?
 
-    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> { isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode)) }
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        switch (isPaused, minimumInterval) {
+        case (true, _): return AnySequence(CollectionOfOne(startDate))
+        case (false, nil): return AnySequence(base.entries(from: startDate, mode: mode))
+        case (false, let interval?):
+            let dates = base.entries(from: startDate, mode: mode).lazy.reductions((next: Date.distantPast, date: Date?.none)) { state, date in
+                date >= state.next ? (date.addingTimeInterval(interval), date) : (state.next, nil)
+            }
+            return AnySequence(dates.compactMap(\.1))
+        }
+    }
 }
 
 extension PausedTimelineSchedule: Sendable where Base: Sendable {}
@@ -91,18 +103,25 @@ struct AmbientCycle<Content: View, Still: View>: View {
     }
 }
 
-private struct RenderActivityModifier: ViewModifier {
+package struct RenderLoad: DynamicProperty {
+    @Environment(\.renderActivity) private var inherited
     @Environment(\.powerMonitor) private var monitor
     @Environment(\.renderActivityPolicy) private var policy
     @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedUsage
 
+    package init() {}
+
+    @MainActor package var resolved: (load: PowerMonitor.Load, activity: RenderActivity) {
+        let load = (monitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage)
+        return (load, inherited.merged(with: policy.activity(under: load)))
+    }
+}
+
+private struct RenderActivityModifier: ViewModifier {
+    var load = RenderLoad()
     let activity: RenderActivity
 
-    func body(content: Content) -> some View {
-        let source = monitor ?? PowerMonitor.shared
-        let limit = activity.merged(with: policy.activity(under: source.load(prefersReducedUsage: prefersReducedUsage)))
-        content.transformEnvironment(\.renderActivity) { inherited in inherited = inherited.merged(with: limit) }
-    }
+    func body(content: Content) -> some View { content.environment(\.renderActivity, activity.merged(with: load.resolved.activity)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

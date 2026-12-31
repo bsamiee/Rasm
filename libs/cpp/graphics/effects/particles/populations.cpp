@@ -18,6 +18,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/effect.hxx"
+#include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -151,7 +152,7 @@ auto drawable(const effect_population_layer& layer, float pixel, const Populatio
 
 auto outlined(const effect_population_layer_scene& scene) -> std::span<const std::byte> {
     const auto* const first = static_cast<const std::byte*>(scene.outline);
-    const auto after = [&](std::size_t place, std::uint32_t) { return place + read_at<parameter_step>(data::outcomes::borrowed(first, place + sizeof(parameter_step)), place).stride; };
+    const auto after = [&](std::size_t place, std::uint32_t) { return place + imaging::loaded<parameter_step>(data::outcomes::borrowed(first, place + sizeof(parameter_step)).subspan(place)).stride; };
     const auto steps = first == nullptr ? 0U : scene.layer.sprite.program.count;
     return data::outcomes::borrowed(first, std::ranges::fold_left(std::views::indices(steps), 0UZ, after));
 }

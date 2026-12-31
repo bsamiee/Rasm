@@ -11,28 +11,36 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
         public let item: Item
         public let parent: Item.ID?
         public let depth: Int
-        public let isBranch: Bool
+        fileprivate let position: Int
+        fileprivate(set) var children: [Item.ID]?
 
         public var id: Item.ID { item.id }
+        public var isBranch: Bool { children != nil }
     }
 
     private let entries: OrderedDictionary<Item.ID, Row>
-    private let branches: [Item.ID?: OrderedSet<Item.ID>]
+    private let roots: [Item.ID]
     let isComplete: Bool
     public let isFlat: Bool
 
     public init(_ items: [Item], children: (Item) -> [Item]? = { _ in nil }) {
-        var (entries, branches, visits) = (OrderedDictionary<Item.ID, Row>(), [Item.ID?: OrderedSet<Item.ID>](), 0)
+        var (entries, roots, complete) = (OrderedDictionary<Item.ID, Row>(), [Item.ID](), true)
         var pending = items.reversed().map { item in (item: item, parent: Item.ID?.none, depth: 0) }
         while let (item, parent, depth) = pending.popLast() {
-            let isFirst = entries[item.id] == nil
-            let nested = isFirst ? children(item) : nil
-            pending.append(contentsOf: (nested ?? []).reversed().map { child in (child, item.id, depth + 1) })
-            entries[item.id] = entries[item.id] ?? Row(item: item, parent: parent, depth: depth, isBranch: nested != nil)
-            branches[parent, default: []].append(contentsOf: isFirst ? [item.id] : [])
-            visits += 1
+            switch entries[item.id] {
+            case .some: complete = false
+            case nil:
+                let nested = children(item)
+                let position = parent.flatMap { entries[$0]?.children?.count } ?? roots.count
+                entries[item.id] = Row(item: item, parent: parent, depth: depth, position: position, children: nested.map { _ in [] })
+                switch parent {
+                case let id?: entries[id]?.children?.append(item.id)
+                case nil: roots.append(item.id)
+                }
+                pending.append(contentsOf: (nested ?? []).reversed().lazy.map { child in (child, item.id, depth + 1) })
+            }
         }
-        (self.entries, self.branches, isComplete) = (entries, branches, entries.count == visits)
+        (self.entries, self.roots, isComplete) = (entries, roots, complete)
         isFlat = !entries.values.contains(where: \.isBranch)
     }
 
@@ -43,7 +51,7 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
 
     public subscript(id: Item.ID) -> Row? { entries[id] }
 
-    public func children(of parent: Item.ID?) -> [Item.ID] { branches[parent]?.elements ?? [] }
+    public func children(of parent: Item.ID?) -> [Item.ID] { parent.map { entries[$0]?.children ?? [] } ?? roots }
     public func ancestors(of id: Item.ID) -> some Sequence<Item.ID> { sequence(first: id) { entries[$0]?.parent }.dropFirst() }
 
     public func includingAncestors(of matches: Set<Item.ID>) -> Set<Item.ID> {
@@ -54,9 +62,9 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
         isFlat
             ? rows
             : Array(
-                sequence(state: Array(children(of: nil).reversed())) { pending in
+                sequence(state: Array(roots.reversed())) { pending in
                     pending.popLast().flatMap { entries[$0] }.map { row in
-                        pending.append(contentsOf: expanded.contains(row.id) ? children(of: row.id).reversed() : [])
+                        pending.append(contentsOf: expanded.contains(row.id) ? (row.children ?? []).reversed() : [])
                         return row
                     }
                 })
@@ -81,7 +89,7 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
     }
 
     func stepping(_ delta: RovingDelta, from current: Item.ID?, expanded: Set<Item.ID>, among reachable: OrderedSet<Item.ID>) -> (current: Item.ID?, expanded: Set<Item.ID>) {
-        let row = current.flatMap(reachable.firstIndex(of:)).flatMap { entries[reachable[$0]] }
+        let row = current.flatMap { reachable.contains($0) ? entries[$0] : nil }
         let branch = row.flatMap { $0.isBranch ? $0.id : nil }
         return switch (delta, branch) {
         case (.right, let id?) where !expanded.contains(id): (id, expanded.union([id]))
@@ -108,8 +116,10 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
     }
 
     private func sibling(_ offset: Int, from id: Item.ID) -> Item.ID? {
-        entries[id].flatMap { row in branches[row.parent] }.flatMap { siblings in
-            siblings.firstIndex(of: id).flatMap { index in siblings.indices.contains(index + offset) ? siblings[index + offset] : nil }
+        entries[id].flatMap { row in
+            let siblings = children(of: row.parent)
+            let index = row.position + offset
+            return siblings.indices.contains(index) ? siblings[index] : nil
         }
     }
 

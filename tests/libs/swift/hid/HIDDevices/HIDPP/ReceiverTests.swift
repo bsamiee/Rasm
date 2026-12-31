@@ -99,6 +99,16 @@ private func links(in events: [HIDConnection.Event]) -> [String] {
 
     // --- [GENERATIONS]
 
+    @Test(arguments: ["12 34 56 79 00 02", "12 34 56 78 00 03"]) func aChangedSerialOrCapacityRetiresTheReceiverAndItsSlots(information: String) async throws {
+        try await Conversation(with: unifying, unifyingSlots, ["10 FF 83 B5 03 > 11 FF 83 B5 03 \(information)"]).receiver { receiver in
+            let slots = try await receiver.slots(until: deadline)
+            let first = try #require(slots.first)
+            await #expect(throws: DeviceError.conflict) { try await receiver.connection.hidpp(until: deadline) }
+            await #expect(throws: DeviceError.staleTarget) { try await receiver.slots(until: deadline) }
+            await #expect(throws: DeviceError.staleTarget) { try await receiver.device(in: first, until: deadline) }
+        }
+    }
+
     @Test func linkNoticesEndAGenerationWithoutEstablishingAHole() async throws {
         try await Conversation(with: unifying, unifyingSlots).receiver(observing: allReports) { receiver in
             let slots = try await receiver.slots(until: deadline)

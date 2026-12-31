@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -32,11 +33,11 @@ struct TapRouterStateTests {
 
     @Test(arguments: [Key.Special.f4, .f17, .f18, .f19, .f20, .missionControl, .spotlight, .dictation, .doNotDisturb]) func aKeyThatCarriesFnByItselfIsNoTrigger(_ key: Key.Special) {
         var state = TapRouterState(policy: EventTapPolicy(drag: nil))
-        let counts = [key, .globe].map { key in state.step(TapEventSample(kind: .flagsChanged, keyCode: key.codes.key, flags: .maskSecondaryFn), at: .zero).events.count }
-        expectNoDifference(counts, [0, 1])
+        let events = [key, .globe].map { key in state.step(TapEventSample(kind: .flagsChanged, keyCode: key.codes.key, flags: .maskSecondaryFn), at: .zero).events }
+        expectNoDifference(events.map { batch in batch.map { event in event[case: \.radial]?.action } }, [[], [.open(target: nil)]])
     }
 
-    @Test func aHeldKeyIsSwallowedUntilItsReleaseAndEscapeEndsTheTrigger() {
+    @Test func aHeldKeyIsSwallowedUntilItsReleaseAndEscapeEndsTheTrigger() throws {
         var state = TapRouterState(policy: EventTapPolicy(drag: nil))
         let (left, escape) = (Key.Special.left.codes.key, Key.Special.escape.codes.key)
         let samples = [
@@ -45,7 +46,10 @@ struct TapRouterStateTests {
             TapEventSample(kind: .keyDown, keyCode: 0, flags: .maskSecondaryFn), TapEventSample(kind: .keyUp, keyCode: left)
         ]
         let steps = samples.map { sample in state.step(sample, at: .zero) }
-        expectNoDifference(steps.map(\.events.count), [1, 1, 0, 1, 0, 0])
+        let invocation = try #require(steps.first?.events.first?[case: \.radial]?.invocation)
+        let open = RadialInput(invocation: invocation, action: .open(target: nil), location: .zero, modifiers: [.function])
+        let cancel = RadialInput(invocation: invocation, action: .cancel, location: .zero, modifiers: [.function])
+        expectNoDifference(steps.map(\.events), [[.radial(open)], [.keyChord(SystemShortcut(keyCode: left, modifiers: [.function]), match: nil)], [], [.radial(cancel)], [], []])
         expectNoDifference(steps.map(\.routing), [.passThrough, .swallow, .swallow, .swallow, .passThrough, .swallow])
     }
 
@@ -59,9 +63,12 @@ struct TapRouterStateTests {
         expectNoDifference(Self.replayed(by: &state), [])
     }
 
-    @Test(arguments: [(139, []), (140, [100])] as [(Int, [UInt8])]) func aDockSwipeAheadOfItsGestureIsReplayedOnceUnlessTheGestureTakesIt(recognized: Int, copies: [UInt8]) {
+    @Test(arguments: [(139, []), (140, [100, 110, 115])] as [(Int, [UInt8])]) func aDockSwipeAheadOfItsGestureIsReplayedOnceUnlessTheGestureTakesIt(recognized: Int, copies: [UInt8]) {
         var state = Self.state()
         expectNoDifference(Self.dock(.began, at: 100, decided: 105, in: &state), .swallow)
+        expectNoDifference(Self.dock(.changed, at: 110, decided: 111, in: &state), .swallow)
+        expectNoDifference(Self.dock(.changed, at: 115, decided: 116, in: &state), .swallow)
+        expectNoDifference(Self.replayed(by: &state), [])
         state.record(Self.gesture(.began, threshold: 120, receivedAt: recognized), isClaimable: true, at: .milliseconds(recognized))
         expectNoDifference([Self.replayed(by: &state), Self.replayed(by: &state)], [copies, []])
     }
@@ -99,6 +106,16 @@ struct TapRouterStateTests {
     }
 
     // --- [RAISES]
+
+    @Test(arguments: [true, false]) func anOrphanChangeRaisesOnlyWhenRoutingAdmitsIt(admits: Bool) {
+        var state = Self.raising { policy in
+            policy.scrollToRaise = true
+            policy.wheelRouting.admitsOrphanChange = admits
+        }
+        let sample = Self.scroll(.changed, over: Self.targets[0], copy: 1)
+        expectNoDifference(state.step(sample, at: sample.timestamp).routing, admits ? .swallow : .passThrough)
+        expectNoDifference(state.replay.raises.map(\.window.id), admits ? [1] : [])
+    }
 
     @Test(arguments: [true, false]) func aScrollRaisesWhatItBeganOverAndReplaysInTheOrderItCame(raises: Bool) throws {
         var state = Self.raising { policy in policy.scrollToRaise = raises }

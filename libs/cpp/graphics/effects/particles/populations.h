@@ -234,8 +234,7 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
-    const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(const effect_population* population, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the layer asks for, both in points and the texel being one pixel. Past that the picture would miss elements. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. "
@@ -246,11 +245,9 @@ effect_population_layer_fits(const effect_population_layer* layer, packed_float2
                          "periodic site tables whole") float
 effect_population_layer_reach(const effect_population_layer* layer, uint32_t width, uint32_t height);
 
-[[gnu::nothrow]] MEANING("Pass that draws the elements of a population over a picture") size_t effect_population_layer_plan(
-    const effect_population_layer_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that draws the elements of a population over a picture") size_t effect_population_layer_plan(const effect_population_layer_scene* scene, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that draw a tile of sites and push them apart") size_t effect_population_sites_plan(
-    const effect_population_relaxation* relaxation, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw a tile of sites and push them apart") size_t effect_population_sites_plan(const effect_population_relaxation* relaxation, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

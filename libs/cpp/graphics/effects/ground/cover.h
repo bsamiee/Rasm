@@ -70,7 +70,7 @@ typedef struct SUBJECT(form) effect_ground_cover {
 
 typedef struct SUBJECT(form) effect_ground_cover_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
-    const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
+    const effect_ground_plant* _Nullable COUNTED_BY(plant_count) plants MEANING("Kinds that grow together, by share");
     scheduling_comparison comparison MEANING("Test a plant passes against the depth buffer, less for one that grows with distance");
     shading_weather_storm storm;
     effect_ground_cover cover;
@@ -114,8 +114,7 @@ static_assert(sizeof(effect_ground_cover_frame) == 312U);
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t effect_ground_cover_plan(
-    const effect_ground_cover_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t effect_ground_cover_plan(const effect_ground_cover_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

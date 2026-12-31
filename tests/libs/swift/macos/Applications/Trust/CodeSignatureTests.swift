@@ -29,8 +29,6 @@ private let dates: [(fields: [String: any Sendable], signed: CodeSignature.Signi
 
 private let periods: [(start: Date?, end: Date?, validity: Range<Date>?)] = [(earlier, later, earlier..<later), (later, earlier, nil), (nil, later, nil), (earlier, nil, nil)]
 
-private let location = URL(filePath: "/tmp/tool")
-
 private let requiredFields: [String: any Sendable] = [
     kSecCodeInfoIdentifier as String: "com.apple.tool", kSecCodeInfoFlags as String: UInt32(0), kSecCodeInfoCdHashes as String: [Data([1])], kSecCodeInfoUnique as String: Data([1])
 ]
@@ -38,6 +36,7 @@ private let requiredFields: [String: any Sendable] = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct CodeSignatureTests {
+    private var location: URL { get throws { try TemporaryFolder.current.url.appending(component: "tool") } }
 
     // --- [CALLS]
 
@@ -61,12 +60,21 @@ private let requiredFields: [String: any Sendable] = [
         let refusal = try await #require(throws: ApplicationError.self) { try await CodeSignature.validate(unsigned) }
         expectNoDifference(refusal[case: \.security]?.0, SecurityStatus(errSecCSUnsigned))
         expectNoDifference(refusal[case: \.security]?.1?.code, Int(errSecCSUnsigned))
-        await #expect(throws: ApplicationError.security(SecurityStatus(errSecCSStaticCodeNotFound), nil)) { try await CodeSignature(of: unsigned.removingLastComponent().appending("missing")) }
+        let missing = unsigned.removingLastComponent().appending("missing")
+        let absent = ApplicationError.security(SecurityStatus(errSecCSStaticCodeNotFound), nil)
+        await #expect(throws: absent) { try await CodeSignature(of: missing) }
+        await #expect(throws: absent) { try await CodeSignature.validate(missing) }
     }
 
     @Test func validationAcceptsCodeSignedOutsideTheSystemTrustStore() { #expect(!SecCSFlags.standardValidation.contains(.checkTrustedAnchors)) }
 
     // --- [FIELDS]
+
+    @Test(arguments: [true, false]) func theAnchorAloneIdentifiesAppleCode(anchored: Bool) throws {
+        let signature = try CodeSignature(requiredFields, location: location, designatedRequirement: nil, isApple: anchored)
+        expectNoDifference(signature.identifier, "com.apple.tool")
+        expectNoDifference(signature.isApple, anchored)
+    }
 
     @Test(arguments: dates) func prefersTheDateATimestampAuthorityCertified(fields: [String: any Sendable], signed: CodeSignature.SigningDate?) throws {
         let signature = try CodeSignature(requiredFields.merging(fields) { value, _ in value }, location: location, designatedRequirement: nil, isApple: false)

@@ -73,18 +73,7 @@ enum PassProgram {
             let (c, d) = (try target(), try target())
             return ([pass("late", first, a), next(a, b), pass("late", b, c), next(c, d)], [b, d])
         }
-        switch self {
-        case .readsWhatWasWritten: return try chain { source, target in pass("early", source, target) }
-        case .overwritesWhatIsRead: return ([pass("late", first, a), pass("early", try source(5), first), pass("late", first, b), pass("early", a, first)], [a, b, first])
-        case .copiesWhatWasWritten: return try chain { source, target in .copy(from: source, to: target) }
-        case .drawsWhatWasWritten:
-            return try chain { source, target in
-                .render(into: target) {
-                    Pass.RenderCommand.draw(
-                        .functions(vertex: "covering", fragment: "drawn", library: .pipeline(library)), .primitives(.triangle, vertexCount: 3), fragmentBindings: [.texture(0): .texture(source)])
-                }
-            }
-        case .sharesOnePlaceOfAHeap:
+        func overlapping() throws -> (passes: [Pass], pictures: [any MTLTexture]) {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: Self.side, height: Self.side, mipmapped: false)
             (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .shaderWrite])
             let layout = MTLHeapDescriptor()
@@ -92,6 +81,19 @@ enum PassProgram {
             let heap = try #require(device.makeHeap(descriptor: layout))
             let (one, other) = (try #require(heap.makeTexture(descriptor: descriptor, offset: 0)), try #require(heap.makeTexture(descriptor: descriptor, offset: 0)))
             return ([pass("early", first, one), pass("late", one, a), pass("early", try source(5), other), pass("late", other, b)], [a, b])
+        }
+        return switch self {
+        case .sharesOnePlaceOfAHeap: try overlapping()
+        case .readsWhatWasWritten: try chain { source, target in pass("early", source, target) }
+        case .overwritesWhatIsRead: ([pass("late", first, a), pass("early", try source(5), first), pass("late", first, b), pass("early", a, first)], [a, b, first])
+        case .copiesWhatWasWritten: try chain { source, target in .copy(from: source, to: target) }
+        case .drawsWhatWasWritten:
+            try chain { source, target in
+                .render(into: target) {
+                    Pass.RenderCommand.draw(
+                        .functions(vertex: "covering", fragment: "drawn", library: .pipeline(library)), .primitives(.triangle, vertexCount: 3), fragmentBindings: [.texture(0): .texture(source)])
+                }
+            }
         }
     }
 }
@@ -112,6 +114,25 @@ private func expectPictures(of program: PassProgram, passesPerCommand: Int, on d
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct PassOrderTests {
+    @Test func aCombinedAttachmentSharesItsStorageButTransfersOnlyOneAspectAtATime() throws {
+        let device = try GPU.current.device
+        let combined = try device.texture(.depth32Float_stencil8, 4, 2, usage: .renderTarget, storage: .private)
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.depthAttachment.texture = combined
+        descriptor.stencilAttachment.texture = combined
+        descriptor.depthAttachment.storeAction = .store
+        descriptor.stencilAttachment.storeAction = .store
+        let attachments = try RenderAttachments(descriptor, device: device)
+        #expect(attachments.usages.count == 2)
+        #expect(throws: RenderingError.unmet(.pixelFormat(.depth32Float_stencil8))) { try RenderAttachments(.color(combined, load: .clear), device: device) }
+        let region = MTLRegionMake2D(0, 0, 4, 2)
+        #expect(throws: RenderingError.unmet(.parameters)) { try combined.transfer(into: region, slice: 0, level: 0, options: [], bytesPerRow: 32) }
+        let depth = try combined.transfer(into: region, slice: 0, level: 0, options: .depthFromDepthStencil, bytesPerRow: 16)
+        let stencil = try combined.transfer(into: region, slice: 0, level: 0, options: .stencilFromDepthStencil, bytesPerRow: 4)
+        #expect(depth.required_bytes == 32)
+        #expect(stencil.required_bytes == 8)
+    }
+
     @Test(arguments: [.readsWhatWasWritten, .overwritesWhatIsRead, .copiesWhatWasWritten, .drawsWhatWasWritten] as [PassProgram], [1, 2, 4])
     func passesSeeWhatThePassesBeforeThemWroteHoweverManyShareACommand(_ program: PassProgram, _ passesPerCommand: Int) async throws {
         try await expectPictures(of: program, passesPerCommand: passesPerCommand, on: GPU.current.device)
@@ -119,7 +140,7 @@ private func expectPictures(of program: PassProgram, passesPerCommand: Int, on d
 
     @Test(arguments: [1, 2, 4]) func texturesAtOnePlaceOfAHeapKeepTheirPicturesApartHoweverManyPassesShareACommand(_ passesPerCommand: Int) async {
         await #expect(processExitsWith: .success) { [passesPerCommand] in
-            try await GPU.withoutShaderValidation { gpu in try await expectPictures(of: .sharesOnePlaceOfAHeap, passesPerCommand: passesPerCommand, on: gpu.device) }
+            try await ExitTest.current?.withoutShaderValidation { gpu in try await expectPictures(of: .sharesOnePlaceOfAHeap, passesPerCommand: passesPerCommand, on: gpu.device) }
         }
     }
 }

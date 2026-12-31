@@ -22,7 +22,7 @@ internal import SwiftUI
     public var form: FieldPicture? = nil
 
     public var drivers: EffectDriver { form?.drivers ?? [] }
-    public var authoredColors: [EffectColor] { [ink, paper] }
+    public var authoredColors: [EffectColor] { [ink, paper] + (form?.authoredColors ?? []) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }
 
@@ -46,6 +46,7 @@ internal import SwiftUI
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
     var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
+    var authoredColors: [EffectColor] { pictures.values.authoredColors }
 
     func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course {
         var course = course
@@ -92,12 +93,9 @@ internal import SwiftUI
     public var seed: UInt32 = 0
 
     public var clock: SimulationClock { guides.clock }
-    public var authoredColors: [EffectColor] { [ink, paper] }
-
-    public var drivers: EffectDriver {
-        let laid: [FieldPicture?] = grounds.flatMap { ground in [ground.form, ground.area] }
-        return [laid.compactMap(\.self).drivers, map?.drivers ?? [], guides.drivers]
-    }
+    private var inputs: [FieldPicture] { (grounds.flatMap { ground in [ground.form, ground.area] } + [map]).compactMap(\.self) }
+    public var authoredColors: [EffectColor] { [ink, paper] + inputs.authoredColors + guides.authoredColors }
+    public var drivers: EffectDriver { [inputs.drivers, guides.drivers] }
 
     private var isStraight: Bool {
         let isEven = layers.allSatisfy { layer in layer.crowding == .zero }

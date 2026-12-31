@@ -13,6 +13,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/pixel_format.h"
 
 #include "drawings.h"
 #include "drawings.hxx"
@@ -40,6 +42,7 @@ using data::outcomes::each;
 using data::outcomes::iterate;
 using graphics::scheduling::Bound;
 using graphics::scheduling::Cause;
+using graphics::scheduling::Extent;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Lent;
@@ -76,7 +79,8 @@ struct Prepared_views {
 
     auto page() const -> std::array<std::uint32_t, 2> {
         const auto farthest = [this](std::size_t axis) {
-            return std::ranges::max(views | std::views::transform([axis](const vector_view& view) { return std::span{view.place}[axis] + std::span{view.extent}[axis]; }));
+            const auto end = [axis](const vector_view& view) { return std::uint64_t{std::span{view.place}[axis]} + std::span{view.extent}[axis]; };
+            return static_cast<std::uint32_t>(std::ranges::max(views | std::views::transform(end)));
         };
         return {farthest(0U), farthest(1U)};
     }
@@ -108,14 +112,13 @@ struct Preparing {
 auto block_of(id<MTLBuffer> held) -> Block { return Block{*static_cast<const vector_block*>(held.contents)}; }
 
 auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nullable before, std::optional<vector_change&> changed) -> std::expected<id<MTLBuffer>, Failure> {
-    constexpr auto spare = 8UZ;
     scheduling_refusal refusal{};
     const auto written = [&](id<MTLBuffer> _Nullable room) { return vector_drawing_write(&stated, before.contents, changed ? &*changed : nullptr, room.contents, room.length, &refusal); };
     const auto fill = [&](id<MTLBuffer> _Nullable room) -> std::expected<id<MTLBuffer>, Failure> {
         const auto size = written(room);
         const auto resized = [&] {
-            return graphics::scheduling::buffer(queue.memory(), size + size / spare, MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> made) {
-                return written(made) != 0UZ ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal);
+            return graphics::scheduling::buffer(queue.memory(), size, MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> made) {
+                return written(made) == size ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal);
             });
         };
         return size == 0UZ ? refused(refusal) : size <= room.length ? std::expected<id<MTLBuffer>, Failure>{room} : resized();
@@ -126,12 +129,14 @@ auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nul
 auto stored(const std::shared_ptr<Queue>& queue, const vector_drawing& drawing, id<MTLBuffer> _Nullable before = nil, std::optional<vector_change&> changed = {})
     -> std::expected<vector_picture, Failure> {
     auto images = borrowed(drawing.images, drawing.image_count) | std::ranges::to<std::vector<id<MTLTexture>>>();
-    const bool readable = std::ranges::all_of(
-        images, [&](id<MTLTexture> image) { return image.device == queue->device() && image.textureType == MTLTextureType2D && graphics::scheduling::grants(image, MTLTextureUsageShaderRead); });
+    const auto readable = [&](id<MTLTexture> image) {
+        return Extent::of(image).accepts(image, queue->device(), "images") && graphics::scheduling::grants(image, MTLTextureUsageShaderRead)
+               && imaging_pixel_format_layout(image.pixelFormat, MTLBlitOptionNone).sampled == MTLDataTypeFloat;
+    };
     const bool given = std::ranges::all_of(borrowed(drawing.paints, drawing.paint_count), [&](const vector_paint& paint) {
         return paint.kind != vector_paint_kind_image || std::ranges::contains(images, paint.image.handle, [](id<MTLTexture> image) static { return image.gpuResourceID._impl; });
     });
-    return valid({{.holds = readable, .reason = "an image of a paint needs a flat texture on the device of the session that shaders can read"},
+    return valid({{.holds = std::ranges::all_of(images, readable), .reason = "a paint needs a flat texture that shaders on the session device can sample as floats"},
                      {.holds = given, .reason = "a paint names a texture missing from the images of the drawing"}})
         .and_then([&] { return copied(*queue, drawing, before, changed); })
         .transform([&](id<MTLBuffer> block) { return vector_picture{.queue = queue, .drawing = block, .images = std::move(images)}; });
@@ -164,7 +169,7 @@ auto planned(const vector_picture& picture, const Prepared_views& views, schedul
     const auto size = written();
     const bool whole = size <= storage.size();
     storage.resize(size);
-    return size != 0UZ && (whole || written() != 0UZ) ? std::expected<std::vector<std::byte>, Failure>{std::move(storage)} : refused(refusal);
+    return size != 0UZ && (whole || written() == size) ? std::expected<std::vector<std::byte>, Failure>{std::move(storage)} : refused(refusal);
 }
 
 auto with_plan(const vector_picture& picture, Prepared_views& views, const scheduling_request& request, bool blended, auto perform) -> std::expected<void, Failure> {
@@ -283,52 +288,50 @@ auto views_of(vector_picture& picture [[clang::lifetimebound]]) -> std::expected
 
 // --- [RESULTS]
 
-auto writable(const vector_picture& picture, std::span<const id<MTLTexture>> targets) -> std::expected<void, Failure> {
-    constexpr std::array identity_formats{MTLPixelFormatR32Uint, MTLPixelFormatRG32Uint, MTLPixelFormatRGBA32Uint};
-    auto given = targets | std::views::filter([](id<MTLTexture> target) static { return target != nil; });
-    const auto written = [&](id<MTLTexture> target) { return target.device == picture.queue->device() && graphics::scheduling::grants(target, MTLTextureUsageShaderWrite); };
-    const auto apart = [&](const auto& row) {
-        const auto& [index, target] = row;
-        const auto others = std::views::concat(picture.images, targets.subspan(static_cast<std::size_t>(index) + 1UZ));
-        return std::ranges::none_of(others, [&](id<MTLTexture> other) { return graphics::scheduling::aliases(target, other); });
-    };
-    const auto typed = [&](const auto& row) {
-        const auto& [role, target] = row;
-        return target == nil || std::ranges::contains(identity_formats, target.pixelFormat) == (static_cast<std::size_t>(role) == vector_picture_role_identity);
-    };
-    return valid(
-        {{.holds = !given.empty(), .reason = "a picture is drawn into at least one texture"},
-            {.holds = std::ranges::all_of(given, written), .reason = "every result needs a texture on the device of the session that shaders can write"},
-            {.holds = std::ranges::all_of(std::views::enumerate(targets), typed), .reason = "identity goes into 32-bit unsigned integers, and every other result into a format of numbers"},
-            {.holds = std::ranges::all_of(std::views::enumerate(targets), apart), .reason = "a result overlaps an image of a paint or another result"}});
-}
-
 auto draw(vector_picture& picture, std::optional<const vector_results&> results, std::invocable<const Operation&> auto perform) -> std::expected<void, Failure> {
-    const bool blended = !results;
-    const auto targets = [](const std::same_as<vector_results> auto& textures) static {
-        const auto& [... held] = textures;
-        return std::array<id<MTLTexture>, sizeof...(held)>{held...};
-    }(results.value_or(vector_results{}));
-    return (blended ? std::expected<void, Failure>{} : writable(picture, targets)).and_then([&] { return views_of(picture); }).and_then([&](Prepared_views& views) {
-        auto resources = views.resources;
-        std::ranges::transform(targets, resources.begin(), [](id<MTLTexture> target) static { return Bound{.resource = target}; });
-        const auto given = std::ranges::find_if(targets, [](id<MTLTexture> target) static { return target != nil; });
-        const auto [width, height] = blended ? views.page() : std::array{static_cast<std::uint32_t>((*given).width), static_cast<std::uint32_t>((*given).height)};
-        const auto wanted = blended ? role_mask(vector_picture_role_color) : roles(std::span{resources}.first(targets.size()));
-        return with_plan(picture, views, {.width = width, .height = height, .wanted = wanted}, blended, [&](const std::vector<std::byte>& plan, bool) {
-            return std::invoke(perform, operation_of(picture, plan, resources));
+    const auto& [... held] = results.value_or(vector_results{});
+    const std::array<id<MTLTexture>, sizeof...(held)> targets{held...};
+    auto given = std::views::enumerate(targets) | std::views::filter([](const auto& row) static { return std::get<1>(row) != nil; });
+    const auto extent = given.empty() ? Extent{} : Extent::of(std::get<1>(given.front()));
+    const auto written = [&](const auto& row) {
+        const auto& [index, target] = row;
+        const auto role = static_cast<std::size_t>(index);
+        const auto layout = imaging_pixel_format_layout(target.pixelFormat, MTLBlitOptionNone);
+        const bool numbers = role == vector_picture_role_identity ? layout.component == MTLDataTypeUInt && layout.sampled == MTLDataTypeUInt : layout.sampled == MTLDataTypeFloat && !layout.has_depth;
+        const auto others = std::views::concat(picture.images, std::span{targets}.subspan(role + 1UZ));
+        const auto overlaps = [&](id<MTLTexture> other) { return graphics::scheduling::aliases(target, other); };
+        return extent.accepts(target, picture.queue->device(), "results").and_then([&] {
+            return valid({{.holds = numbers && layout.block.width == 1UZ && layout.block.height == 1UZ && graphics::scheduling::grants(target, MTLTextureUsageShaderWrite),
+                              .reason = "shaders must be able to write identity as 32-bit unsigned integers and other results as floats"},
+                {.holds = std::ranges::none_of(others, overlaps), .reason = "a result overlaps an image of a paint or another result"}});
         });
-    });
+    };
+    const bool blended = !results;
+    return valid({{.holds = blended || extent.width > 0U, .reason = "a picture is drawn into at least one texture"}})
+        .and_then([&] { return each(given, written); })
+        .and_then([&] { return views_of(picture); })
+        .and_then([&](Prepared_views& views) {
+            auto resources = views.resources;
+            std::ranges::transform(targets, resources.begin(), [](id<MTLTexture> target) static { return Bound{.resource = target}; });
+            const auto [width, height] = blended ? views.page() : std::array{static_cast<std::uint32_t>(extent.width), static_cast<std::uint32_t>(extent.height)};
+            const auto wanted = blended ? role_mask(vector_picture_role_color) : roles(std::span{resources}.first(targets.size()));
+            return with_plan(picture, views, {.width = width, .height = height, .wanted = wanted}, blended, [&](const std::vector<std::byte>& plan, bool) {
+                return std::invoke(perform, operation_of(picture, plan, resources));
+            });
+        });
 }
 
 auto answer(vector_picture& picture, const vector_query& query, id<MTLBuffer> points, id<MTLBuffer> hits, std::invocable<const Operation&> auto perform) -> std::expected<void, Failure> {
-    return views_of(picture).and_then([&](const Prepared_views& views) {
-        auto resources = views.resources;
-        resources[vector_picture_role_points].resource = points;
-        resources[vector_picture_role_hits].resource = hits;
-        const scheduling_request request{.held = role_mask(vector_picture_role_points), .wanted = role_mask(vector_picture_role_hits)};
-        return planned(picture, views, request, false, query).and_then([&](const std::vector<std::byte>& plan) { return std::invoke(perform, operation_of(picture, plan, resources)); });
-    });
+    return valid({{.holds = points.device == picture.queue->device() && hits.device == picture.queue->device(), .reason = "query buffers must belong to the session device"},
+                     {.holds = !graphics::scheduling::aliases(points, hits), .reason = "the query points overlap the hits"}})
+        .and_then([&] { return views_of(picture); })
+        .and_then([&](const Prepared_views& views) {
+            auto resources = views.resources;
+            resources[vector_picture_role_points].resource = points;
+            resources[vector_picture_role_hits].resource = hits;
+            const scheduling_request request{.held = role_mask(vector_picture_role_points), .wanted = role_mask(vector_picture_role_hits)};
+            return planned(picture, views, request, false, query).and_then([&](const std::vector<std::byte>& plan) { return std::invoke(perform, operation_of(picture, plan, resources)); });
+        });
 }
 
 // --- [COMMANDS]
@@ -367,7 +370,7 @@ auto vector_picture_update(vector_picture* picture, const vector_drawing* drawin
     });
 }
 
-auto vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
+auto vector_picture_prepare(const vector_preparation* _Nullable pictures [[clang::noescape]], size_t count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
         const auto stated = borrowed(pictures, count);
         return stated.empty() ? std::expected<void, Failure>{} : prepared(stated);

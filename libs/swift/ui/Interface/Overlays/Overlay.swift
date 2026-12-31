@@ -40,6 +40,9 @@ public struct Overlay: Sendable {
     public var interaction: Interaction = .nonmodal()
     public var allowsInteractiveDismissal: Bool = true
     public var requiresTwoStageEscape: Bool = false
+    public var escapeHint: LocalizedStringResource = .pressEscapeAgainToDismiss
+    public var escapeHintAlignment: Alignment = .bottom
+    public var escapeHintSurface: SurfaceStyle.Tier? = .panel
     public var swipe: Swipe?
     public var dismissingTaps: Int?
     public var shouldClose: (@MainActor @Sendable (DismissReason) async -> Bool)?
@@ -190,10 +193,12 @@ extension Overlay {
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Backdrop: Hashable, Sendable {
         public var role: SolvedColorScheme.Role = .scrim
+        public var opacity: Double = 1
         public var elevation: Elevation.Level = .modal
         public var surface: SurfaceStyle.Tier?
         public var animation: Animation?
         public var dismissesOnTap: Bool = true
+        public var allowsWindowDrag: Bool = true
     }
 
     @MemberwiseInit(.public) public struct Swipe: Equatable, Sendable {
@@ -201,6 +206,7 @@ extension Overlay {
         public var distance: CGFloat = 44
         public var minimumDistance: CGFloat = 4
         public var dominance: CGFloat = 1.15
+        public var rebound: Motion.Timing = .snappy
 
         public func dismisses(at translation: CGSize, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
             let travel: [(Edge.Set, CGFloat)] = Edge.allCases.map { edge in

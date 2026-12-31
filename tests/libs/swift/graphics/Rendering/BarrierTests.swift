@@ -13,9 +13,10 @@ private let overwritten = BarrierTracker.Barriers.Wait(before: .dispatch, visibi
 private final class Memory: NSObject, MTLAllocation, Sendable {
     let allocatedSize = 16
 
-    func used(_ access: ResourceAccess, at bytes: Range<Int>? = nil) -> PassResourceUsage {
+    func used(_ access: ResourceAccess, at bytes: Range<Int>? = nil, in heap: Memory? = nil) -> PassResourceUsage {
         let id = ObjectIdentifier(self)
-        return PassResourceUsage(resource: self, access: access, storageRegions: [StorageIdentity.Region(storage: .allocation(id), origin: id, bytes: bytes)])
+        let storage = heap.map { heap in StorageIdentity.heap(ObjectIdentifier(heap)) } ?? .allocation(id)
+        return PassResourceUsage(resource: self, access: access, storageRegions: [StorageIdentity.Region(storage: storage, origin: id, bytes: bytes)])
     }
 }
 
@@ -50,6 +51,15 @@ struct BarrierTests {
         #expect(tracker.barriers(for: other.used(next, at: bytes)).isEmpty)
     }
 
+    @Test func twoAllocationsInOneHeapWaitOnlyWhereTheirBytesOverlap() {
+        let (heap, first, second) = (Memory(), Memory(), Memory())
+        var tracker = BarrierTracker()
+        tracker.record(first.used(.write(stages: .blit), at: 0..<8, in: heap))
+        let alias = tracker.barriers(for: second.used(.read(stages: .dispatch), at: 7..<16, in: heap))
+        expectNoDifference(alias.waits, [.init(before: .dispatch, visibility: [.device, .resourceAlias]): .blit])
+        #expect(tracker.barriers(for: second.used(.read(stages: .dispatch), at: 8..<16, in: heap)).isEmpty)
+    }
+
     @Test func oneAccessCoversTheNextOfItsKindAndAWriteStillCounts() {
         let memory = Memory()
         var held = BarrierTracker.Accesses([memory.used(.read(stages: .dispatch))])
@@ -81,8 +91,7 @@ struct BarrierTests {
         tracker.record(memory.used(.read(stages: .fragment)))
         tracker.beginSubmission(completedThrough: 1)
         let waits = tracker.barriers(for: memory.used(.write(stages: .dispatch))).waits
-        #expect(waits.keys.elementsEqual([overwritten]))
-        #expect(waits[overwritten]?.contains(.fragment) == true)
+        expectNoDifference(waits, [overwritten: .fragment])
     }
 
     // --- [FRAMEWORKS]

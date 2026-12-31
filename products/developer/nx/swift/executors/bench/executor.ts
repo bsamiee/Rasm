@@ -117,7 +117,8 @@ const benchExecutor = benchmarkExecutor(
         },
         thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, allocTolerance: 0.01 },
     },
-    Effect.fnUntraced(function* ({ packagePath, dynamicManifest, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
+    Effect.fnUntraced(function* ({ packagePath, dynamicManifest, mode, target, executable, __unparsed__: words }, context) {
+        const { root, project, nxJsonConfiguration } = context;
         const compilation = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(Config.option, Effect.map(Option.toArray), Effect.flatMap(Effect.forEach((file) => Xcconfig.read(root, resolve(root, file)))), Effect.map(Xcconfig.releaseFlags));
         const checkout = Effect.fnUntraced(function* ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
             const cwd = join(tree, packagePath);
@@ -129,7 +130,7 @@ const benchExecutor = benchmarkExecutor(
             const { benchmarkMode, traits, flags } = PHASES[phase];
             const argv = ['swift', 'package', ...(traits.length === 0 ? [] : ['--traits', traits.join(',')]), '--disable-sandbox', ...side.build(traits), 'benchmark', ...flags, ...exportArguments, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
             const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
-            const result = yield* runDeveloperTool(argv, { cwd: side.cwd, env: { ...side.environment, BENCHMARK_MODE: benchmarkMode }, stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
+            const result = yield* runDeveloperTool(argv, { cwd: side.cwd, context, env: { ...side.environment, BENCHMARK_MODE: benchmarkMode }, stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
             const refusals = [...result.lines, ...String.linesIterator(result.stderr)].flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
             return yield* result.hasExitCode(0) ? Effect.succeed(result.lines) : result.toError();
@@ -155,7 +156,7 @@ const benchExecutor = benchmarkExecutor(
         const companion = Effect.gen(function* () {
             const name = yield* Effect.fromNullishOr(executable).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)));
             const { cwd, build } = yield* head;
-            return yield* runDeveloperTool(['swift', 'run', ...build(), '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+            return yield* runDeveloperTool(['swift', 'run', ...build(), '-c', 'release', name, ...words], { cwd, context, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
         });
         return yield* {
             bench: comparison,

@@ -6,35 +6,71 @@ internal import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class StatusItemLabelRenderer<Content: View> {
-    private let renderers: [(appearance: NSAppearance.Name, scales: [ImageRenderer<StatusItemLabel<Content>>])]
+    private struct Configuration: Equatable {
+        let isTemplate: Bool
+        let scales: [CGFloat]
+        let contrast: ColorSchemeContrast
+        let locale: Locale
+        let direction: LayoutDirection
+    }
 
-    init(_ content: @escaping () -> Content) {
-        renderers = [(NSAppearance.Name.aqua, ColorScheme.light), (.darkAqua, .dark)].map { appearance, scheme in
-            let scales = [CGFloat(1), 2].map { scale in
-                let renderer = ImageRenderer(content: StatusItemLabel(content: content, colorScheme: scheme, scale: scale))
-                renderer.scale = scale
-                renderer.isObservationEnabled = true
-                return renderer
-            }
-            return (appearance, scales)
-        }
+    private let content: @MainActor () -> Content
+    private let scope: @MainActor () -> WindowScope?
+    private var configuration: Configuration?
+    private var variants: [(appearance: NSAppearance.Name, renderers: [ImageRenderer<StatusItemLabel<Content>>])] = []
+    private var changed: AsyncStream<Void>.Continuation?
+    private var observation: AnyCancellable?
+
+    init(scope: @escaping @MainActor () -> WindowScope? = { nil }, _ content: @escaping @MainActor () -> Content) { (self.scope, self.content) = (scope, content) }
+
+    isolated deinit { stop() }
+
+    func stop() {
+        changed.take()?.finish()
+        (observation, configuration, variants) = (nil, nil, [])
     }
 
     func changes() -> AsyncStream<Void> {
-        let (stream, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let updates = Publishers.MergeMany(renderers.flatMap(\.scales).map(\.objectWillChange))
-        let observation = LabelObservation(updates.sink { @Sendable in changed.yield() })
-        changed.onTermination = { _ in extendLifetime(observation) }
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        exchange(&changed, with: continuation)?.finish()
+        observe()
         return stream
     }
 
-    func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode) -> NSImage? {
+    private func observe() { observation = changed.map { continuation in Publishers.MergeMany(variants.flatMap(\.renderers).map(\.objectWillChange)).sink { @Sendable in continuation.yield() } } }
+
+    func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode, scale: CGFloat? = nil) -> NSImage? {
         let isTemplate = renderingMode == .template
-        let variants = renderers.prefix(isTemplate ? 1 : renderers.count).compactMap { appearance, scales -> StatusItemArtwork.Variant? in
-            let rasters = scales.compactMap { renderer in Self.raster(of: renderer, height: height) }
-            return rasters.isEmpty ? nil : StatusItemArtwork.Variant(appearance: appearance, rasters: rasters)
+        let scales: [CGFloat] =
+            switch scale?.positiveFinite {
+            case let scale? where scale != 1 && scale != 2: [1, 2, scale].sorted()
+            case .some, nil: [1, 2]
+            }
+        let next = Configuration(
+            isTemplate: isTemplate, scales: scales, contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard, locale: .current,
+            direction: NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+        switch configuration {
+        case next?: ()
+        default:
+            configuration = next
+            let appearances: [(NSAppearance.Name, ColorScheme)] = isTemplate ? [(.aqua, .light)] : [(.aqua, .light), (.darkAqua, .dark)]
+            variants = appearances.map { appearance, scheme in
+                let renderers = scales.map { scale in
+                    let label = StatusItemLabel(content: content, scope: scope, colorScheme: scheme, scale: scale, contrast: next.contrast, locale: next.locale, direction: next.direction)
+                    let renderer = ImageRenderer(content: label)
+                    renderer.scale = scale
+                    renderer.isObservationEnabled = true
+                    return renderer
+                }
+                return (appearance, renderers)
+            }
+            observe()
         }
-        return StatusItemArtwork(variants).map { artwork in isTemplate ? artwork.template() : artwork.following() }
+        let images = variants.compactMap { variant -> StatusItemArtwork.Variant? in
+            let rasters = variant.renderers.compactMap { renderer in Self.raster(of: renderer, height: height) }
+            return rasters.isEmpty ? nil : StatusItemArtwork.Variant(appearance: variant.appearance, rasters: rasters)
+        }
+        return StatusItemArtwork(images).map { artwork in isTemplate ? artwork.template() : artwork.following() }
     }
 
     private static func raster(of renderer: ImageRenderer<StatusItemLabel<Content>>, height: CGFloat?) -> StatusItemRaster? {
@@ -73,8 +109,8 @@ private struct StatusItemArtwork: Sendable {
     }
 
     nonisolated func following() -> NSImage {
-        let draw: @Sendable (NSRect) -> Bool = { frame in draw(in: frame) }
-        let image = NSImage(size: size, flipped: false, drawingHandler: draw)
+        let drawing: @Sendable (NSRect) -> Bool = { frame in draw(in: frame) }
+        let image = NSImage(size: size, flipped: false, drawingHandler: drawing)
         image.cacheMode = .never
         return image
     }
@@ -124,17 +160,18 @@ private struct StatusItemRaster: Sendable {
 }
 
 private struct StatusItemLabel<Content: View>: View {
-    let content: () -> Content
+    let content: @MainActor () -> Content
+    let scope: @MainActor () -> WindowScope?
     let colorScheme: ColorScheme
     let scale: CGFloat
 
-    var body: some View { content().font(Font(NSFont.menuBarFont(ofSize: 0))).environment(\.colorScheme, colorScheme).environment(\.displayScale, scale) }
-}
+    let contrast: ColorSchemeContrast
+    let locale: Locale
+    let direction: LayoutDirection
 
-@MainActor private final class LabelObservation {
-    let subscription: AnyCancellable
-
-    init(_ subscription: AnyCancellable) { self.subscription = subscription }
-
-    isolated deinit { subscription.cancel() }
+    var body: some View {
+        content().font(Font(NSFont.menuBarFont(ofSize: 0))).environment(\.colorScheme, colorScheme).environment(\.displayScale, scale).inheritedWindowScope(scope()).environment(
+            \._colorSchemeContrast, contrast
+        ).environment(\.locale, locale).environment(\.layoutDirection, direction)
+    }
 }

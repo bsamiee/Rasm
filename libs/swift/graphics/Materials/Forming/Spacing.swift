@@ -24,7 +24,8 @@ public struct MaterialSpacing: Identifiable, Sendable {
     public let node: Int
     public let steps: shading_pattern_steps
     public let controls: [Control]
-    private let library: MaterialLibrary
+    private let binary: NativeLibrary
+    private let runtime: material_interface
 
     @unsafe fileprivate init(_ record: material_spacing, in library: MaterialLibrary) {
         id = unsafe ID(place: String(cString: record.place), pattern: Int(record.pattern))
@@ -32,13 +33,13 @@ public struct MaterialSpacing: Identifiable, Sendable {
         controls = unsafe UnsafeBufferPointer(start: record.controls, count: record.control_count).map { control in
             unsafe Control(place: String(cString: control.place), unit: control.unit, number: control.number)
         }
-        self.library = library
+        (binary, runtime) = (library.storage.owners.binary, library.runtime)
     }
 
-    public func fit(on tile: material_tile) -> material_spacing_fit { withExtendedLifetime(library) { library.runtime.spacing_fit_read(steps, tile) } }
+    public func fit(on tile: material_tile) -> material_spacing_fit { withExtendedLifetime(binary) { runtime.spacing_fit_read(steps, tile) } }
 
     public func closing(_ control: Control, on tile: material_tile) -> (edit: MaterialDesign.Edit, value: Double, change: Float) {
-        let found = withExtendedLifetime(library) { library.runtime.spacing_value_read(steps, control.number, tile) }
+        let found = withExtendedLifetime(binary) { runtime.spacing_value_read(steps, control.number, tile) }
         return (.set(control.place, found.value), found.value, found.change)
     }
 }

@@ -2,6 +2,7 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePaths
 internal import Concurrency
+internal import CoreFoundation
 internal import CoreGraphics
 public import Darwin
 internal import Encoding
@@ -60,7 +61,8 @@ public struct LoginSession: Codable, Equatable, Sendable {
 
     private static var console: (isOnConsole: Bool?, lockIndication: Bool?) {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return (session?[kCGSessionOnConsoleKey] as? Bool, session?["CGSSessionScreenIsLocked"] as? Bool)
+        func flag(_ key: String) -> Bool? { (session?[key] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil } }
+        return (flag(kCGSessionOnConsoleKey), flag("CGSSessionScreenIsLocked"))
     }
 
     public static func currentAvailability() throws(DesktopError) -> Availability {
@@ -119,30 +121,40 @@ public struct LoginSession: Codable, Equatable, Sendable {
 
     @discardableResult public static func require(waking limit: Duration = .seconds(5), clock: some Clock<Duration> = SuspendingClock()) async throws(DesktopError) -> Self {
         try await require(
-            waking: limit, clock: clock, read: current, observe: { () throws(DesktopError) in try systemEvents() },
+            waking: limit, clock: clock, read: current, availability: currentAvailability, observe: { () throws(DesktopError) in try systemEvents() },
             activate: { () throws(DesktopError) in try DesktopError.catching(UserActivity(reason: String(reflecting: Self.self)), as: DesktopError.host) })
     }
 
     static func require<Events: AsyncSequence<Void, Never> & Sendable, Activity: ~Copyable & Sendable>(
-        waking limit: Duration, clock: some Clock<Duration>, read: @escaping @Sendable () async throws(DesktopError) -> Self, observe: @escaping @Sendable () throws(DesktopError) -> Events,
-        activate: @escaping @Sendable () throws(DesktopError) -> Activity
+        waking limit: Duration, clock: some Clock<Duration>, read: @escaping @Sendable () async throws(DesktopError) -> Self, availability: (@Sendable () throws(DesktopError) -> Availability)? = nil,
+        observe: @escaping @Sendable () throws(DesktopError) -> Events, activate: @escaping @Sendable () throws(DesktopError) -> Activity
     ) async throws(DesktopError) -> Self {
-        let session = try await read()
-        let outcome = await Result { () async throws(DesktopError) -> Self? in
-            try await Task.withDeadline(in: session.availability == .displayAsleep ? limit : .zero, clock: clock) { () async throws(DesktopError) -> Self in
-                let (events, opening) = (try observe(), try await read())
-                switch opening.availability {
-                case .available, .notOnConsole, .screenLocked: return opening
-                case .displayAsleep:
-                    try DesktopError.checkCancellation()
-                    let activity = try activate()
-                    defer { extendLifetime(activity) }
-                    return try await changes(on: events, read: read).first { reading in reading[case: \.success]?.availability != .displayAsleep }?.get() ?? opening
-                }
-            }
+        try DesktopError.checkCancellation()
+        let outcome = await Result { () async throws(DesktopError) -> Self in
+            let session = try await read()
+            try DesktopError.checkCancellation()
+            let waking = session.availability == .displayAsleep && limit > .zero
+            let deadline = clock.now.advanced(by: waking ? limit : .zero)
+            return try await waking
+                ? Task.withDeadline(at: deadline, clock: clock) { () async throws(DesktopError) -> Self in
+                    let (events, opening) = (try observe(), try await read())
+                    switch opening.availability {
+                    case .available, .notOnConsole, .screenLocked: return opening
+                    case .displayAsleep:
+                        try DesktopError.checkCancellation()
+                        try DesktopError.require(clock.now < deadline, .displayAsleep)
+                        let activity = try activate()
+                        defer { extendLifetime(activity) }
+                        let updates = changes(on: events) { () async throws(DesktopError) in
+                            try DesktopError.checkCancellation()
+                            return try await availability?() == .displayAsleep ? opening : read()
+                        }
+                        return try await updates.first { reading in reading[case: \.success]?.availability != .displayAsleep }?.get() ?? opening
+                    }
+                } ?? session : session
         }
         try DesktopError.checkCancellation()
-        let settled = try outcome.get() ?? session
+        let settled = try outcome.get()
         return switch settled.availability {
         case .available: settled
         case .notOnConsole: throw .notOnConsole
@@ -154,14 +166,19 @@ public struct LoginSession: Codable, Equatable, Sendable {
 
 extension LoginSession.SecureInput {
     package init(consoleUsers: [[String: Any]], userID: uid_t) {
-        let session = consoleUsers.first { user in user[kCGSessionUserIDKey] as? uid_t == userID }
-        self.init(frontmostWhenEnabled: (session?["kCGSSessionSecureInputPID"] as? pid_t).flatMap { process in process > 0 ? process : nil })
+        func number(_ value: Any?) -> NSNumber? { (value as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 } }
+        let session = consoleUsers.first { user in number(user[kCGSessionUserIDKey]).flatMap(uid_t.init(exactly:)) == userID }
+        self.init(frontmostWhenEnabled: number(session?["kCGSSessionSecureInputPID"]).flatMap(pid_t.init(exactly:)).flatMap { $0 > 0 ? $0 : nil })
     }
 
     fileprivate static func current() -> Self {
         let resources = IORegistryEntryCopyFromPath(kIOMainPortDefault, "IOService:/IOResources" as CFString)
-        defer { _ = IOObjectRelease(resources) }
-        let users = unsafe IORegistryEntryCreateCFProperty(resources, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]]
-        return Self(consoleUsers: users ?? [], userID: getuid())
+        switch resources {
+        case IO_OBJECT_NULL: return Self()
+        default:
+            defer { _ = IOObjectRelease(resources) }
+            let users = unsafe IORegistryEntryCreateCFProperty(resources, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]]
+            return Self(consoleUsers: users ?? [], userID: getuid())
+        }
     }
 }

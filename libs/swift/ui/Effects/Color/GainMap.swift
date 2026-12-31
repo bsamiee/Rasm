@@ -42,6 +42,7 @@ internal import simd
     }
 
     public var drivers: EffectDriver { image?.drivers ?? [] }
+    public var authoredColors: [EffectColor] { image?.authoredColors ?? [] }
 
     private var fault: RenderingError? {
         let isFinite = [minimumLogGain, maximumLogGain, gamma, standardOffset, hdrOffset].allSatisfy(\.isFinite)

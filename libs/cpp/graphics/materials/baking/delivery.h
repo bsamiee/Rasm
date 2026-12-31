@@ -51,15 +51,10 @@ static_assert(sizeof(material_delivery_lanes) == 164U && sizeof(material_texel_r
 
 // --- [RANGE]
 
-static inline auto ranked(const uint bits) -> uint {
-    constexpr uint sign = 0x80000000U;
-    return bits == sign ? sign : bits ^ ((bits & sign) != 0U ? ~0U : sign);
-}
-
 [[gnu::always_inline]] static inline auto note_range(device material_texel_range& range, const material_texel held, const bool covered) -> void {
     const bool noting = metal::simd_is_first();
     each(Steps<material_texel_lanes>(), [&](const uint lane) {
-        const uint rank = ranked(reinterpret_cast<const thread uint*>(&held)[lane]);
+        const uint rank = ordered_float(reinterpret_cast<const thread float*>(&held)[lane]);
         const uint least = metal::simd_min(covered ? rank : ~0U);
         const uint most = metal::simd_max(covered ? rank : 0U);
         const auto lowest = reinterpret_cast<device metal::atomic_uint*>(&range.least[lane]);

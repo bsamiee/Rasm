@@ -73,10 +73,9 @@ internal import simd
                 (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
             }
             let bins = asked.scopes.map(\.bins)
-            tallies = withExtendedLifetime(held.tallies) { buffer in
-                let counts = unsafe UnsafeBufferPointer(start: buffer?.contents().assumingMemoryBound(to: UInt32.self), count: bins.reduce(0, +))
-                return zip(bins, bins.reductions(0, +)).map { count, start in unsafe Array(counts[start..<(start + count)]) }
-            }
+            tallies = try unsafe held.tallies?.withRows(of: UInt32.self) { counts in
+                zip(bins, bins.reductions(0, +)).map { count, start in (start..<(start + count)).map { index in counts[index] } }
+            } ?? []
         }
     }
 
@@ -103,7 +102,6 @@ internal import simd
         }
     }
 
-    private static let mostRows = 1 << 14
 
     public var rows: [imaging_measured]
     public var isSingleColumn = false
@@ -156,12 +154,13 @@ internal import simd
             switch (try frame.reading[.tallies].map(asking.tallies), result.tallies) {
             case (nil, _), (_, nil): return [pass]
             case (let given?, let target?):
-                let source: any MTLBuffer =
-                    switch given.buffer {
-                    case let buffer?: buffer
-                    case nil: try renderer.device.buffer(copying: given.bytes.span)
-                    }
-                return [pass, .copy(from: source, to: target, size: target.length, sourceOffset: given.offset)]
+                switch given.buffer {
+                case let buffer?: return [pass, .copy(from: buffer, to: target, size: target.length, sourceOffset: given.offset)]
+                case nil:
+                    let bytes = unsafe UnsafeMutableRawBufferPointer(start: target.contents(), count: target.length)
+                    unsafe bytes.copyBytes(from: given.bytes.prefix(target.length))
+                    return [pass]
+                }
             }
         }
         _ = try await renderer.run(Array(passes.joined()))
@@ -172,11 +171,12 @@ internal import simd
         let words = try renderer.device.buffer(copying: SIMD4<UInt32>.zero)
         let plan = try Self(rows: [.init()]).plan(of: picture, writing: [.digest: .buffer(words)])
         _ = try await renderer.run([.plan(plan)])
-        return withExtendedLifetime(words) { words in unsafe words.contents().load(as: SIMD4<UInt32>.self) }
+        return try unsafe words.withRows(of: SIMD4<UInt32>.self, count: 1) { digest in digest[0] }
     }
 
     private func requireStated(on device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require((1...Self.mostRows).contains(rows.count), .capacity(rows.count, limit: Self.mostRows))
+        let mostRows = Int(imaging_measurement_row_limit)
+        try RenderingError.require((1...mostRows).contains(rows.count), .capacity(rows.count, limit: mostRows))
         try RenderingError.require(ranks.map { ranks in (1...Int(imaging_ranks_limit)).contains(ranks.shares.count) } ?? true, .capacity(ranks?.shares.count ?? 0, limit: Int(imaging_ranks_limit)))
         try RenderingError.require(scopes.count <= Int(imaging_scope_limit), .capacity(scopes.count, limit: Int(imaging_scope_limit)))
         let (sides, marks) = (1...imaging_scope_most_bins, scopes.lazy.map(\.marks.count).max() ?? 0)
@@ -191,7 +191,7 @@ internal import simd
 
     private func tallies(in resource: Pass.Plan.Resource) throws(RenderingError) -> (buffer: (any MTLBuffer)?, offset: Int, length: Int, bytes: [UInt8]) {
         switch resource {
-        case .buffer(let buffer, let offset, let length, _, _): (buffer, offset, offset < 0 ? 0 : min(length ?? .max, buffer.length - offset), [])
+        case .buffer(let buffer, let offset, let length, _, _): (buffer, offset, offset < 0 ? 0 : max(0, min(length ?? .max, buffer.length - offset)), [])
         case .bytes(let bytes, _, _): (nil, 0, bytes.count, bytes)
         case .texture, .destination, .expected: throw .unmet(.requiredInput)
         }
@@ -248,7 +248,8 @@ extension imaging_scope {
     }
 
     private static func bounded(_ size: SIMD2<Int>) throws(RenderingError) -> SIMD2<UInt32> {
-        try RenderingError.require(size.min() > 0 && size.max() <= Int(imaging_scope_most_bins), .capacity(size.max(), limit: Int(imaging_scope_most_bins)))
+        try RenderingError.require(size.min() > 0, .parameters)
+        try RenderingError.require(size.max() <= Int(imaging_scope_most_bins), .capacity(size.max(), limit: Int(imaging_scope_most_bins)))
         return SIMD2<UInt32>(truncatingIfNeeded: size)
     }
 

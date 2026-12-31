@@ -168,12 +168,11 @@ public sealed class TexturePool : IDisposable {
 
     // --- [BUFFERS]
 
-    public Fin<BufferLease> Leased(nuint length, MTLResourceOptions options = MTLResourceOptions.StorageModePrivate | MTLResourceOptions.HazardTrackingModeTracked) {
-        nuint capacity = Device.GetHeapBufferSizeAndAlignWithLength(length, options).Size;
-        return Fault.Unless(length <= Device.MaxBufferLength, MetalReason.Oversize, length)
-            .Bind(_ => Taken(new SpareShape(capacity, Options: options), () => capacity, () => Device.CreateBuffer(capacity, options)))
-            .Map(hold => new BufferLease(hold, length));
-    }
+    public Fin<BufferLease> Leased(nuint length, MTLResourceOptions options = MTLResourceOptions.StorageModePrivate | MTLResourceOptions.HazardTrackingModeTracked)
+        => from fits in Fault.Unless(length <= Device.MaxBufferLength, MetalReason.Oversize, length)
+           let capacity = Device.GetHeapBufferSizeAndAlignWithLength(length, options).Size
+           from hold in Taken(new SpareShape(capacity, Options: options), () => capacity, () => Device.CreateBuffer(capacity, options))
+           select new BufferLease(hold, length);
 
     public unsafe Fin<BufferLease> Leased<T>(ReadOnlySpan<T> contents) where T : unmanaged {
         Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)sizeof(T), MTLResourceOptions.HazardTrackingModeTracked);

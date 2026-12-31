@@ -297,7 +297,8 @@ extension DesktopState {
     mutating func steerSwitcher(_ event: SwitcherEvent) -> [DesktopEffect] {
         let current = interactionMode[case: \.switcher]
         return switch event {
-        case .began(let hold, let direction): bindings.switcher(openedBy: hold.shortcut).flatMap { link, slot in link == hold.link ? openSwitcher(slot: slot, starting: (hold, direction)) : nil } ?? []
+        case .began(let hold, let direction):
+            bindings.switcherMatch(for: hold.shortcut).opening.flatMap { link, slot in link == hold.link ? openSwitcher(slot: slot, starting: (hold, direction)) : nil } ?? []
         case .acted(let action, let origin): current.flatMap { state in state.input.accepts(origin) ? act(action, in: state) : nil } ?? []
         }
     }
@@ -306,8 +307,9 @@ extension DesktopState {
         switch action {
         case .columns(let columns):
             var next = state
-            next.columns = columns
+            next.columns = max(1, columns)
             return show(next)
+        case .query(_, let ordinal) where ordinal <= state.queryOrdinal: return []
         case .query(let text, let ordinal):
             return show(SwitcherState(state.profile, query: text, ordinal: ordinal, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
         case .profile(let slot): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self))
@@ -350,7 +352,11 @@ extension DesktopState {
     }
 
     mutating func completeWorkspaceActivation() -> (surface: ZoneSurfaceKey?, effects: [DesktopEffect]) {
-        let awaited = pendingActivation.flatMap { activation in accepts(activation.destination) ? activation : nil }
+        let awaited = pendingActivation.flatMap { activation -> WorkspaceActivation? in
+            let current = activeSpaceByDisplay[activation.display.uuid]
+            let valid = current == activation.origin || current == activation.destination.surface.spaceID
+            return valid && accepts(activation.destination) && display(uuid: activation.display.uuid) == activation.display ? activation : nil
+        }
         let arrived = awaited.flatMap { activation in activeSpaceByDisplay[activation.destination.surface.displayUUID] == activation.destination.surface.spaceID ? activation : nil }
         pendingActivation = arrived == nil ? awaited : nil
         switch (arrived?.destination, arrived?.window) {

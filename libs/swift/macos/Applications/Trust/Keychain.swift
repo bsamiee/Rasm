@@ -82,7 +82,8 @@ public enum Keychain: Equatable, Sendable {
         public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
         static func asking<Value: Sendable>(_ owner: Authentication?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
-            switch owner {
+            try ApplicationError.checkCancellation()
+            return switch owner {
             case let owner?: try await owner.perform(call)
             case nil: try await blocking { () throws(ApplicationError) in try call(nil) }
             }

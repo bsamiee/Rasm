@@ -114,14 +114,14 @@ MEANING("Rays and profiles by which a view gathers this star, without steps alon
 [[gnu::nothrow]]
 MEANING("Writes the rows such a view reads, as many as fit, and answers how many there are. First each profile step by step: the red, green and blue that land there, 1 along all of it, and the "
         "distance. Then each ray: its direction, its part of the share of the light that leaves, and the number of its profile. Distances count in the unit of reach, as scale does") size_t
-imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable rows, size_t count);
+imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable COUNTED_BY(count) rows __attribute__((noescape)), size_t count);
 
 #endif
 
 // --- [PLANS]
 
 [[gnu::nothrow]] MEANING("Passes that draw the star a point becomes as its light bends around the edge of the opening and all that stands in it, as the spread of a convolution") size_t
-imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_diffraction_plan(const imaging_diffraction* diffraction, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

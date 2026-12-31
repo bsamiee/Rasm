@@ -62,8 +62,9 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
 SCHEDULING_PLAN(imaging_glitch, imaging_glitch, glitch)
 
 extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
-    return scheduling::answered(
-        extent, texel, refusal, [&] { return within_limits(*glitch, glitch->aspect).and_then([&] { return fitted(*glitch, std::min(extent.x / texel.x, extent.y / texel.y)); }); });
+    return scheduling::answered(extent, texel, refusal, [&] {
+        return within_limits(*glitch, glitch->aspect).and_then([&] { return fitted(*glitch, std::min(std::max(extent.x, 1.0e-4F) / texel.x, std::max(extent.y, 1.0e-4F) / texel.y)); });
+    });
 }
 
 }

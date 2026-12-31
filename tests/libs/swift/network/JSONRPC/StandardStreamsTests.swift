@@ -1,4 +1,3 @@
-internal import Concurrency
 internal import CustomDump
 internal import Darwin
 internal import Encoding
@@ -10,7 +9,15 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private enum Request: Decodable, Sendable { case double(Int) }
+private enum Request: Decodable, Sendable {
+    case double(Int)
+
+    var response: Server.Response {
+        switch self {
+        case .double(let value): .value(value * 2)
+        }
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -28,11 +35,7 @@ private enum Request: Decodable, Sendable { case double(Int) }
             let (answers, answered) = try file.map { file in (file, try file.duplicate()) } ?? FileDescriptor.pipe()
             _ = try answered.duplicate(as: .standardOutput)
             try answered.close()
-            try await Server(on: .standardStreams, dialect: .standard) { (request: Request) in
-                switch request {
-                case .double(let value): .value(value * 2)
-                }
-            }.run()
+            try await Server(on: .standardStreams, dialect: .standard) { (request: Request) in request.response }.run()
             let flagsAfter = fcntl(STDIN_FILENO, F_GETFL)
             expectNoDifference(flagsAfter, flagsBefore)
             try FileDescriptor.standardInput.close()
@@ -46,26 +49,19 @@ private enum Request: Decodable, Sendable { case double(Int) }
 
     @Test func cancellationJoinsItsReadsAndLeavesTheModeOfStandardInput() async throws {
         await #expect(processExitsWith: .success) {
-            let (requests, requested) = try FileDescriptor.pipe()
-            defer { _ = try? requested.close() }
-            _ = try requests.duplicate(as: .standardInput)
-            try requests.close()
-            let (answers, answered) = try FileDescriptor.pipe()
-            defer { _ = try? answers.close() }
-            _ = try answered.duplicate(as: .standardOutput)
-            try answered.close()
-            let flagsBefore = fcntl(STDIN_FILENO, F_GETFL)
-            let ready = Deferred<Void, Never>()
-            let serving = Task {
-                try await Server(on: .standardStreams, dialect: .standard, onReady: { ready.resolve() }) { (request: Request) in
-                    switch request {
-                    case .double(let value): .value(value * 2)
-                    }
-                }.run()
+            let requests = try OwnedPipe()
+            let answers = try OwnedPipe()
+            defer {
+                requests.close()
+                answers.close()
             }
-            try await ready.value()
-            serving.cancel()
-            try await serving.value
+            _ = try requests.reader.duplicate(as: .standardInput)
+            _ = try answers.writer.duplicate(as: .standardOutput)
+            let flagsBefore = fcntl(STDIN_FILENO, F_GETFL)
+            try await withService { ready in
+                try await Server(on: .standardStreams, dialect: .standard, onReady: { ready(()) }) { (request: Request) in request.response }.run()
+            } _: { _ in
+            }
             let flagsAfter = fcntl(STDIN_FILENO, F_GETFL)
             expectNoDifference(flagsAfter, flagsBefore)
         }

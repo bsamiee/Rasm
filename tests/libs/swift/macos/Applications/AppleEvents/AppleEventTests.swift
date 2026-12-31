@@ -53,11 +53,49 @@ private func reply(_ parameters: [(Int, NSAppleEventDescriptor)]) -> NSAppleEven
     @Test func aCancelledEventCannotLeaveItsQueue() throws {
         var dispatch = EventDispatch.queued
         dispatch.abandon()
-        #expect(throws: ApplicationError.cancelled) { try dispatch.admit(by: nil, clock: ContinuousClock()) }
+        #expect(throws: ApplicationError.cancelled) { try dispatch.admit(by: nil, clock: HeldClock.stopped) }
         var admitted = EventDispatch.queued
-        expectNoDifference(try admitted.admit(by: nil, clock: ContinuousClock()), NSAppleEventTimeOutDefault)
+        expectNoDifference(try admitted.admit(by: nil, clock: HeldClock.stopped), NSAppleEventTimeOutDefault)
         admitted.abandon()
         #expect(admitted == .admitted)
+    }
+
+    @Test func aCancelledCallerNeverBuildsOrSendsAnEvent() async {
+        let calls = Recorded<String>()
+        let dispatch = Task {
+            Task.cancelCurrent()
+            try await EventDispatch.perform(
+                by: nil, clock: HeldClock.stopped, requiringLive: {},
+                making: {
+                    calls.append("build")
+                    return .null()
+                }
+            ) { _, _ in calls.append("send") }
+        }
+        await #expect(throws: ApplicationError.cancelled) { try await dispatch.value }
+        #expect(calls.elements.isEmpty)
+    }
+
+    @Test func aCancelledBuilderCannotSendItsEvent() async throws {
+        let (entered, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        defer { release.resolve() }
+        let calls = Recorded<String>()
+        let dispatch = Task {
+            try await EventDispatch.perform(
+                by: nil, clock: HeldClock.stopped, requiringLive: {},
+                making: {
+                    calls.append("build")
+                    entered.resolve()
+                    _ = release.wait()
+                    return .null()
+                }
+            ) { _, _ in calls.append("send") }
+        }
+        try await entered.value()
+        dispatch.cancel()
+        release.resolve()
+        await #expect(throws: ApplicationError.cancelled) { try await dispatch.value }
+        expectNoDifference(calls.elements, ["build"])
     }
 
     @Test(arguments: [(true, errAEWaitCanceled), (false, errAETimeout)]) func aSentEventReportsHowItsWaitEnded(isCancelled: Bool, status: Int) async throws {

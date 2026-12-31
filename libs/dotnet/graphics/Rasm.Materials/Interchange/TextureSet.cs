@@ -71,6 +71,8 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
 }
 
 public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
+    private static readonly System.Collections.Generic.Comparer<byte[]> s_suffixOrder = System.Collections.Generic.Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
+
     public bool Color { get; init; }
     public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
 
@@ -93,9 +95,12 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
     }
 
     internal static Seq<(T Source, TextureLane Lane, int Index)> Winners<T>(Seq<(T Source, TextureFile File, bool IsStated)> sources)
-        => toSeq(sources.Bind(static row => row.File.Channels.Map((lane, index) => (row.Source, row.File, row.IsStated, Lane: lane, Index: index)))
+        => toSeq(sources.Bind(static row => {
+            byte[] suffix = row.IsStated ? Encoding.UTF8.GetBytes(row.File.Suffix) : [];
+            return row.File.Channels.Map((lane, index) => (row.Source, row.File, row.IsStated, Lane: lane, Index: index, Suffix: suffix));
+        })
             .OrderBy(static row => row.IsStated ? (-row.File.Depth.Bits, row.File.Color && row.Index < 3, row.Lane.Inverted) : default)
-            .ThenBy(static row => row.IsStated ? Convert.ToHexString(Encoding.UTF8.GetBytes(row.File.Suffix)) : "", StringComparer.Ordinal).ThenBy(static row => row.IsStated ? row.Index : 0)
+            .ThenBy(static row => row.Suffix, s_suffixOrder).ThenBy(static row => row.IsStated ? row.Index : 0)
             .DistinctBy(static row => row.Lane.Key)).Map(static row => (row.Source, row.Lane, row.Index)).Strict();
 
     internal Seq<LevelRange> Ranges(Func<TextureLane, LevelRange> inferred)

@@ -37,47 +37,48 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
         #expect(try holder.descriptor.tryLock(.shared))
     }
 
-    @Test func aClosedFileIsFreeAtOnceWhetherItsLockWasWaitedForOrNot() async throws {
+    @Test(arguments: [false, true]) func aClosedFileImmediatelyReleasesItsLock(contended: Bool) async throws {
         let path = try TemporaryFolder.current.path.appending("lock")
-        let refused = Mutex(0)
-        let claim = { @Sendable in
-            let file = try open(path)
-            refused.withLock { count in count += (try? file.descriptor.tryLock(.exclusive)) == true ? 0 : 1 }
-        }
         let first = try open(path)
-        try await first.descriptor.lock(.exclusive)
+        let holder = contended ? first.descriptor : nil
+        try await holder?.lock(.exclusive)
         let waiter = Task.immediate {
             let file = try open(path)
             try await file.descriptor.lock(.exclusive)
             try file.close()
-            try claim()
         }
         try first.close()
         try await waiter.value
-        let free = try open(path)
-        try await free.descriptor.lock(.exclusive)
-        try free.close()
-        try claim()
-        expectNoDifference(refused.withLock(\.self), 0)
+        let next = try open(path)
+        #expect(try next.descriptor.tryLock(.exclusive))
     }
 
     @Test func waitersTakeALockOneAtATime() async throws {
         let path = try TemporaryFolder.current.path.appending("count")
         try Data("0".utf8).write(to: path.url)
+        let owner = try open(path)
+        try await owner.descriptor.lock(.exclusive)
+        let contenders = 0..<24
+        let executor = ManualExecutor()
+        defer { executor.release() }
         try await withThrowingTaskGroup { group in
-            (0..<24).forEach { _ in
-                group.addTask {
+            contenders.forEach { _ in
+                group.addTask(executorPreference: executor) {
                     let file = try open(path)
                     try await file.descriptor.lock(.exclusive)
-                    let held = try Int(String(contentsOf: path.url, encoding: .utf8)) ?? 0
-                    await Task.yield()
+                    let probe = try open(path)
+                    #expect(try !probe.descriptor.tryLock(.exclusive))
+                    let held = try #require(Int(String(contentsOf: path.url, encoding: .utf8)))
                     try Data(String(held + 1).utf8).write(to: path.url)
                     try file.close()
                 }
             }
+            executor.runUntilIdle()
+            executor.release()
+            try owner.descriptor.unlock()
             try await group.waitForAll()
         }
-        #expect(try String(contentsOf: path.url, encoding: .utf8) == "24")
+        #expect(try String(contentsOf: path.url, encoding: .utf8) == String(contenders.count))
     }
 
     @Test func anAlreadyCancelledWaiterLeavesAFreeLockFree() async throws {
@@ -155,8 +156,10 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
             let duplicate = try writer.duplicate(minimum: 0)
             try duplicate.descriptor.suppressBrokenPipeSignal()
             try duplicate.close()
+            #expect(try fileCall { fcntl(writer.rawValue, F_GETNOSIGPIPE) } == 1)
             try reader.close()
             #expect(throws: Errno.brokenPipe) { try writer.writeAll([UInt8(7)]) }
+            try writer.close()
         }
     }
 
@@ -188,6 +191,8 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
         defer {
             first.cancel()
             executor.release()
+            _ = await first.value
+            await reader.close()
         }
         executor.runUntilIdle()
         let rival = await next(reader.chunks)
@@ -206,6 +211,27 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     }
 
     // --- [ENDING]
+
+    @Test(
+        arguments: [
+            (-1, .success(1), [], nil, .ioError), (0, .success(1), [], nil, nil), (5, .success(1), [5, 3, 2], [5, 4, 3, 2, 1], nil), (5, .success(0), [5, 3], [5, 4], nil),
+            (5, .failure(.wouldBlock), [5, 3], [5, 4], nil), (5, .failure(.ioError), [5, 3], [5, 4], .ioError), (5, .success(-1), [5, 3], [5, 4], .ioError), (5, .success(4), [5, 3], [5, 4], .ioError)
+        ] as [(Int, Result<Int, Errno>, [Int], [UInt8]?, Errno?)]) func shortReadsStopAtTheQueuedBoundaryAndKeepAnyPrefix(
+            queued: Int, subsequent: Result<Int, Errno>, requests: [Int], bytes: [UInt8]?, failure: Errno?
+        )
+    {
+        var sizes: [Int] = []
+        let result = unsafe ChunkReader.drain(queued) { buffer throws(Errno) in
+            let room = unsafe buffer.count
+            sizes.append(room)
+            let count = try sizes.count == 2 ? subsequent.get() : 2
+            (0..<max(0, min(count, room))).forEach { index in unsafe buffer[index] = UInt8(room - index) }
+            return count
+        }
+        expectNoDifference(sizes, requests)
+        expectNoDifference(result.tail, bytes.map { Data($0) })
+        expectNoDifference(result.failure, failure)
+    }
 
     @Test func theLastByteIsNoEndUntilTheNextPull() async throws {
         let pipe = try OwnedPipe()
@@ -253,6 +279,21 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
         await reader.close()
         let pulls = [await next(reader.chunks), await next(reader.chunks), await next(reader.chunks)]
         expectNoDifference(pulls, [.success(Data("tail".utf8)), .failure(.ioError), .success(nil)])
+        #expect(!reader.exhausted)
+    }
+
+    @Test func cancellationAfterTheReaderClaimedAnErrorPreservesIt() async throws {
+        let pipe = try OwnedPipe()
+        let reader = try ChunkReader(pipe: pipe.takeReader())
+        let executor = ManualExecutor()
+        let waiting = Task(executorPreference: executor) { await next(reader.chunks) }
+        executor.runUntilIdle()
+        reader.finish(throwing: .ioError)
+        _ = await reader.closed?.wait()
+        waiting.cancel()
+        executor.release()
+        #expect(await waiting.value == .failure(.ioError))
+        #expect(await next(reader.chunks) == .success(nil))
         #expect(!reader.exhausted)
     }
 

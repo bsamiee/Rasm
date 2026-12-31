@@ -146,11 +146,19 @@ public struct ScriptingDictionary: Encodable, Sendable {
             try result?.encodeType(to: fields.nestedContainer(keyedBy: Field.self, forKey: .result))
         }
 
+        fileprivate func parameter(_ name: String) -> Result<Term, ApplicationError> {
+            let code = FourCharCode(codeString: name)
+            let rankings: [(Term) -> Bool] = [{ $0.name == name }, { $0.synonyms.contains(name) }, { $0.code == code }, { term in code.map(term.codes.contains) == true }]
+            let terms = rankings.lazy.map { matches in parameters.filter(matches) }.first { !$0.isEmpty } ?? []
+            let keys = OrderedSet(terms.map(\.code))
+            return SearchError.single(keys, subject: "parameter", query: name, candidates: parameters.filter { !$0.isHidden }.map(\.name), named: \.codeString).map { key in
+                Term(name: name, code: key, types: Set(terms.flatMap(\.types)), isList: terms.contains(where: \.isList))
+            }.mapError(ApplicationError.unmatched)
+        }
+
         fileprivate func accepts(_ arguments: Set<String>) -> Bool {
-            let scopes = [Scope(parameters)]
-            let supplied = Set(arguments.compactMap { name in ScriptingDictionary.resolve(name, in: scopes)[case: \.success]?.code })
-            return supplied.count == arguments.count && supplied.isSubset(of: parameters.map(\.code))
-                && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
+            let supplied = Set(arguments.compactMap { name in parameter(name)[case: \.success]?.code })
+            return supplied.count == arguments.count && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
         }
     }
 
@@ -270,7 +278,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         scopes = Dictionary(grouping: typeTerms, by: \.code).mapValues { terms in
             (members: Scope(terms.flatMap(\.members)), elements: Scope(terms.flatMap(\.elements).flatMap { name in types.byName[name] ?? [] }))
         }
-        self.properties = Scope(OrderedSet([recordTypes, valueTypes, extended, declared.map(\.term)].joined().flatMap(\.members)).elements)
+        properties = Scope(OrderedSet([recordTypes, valueTypes, extended, declared.map(\.term)].joined().flatMap(\.members)).elements)
         enumerators = Scope(declarations[.enumeration, default: []].flatMap(\.members))
         self.enumerations = enumerations
     }
@@ -344,7 +352,8 @@ public struct ScriptingDictionary: Encodable, Sendable {
         }
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
-            case .name(let name): (matching { $0.name == name || $0.synonyms.contains(name) }, "command", query.description)
+            case .name(let name):
+                (matching { $0.name == name || $0.synonyms.contains(name) }.flatMap { group in [group.filter { $0.name == name }, group.filter { $0.name != name }] }, "command", query.description)
             case .event(let eventClass, let eventID): (matching { $0.eventClass == eventClass && $0.eventID == eventID }, "command", query.description)
             case .script: (scripts, query.description, nil)
             }
@@ -355,14 +364,13 @@ public struct ScriptingDictionary: Encodable, Sendable {
             found, subject: subject, query: text,
             candidates: named.joined().isEmpty
                 ? OrderedSet((Command.language + commands + Command.required).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements
-                : Scope(named.joined().flatMap(\.parameters)).visibleNames, named: \.code.codeString
+                : OrderedSet(named.joined().flatMap(\.parameters).filter { !$0.isHidden }.map(\.name)).elements, named: \.code.codeString
         ).mapError(ApplicationError.unmatched).get()
     }
 
     func event(_ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, activation: Activation) throws(ApplicationError) -> sending NSAppleEventDescriptor {
-        let scopes = [Scope(resolved.parameters)]
         let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
-            let term = try Self.resolve(key, in: scopes).get()
+            let term = try resolved.parameter(key).get()
             return (term.code, try value.descriptor(as: term.types, in: self))
         }
         let requiresDirect = resolved.parameters.contains { $0.isDirect && !$0.isOptional }

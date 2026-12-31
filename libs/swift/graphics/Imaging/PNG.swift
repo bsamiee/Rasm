@@ -23,13 +23,15 @@ internal import zlib
         get throws(RenderingError) {
             let sides = 1...Int(Int32.max)
             try RenderingError.require(sides.contains(width) && sides.contains(height) && (1...4).contains(channels), .parameters)
-            try RenderingError.require(text.keys.allSatisfy { key in (1...79).contains(key.utf8.count) }, .parameters)
             let kinds: [UInt8] = [0, 4, 2, 6]
             let header = UInt32(width).stored + UInt32(height).stored + Data([isDeep ? 16 : 8, kinds[channels - 1], 0, 0, 0])
             let color = try isColor ? [Data.chunk("sRGB", Data([0]))] : []
             let scale = try pixelsPerMeter == 0 ? [] : [Data.chunk("pHYs", pixelsPerMeter.stored + pixelsPerMeter.stored + Data([1]))]
             let texts = try text.elements.map { key, value throws(RenderingError) in
-                try value.utf8.allSatisfy { byte in byte < 0x80 } ? Data.chunk("tEXt", Data("\(key)\0\(value)".utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
+                let name = try RenderingError.require(key.data(using: .isoLatin1), or: .unmet(.parameters))
+                let printable = name.allSatisfy { byte in (32...126).contains(byte) || byte >= 161 }
+                try RenderingError.require((1...79).contains(name.count) && printable && name.first != 32 && name.last != 32 && !key.contains("  ") && !value.utf8.contains(0), .parameters)
+                return try value.utf8.allSatisfy { byte in byte < 0x80 } ? Data.chunk("tEXt", name + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", name + Data(count: 5) + Data(value.utf8))
             }
             let parts = [Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), try .chunk("IHDR", header)] + color + scale + texts + [try .chunk("IDAT", Data([0x78, 0x9C]))]
             return Data(parts.joined())
@@ -70,11 +72,14 @@ public actor PNGWriter {
                 filtered.append(UInt8(truncatingIfNeeded: code(place) - Self.nearest(left, code(place - length), corner)))
             }
         }
+        let writing = try RenderingError.require(stream.take(), or: .unwritten(nil))
+        try writing.write(filtered)
         (0..<length).forEach { column in above[column] = UInt8(code(rows * length + column)) }
         (lines, check) = (lines + rows, unsafe adler32_z(check, filtered, filtered.count))
-        try stream?.write(filtered)
-        let ended = lines == picture.height ? stream.take() : nil
-        try ended?.finish(with: check)
+        switch lines {
+        case picture.height: try writing.finish(with: check)
+        default: stream = writing
+        }
     }
 
     private static func nearest(_ left: Int, _ above: Int, _ corner: Int) -> Int {
@@ -84,7 +89,7 @@ public actor PNGWriter {
     }
 }
 
-private struct PNGStream {
+private final class PNGStream {
     let url: URL
     let staging: StagingFolder
     let file: FileHandle
@@ -105,6 +110,8 @@ private struct PNGStream {
             return (file, packing)
         }
     }
+
+    deinit { try? file.close() }
 
     func write(_ rows: [UInt8]) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.unwritten) { try packing.write(rows) } }
 

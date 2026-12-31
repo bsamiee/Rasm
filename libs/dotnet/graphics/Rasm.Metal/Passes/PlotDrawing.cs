@@ -61,7 +61,8 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
         Option<PlotColumn> value = default, Option<PlotResponse> category = default, Vector2 handover = default, float thinning = 0f,
         int first = 0, Vector2 merged = default, float area = 1f) {
         PlotColumn numbers = value.IfNone(() => PlotColumn.Constant(1d));
-        return from table in PlotTable.Of(this, [rows], [category.IfNone(() => PlotResponse.Number(0f))])
+        return from admitted in Fault.Unless(first >= 0 && rows.Count > 0, ImagingReason.Range, (first, rows.Count))
+               from table in PlotTable.Of(this, [rows], [category.IfNone(() => PlotResponse.Number(0f))])
                let settings = new chart_binning {
                    rows = table.Row(0), category = table.Channel(0), value = numbers.Measured(), statistic = (chart_statistic)measure,
                    lattice = new chart_lattice {

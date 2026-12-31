@@ -11,11 +11,13 @@ const decodeInstance = Schema.decodeSync(Instance.fields.instance);
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const target = { url: new URL('file:///Applications/Canvas.app'), identifier: 'example.canvas' };
+
 const instance = (identity: string, fields: Partial<Pick<Instance, 'state' | 'url' | 'identifier'>> = {}) => Instance.make({ ...target, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, ...fields, instance: decodeInstance(identity), listeningPorts: Result.succeed([]) });
-const own = instance('10@100');
-const unread = instance('11@110', { state: { _tag: 'failed', failure: AutomationError.of({ _tag: 'absent' }, 'canvas') } });
+
 const copy = instance('20@200', { url: new URL('file:///Applications/Copy.app') });
 const exited = instance('40@400', { state: { _tag: 'exited', termination: { _tag: 'status', status: 0 } } });
+const own = instance('10@100');
+const unread = instance('11@110', { state: { _tag: 'failed', failure: AutomationError.of({ _tag: 'absent' }, 'canvas') } });
 const unrelated = instance('50@500', { url: copy.url, identifier: 'example.palette' });
 
 // --- [TESTS] ---------------------------------------------------------------------------

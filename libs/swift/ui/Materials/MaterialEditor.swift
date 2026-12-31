@@ -1,4 +1,6 @@
 internal import Effects
+internal import Encoding
+internal import Files
 public import Foundation
 public import Interface
 public import Materials
@@ -26,12 +28,21 @@ public struct MaterialEditor: View {
         var angle: Int? = 0
         var meters: Float?
 
+        var width: Double? {
+            get { meters.map(Double.init) }
+            set {
+                let next = newValue.map(Float.init)
+                meters = next.map { width in width > 0 && width.isFinite } == false ? meters : next
+            }
+        }
+
         var views: [material_view] { angle.map { index in [Self.angles[index].view] } ?? Self.angles.map(\.view) }
     }
 
     private struct Spacing {
-        let width: Float
-        let patterns: [shading_pattern_steps]
+        let subject: MaterialSubject
+        let width: Float?
+        let patterns: Result<[shading_pattern_steps], RenderingError>
     }
 
     @Environment(\.theme) private var theme
@@ -41,12 +52,12 @@ public struct MaterialEditor: View {
     @State private var session = MaterialEditing.Session()
     @State private var operation = MaterialExporter.Operation()
     @State private var framing = Framing()
-    @State private var spacing: Result<Spacing, RenderingError>?
+    @State private var spacing: Spacing?
     @State private var pane = Pane.controls
 
     @FocusState private var isTyping: Bool
 
-    @State private var isFinding = false
+    @State private var finding: MaterialEditing?
     @State private var isExporting = false
 
     private let search: MaterialSearch?
@@ -82,12 +93,16 @@ public struct MaterialEditor: View {
                 case .failure(let error): MaterialFailure(error: error)
                 }
             }
-        }.sheet(isPresented: $isFinding) {
-            MaterialFinder(library: history.current.library, search: search, studio: studio) { design in
-                let isOpen = editing.open(design)
-                framing.meters = isOpen ? nil : framing.meters
-                return isOpen
-            }
+        }.onChange(of: ObjectIdentifier(history.current), initial: true) {
+            editing.reconcile()
+            finding = finding?.isCurrent == true ? finding : nil
+        }.onChange(of: shown.success.map(session.subject)) { operation.detach() }.onChange(of: framing.meters) { operation.detach() }.onDisappear { editing.settle() }.sheet(item: $finding) {
+            request in
+            MaterialFinder(library: request.root.library, search: search, studio: studio) { design in
+                let accepted = finding?.id == request.id && request.open(design)
+                framing.meters = accepted ? nil : framing.meters
+                return accepted
+            }.id(search.map(ObjectIdentifier.init))
         }
     }
 
@@ -98,7 +113,7 @@ public struct MaterialEditor: View {
     }
 
     @ContentBuilder private func commands(_ editing: MaterialEditing, for shown: Result<MaterialDesign, RenderingError>) -> some View {
-        Button(LocalizedStringResource("Open a material", bundle: .module), systemImage: "magnifyingglass") { isFinding = true }
+        Button(LocalizedStringResource("Open a material", bundle: .module), systemImage: "magnifyingglass") { finding = editing }
         Button(LocalizedStringResource("Undo", bundle: .module), systemImage: "arrow.uturn.backward") { editing.step { history in history.undo() } }.disabled(!history.canUndo)
         Button(LocalizedStringResource("Redo", bundle: .module), systemImage: "arrow.uturn.forward") { editing.step { history in history.redo() } }.disabled(!history.canRedo)
         Button(LocalizedStringResource("Reload images", bundle: .module), systemImage: "arrow.clockwise", action: editing.reload)
@@ -125,7 +140,9 @@ public struct MaterialEditor: View {
     }
 
     private func stage(_ design: MaterialDesign) -> some View {
-        let (subject, widths) = (MaterialSubject.design(design, session.revision), closingWidths(of: design))
+        let subject = session.subject(design)
+        let known = spacing.flatMap { spacing in spacing.subject == subject ? spacing : nil }
+        let widths = closingWidths(of: design, with: known)
         return VStack {
             HStack {
                 Picker(LocalizedStringResource("Form", bundle: .module), selection: $framing.form) {
@@ -140,9 +157,9 @@ public struct MaterialEditor: View {
                 }.disabled(framing.form == nil)
             }
             HStack {
-                let meters = Binding(get: { framing.meters }, set: { meters in framing.meters = meters.map { meters in meters > 0 && meters.isFinite } == false ? framing.meters : meters })
-                let natural = (try? spacing?.get()).map { spacing in Text(spacing.width, format: .number) }
-                TextField(value: meters, format: .number, prompt: natural) { Text("Width (m)", bundle: .module) }
+                let title = LocalizedStringResource("Width (m)", bundle: .module)
+                let natural = known?.width.map { width in Text(width, format: .number) }
+                NumberField(title, value: $framing.width, prompt: natural)
                 Button(LocalizedStringResource("Natural width", bundle: .module), systemImage: "xmark.circle") { framing.meters = nil }.labelStyle(.iconOnly).disabled(framing.meters == nil)
                 Menu(LocalizedStringResource("Widths that close the pattern", bundle: .module), systemImage: "arrow.left.and.right") {
                     ForEach(widths, id: \.self) { width in
@@ -154,212 +171,342 @@ public struct MaterialEditor: View {
                     }
                 }.labelStyle(.iconOnly).fixedSize().disabled(widths.isEmpty)
             }
-            switch spacing {
-            case .failure(let error)?: MaterialFailure(error: error, isBrief: true)
-            case .success?, nil: EmptyView()
-            }
+            known?.patterns.failure.map { error in MaterialFailure(error: error, isBrief: true) }
             switch framing.form {
             case let form?: MaterialPreview(subject, as: form, spanning: framing.meters, seen: framing.views, by: studio)
             case nil: MaterialLayer(subject: subject, meters: framing.meters)
             }
-        }.padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity).task(id: subject) { await measure(design) }
+        }.environment(session).padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity).task(id: subject) { await measure(design, as: subject) }
     }
 
-    private func measure(_ design: MaterialDesign) async {
-        session.observe(design)
-        let found = await Result { () async throws(RenderingError) -> Spacing in
-            let program = try await design.program
-            return Spacing(width: program.width, patterns: try await program.spacings().map(\.steps))
+    private func measure(_ design: MaterialDesign, as subject: MaterialSubject) async {
+        switch design.library.device {
+        case nil: spacing = nil
+        case .some where !Task.isCancelled && session.observe(design) == subject:
+            let program = await Result { () async throws(RenderingError) in try await subject.program }
+            let patterns = await Result { () async throws(RenderingError) in try await program.get().spacings().map(\.steps) }
+            spacing = !Task.isCancelled && session.observe(design) == subject ? Spacing(subject: subject, width: program.success?.width, patterns: patterns) : spacing
+        case .some: ()
         }
-        spacing = Task.isCancelled ? spacing : design.library.device == nil ? nil : found
     }
 
-    private func closingWidths(of design: MaterialDesign) -> [Float] {
-        let known = (try? spacing?.get()).flatMap { spacing in spacing.patterns.isEmpty ? nil : spacing }
-        let sizes = known.map { spacing in design.library.widths(closing: spacing.patterns, near: material_tile(width: framing.meters ?? spacing.width, height: 0, stretch: 0)) }
+    private func closingWidths(of design: MaterialDesign, with spacing: Spacing?) -> [Float] {
+        let sizes = (framing.meters ?? spacing?.width).flatMap { width in
+            spacing?.patterns.success.flatMap { patterns in patterns.isEmpty ? nil : design.library.widths(closing: patterns, near: material_tile(width: width, height: 0, stretch: 0)) }
+        }
         return Set(sizes.map { sizes in [sizes.shorter, sizes.longer] } ?? []).filter { width in width > 0 && width.isFinite }.sorted()
     }
 }
 
-@MainActor struct MaterialEditing {
-    struct Group<Value: Equatable> {
-        let key: String
-        let origin: AnyHashable?
-        let opening: History<Value>
-        private(set) var accepted: History<Value>
-
-        init(_ key: String, from origin: AnyHashable? = nil, in history: History<Value>) { (self.key, self.origin, opening, accepted) = (key, origin, history, history) }
-
-        func taking(_ next: Value) -> History<Value> {
-            var history = opening
-            history.commit(next)
-            history.amend(next)
-            return history
-        }
-
-        func accepting(_ history: History<Value>) -> Self {
-            var group = self
-            group.accepted = history
-            return group
-        }
+@MainActor struct MaterialEditing: Identifiable {
+    fileprivate struct Change: Equatable {
+        let id = UUID()
+        let place: String
+        let origin: Double?
     }
 
     struct Document {
-        fileprivate(set) var variant: String? { didSet { (held, responses) = variant == oldValue ? (held, responses) : (nil, [:]) } }
+        fileprivate var root: MaterialDesign?
+        fileprivate(set) var variant: String?
+        fileprivate(set) var identity = UUID()
         fileprivate(set) var refusals: [String: any Error] = [:]
         fileprivate(set) var source = UUID()
 
         fileprivate var draft: (text: String, root: MaterialDesign)?
-        fileprivate var held: (root: MaterialDesign, shown: MaterialDesign)?
-        fileprivate var responses: [String: (draft: MaterialResponse.Draft, accepted: MaterialResponse.Draft?)] = [:]
+        fileprivate var responses: [String: (stored: FieldResponse, accepted: MaterialResponse.Draft, correction: MaterialResponse.Draft?)] = [:]
     }
 
-    @Observable final class Session {
+    @MainActor @Observable final class Session {
         fileprivate(set) var document = Document()
-        fileprivate(set) var revision: MaterialDesign.Revision?
+        fileprivate var observation: MaterialSubject?
 
-        @ObservationIgnored fileprivate var group: Group<MaterialDesign>?
+        @ObservationIgnored fileprivate var group: History<MaterialDesign>.Group<Change>?
+        @ObservationIgnored fileprivate var reservation: UUID?
+        @ObservationIgnored fileprivate var held: (root: MaterialDesign, variant: String?, result: Result<MaterialDesign, RenderingError>)?
 
-        @discardableResult func observe(_ design: MaterialDesign) -> MaterialSubject {
-            revision = design.compilationRevision
-            return .design(design, revision)
+        func subject(_ design: MaterialDesign) -> MaterialSubject {
+            switch observation {
+            case .design(let held, let revision)? where held === design: .design(held, revision)
+            default: .design(design, nil)
+            }
+        }
+
+        @discardableResult func observe(_ design: MaterialDesign) -> MaterialSubject? {
+            let next = held?.result.success === design ? MaterialSubject.design(design, design.compilationRevision) : nil
+            observation = next ?? observation
+            return next
         }
     }
 
     static let source = "source"
     static let variant = "variant"
 
+    nonisolated let id = UUID()
     let session: Session
+    let root: MaterialDesign
+    private let identity: UUID
 
     @Binding var history: History<MaterialDesign>
 
+    init(session: Session, history: Binding<History<MaterialDesign>>) {
+        (self.session, _history, root) = (session, history, history.wrappedValue.current)
+        identity = session.document.identity
+    }
+
     var document: Document { session.document }
+    private var currentSession: Session? { root === history.current && identity == document.identity ? session : nil }
+    var isCurrent: Bool { currentSession != nil }
 
     var shown: Result<MaterialDesign, RenderingError> {
-        switch document.held {
-        case let held? where held.root === history.current: .success(held.shown)
-        case .some, nil: Result { () throws(RenderingError) in try projection(of: history.current) }
+        let root = history.current
+        switch session.held {
+        case let held? where held.root === root && held.variant == document.variant: return held.result
+        default:
+            let result = Result { () throws(RenderingError) in try projection(of: root, variant: document.variant) }
+            session.held = (root, document.variant, result)
+            return result
+        }
+    }
+
+    func reconcile() {
+        let current = history.current
+        switch document.root {
+        case nil: session.document.root = current
+        case let root? where root !== current:
+            settle()
+            (session.document, session.observation) = (Document(root: current, variant: document.variant), nil)
+        default: ()
         }
     }
 
     // --- [REFUSALS]
 
     func refusal(at place: String) -> (any Error)? { document.refusals[place] ?? document.refusals.values.first { error in (error as? RenderingError)?.refusal?.place == place } }
-    func refuse(_ error: any Error, at place: String) { session.document.refusals[place] = error }
-    func discard(at place: String) { (session.document.responses[place], session.document.refusals[place]) = (nil, nil) }
+    func refuse(_ error: any Error, at place: String) { currentSession?.document.refusals[place] = error }
+    func discard(at place: String) {
+        currentSession?.document.responses[place]?.correction = nil
+        currentSession?.document.refusals[place] = nil
+    }
 
     // --- [EDITS]
 
     @discardableResult func commit(
-        _ edits: [MaterialDesign.Edit], at place: String, from old: AnyHashable? = nil, to new: AnyHashable? = nil, isContinuing: Bool = false, isShared: Bool = false
-    ) -> MaterialDesign? {
-        take(place, from: old, to: new, isContinuing: isContinuing) { root throws(RenderingError) in
+        _ edits: [MaterialDesign.Edit], at place: String, in group: UUID? = nil, returning value: Double? = nil, isShared: Bool = false, transaction: Transaction? = nil, renewing: Bool = false
+    ) -> Result<MaterialDesign, RenderingError>? {
+        let restores = value != nil && value == session.group?.key.origin && group != nil
+        return take(place, in: group, restoring: restores, transaction: transaction, renewing: renewing) { root throws(RenderingError) in
             let next = try root.applying(isShared ? edits : edits.map { edit in document.variant.map(edit.within(variant:)) ?? edit })
-            return (next, try projection(of: next))
+            return (next, try projection(of: next, variant: document.variant))
         }
     }
 
-    func binding<Value: Hashable>(_ value: Value, at place: String, _ edit: @escaping (Value) -> MaterialDesign.Edit) -> Binding<Value> {
-        Binding(get: { value }, set: { next in commit([edit(next)], at: place, from: value, to: next) })
+    func binding<Value: Equatable>(_ value: Value, at place: String, reading read: ((MaterialDesign) -> Value?)? = nil, _ edit: @escaping (Value) -> MaterialDesign.Edit?) -> Binding<Value> {
+        Binding(
+            get: { read.flatMap { read in shown.success.flatMap(read) } ?? value },
+            set: { next, transaction in
+                let change = isCurrent && next != value ? edit(next) : nil
+                switch change {
+                case let change?: commit([change], at: place, transaction: transaction)
+                case nil: ()
+                }
+            })
     }
 
-    func settle(_ isEditing: Bool = false) { session.group = isEditing ? session.group : nil }
+    func begin(_ place: String, from origin: Double? = nil) -> UUID {
+        let key = Change(place: place, origin: origin)
+        (session.reservation, session.group) = (nil, .init(key, in: history))
+        return key.id
+    }
 
-    @discardableResult private func take(
-        _ key: String, from old: AnyHashable? = nil, to new: AnyHashable? = nil, isContinuing: Bool = false,
+    func finish(_ group: UUID?) { (group == session.group?.key.id && group != nil ? settle : nil)?() }
+
+    func settle() { (session.group, session.reservation) = (nil, nil) }
+
+    private func publish(_ next: History<MaterialDesign>, over before: History<MaterialDesign>, at place: String, transaction: Transaction? = nil) throws(RenderingError) -> Bool {
+        let pending = UUID()
+        session.reservation = pending
+        _history.transaction(transaction ?? _history.transaction).wrappedValue = next
+        let installed = history
+        switch installed.current {
+        case _ where session.reservation != pending || identity != document.identity: return false
+        case let root where root === next.current && installed == next: return true
+        case let root where root === before.current && installed == before: throw .refused(.init(.unfit, at: place, stating: String(localized: "The document declined the change", bundle: .module)))
+        default:
+            reconcile()
+            return false
+        }
+    }
+
+    private func take(
+        _ key: String, in token: UUID? = nil, restoring: Bool = false, transaction: Transaction? = nil, renewing: Bool = false,
         _ make: (MaterialDesign) throws(RenderingError) -> (root: MaterialDesign, shown: MaterialDesign)
-    ) -> MaterialDesign? {
-        let (before, draft) = (history, document.draft)
-        session.group = session.group.flatMap { group in isContinuing && group.key == key && group.accepted == before ? group : nil }
-        let group = session.group ?? Group(key, from: old, in: before)
+    ) -> Result<MaterialDesign, RenderingError>? {
+        let before = history
+        let active = session.group.flatMap { group in group.key.id == token && group.key.place == key && group.accepted.current === before.current && group.accepted == before ? group : nil }
+        switch token {
+        case nil where !isCurrent: return nil
+        case .some where active == nil || identity != document.identity: return nil
+        case nil: settle()
+        case .some: ()
+        }
         do throws(RenderingError) {
-            let made = try new != nil && new == group.origin ? nil : make(before.current)
-            let next = made.map { made in group.taking(made.root) } ?? group.opening
-            switch made {
-            case nil where next == before: ()
-            case _: (session.document.held, history) = (made, next)
+            let restored = restoring ? active?.opening : nil
+            let made: (root: MaterialDesign, shown: MaterialDesign) =
+                switch restored {
+                case let opening?: (opening.current, try projection(of: opening.current, variant: document.variant))
+                case nil: try make(before.current)
+                }
+            let equal = made.root == before.current
+            let next = restored ?? active?.taking(made.root) ?? History<MaterialDesign>.Group(key, in: before).taking(made.root)
+            let writes = renewing || !equal || restored != nil && next != before
+            let installed = writes ? (try publish(next, over: before, at: key, transaction: transaction) ? next : nil) : before
+            return installed.map { installed in
+                let isTyping = key == Self.source && token != nil
+                let replaces = writes && !equal && !isTyping
+                session.group = active?.accepting(installed)
+                session.document.root = installed.current
+                session.document.refusals[key] = nil
+                switch (replaces, renewing) {
+                case (true, _): (session.document.source, session.document.draft, session.document.refusals[Self.source]) = (UUID(), nil, nil)
+                case (false, true): session.document.draft?.root = installed.current
+                default: ()
+                }
+                session.held = isTyping || !writes ? nil : (installed.current, document.variant, .success(made.shown))
+                return .success(writes ? made.shown : shown.success ?? before.current)
             }
-            try RenderingError.require(history == next || history != before, .unfit, at: key, stating: String(localized: "The document declined the change", bundle: .module))
-            (session.group, session.document.refusals[key]) = (isContinuing && history == next ? group.accepting(next) : nil, nil)
-            session.document.draft?.root = draft?.root === before.current && history.current == before.current ? history.current : draft?.root ?? history.current
-            return made?.shown ?? history.current
         } catch {
             session.document.refusals[key] = error
-            return nil
+            return .failure(error)
         }
     }
 
     // --- [RESPONSES]
 
     func draft(of response: FieldResponse, at place: String, over lanes: Range<Int>) -> Binding<MaterialResponse.Draft> {
-        let (root, stated) = (history.current, MaterialResponse.Draft(response, over: lanes))
-        return Binding(
-            get: { document.responses[place].flatMap { held in held.accepted == nil || held.accepted == stated ? held.draft : nil } ?? stated },
-            set: { draft in respond(draft, replacing: stated, in: root, at: place, over: lanes) })
-    }
-
-    private func respond(_ draft: MaterialResponse.Draft, replacing stated: MaterialResponse.Draft, in root: MaterialDesign, at place: String, over lanes: Range<Int>) {
-        switch MaterialResponse.Draft(draft.response, over: lanes) {
-        case _ where history.current !== root: ()
-        case let next where next == MaterialResponse.Draft(stated.response, over: lanes): discard(at: place)
-        case _ where !draft.isFinite:
-            session.document.responses[place] = (draft, nil)
-            refuse(RenderingError.unmet(.parameters), at: place)
-        case let next: session.document.responses[place] = (draft, commit([.respond(place, draft.response)], at: place) == nil ? nil : next)
+        let stated = MaterialResponse.Draft(response, over: lanes)
+        let stored = stated.response
+        func current() -> (accepted: MaterialResponse.Draft, correction: MaterialResponse.Draft?) {
+            switch document.responses[place] {
+            case let held? where held.stored == stored: (held.accepted, held.correction)
+            default: (stated, nil)
+            }
         }
+        return Binding(
+            get: {
+                let held = current()
+                return held.correction ?? held.accepted
+            },
+            set: { draft, transaction in
+                let accepted = current().accepted
+                let response = draft.response
+                switch draft {
+                case _ where !isCurrent: ()
+                case _ where !draft.isFinite:
+                    session.document.responses[place] = (stored, accepted, draft)
+                    refuse(RenderingError.unmet(.parameters), at: place)
+                case _ where response == stored: discard(at: place)
+                default:
+                    switch commit([.respond(place, response)], at: place, transaction: transaction) {
+                    case .success?: session.document.responses[place] = (response, draft.stored(), nil)
+                    case .failure?: session.document.responses[place] = (stored, accepted, draft)
+                    case nil: ()
+                    }
+                }
+            })
     }
 
     // --- [PICTURES]
 
-    func link(_ url: URL?, at place: String) { session.revision = url.flatMap { url in commit([.picture(place, linking: url)], at: place) }?.reloadImages() ?? session.revision }
-    func reload() { session.revision = (try? shown.get())?.reloadImages() ?? session.revision }
+    func link(_ url: URL, at place: String) {
+        [url].withSecurityScope {
+            let linked = commit([.picture(place, linking: url)], at: place, renewing: true)
+            reload(linked?.success)
+        }
+    }
+
+    func reload() { reload(isCurrent ? shown.success : nil) }
+    private func reload(_ design: MaterialDesign?) { session.observation = design.map { design in .design(design, design.reloadImages()) } ?? session.observation }
 
     // --- [VARIANTS]
 
-    func select(_ name: String?) {
+    func select(_ name: String?) { (isCurrent ? selectVariant : nil)?(name) }
+
+    private func selectVariant(_ name: String?) {
         settle()
         do throws(RenderingError) {
             let root = history.current
-            let found = try name.map { name throws(RenderingError) in try root.showing(variant: name) } ?? root
-            (session.document.variant, session.document.refusals[Self.variant]) = (name, nil)
-            session.document.held = (root, found)
+            let found = try projection(of: root, variant: name)
+            switch name {
+            case document.variant: ()
+            default:
+                session.document.identity = UUID()
+                session.document.responses.removeAll()
+                session.document.refusals = document.refusals.filter { place, _ in place == Self.source }
+                session.document.variant = name
+            }
+            session.document.refusals[Self.variant] = nil
+            session.held = (root, name, .success(found))
         } catch { session.document.refusals[Self.variant] = error }
     }
 
+    func canCreate(_ name: String) -> Bool { !name.isEmpty && !name.contains { character in ".[]".contains(character) } && !history.current.variants.contains { held in held.name == name } }
+
     func create(_ name: String) {
-        let isMade = commit([.write("variants.\(name)", ["edits": [String: String]()])], at: Self.variant, isShared: true) != nil
-        session.document.variant = isMade ? name : document.variant
+        let change: MaterialDesign.Edit? = canCreate(name) ? .write("variants.\(name)", ["edits": [String: String]()]) : nil
+        switch change {
+        case let change?:
+            let created = commit([change], at: Self.variant, isShared: true)
+            (created?.success != nil ? selectVariant : nil)?(name)
+        case nil: refuse(RenderingError.unmet(.parameters), at: Self.variant)
+        }
     }
 
     func approve(_ name: String, at date: Date?) { commit([.approve(variant: name, at: date)], at: Self.variant, isShared: true) }
 
-    private func projection(of root: MaterialDesign) throws(RenderingError) -> MaterialDesign { try document.variant.map { name throws(RenderingError) in try root.showing(variant: name) } ?? root }
+    private func projection(of root: MaterialDesign, variant: String?) throws(RenderingError) -> MaterialDesign {
+        try variant.map { name throws(RenderingError) in try root.showing(variant: name) } ?? root
+    }
 
     // --- [DOCUMENT]
 
     var text: Binding<String> {
-        Binding(
+        let source = document.source
+        return Binding(
             get: { document.draft.flatMap { draft in draft.root === history.current ? draft.text : nil } ?? history.current.text },
-            set: { next in
-                let opening = Data(history.current.text.utf8)
-                take(Self.source, from: opening, to: Data(next.utf8), isContinuing: true) { root throws(RenderingError) in
-                    let made = try root.restated(as: next)
-                    return (made, made)
+            set: { next, transaction in
+                let accepted = history.current
+                let prior = document.draft.flatMap { draft in draft.root === accepted ? draft.text : nil }
+                switch next {
+                case _
+                where identity != document.identity || source != document.source || root !== accepted && document.draft?.root !== accepted || next.utf8.elementsEqual((prior ?? accepted.text).utf8): ()
+                case _ where next.utf8.elementsEqual(accepted.text.utf8): (session.document.draft, session.document.refusals[Self.source]) = ((next, accepted), nil)
+                default:
+                    let active =
+                        session.group.flatMap { group in group.key.place == Self.source && group.accepted.current === accepted && group.accepted == history ? group.key.id : nil } ?? begin(Self.source)
+                    let restores = session.group?.opening.current.text.utf8.elementsEqual(next.utf8) == true
+                    let result = take(Self.source, in: active, restoring: restores, transaction: transaction) { root throws(RenderingError) in
+                        let made = try root.restated(as: next)
+                        return (made, made)
+                    }
+                    session.document.draft = result == nil ? document.draft : (next, history.current)
                 }
-                (session.document.held, session.document.draft) = (nil, (next, history.current))
             })
     }
 
     func step(_ move: (inout History<MaterialDesign>) -> Bool) {
-        var next = history
-        history = move(&next) ? next : history
-        (session.document, session.group) = (Document(variant: document.variant), nil)
+        let before = history
+        var next = before
+        (isCurrent ? settle : nil)?()
+        do throws(RenderingError) {
+            let accepted = isCurrent && move(&next) ? try publish(next, over: before, at: Self.source) : false
+            (accepted ? reconcile : nil)?()
+        } catch { refuse(error, at: Self.source) }
     }
 
     func open(_ design: MaterialDesign) -> Bool {
-        let isOpen = take(Self.source) { _ in (design, design) } != nil
-        session.document = isOpen ? Document() : document
-        return isOpen
+        let opened = take(Self.source, renewing: true) { _ in (design, design) }?.success != nil
+        session.document = opened ? Document(root: design) : document
+        return opened
     }
 }
 
@@ -371,18 +518,33 @@ struct MaterialFailure: View {
     var isBrief = false
 
     var body: some View {
-        let description = Text(verbatim: (error as? RenderingError)?.refusal?.description ?? error.localizedDescription)
-        isBrief
-            ? Label {
+        let description = Text(verbatim: (error as? RenderingError)?.refusal.map(details) ?? error.localizedDescription)
+        if isBrief {
+            Label {
                 description.textSelection(.enabled)
             } icon: {
-                Image(systemName: "exclamationmark.triangle")
-            }.padding(theme.spacing.sm).background(.regularMaterial, in: .rect(cornerRadius: theme.radii.control)) : nil
-        isBrief ? nil : ContentUnavailableView(title, systemImage: "exclamationmark.triangle", description: description)
+                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            }.padding(theme.spacing.sm).background(.regularMaterial, in: .rect(cornerRadius: theme.radii.control))
+        } else {
+            ContentUnavailableView(title, systemImage: "exclamationmark.triangle", description: description)
+        }
+    }
+
+    private func details(_ refusal: RenderingError.Refusal) -> String {
+        let row = refusal.row.flatMap { row in row >= 0 && row < Int.max ? String(localized: "Row \(row + 1)", bundle: .module) : nil }
+        let value = refusal.approvedAt?.formatted() ?? refusal.value?.formatted()
+        let range: String? =
+            switch refusal.reason {
+            case .outside(let bounds): "\(bounds.lowerBound.formatted())…\(bounds.upperBound.formatted())"
+            default: nil
+            }
+        let context = [refusal.place, row, value, range].compactMap(\.self)
+        return context.isEmpty ? refusal.description : refusal.description + "\n" + context.formatted()
     }
 }
 
 private struct MaterialVariants: View {
+    @Environment(\.theme.panels.sidebarWidth) private var fieldWidth
     @State private var name = ""
 
     let editing: MaterialEditing
@@ -400,11 +562,11 @@ private struct MaterialVariants: View {
                 held.approvedAt.map { date in Text(date, format: .dateTime) }
             }
         }
-        TextField(text: $name) { Text("New variant", bundle: .module) }.frame(maxWidth: 160)
+        TextField(text: $name) { Text("New variant", bundle: .module) }.frame(maxWidth: fieldWidth)
         Button(LocalizedStringResource("Add", bundle: .module), systemImage: "plus") {
             editing.create(name)
             name = editing.document.refusals[MaterialEditing.variant] == nil ? "" : name
-        }.labelStyle(.iconOnly).disabled(name.isEmpty || name.contains { character in ".[]".contains(character) } || names.contains(name))
+        }.labelStyle(.iconOnly).disabled(!editing.canCreate(name))
         editing.document.refusals[MaterialEditing.variant].map { error in MaterialFailure(error: error, isBrief: true) }
     }
 }
@@ -415,8 +577,6 @@ private struct MaterialFinder: View {
 
     @State private var opened: Result<MaterialSearch, RenderingError>?
     @State private var chosen: MaterialSearch.Match?
-    @State private var attempt = 0
-    @State private var isOpened = false
 
     let library: MaterialLibrary
     let search: MaterialSearch?
@@ -425,25 +585,24 @@ private struct MaterialFinder: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: theme.spacing.sm) {
-            switch opened {
+            switch search.map({ search in Result<MaterialSearch, RenderingError>.success(search) }) ?? opened {
             case .success(let search)?:
                 MaterialPicker(LocalizedStringResource("Open a material", bundle: .module), selection: $chosen, in: search, by: studio) { design in
-                    isOpened = open(design)
-                    return isOpened
+                    let accepted = open(design)
+                    (accepted ? dismiss.callAsFunction : nil)?()
+                    return accepted
                 }
             case .failure(let error)?:
                 MaterialFailure(error: error)
-                Button(LocalizedStringResource("Retry", bundle: .module)) { attempt += 1 }
-            case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                Button(LocalizedStringResource("Retry", bundle: .module)) { opened = nil }
+            case nil:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).task {
+                    let found = await Self.search(of: library)
+                    opened = Task.isCancelled ? opened : found
+                }
             }
             Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-        }.padding(theme.spacing.md).frame(minWidth: 720, minHeight: 480).onChange(of: isOpened) { dismiss() }.task(id: attempt) {
-            opened =
-                switch search {
-                case let search?: .success(search)
-                case nil: await Self.search(of: library)
-                }
-        }
+        }.padding(theme.spacing.md).frame(minWidth: theme.panels.commandPaletteSize.width, minHeight: theme.panels.commandPaletteSize.height)
     }
 
     @concurrent private static func search(of library: MaterialLibrary) async -> Result<MaterialSearch, RenderingError> { Result { () throws(RenderingError) in try MaterialSearch(of: library) } }
@@ -456,40 +615,59 @@ private struct MaterialLayer: View {
         let side: Float
     }
 
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.radii.control) private var radius
 
-    @State private var tile: Result<MaterialTile, RenderingError>?
+    @Environment(MaterialEditing.Session.self) private var session
+    @State private var tile: (request: Request, result: Result<MaterialTile, RenderingError>)?
+    @State private var side: Float = 0
 
     let subject: MaterialSubject
     let meters: Float?
 
     var body: some View {
-        GeometryReader { geometry in
+        let request = Request(subject: subject, meters: meters, side: side)
+        ZStack {
+            switch tile.flatMap({ tile in tile.request == request ? tile.result : nil }) {
+            case _ where subject.library.device == nil: MaterialFailure(error: RenderingError.unavailable(.commandQueue))
+            case .success(let tile)?:
+                RoundedRectangle(cornerRadius: radius).surfaceEffect { LayerBody(surface: LayerSurface(material: LayerMaterial(surface: tile.surface, tile: tile.bytes))) }
+                    .accessibilityLabel(Text("Rendered material", bundle: .module)).accessibilityIgnoresInvertColors()
+            case .failure(let error)?: MaterialFailure(error: error)
+            case nil where side > 0: ProgressView { Text("Rendering material", bundle: .module) }
+            case nil: EmptyView()
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(1, contentMode: .fit).onGeometryChange(for: Float.self) { geometry in
             let side = Float(min(geometry.size.width, geometry.size.height))
-            ZStack {
-                switch tile {
-                case .success(let tile)?:
-                    RoundedRectangle(cornerRadius: theme.radii.control).surfaceEffect { LayerBody(surface: LayerSurface(material: LayerMaterial(surface: tile.surface, tile: tile.bytes))) }
-                        .accessibilityIgnoresInvertColors()
-                case .failure(let error)?: MaterialFailure(error: error)
-                case nil: ProgressView { Text("Rendering material", bundle: .module) }
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: Request(subject: subject, meters: meters, side: side)) { await form(filling: side) }
-        }.aspectRatio(1, contentMode: .fit)
+            return side.isFinite && side > 0 ? side : 0
+        } action: { next in
+            side = next
+        }.task(id: request) { await form(request) }
     }
 
-    private func form(filling side: Float) async {
-        let formed = await Result { () async throws(RenderingError) -> MaterialTile in
-            let program = try await subject.program
-            let width = meters ?? program.width
-            return try await program.tile(spanning: width, pointsPerMeter: side / width)
+    private func form(_ request: Request) async {
+        switch request.side {
+        case let side where side > 0 && subject.library.device != nil:
+            let formed = await Result { () async throws(RenderingError) -> MaterialTile in
+                let program = try await subject.program
+                let width = meters ?? program.width
+                let density = side / width
+                try RenderingError.require(width > 0 && width.isFinite && density > 0 && density.isFinite, .parameters)
+                let tile = try await program.tile(spanning: width, pointsPerMeter: density)
+                try RenderingError.require(subject.isCurrent, .cancelled)
+                return tile
+            }
+            switch subject {
+            case .design(let design, _) where !Task.isCancelled: tile = session.observe(design) == subject ? (request, formed) : nil
+            case .program where !Task.isCancelled: tile = (request, formed)
+            default: ()
+            }
+        default: tile = nil
         }
-        tile = Task.isCancelled || side <= 0 ? tile : formed
     }
 }
 
 private struct MaterialReceipt: View {
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.typography) private var typography
 
     let receipt: MaterialExporter.Operation.Receipt
 
@@ -502,8 +680,8 @@ private struct MaterialReceipt: View {
             }
         HStack(alignment: .top) {
             VStack(alignment: .leading) {
-                Text(verbatim: [receipt.variant, receipt.destination.lastPathComponent].compactMap(\.self).joined(separator: " · ")).font(theme.typography.callout)
-                ForEach(files, id: \.self) { file in Text(verbatim: file.lastPathComponent).font(theme.typography.caption2).textSelection(.enabled) }
+                Text(verbatim: [receipt.variant, receipt.destination?.lastPathComponent].compactMap(\.self).formatted()).font(typography.callout)
+                ForEach(files, id: \.self) { file in Text(verbatim: file.lastPathComponent).font(typography.caption2).textSelection(.enabled) }
             }
             cause.map { error in MaterialFailure(error: error, isBrief: true) }
         }

@@ -38,11 +38,10 @@ public import ShadingLayout
 
         @unsafe fileprivate func whole(in arena: RecordArena) -> imaging_whole_sheet {
             unsafe imaging_whole_sheet(
-                paper: paper, folds: .init(first: arena.list(folds), count: UInt32(clamping: folds.count), offset: 0),
-                curls: .init(first: arena.list(curls), count: UInt32(clamping: curls.count), offset: 0), rips: .init(first: arena.list(rips), count: UInt32(clamping: rips.count), offset: 0),
-                points: .init(first: arena.list(points), count: UInt32(clamping: points.count), offset: 0),
-                fasteners: .init(first: arena.list(fasteners), count: UInt32(clamping: fasteners.count), offset: 0),
-                waves: .init(first: arena.list(waves), count: UInt32(clamping: waves.count), offset: 0), marks: .init(first: arena.list(marks), count: UInt32(clamping: marks.count), offset: 0))
+                paper: paper, folds: .init(first: arena.list(folds), count: UInt32(folds.count), offset: 0), curls: .init(first: arena.list(curls), count: UInt32(curls.count), offset: 0),
+                rips: .init(first: arena.list(rips), count: UInt32(rips.count), offset: 0), points: .init(first: arena.list(points), count: UInt32(points.count), offset: 0),
+                fasteners: .init(first: arena.list(fasteners), count: UInt32(fasteners.count), offset: 0), waves: .init(first: arena.list(waves), count: UInt32(waves.count), offset: 0),
+                marks: .init(first: arena.list(marks), count: UInt32(marks.count), offset: 0))
         }
     }
 
@@ -68,8 +67,8 @@ public import ShadingLayout
             }
             let alternatives = print.alternatives.map(ruled)
             rows = RecordRows(plates) + RecordRows(alternatives)
-            process.count = UInt32(clamping: count)
-            process.alternatives = UInt32(clamping: alternatives.count)
+            process.count = UInt32(count)
+            process.alternatives = UInt32(alternatives.count)
             films = try device.texture(width: side * side, height: side * ((count + 3) / 4), format: .rgba32Float)
             inks = try device.texture(width: Int(imaging_ink_table.width.rawValue), height: count, format: .rgba32Float)
             thresholds = try device.texture(width: Int(imaging_screen_tile.width.rawValue), height: Int(imaging_screen_tile.side.rawValue) * (count + alternatives.count), format: .r32Float)
@@ -116,6 +115,12 @@ public import ShadingLayout
         of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
         on stream: Pass.Plan.Stream? = nil, time: Double = 0, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
+        let counts = [
+            plates.count, alternatives.count, impression, exposedRows, sheet.folds.count, sheet.curls.count, sheet.rips.count, sheet.points.count, sheet.fasteners.count, sheet.waves.count,
+            sheet.marks.count
+        ]
+        try RenderingError.require(counts.allSatisfy { count in UInt32(exactly: count) != nil }, .parameters)
+        try RenderingError.require(none: refusals)
         let reading = picture.map { picture in held.merging([.picture: picture]) { stated, _ in stated } } ?? held
         let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends, .strokes].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let sheets = imaging_print_role.bare_sheet.rawValue..<imaging_print_role.rows.rawValue
@@ -140,10 +145,10 @@ public import ShadingLayout
         return unsafe Pass.Plan(imaging_print_plan, size: window ?? extent, sampling: reading.merging(pictures) { _, picture in picture }, writing: planes, stream: stream) { [self] arena in
             let records = unsafe lowered.map { record in unsafe arena.copy(record.bytes).bindMemory(to: imaging_print_plate.self, capacity: plates.count) } ?? arena.list(plates.map(\.record))
             return unsafe imaging_print_proof(
-                process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0),
-                screens: .init(first: arena.list(alternatives), count: UInt32(clamping: alternatives.count), offset: 0), impression: UInt32(clamping: impression), columns: UInt32(clamping: columns),
-                rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(), setter: arena.list(setter), lamp: lamp, light: light,
-                sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion, fields: lowered.flatMap { record in unsafe arena.chain(record.chain) }, time: Float(time))
+                process: process, plates: .init(first: records, count: UInt32(plates.count), offset: 0), screens: .init(first: arena.list(alternatives), count: UInt32(alternatives.count), offset: 0),
+                impression: UInt32(impression), columns: UInt32(columns), rows: UInt32(rows), exposed_rows: UInt32(exposedRows), head: head ?? imaging_print_head(), setter: arena.list(setter),
+                lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion, fields: lowered.flatMap { record in unsafe arena.chain(record.chain) },
+                time: Float(time))
         }
     }
 
@@ -200,11 +205,13 @@ extension imaging_scan {
     public func plan(
         of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [imaging_scan_key] = [], printing copier: imaging_photocopier? = nil, copies: Int = 1,
         giving role: imaging_scan_role = .picture, into picture: any MTLTexture
-    ) -> Pass.Plan {
-        unsafe Pass.Plan(imaging_scan_plan, sampling: [imaging_scan_role.reflectance: sheet, .relief: relief], writing: [role: picture]) { arena in
+    ) throws(RenderingError) -> Pass.Plan {
+        let count = try RenderingError.require(UInt32(exactly: copies), or: .unmet(.parameters))
+        try RenderingError.require(keys.count <= Int(UInt32.max), .capacity(keys.count, limit: Int(UInt32.max)))
+        return unsafe Pass.Plan(imaging_scan_plan, sampling: [imaging_scan_role.reflectance: sheet, .relief: relief], writing: [role: picture]) { arena in
             unsafe imaging_scanned_picture(
-                scan: self, copies: copier == nil ? 0 : UInt32(clamping: copies), keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list(copier),
-                columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
+                scan: self, copies: copier == nil ? 0 : count, keys: .init(first: arena.list(keys), count: UInt32(keys.count), offset: 0), copier: arena.list(copier), columns: UInt32(sheet.width),
+                rows: UInt32(sheet.height))
         }
     }
 }
@@ -212,7 +219,7 @@ extension imaging_scan {
 extension imaging_page_photograph {
     public func plan(of page: any MTLTexture, planes: [imaging_scan_role: any MTLTexture] = [:], into picture: any MTLTexture) -> Pass.Plan {
         var photographed = self
-        (photographed.columns, photographed.rows) = (UInt32(clamping: page.width), UInt32(clamping: page.height))
+        (photographed.columns, photographed.rows) = (UInt32(page.width), UInt32(page.height))
         let reading = planes.merging([.reflectance: page]) { _, page in page }
         return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, sampling: reading, writing: [.picture: picture])
     }

@@ -19,7 +19,7 @@ internal import Testing
         }
         """
 
-    private static let library = Task { try await GPU.current.device.makeLibrary(source: source, options: nil) }
+    private static let library = Task.immediate { try await GPU.current.device.makeLibrary(source: source, options: nil) }
 
     @Test func texelsKeepTheirPlaceAtAnOddWidth() throws {
         let device = try GPU.current.device

@@ -119,6 +119,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeJson = Schema.encodeEffect(Schema.toCodecJson(PropertyList));
+
 const refuse = (input: unknown, options: SchemaAST.ParseOptions) => Effect.mapError(({ message }: PlatformError.PlatformError) => new SchemaIssue.InvalidValue({ message }, input, options));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -386,7 +386,7 @@ extension HIDPP.Device {
         #expect(cause == settingRefusal)
         #expect(try write.submission.get().operation == .restore)
         #expect(write.storage == .temporary)
-        #expect(write.fields.compactMap { field in field as? HIDPP.Field } == [.control(0xC3, .diverted)])
+        #expect(write.fields as? [HIDPP.Field] == [.control(0xC3, .diverted)])
         #expect(conversation.budgets.suffix(2) == [.milliseconds(30), .milliseconds(21)])
     }
 

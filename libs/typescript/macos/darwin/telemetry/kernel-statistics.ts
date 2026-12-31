@@ -7,9 +7,12 @@ import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { ifmibdata, vm_statistics64 } = sdk.structs;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeInterfaces = Ffi.decodeStructs({ size: ifmibdata.size, fields: { ...ifmibdata.fields, ...ifmibdata.units.bytes } });
 const decodeMemory = Ffi.decodeStruct({ ...vm_statistics64.fields, ...vm_statistics64.units.vm_kernel_page_size });
 
@@ -62,7 +65,6 @@ const make = Effect.gen(function* () {
 });
 
 const layerNoDeps = Layer.effect(SystemStatistics, make);
-
 const KernelStatistics = { layerNoDeps, layer: layerNoDeps.pipe(Layer.provide([Processes.layer, Ffi.layer])) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

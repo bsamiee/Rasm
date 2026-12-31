@@ -57,15 +57,18 @@ private struct DrawnToggle: View {
     var body: some View {
         let selection = configuration.selection
         let isOn = selection != .unselected
+        let metrics = theme.symbolToggle
+        let surface = isOn ? metrics.selectedSurface : metrics.idleSurface
         let tier: CornerRadii.Tier = presentation == .pill ? .pill : presentation == .card ? .card : .control
         ToggleButton(configuration: configuration, tier: tier) {
             switch presentation {
             case .card:
                 HStack(spacing: theme.spacing.sm) {
-                    Image(systemName: selection == .mixed ? "minus.square.fill" : isOn ? "checkmark.square.fill" : "square").foregroundStyle(isOn ? theme.colors.accent : theme.colors.secondary)
-                        .accessibilityHidden(true)
+                    Image(systemName: selection == .mixed ? metrics.mixedSymbol : isOn ? metrics.selectedSymbol : metrics.emptySymbol).foregroundStyle(
+                        isOn ? theme.colors.accent : theme.colors.secondary
+                    ).accessibilityHidden(true)
                     configuration.label
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).surface(isOn ? .wash(.selected) : .control(), in: theme.surfaceShape(tier))
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).surface(surface, in: theme.surfaceShape(tier))
             case .icon:
                 configuration.label.labelStyle(.iconOnly).foregroundStyle(isOn ? theme.colors.accent : theme.colors.secondary).background(
                     isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(tier))
@@ -74,7 +77,7 @@ private struct DrawnToggle: View {
                     selection == .mixed ? Image(systemName: "minus").accessibilityHidden(true) : nil
                     configuration.label
                 }.font(theme.typography.callout).foregroundStyle(isOn ? theme.colors.accent : theme.colors.primary).padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.xs).surface(
-                    isOn ? .wash(.selected) : .control(), in: theme.surfaceShape(tier))
+                    surface, in: theme.surfaceShape(tier))
             }
         }
     }

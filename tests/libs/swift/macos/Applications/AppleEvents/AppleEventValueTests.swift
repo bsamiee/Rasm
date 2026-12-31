@@ -1,18 +1,18 @@
-import Carbon.OpenScripting
-import CasePathsCore
-import CoreServices.AE
-import CustomDump
+internal import Carbon.OpenScripting
+internal import CasePathsCore
+internal import CoreServices.AE
+internal import CustomDump
 internal import Encoding
-import Foundation
-import PropertyBased
-import TestSupport
-import Testing
+internal import Foundation
+internal import PropertyBased
+internal import TestSupport
+internal import Testing
 
-@testable import Applications
+@testable internal import Applications
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let dictionary = Result {
+private let terms = Result {
     try ScriptingDictionary(
         definition: Data(
             #"<dictionary title="Fixture"><suite name="Fixture" code="Fixt"><enumeration name="script language" code="Fsla"><enumerator name="javascript" code="Fjvs"/></enumeration></suite></dictionary>"#
@@ -46,7 +46,7 @@ private let integers: [(DescType, [UInt8], Double?)] = [
     (DescType(typeUInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], 0x1p63), (DescType(typeUInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], nil)
 ]
 
-private func json(_ value: AppleEventValue) throws -> String? { String(bytes: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), encoding: .utf8) }
+private func json(_ value: AppleEventValue) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
 
 private func makeProofFile() throws -> URL {
     let created = try TemporaryFolder.current.url.appending(component: "proof.pdf")
@@ -57,6 +57,9 @@ private func makeProofFile() throws -> URL {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct AppleEventValueTests {
+    private let dictionary: ScriptingDictionary
+
+    init() throws { dictionary = try terms.get() }
 
     // --- [WIRE]
 
@@ -72,9 +75,7 @@ struct AppleEventValueTests {
 
     @Test func encodesADateInItsWireFormWhateverTheEncodersDateStrategy() throws {
         let date = AppleEventValue.date(Date(timeIntervalSince1970: 86_400))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let encoded = try encoder.encode(date)
+        let encoded = try JSONEncoder(outputFormatting: .sortedKeys).encode(date)
         expectNoDifference(String(bytes: encoded, encoding: .utf8), #"{"_tag":"date","date":"1970-01-02T00:00:00.000Z"}"#)
         expectNoDifference(try json(JSONDecoder().decode(AppleEventValue.self, from: encoded)), try json(date))
     }
@@ -83,32 +84,31 @@ struct AppleEventValueTests {
 
     @Test(arguments: ordinals) func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: AppleEventValue.KeyForm, text: String, type: DescType, code: FourCharCode) throws {
         let value = AppleEventValue.specifier(class: "cpar", form: form, key: .text(text), container: .null)
-        let specifier = try value.descriptor(as: [], in: dictionary.get())
+        let specifier = try value.descriptor(as: [], in: dictionary)
         let data = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
         expectNoDifference(data.descriptorType, type)
         expectNoDifference(data.enumCodeValue, code)
-        expectNoDifference(try json(AppleEventValue(specifier, in: dictionary.get())), try json(value))
+        expectNoDifference(try json(AppleEventValue(specifier, in: dictionary)), try json(value))
     }
 
     @Test func sendsAPropertySpecifierWithThePropertyClassWhateverTheWantedName() throws {
-        let specifier = try AppleEventValue.specifier(class: "name", form: .property, key: .type("pnam"), container: .null).descriptor(as: [], in: dictionary.get())
+        let specifier = try AppleEventValue.specifier(class: "name", form: .property, key: .type("pnam"), container: .null).descriptor(as: [], in: dictionary)
         expectNoDifference(specifier.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue, FourCharCode(cProperty))
     }
 
     @Test(arguments: numbers) func sendsAnIdentifierAsTheWholeNumberItIs(number: Double, type: DescType) throws {
-        let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary.get())
+        let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary)
         let key = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
         expectNoDifference(key.descriptorType, type)
-        expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
+        expectNoDifference(AppleEventValue(key, in: dictionary).number, number)
     }
 
     // --- [DESCRIPTORS]
 
     @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
-        let dictionary = try dictionary.get()
         await propertyCheck(
             input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list)),
-            perform: { value in
+            perform: { [dictionary] value in
                 let read = AppleEventValue(try value.descriptor(as: [], in: dictionary), in: dictionary)
                 expectNoDifference(try json(read), try json(value))
             }, sourceLocation: #Testing::sourceLocation)
@@ -116,7 +116,7 @@ struct AppleEventValueTests {
 
     @Test(arguments: integers) func readsA64BitIntegerAsANumberOnlyWhenADoubleHoldsItExactly(type: DescType, bytes: [UInt8], number: Double?) throws {
         let data = Data(bytes)
-        let read = AppleEventValue(try #require(NSAppleEventDescriptor(descriptorType: type, data: data)), in: try dictionary.get())
+        let read = AppleEventValue(try #require(NSAppleEventDescriptor(descriptorType: type, data: data)), in: dictionary)
         switch read {
         case .number(let value): expectNoDifference(value, number)
         case .opaque(let opaqueType, let opaqueData, _):
@@ -131,10 +131,10 @@ struct AppleEventValueTests {
         let clipped = NSAppleEventDescriptor(string: "one level deeper")
         let boundary = NSAppleEventDescriptor.list([NSAppleEventDescriptor(string: "last decoded value"), .list([clipped])])
         let nested = (0..<127).reduce(boundary) { inner, _ in NSAppleEventDescriptor.list([inner]) }
-        let levels = Array(sequence(first: AppleEventValue(nested, in: try dictionary.get())) { value in value.list?.last })
+        let levels = Array(sequence(first: AppleEventValue(nested, in: dictionary)) { value in value.list?.last })
         expectNoDifference(levels.count, 130)
         let accepted = try #require(levels.dropLast(2).last?.list?.first)
-        expectNoDifference(try json(accepted), #""last decoded value""#)
+        expectNoDifference(accepted.text, "last decoded value")
         let refused = try #require(levels.last)
         switch refused {
         case .opaque(let type, let data, _):
@@ -145,30 +145,30 @@ struct AppleEventValueTests {
     }
 
     @Test(arguments: texts) func sendsTextAsAnEnumeratorOnlyWhenItsParameterTypeDeclaresIt(text: String, type: DescType) throws {
-        expectNoDifference(try AppleEventValue.text(text).descriptor(as: ["script language", "text"], in: dictionary.get()).descriptorType, type)
+        expectNoDifference(try AppleEventValue.text(text).descriptor(as: ["script language", "text"], in: dictionary).descriptorType, type)
     }
 
     @Test(.temporaryFolder) func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
         let file = try makeProofFile()
-        let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary.get())
+        let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary)
         expectNoDifference(sent.descriptorType, DescType(typeAlias))
-        expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(.file(file)))
+        expectNoDifference(AppleEventValue(sent, in: dictionary).file, file)
     }
 
-    @Test func readsTheMissingValueAsNull() throws { expectNoDifference(try json(AppleEventValue(NSAppleEventDescriptor(typeCode: FourCharCode(cMissingValue)), in: dictionary.get())), "null") }
+    @Test func readsTheMissingValueAsNull() { #expect(AppleEventValue(NSAppleEventDescriptor(typeCode: FourCharCode(cMissingValue)), in: dictionary).is(\.null)) }
 
     @Test func keepsTheUserFieldsOfARecordBesideItsKeyedFields() throws {
         let record = AppleEventValue.record(type: DescType(typeAERecord), fields: ["pnam": .text("A4"), "proof copy": .bool(true)])
-        let sent = try record.descriptor(as: [], in: dictionary.get())
+        let sent = try record.descriptor(as: [], in: dictionary)
         expectNoDifference(sent.forKeyword(AEKeyword(keyASUserRecordFields))?.numberOfItems, 2)
-        expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(record))
+        expectNoDifference(try json(AppleEventValue(sent, in: dictionary)), try json(record))
     }
 
     @Test(.temporaryFolder) func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
         let file = try makeProofFile()
         let keyword = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeKeyword), data: NSAppleEventDescriptor(typeCode: AEKeyword(pName)).data))
         let bookmark = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: file.bookmarkData()))
-        expectNoDifference(try json(AppleEventValue(keyword, in: dictionary.get())), try json(.type("pnam")))
-        expectNoDifference(try json(AppleEventValue(bookmark, in: dictionary.get())), try json(.file(file)))
+        expectNoDifference(AppleEventValue(keyword, in: dictionary).type, "pnam")
+        expectNoDifference(AppleEventValue(bookmark, in: dictionary).file, file)
     }
 }

@@ -51,8 +51,11 @@ internal import simd
     }
 
     fileprivate func lowered(in context: EffectContext, after first: Int) -> (line: effect_layer_line, colors: [EffectContext.ResolvedColor]) {
-        let steps = colors.map { gradient in gradient.stops.count > 1 ? min(max(1, samplesPerCycle), Self.mostSamples) : 0 } ?? 0
-        let tones = (0...steps).compactMap { step in colors?.color(at: Double(step) / Double(max(steps, 1))).map(EffectContext.ResolvedColor.init) }
+        let tones =
+            colors.map { gradient in
+                let steps = gradient.stops.count > 1 ? min(max(1, samplesPerCycle), Self.mostSamples) : 0
+                return (0...steps).compactMap { step in gradient.color(at: Double(step) / Double(max(steps, 1))).map(EffectContext.ResolvedColor.init) }
+            } ?? []
         let turns = Double(line.phase) + (drivers.isEmpty ? 0 : context.time * cyclesPerSecond)
         return (line.with { line in (line.phase, line.first_color, line.color_count) = (Float(simd_fract(turns)), UInt32(first), UInt32(tones.count)) }, tones)
     }
@@ -84,7 +87,7 @@ internal import simd
 
     public var cutOut: Self { with { style in style.style.side = effect_layer_style_side.around } }
     var drivers: EffectDriver { line?.drivers ?? [] }
-    var colors: [EffectColor] { source.colors }
+    var colors: ArraySlice<EffectColor> { source.colors.prefix(Int(effect_layer_most_regions)) }
 
     fileprivate var source: (ink: effect_layer_ink, colors: [EffectColor], pull: CGFloat) {
         switch ink {
@@ -111,10 +114,10 @@ internal import simd
 
     public static func stroke(_ line: RegionLine, color: EffectColor = .theme(.border), opacity: Float = 1) -> Self { Self(style: .fill, ink: .even(color), opacity: opacity, line: line) }
 
-    public func callAsFunction(_ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self {
+    public func callAsFunction(_ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat? = nil, opacity: Float? = nil, mode: shading_blend_mode? = nil) -> Self {
         with { look in
-            (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? self.opacity, mode)
-            (look.style.radius, look.style.spread) = (radius.map { radius in Float(radius) } ?? style.radius, Float(spread))
+            (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? look.opacity, mode ?? look.mode)
+            (look.style.radius, look.style.spread) = (radius.map { radius in Float(radius) } ?? style.radius, spread.map { spread in Float(spread) } ?? style.spread)
             look.style.offset = offset.map { offset in SIMD2(Float(offset.width), Float(offset.height)) } ?? style.offset
         }
     }
@@ -127,28 +130,49 @@ struct StyleRows: Sendable {
     private(set) var colors: [EffectContext.ResolvedColor] = []
     private(set) var refusals: [RenderingError.Refusal] = []
 
-    fileprivate mutating func add(_ style: LayerStyle, in context: EffectContext) {
-        let (own, line) = (style.source, style.line?.lowered(in: context, after: colors.count))
+    init(_ stated: [LayerStyle], in context: EffectContext, regions: Int) {
+        let crowded = RenderingError.Refusal.count(stated.count, within: 0...Int(effect_layer_most_styles), at: "styles")
+        switch crowded {
+        case let refusal?: refusals = [.init(.invalid, at: refusal.place, stating: refusal.description)]
+        case nil:
+            styles.reserveCapacity(stated.count)
+            stated.enumerated().forEach { index, style in
+                do throws(RenderingError) {
+                    try add(style, in: context, regions: regions)
+                    style.line?.excess.map { refusal in refusals.append(refusal.within("styles[\(index)]")) }
+                } catch {
+                    refusals.append(.init(.invalid, at: "styles[\(index)].\(error.refusal?.place ?? "space")", row: index, stating: error.refusal?.description ?? "\(error)"))
+                }
+            }
+        }
+    }
+
+    private mutating func add(_ style: LayerStyle, in context: EffectContext, regions: Int) throws(RenderingError) {
+        let own = style.source
+        let room = (Int(UInt32.max) - MemoryLayout<effect_layer_body>.size) / MemoryLayout<field_knot>.stride - knots.count
+        try RenderingError.require(own.ink != .regions || own.colors.count >= regions, .invalid, at: "ink", stating: "Each of the \(regions) regions needs a color")
+        try RenderingError.require(count: style.curve.count, within: 0...room, at: "curve")
+        let blending = try style.space.parameters(style.mode)
+        let line = style.line?.lowered(in: context, after: colors.count)
         let isStressed =
             switch (context.contrast, line, style.ink) {
             case (.increased, .some, .even(.theme)): style.opacity > 0
             case (_, _, _): false
             }
         let tint = own.ink == effect_layer_ink.even ? own.colors[0].sRGB(in: context) : .one
-        var blending = style.style.blending
-        let fault = RenderingError.failure { () throws(RenderingError) in blending = try style.space.parameters(style.mode) }
-        colors += line?.colors ?? []
-        lines += [line?.line].compactMap(\.self)
+        line.map { line in
+            lines.append(line.line)
+            colors.append(contentsOf: line.colors)
+        }
         styles.append(
             style.style.with { row in
                 (row.color, row.blending) = (tint * SIMD4(SIMD3(repeating: max(style.opacity, 1)), isStressed ? 1 : style.opacity.unitClamped), blending)
                 (row.first_knot, row.knot_count, row.line) = (UInt32(knots.count), UInt32(style.curve.count), line == nil ? 0 : UInt32(lines.count))
                 (row.ink, row.first_color, row.pull) = (own.ink, UInt32(colors.count), Float(own.pull))
             })
-        refusals += [style.line?.excess?.within("styles[\(styles.count - 1)]")].compactMap(\.self)
-        refusals += fault.map { error in [.init(.invalid, at: "styles[\(styles.count - 1)].space", row: styles.count - 1, stating: "\(error)")] } ?? []
-        knots += style.curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }
-        colors += own.ink == effect_layer_ink.regions ? own.colors.map { color in color.resolved(in: context) } : []
+        knots.append(contentsOf: style.curve.lazy.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) })
+        let count = own.ink == .regions ? regions : 0
+        colors.append(contentsOf: own.colors.prefix(count).lazy.map { color in color.resolved(in: context) })
     }
 }
 
@@ -161,5 +185,5 @@ extension [LayerStyle] {
         return [.stroke(RegionLine(thickness: thickness), color: first), .stroke(RegionLine(ants, thickness: thickness, cyclesPerSecond: pointsPerSecond * waves), color: second)]
     }
 
-    func lowered(in context: EffectContext) -> StyleRows { reduce(into: StyleRows()) { rows, style in rows.add(style, in: context) } }
+    func lowered(in context: EffectContext, regions: Int = 1) -> StyleRows { StyleRows(self, in: context, regions: regions) }
 }

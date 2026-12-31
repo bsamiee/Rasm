@@ -33,15 +33,13 @@ public import SimulationLayout
     public var samples: Int = 8
     public var clock: SimulationClock = SimulationClock(mostSteps: 32)
 
-    public var drivers: EffectDriver {
-        let (rippled, lit) = (ripples?.heights.drivers ?? [], sunlight?.drivers ?? [])
-        return [.clock, rippled, lit, scene.drivers, lamps.pictures.drivers]
-    }
+    private var inputs: [FieldPicture] { [ripples?.heights, sunlight].compactMap(\.self) + lamps.pictures }
+    public var drivers: EffectDriver { [.clock, inputs.drivers, scene.drivers] }
+    public var authoredColors: [EffectColor] { inputs.authoredColors + scene.authoredColors }
 
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        let counts = unsafe effect_water_scene.refusals(of: Double(steps), at: \.steps) + effect_water_scene.refusals(of: Double(samples), at: \.samples)
-        return sea.refusals + look.refusals + gathering.refusals + (foam?.refusals ?? []) + lamps.refusals + counts
-    }
+    private var counts: [RenderingError.Refusal] { unsafe effect_water_scene.refusals(of: Double(steps), at: \.steps) + effect_water_scene.refusals(of: Double(samples), at: \.samples) }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { sea.refusals + look.refusals + gathering.refusals + (foam?.refusals ?? []) + lamps.refusals + counts }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let read = scene.reads(in: frame)
@@ -90,19 +88,17 @@ public import SimulationLayout
         let region = ripples.map { ripples in effect_water_ripples(corner: .init(x: ripples.corner.x, y: ripples.corner.y), size: .init(x: ripples.size.x, y: ripples.size.y), highest: ripples.highest)
         }
         let surroundings = scene.environment
-        return Pass.Plan(size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) {
-            [look, gathering, level, steps, samples] request, storage, bytes, refusal in
-            lamps.map(\.record).withUnsafeBufferPointer { lamps in
-                let scene = unsafe effect_water_scene(
-                    look: look, bands: bands, window: window ?? effect_water_window(), ripples: region ?? effect_water_ripples(), gathering: gathering, view: views.seen, whole: views.whole,
-                    surroundings: surroundings, lamps: lamps.baseAddress, lamp_count: UInt32(lamps.count), level: level, steps: UInt32(clamping: steps), samples: UInt32(clamping: samples),
-                    encoding: shading_color_encoding())
-                return withUnsafePointer(to: scene) { scene in unsafe effect_water_plan(scene, request, storage, bytes, refusal) }
-            }
+        return unsafe Pass.Plan(effect_water_plan, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) {
+            [look, gathering, level, steps, samples] arena in
+            unsafe effect_water_scene(
+                look: look, bands: bands, window: window ?? effect_water_window(), ripples: region ?? effect_water_ripples(), gathering: gathering, view: views.seen, whole: views.whole,
+                surroundings: surroundings, lamps: arena.buffer(lamps.lazy.map(\.record)), lamp_count: UInt32(lamps.count), level: level, steps: UInt32(steps), samples: UInt32(samples),
+                encoding: shading_color_encoding())
         }
     }
 
     private func bands() throws(RenderingError) -> effect_water_bands {
+        try RenderingError.require(none: counts)
         try RenderingError.require(none: sea.refusals + simulation_ocean_frame.refusals(of: Double(resolution), at: \.side))
         return withUnsafePointer(to: sea) { sea in unsafe simulation_ocean_bands(sea, UInt32(resolution)) }
     }
@@ -118,7 +114,7 @@ public import SimulationLayout
     private func waved(at time: Double) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: simulation_ocean_frame.refusals(of: Double(resolution), at: \.side))
         let frame = simulation_ocean_frame(sea: sea, side: UInt32(resolution), time: time)
-        return Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves, .motion], library: .bundle(EffectLibrary.bundle))
+        return Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves, .motion], library: EffectLibrary.planLibrary)
     }
 
     private func laid(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> [effect_water_role: Pass.Plan.Resource?] {
@@ -153,7 +149,7 @@ public import SimulationLayout
             return Pass.Plan(
                 unsafe simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution),
                 reading: [simulation_foam_role.waves: water.map { .texture($0.waves) }, .motion: water.map { .texture($0.motion) }], stream: stream, step: step.index,
-                library: .bundle(EffectLibrary.bundle))
+                library: EffectLibrary.planLibrary)
         }
         var clock = clock
         let past = try plan(of: clock.step(reaching: 1 / clock.stepsPerSecond), after: covered(at: 0), on: Pass.Plan.Stream()).past

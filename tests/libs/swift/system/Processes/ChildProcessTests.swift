@@ -102,12 +102,12 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         let log = try TemporaryFolder.current.path.appending("log")
         var command = shell("echo started > \(log)")
         command.platformOptions.teardownSequence = [.send(signal: .windowSizeChange, allowedDurationToNextStep: .seconds(5))]
-        let start = Task { [command] in
-            _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
-            return await Result { () async throws(ProcessError) in try await command.output() }
+        let failure = try await #require(throws: ProcessError.self) {
+            try await Task { [command] in
+                Task.cancelCurrent()
+                return try await command.output()
+            }.value
         }
-        start.cancel()
-        let failure = try await #require(throws: ProcessError.self) { try await start.value.get() }
         #expect(failure.is(\.cancelled))
         #expect(!FileManager.default.fileExists(atPath: log.string))
     }
@@ -155,11 +155,13 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     @Test(arguments: [1, 2]) func aLaunchWithoutRoomForItsPipesNeverEntersItsBody(availablePipes: Int) async {
         await #expect(processExitsWith: .success) { [availablePipes] in
             let command = Configuration(executable: .path("/bin/sh"), arguments: ["-c", ":"])
+            let entries = Recorded<Bool>()
             let failure = await #expect(throws: ProcessError.self) {
                 try await ExitTest.current?.withFileDescriptorLimit(allowingPipes: availablePipes) {
-                    try await command.run(input: .inputWriter) { _ async throws(ProcessError) in Issue.record("Entered without a child") }
+                    try await command.run(input: .inputWriter) { _ async throws(ProcessError) in entries.append(true) }
                 }
             }
+            #expect(entries.elements.isEmpty)
             expectNoDifference(failure?[case: \.system] ?? failure?[case: \.subprocess]?.underlyingError, .tooManyOpenFiles)
         }
     }
@@ -169,14 +171,20 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
             let input = try OwnedPipe()
             var command = Configuration(executable: .path("/bin/sh"), arguments: ["-c", ":"])
             command.platformOptions.processGroupID = -1
-            unsafe command.platformOptions.preSpawnProcessConfigurator = { _, _ in Issue.record("Set up a refused launch") }
+            let setups = Recorded<Bool>()
+            unsafe command.platformOptions.preSpawnProcessConfigurator = { _, _ in setups.append(true) }
             let failures = try await ExitTest.current?.withFileDescriptorLimit(allowingPipes: 0) {
                 [
-                    await #expect(throws: ProcessError.self) { try await command.output(.discarded) },
-                    await #expect(throws: ProcessError.self) { try await command.run(input: .none) { _ async throws(ProcessError) in } },
-                    await #expect(throws: ProcessError.self) { _ = try await command.session(input: input.takeReader(), exitGrace: .zero, diagnostics: { _ in }) { _, _ in } }
+                    await Result { () async throws(ProcessError) in try await command.output(.discarded) }.failure,
+                    await Result { () async throws(ProcessError) in try await command.run(input: .none) { _ async throws(ProcessError) in } }.failure,
+                    await Result { () async throws(ProcessError) in
+                        let reader = try ProcessError.catching { try input.takeReader() }
+                        _ = try await command.session(input: reader, exitGrace: .zero, diagnostics: { _ in }) { _, _ in }
+                    }.failure
                 ]
             }
+            #expect(setups.elements.isEmpty)
+            #expect(command.platformOptions.processGroupID == -1)
             expectNoDifference(failures?.map { failure in failure?[case: \.system] }, Array(repeating: .invalidArgument, count: 3))
         }
     }
@@ -389,7 +397,6 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     @Test(arguments: [false, true]) func anOverflowOfStandardErrorIsReportedAtTheExitUnlessCancelledBefore(cancels: Bool) async throws {
         let log = try TemporaryFolder.current.path.appending("log")
         let hold = try OwnedPipe()
-        defer { hold.close() }
         let script = "trap 'echo asked >> \(log); exit 0' TERM; printf 123456 >&2; exec 1>&-; read -r hold <&$0"
         let command = shell(script, inheriting: [hold.reader], shutDownWithin: .seconds(2))
         let drained = Deferred<Void, Never>()
@@ -398,6 +405,11 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
                 defer { drained.resolve() }
                 try await lines.forEach { _ in }
             }
+        }
+        defer {
+            child.cancel()
+            hold.close()
+            _ = await child.result
         }
         _ = await drained.wait()
         let end: () throws -> Void = cancels ? child.cancel : { try hold.send("\n") }
@@ -443,13 +455,23 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     }
 
     @Test func asksACancelledChildOnce() async throws {
-        let log = try TemporaryFolder.current.path.appending("log")
-        let hold = try OwnedPipe()
-        defer { hold.close() }
-        let script = "trap 'echo asked >> \(log)' TERM; cat <&$0 & echo ready; wait; sleep 0.05; sleep 0.05"
-        let marker = try await Departure.cancelled.read(shell(script, inheriting: [hold.reader], shutDownWithin: .seconds(2))) { $0 }
-        expectNoDifference(marker, "ready")
-        expectNoDifference(try String(contentsOf: log.url, encoding: .utf8), "asked\n")
+        let (hold, requests) = (try OwnedPipe(), try OwnedPipe())
+        defer {
+            hold.close()
+            requests.close()
+        }
+        let script = "trap 'printf x >&$1' TERM; cat <&$0 & echo ready; wait; read -r hold <&$0"
+        let command = shell(script, inheriting: [hold.reader, requests.writer], shutDownWithin: .seconds(2))
+        async let marker = Departure.cancelled.read(command) { $0 }
+        let chunks = requests.reader.chunks(ofSize: 1)
+        let first = try await Task.withDeadline(in: .seconds(5)) { try await chunks.first { _ in true } }
+        try hold.closeWriter()
+        let ready = try await marker
+        try requests.closeWriter()
+        let rest = try await chunks.first { _ in true }
+        expectNoDifference(ready, "ready")
+        expectNoDifference(first, .some(Data("x".utf8)))
+        expectNoDifference(rest, nil)
     }
 
     @Test(arguments: [(nil, false, false), (nil, true, true), (0, false, true), (0, true, true), (7, false, false), (7, true, false)] as [(pid_t?, Bool, Bool)]) func ownsTheGroupItsChildLeadsAlone(
@@ -516,59 +538,40 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         #expect(exited != nil)
     }
 
-    @Test func drainsBothPipesWhenAnAcceptedLeaderExitsBeforeItsDescendant() async throws {
+    @Test(arguments: [false, true]) func drainsBothPipesAtLeaderExitWhileItsDescendantStaysAlive(writing: Bool) async throws {
         let hold = try OwnedPipe()
-        defer { hold.close() }
-        let command = shell("/bin/sh -c 'printf diagnostic >&2; echo $$; read -r hold' <&$0 & read -r release && exit 3", inheriting: [hold.reader])
-        let read = try await Task.withDeadline(in: .seconds(5)) { () async throws(ProcessError) in
-            try await command.run(input: .inputWriter, accepting: { $0 == .exited(3) }) { pipes async throws(ProcessError) in
-                try await ProcessError.catching {
-                    let descendant = try await started(on: pipes.standardOutput)
-                    _ = try await pipes.execution.standardInputWriter.write("\n")
-                    let remaining = try await pipes.standardOutput.first { _ in true }
-                    let error = try await pipes.standardError.reduce(into: Data()) { data, chunk in data.append(chunk) }
-                    return (descendant, remaining, error)
-                }
-            }
+        let descendant = Deferred<ProcessInstance, Never>()
+        defer {
+            hold.close()
+            let process = descendant.result?.get()
+            await #expect(throws: Never.self) { try await withTaskCancellationShield { try await process?.waitForExit() } }
+            #expect(process?.hasExited == true)
         }
-        let result = try #require(read)
-        let (descendant, remaining, error) = result.closureResult
-        expectNoDifference(result.terminationStatus, .exited(3))
-        expectNoDifference(remaining, nil)
-        expectNoDifference(error, Data("diagnostic".utf8))
-        expectNoDifference(try descendant.presence(), .living)
-        hold.close()
-        _ = try await descendant.waitForExit()
-        #expect(descendant.hasExited)
-    }
-
-    @Test func aDescendantThatNeverStopsWritingCannotHoldBackTheEndOfItsLeader() async throws {
-        let hold = try OwnedPipe()
-        defer { hold.close() }
-        let script = #"/bin/sh -c 'trap "" PIPE; echo $$; printf diagnostic >&2; exec 3>&2; while printf x && printf y >&3; do :; done 2>/dev/null; read -r hold' <&$0 & read -r release; exit 3"#
+        let write = writing ? #"read -r start; printf x; printf "%*s" \#(Configuration.outputByteLimit) y >&2;"# : ""
+        let script = #"/bin/sh -c 'trap "" PIPE; printf diagnostic >&2; echo $$; \#(write) read -r hold' <&$0 & read -r release; exit 3"#
         let command = shell(script, inheriting: [hold.reader])
         let read = try await Task.withDeadline(in: .seconds(5)) { () async throws(ProcessError) in
             try await command.run(input: .inputWriter, accepting: { $0 == .exited(3) }) { pipes async throws(ProcessError) in
                 try await ProcessError.catching {
-                    var output = Data()
-                    _ = try await pipes.standardOutput.first { chunk in
-                        output.append(chunk)
-                        return output.contains(UInt8(ascii: "\n"))
-                    }
-                    let pid = try #require(pid_t(String(decoding: output.prefix { byte in byte != UInt8(ascii: "\n") }, as: UTF8.self)))
-                    let descendant = try ProcessInstance(of: pid)
+                    descendant.resolve(try await started(on: pipes.standardOutput))
+                    let gate = writing ? hold : nil
+                    try gate?.send("\n")
+                    let marker = try await writing ? pipes.standardOutput.first { _ in true } : nil
                     _ = try await pipes.execution.standardInputWriter.write("\n")
-                    try await pipes.standardOutput.forEach { _ in }
+                    let remaining = try await pipes.standardOutput.first { _ in true }
                     let error = try await pipes.standardError.reduce(into: Data()) { data, chunk in data.append(chunk) }
-                    return (descendant, error)
+                    return (marker, remaining, error)
                 }
             }
         }
-        let (descendant, error) = try #require(read).closureResult
+        let result = try #require(read)
+        let (marker, remaining, error) = result.closureResult
+        expectNoDifference(result.terminationStatus, .exited(3))
+        expectNoDifference(marker, writing ? Data("x".utf8) : nil)
+        expectNoDifference(remaining, nil)
         #expect(error.starts(with: "diagnostic".utf8))
-        expectNoDifference(try descendant.presence(), .living)
-        hold.close()
-        _ = try await descendant.waitForExit()
+        #expect(writing || error == Data("diagnostic".utf8))
+        expectNoDifference(try descendant.result?.get().presence(), .living)
     }
 
     @Test func endsItsChildAtTheTimeLimit() async throws {

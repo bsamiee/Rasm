@@ -4,7 +4,6 @@ internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 package import Rendering
-internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -138,8 +137,6 @@ extension CIFormat {
 }
 
 extension MTLPixelFormat {
-    var layout: imaging_pixel_layout { imaging_pixel_layout(format: self, options: []) }
-
     var bitmap: (format: CIFormat, depth: BitmapLayout.Depth)? {
         switch self {
         case .a8Unorm: (.A8, .byte)

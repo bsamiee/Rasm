@@ -29,13 +29,9 @@ internal import SwiftUI
     public var settles: Bool = false
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    public var drivers: EffectDriver {
-        let clock: EffectDriver = settles || motion != nil ? .clock : []
-        let read: EffectDriver = [form, stamp].compactMap(\.self).drivers
-        return read.union(clock).union(motion?.drivers ?? [])
-    }
-
-    public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
+    private var inputs: [FieldPicture] { [form, stamp].compactMap(\.self) }
+    public var drivers: EffectDriver { [inputs.drivers, settles || motion != nil ? .clock : [], motion?.drivers ?? []] }
+    public var authoredColors: [EffectColor] { [colors.ink, colors.paper] + inputs.authoredColors + (motion?.authoredColors ?? []) }
 
     private var colors: (ink: EffectColor, paper: EffectColor) { (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering)) }
 

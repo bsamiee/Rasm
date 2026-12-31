@@ -137,6 +137,13 @@ struct SplitTreeTests {
         expectNoDifference(undone.groups.mapValues { $0.tabs.map(\.document) }, [1: ["Notes", "Log", "Draft"]])
     }
 
+    @Test(arguments: [(nil, 2), (0, 22), (-1, 22), (3, 19), (30, 0)] as [(Int?, Int)]) func closingRemembersOnlyTheMostRecentTabs(limit: Int?, first: Int) {
+        let tabs = (0...22).map { WorkbenchTab($0) }
+        let closed = tabs.dropLast().reduce(WorkbenchTabLayout(pane: 1, tabs: tabs)) { layout, tab in layout.closing(tab.id, in: 1, remembering: limit) }
+        expectNoDifference(closed.closed.map(\.tab.document), Array(first..<22))
+        expectNoDifference(closed.orderedTabs.map(\.document), [22])
+    }
+
     @Test func aClosedTabReturnsToItsPlaceWithTheLastOneFirst() throws {
         let tabs = ["Plan", "Notes", "Log"].map { WorkbenchTab($0) }
         let closed = WorkbenchTabLayout(pane: 1, tabs: tabs).closing(tabs[2].id, in: 1).closing(tabs[0].id, in: 1)

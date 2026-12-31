@@ -38,7 +38,9 @@ internal import SwiftUI
     public var area: EffectLength = .share(0.125)
     public var haze: Haze? = nil
 
-    public var drivers: EffectDriver { [haze?.depth?.distances, haze?.depth?.refinement?.guide].compactMap(\.self).drivers }
+    private var inputs: [FieldPicture] { [haze?.depth?.distances, haze?.depth?.refinement?.guide].compactMap(\.self) }
+    public var drivers: EffectDriver { inputs.drivers }
+    public var authoredColors: [EffectColor] { inputs.authoredColors }
 
     private func tone(luminance: SIMD3<Float>) -> imaging_local_tone {
         imaging_local_tone(

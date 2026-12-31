@@ -28,7 +28,7 @@ public final class HIDConnection: Identifiable, Sendable {
             try DeviceError.require(reportIDs.allSatisfy { $0.lowerBound.rawValue > 0 }, .unsupportedReport)
             let isKnown = Set(elements).isSubset(of: client.elements.filter { $0.type == .input }.map(\.id))
             let selected = client.descriptor.inputIDs.filter(contains)
-            try DeviceError.require(capacity > 0 && isKnown && !(selected.isEmpty && elements.isEmpty), .unsupportedReport)
+            try DeviceError.require(capacity > 0 && capacity <= Int.max / MemoryLayout<Event>.stride && isKnown && !(selected.isEmpty && elements.isEmpty), .unsupportedReport)
             return Self(capacity: capacity, reportIDs: selected.compactMap(\.self).sorted().map { $0...$0 }, elements: elements, unnumbered: selected.contains(nil))
         }
     }
@@ -44,16 +44,18 @@ public final class HIDConnection: Identifiable, Sendable {
 
     struct State: Sendable {
         var descriptor = Descriptor(bytes: Data())
-        var elements: [Element] = []
+        var elements: [Element] = [] { didSet { elementsByID = Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) }) } }
+        private(set) var elementsByID: [Element.ID: Element] = [:]
         var transport: Transport?
         var close: (@Sendable () async throws(DeviceError) -> Void)?
+        var presence: HIDDiscovery.Presence?
         var opening: Task<Void, Never>?
-        var releasing: Task<Void, Never>?
         var stopped: DeviceError?
         var interruption: DeviceError?
         var suspended: DeviceError?
         var endpoint: Target
         var session: (any Session)?
+        var claims = HIDPP.Claims()
         var capture = Capture()
         var lastWrite: Write?
 
@@ -66,7 +68,6 @@ public final class HIDConnection: Identifiable, Sendable {
     let watch: HIDDiscovery.Watch
     let state: Mutex<State>
     let queue: RequestQueue
-    private let released = Deferred<Void, DeviceError>()
     private let closed = Deferred<Void, DeviceError>()
 
     fileprivate init(_ attachment: HIDDiscovery.Attachment, watch: HIDDiscovery.Watch) {
@@ -80,18 +81,23 @@ public final class HIDConnection: Identifiable, Sendable {
     public var target: Target { state.withLock(\.endpoint) }
     package var acceptsInput: Bool { (try? confirm()) != nil && state.withLock { $0.capture.selection != nil } }
 
-    fileprivate var draining: DeviceError { .closePending { [released] () async throws(DeviceError) in try await released.value() } }
+    fileprivate var draining: DeviceError { .closePending { [closed] () async throws(DeviceError) in try await closed.value() } }
 
-    func confirm(restoring: Bool = false) throws(DeviceError) {
-        _ = try watch.presence(of: attachment)
-        try state.withLock { restoring ? nil : $0.stopped ?? $0.suspended }?.raise()
+    func confirm() throws(DeviceError) {
+        try watch.registry.state.withLock { registry throws(DeviceError) in
+            try registry.admit(attachment.key)
+            _ = try watch.presence(of: attachment)
+            try state.withLock { $0.stopped ?? $0.suspended }?.raise()
+        }
     }
 
     // --- [ACQUISITION]
 
     fileprivate func acquire<Prepared: Sendable>(_ presence: HIDDiscovery.Presence, _ access: Access<Prepared>?, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Prepared? {
         let ready = Deferred<Prepared?, DeviceError>()
-        state.withLock { state in
+        try state.withLock { state throws(DeviceError) in
+            try state.stopped?.raise()
+            state.presence = presence
             state.opening = Task {
                 let outcome = await Result { () async throws(DeviceError) in
                     let prepared = try await prepare(presence, access, until: deadline)
@@ -102,7 +108,7 @@ public final class HIDConnection: Identifiable, Sendable {
                 ready.resolve(with: outcome)
             }
         }
-        return try await queue.bounded(ready, until: deadline)
+        return try await queue.bounded(ready, until: deadline) { () throws(DeviceError) in try admit(until: deadline) }
     }
 
     private func admit(until deadline: ContinuousClock.Instant) throws(DeviceError) {
@@ -126,17 +132,12 @@ public final class HIDConnection: Identifiable, Sendable {
             let chosen = try select(client.descriptor, client.elements)
             let selection = try chosen.selection.resolved(for: client, isCollection: attachment.key.isCollection)
             let capture = Capture(selection)
-            capture.sink?.onTermination = { [weak self] reason in
-                switch reason {
-                case .cancelled: self?.stop(nil)
-                default: ()
-                }
+            try state.withLock { state throws(DeviceError) in
+                try state.stopped?.raise()
+                state.capture = capture
             }
-            state.withLock { $0.capture = capture }
-            switch access {
-            case .seized?: try await client.seize(admit)
-            default: ()
-            }
+            let seize = seizes ? client.seize : nil
+            try await seize?(admit)
             try await client.monitor(selection, admit)
             return chosen.prepared
         case nil:
@@ -150,25 +151,34 @@ public final class HIDConnection: Identifiable, Sendable {
     func removed() { watch.remove(deviceID: attachment.key.deviceID, object: attachment.key.object, by: self) }
 
     func stop(_ cause: DeviceError?, closing: Bool = false) {
-        let (now, reason) = (watch.now(), cause ?? .closed)
-        let (isRepeated, sink, opening, restoration) = state.withLock { state in
-            defer {
-                (state.interruption, state.stopped) = (state.stopped == nil ? cause : state.interruption, state.stopped ?? reason)
-                state.releasing = state.releasing ?? Task { await release() }
-            }
-            return (state.stopped != nil, state.capture.sink.take(), state.opening, state.session?.end(nil, error: cause, closing: closing, at: now))
-        }
-        queue.fail(reason) { cause != nil && isRepeated || !$0.restoring }
-        sink?.finish()
-        opening?.cancel()
-        restore([restoration])
+        let now = watch.now()
+        state.withLock { stop(&$0, cause, closing: closing, at: now) }()
     }
 
-    func restore(_ restorations: [(@Sendable (HIDConnection) async -> Void)?]) { restorations.compactMap { $0 }.forEach { restoration in _ = Task { await restoration(self) } } }
+    func stop(_ state: inout State, _ cause: DeviceError?, closing: Bool = false, at now: ContinuousClock.Instant) -> @Sendable () -> Void {
+        let (reason, prior) = (cause ?? .closed, state.stopped)
+        let (buffer, signal, opening) = (state.capture.buffer.take(), state.capture.signal.take(), state.opening)
+        let restoration = state.claims.release(nil, error: cause, closing: closing, now: now)
+        state.interruption = prior == nil ? cause : state.interruption
+        state.stopped = prior ?? reason
+        return { [self] in
+            queue.fail(reason) { cause != nil && prior != nil || !$0.restoring }
+            signal?.resolve()
+            extendLifetime(buffer)
+            opening?.cancel()
+            restore([restoration])
+            switch prior {
+            case nil: Task { await release() }
+            case .some: ()
+            }
+        }
+    }
+
+    func restore(_ cleanups: [HIDPP.Claims.Cleanup?]) { cleanups.compactMap(\.self).forEach { cleanup in _ = Task { await restore(cleanup) } } }
 
     private func release() async {
         await state.withLock(\.opening)?.value
-        await (state.withLock { $0.session?.restorations } ?? []).async.forEach { _ = await $0.wait() }
+        await state.withLock { $0.claims.restorations }.async.forEach { _ = await $0.wait() }
         await queue.drain()
         let lastWrite = state.withLock(\.lastWrite)
         let refusal = await Result { () async throws(DeviceError) -> Void in
@@ -176,29 +186,26 @@ public final class HIDConnection: Identifiable, Sendable {
             defer { extendLifetime(transport) }
             try await close?()
         }.mapError { cause in lastWrite.map { .cleanup(lastWrite: $0, cause: cause) } ?? cause }
+        let manager = state.withLock { $0.presence.take() }
+        extendLifetime(manager)
         watch.registry.state.withLock { $0.openings[attachment.key.service] = nil }
-        released.resolve(with: refusal)
+        let failure = DeviceError([state.withLock { $0.claims.transfer() }, refusal.failure])
+        closed.resolve(with: failure.map(Result.failure) ?? .success(()))
     }
 
     fileprivate func finish(within interval: Duration) async throws(DeviceError) {
-        let done = Deferred<Void, DeviceError>()
         stop(nil, closing: true)
         let (interruption, isOpening) = state.withLock { ($0.interruption.take(), $0.opening != nil) }
-        Task {
-            let refusal = await released.wait().failure
-            let failure = DeviceError([state.withLock { $0.session?.failure() }, refusal])
-            closed.resolve(with: failure.map(Result.failure) ?? .success(()))
-            done.resolve(with: await closed.wait())
-        }
-        let pending = DeviceError.closePending { [closed] () async throws(DeviceError) in try await closed.value() }
+        let (pending, limit) = (draining, watch.now().advanced(by: interval))
         let ending =
             isOpening
             ? nil
             : await DeviceError.failure { () async throws(DeviceError) in
                 try DeviceError.require(!queue.isStalled, pending)
-                do throws(DeviceError) { try await queue.bounded(done, isInterruptible: false, until: watch.now().advanced(by: interval)) } catch .deadline { throw pending }
+                try await Task.race({ [closed] () async throws(DeviceError) in try await closed.value() }, against: { [watch] in (try? await watch.sleep(limit)).map { .failure(pending) } })
             }
-        try DeviceError([interruption, ending])?.raise()
+        let unclaimed = closed.isResolved ? state.withLock { $0.claims.transfer() } : nil
+        try DeviceError([interruption, unclaimed, ending])?.raise()
     }
 
     fileprivate func acknowledge(_ error: DeviceError) { state.withLock { $0.interruption = $0.interruption == error ? nil : $0.interruption } }
@@ -230,7 +237,7 @@ extension HIDDiscovery {
         let service = attachment.key.service
         try watch.registry.state.withLock { registry throws(DeviceError) in
             let holder = registry.openings[service]
-            try DeviceError.require(attachment.key.isCollection || registry.exclusions[service.deviceID] == nil, .excluded)
+            try registry.admit(service)
             try holder.map { $0.state.withLock(\.stopped) == nil ? DeviceError.busy : $0.draining }?.raise()
             registry.openings[service] = connection
         }

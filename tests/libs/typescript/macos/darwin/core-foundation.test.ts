@@ -6,13 +6,10 @@ import { Ffi } from '@rasm/darwin/ffi';
 import type { PropertyList } from '@rasm/darwin/property-list';
 import { Config, ConfigProvider, DateTime, Effect, Layer, Option, Predicate, Record, Result, Schema } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodePointer = Schema.decodeUnknownSync(Schema.BigInt);
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DOMAIN = 'org.example.demo';
+
 const XML = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>title</key><string>日本語 &amp; 🌱</string>
@@ -20,6 +17,8 @@ const XML = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
 <key>nested</key><dict><key>timestamp</key><date>1970-01-01T00:00:01Z</date>
 <key>payload</key><data>AID/</data><key>empty</key><data></data></dict>
 </dict></plist>`);
+
+const decodePointer = Schema.decodeUnknownSync(Schema.BigInt);
 
 const mockPreferences = Effect.fnUntraced(function* (preferences: Record.ReadonlyRecord<string, PropertyList>) {
     const { functions, createValue, readValue } = yield* Ffi;

@@ -103,7 +103,7 @@ static_assert(sizeof(effect_drops_frame) == 192U && alignof(effect_drops_frame) 
 
 typedef struct SUBJECT(form) effect_drops_scene {
     double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment of the picture, from the start of the storm");
-    const effect_drops_stroke* _Nullable strokes MEANING("Strokes of a hand, a wiper or a breath in that time");
+    const effect_drops_stroke* _Nullable COUNTED_BY(stroke_count) strokes MEANING("Strokes of a hand, a wiper or a breath in that time");
     shading_weather_storm storm MEANING("Weather that strikes the pane. The inner side of a window, drawn over the outer, takes a spell without rain or wind");
     effect_drops drops;
     packed_float4 part PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Upper left corner and sides of what the picture shows of the pane, all 0 for the whole");
@@ -116,7 +116,7 @@ typedef struct SUBJECT(form) effect_drops_scene {
 
 [[gnu::nothrow]]
 MEANING("Passes that wet a pane, run and join its drops and draw the scene through them, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a pane it cannot draw") size_t
-effect_drops_plan(const effect_drops_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+effect_drops_plan(const effect_drops_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

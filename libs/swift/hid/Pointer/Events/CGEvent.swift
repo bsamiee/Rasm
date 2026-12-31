@@ -10,7 +10,7 @@ extension Duration {
     init(eventTime: CGEventTimestamp, readAt now: Self, timebase: mach_timebase_info_data_t? = mach_timebase_info_data_t.current) {
         let nanoseconds = Self.nanoseconds(eventTime)
         let ticks = timebase?.nonzero?.duration(forTicks: Int128(eventTime)) ?? nanoseconds
-        let distance = { (reading: Self) in max(reading, now) - min(reading, now) }
-        self = distance(ticks) < distance(nanoseconds) ? ticks : nanoseconds
+        let reference = max(min(ticks, nanoseconds), min(now, max(ticks, nanoseconds)))
+        self = (ticks - reference).attoseconds.magnitude < (nanoseconds - reference).attoseconds.magnitude ? ticks : nanoseconds
     }
 }

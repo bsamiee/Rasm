@@ -21,7 +21,7 @@ typedef struct REFERENCE vector_picture vector_picture;
 
 typedef struct vector_preparation {
     vector_picture* picture;
-    const vector_view* views MEANING("Views to draw together, each at its place in the results");
+    const vector_view* COUNTED_BY(view_count) views MEANING("Views to draw together, each at its place in the results");
     size_t view_count;
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
     uint32_t wanted MEANING("Results whose pipelines are compiled now, one bit each in the order of vector_results. 0 for color on a page of light or the first four films on a page of inks");
@@ -55,7 +55,7 @@ vector_picture_update(vector_picture* picture, const vector_drawing* drawing, ve
 
 [[gnu::nothrow]] MEANING("Traces and sorts pictures of one session for their views, and waits for all of them at once. A picture is named once, with every view it is to be drawn in, and one "
                          "prepared for retained views selects them again. No image of a paint is read, so an image may be filled later") scheduling_status
-vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t count, void* _Nullable* _Nullable error);
+vector_picture_prepare(const vector_preparation* _Nullable COUNTED_BY(count) pictures [[clang::noescape]], size_t count, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Draws the views last prepared, over their backgrounds, into every texture given. All have one size, and shaders can write them. Without commands it waits for the "
                          "picture. With them it records. With a render encoder it takes no results and blends the views over the first color attachment of the open pass, each at its place, with "

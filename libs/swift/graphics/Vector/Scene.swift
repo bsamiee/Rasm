@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Concurrency
-internal import Containers
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -27,23 +26,32 @@ public import simd
     public var viewport: SIMD2<Float> = .zero
 
     public func showing(_ change: vector_change) throws(RenderingError) -> Self? {
-        let ends = [origin, place].map { corner in SIMD2<Int64>(truncatingIfNeeded: corner) &+ SIMD2<Int64>(truncatingIfNeeded: extent) }
+        let parent = try record(of: 0..<0)
         let isMeasured = change.margin >= 0 && change.viewport_margin >= 0 && !change.bounds.indices.contains { side in change.bounds[side].isNaN }
-        try RenderingError.require(ends.allSatisfy { end in end.max() <= UInt32.max } && (change.isEmpty || isMeasured), .parameters)
-        let part = change.isEmpty ? vector_view() : vector_view_changed(record(of: 0..<0), change)
+        try RenderingError.require(change.isEmpty || isMeasured, .parameters)
+        let part = change.isEmpty ? vector_view() : vector_view_changed(parent, change)
         var view = self
         view.viewport = part.viewport
         (view.origin, view.extent, view.place) = (SIMD2(part.origin.0, part.origin.1), SIMD2(part.extent.0, part.extent.1), SIMD2(part.place.0, part.place.1))
         return view.extent.min() == 0 ? nil : view
     }
 
-    fileprivate func record(in drawing: VectorDrawing) -> vector_view { record(of: nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0) }
+    fileprivate func record(in drawing: VectorDrawing) throws(RenderingError) -> vector_view {
+        let selected = nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0
+        try RenderingError.require(selected.lowerBound >= 0 && selected.upperBound <= drawing.nodeCount, .parameters)
+        return try record(of: selected)
+    }
 
-    private func record(of shown: Range<Int>) -> vector_view {
-        vector_view(
+    private func record(of shown: Range<Int>) throws(RenderingError) -> vector_view {
+        let page = SIMD2<Double>(origin) + SIMD2<Double>(extent)
+        let sheet = SIMD2<Double>(place) + SIMD2<Double>(extent)
+        let (x, y, z) = transform.columns
+        try RenderingError.require(x.isFinite && y.isFinite && z.isFinite && viewport.isFinite && background.isFinite && spread >= 0, .parameters)
+        try RenderingError.require(extent.min() > 0 && page.max() + Double(spread.rounded(.up)) <= Double(Int32.max) && sheet.max() <= Double(UInt32.max), .parameters)
+        return vector_view(
             transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: background, origin: (origin.x, origin.y),
-            extent: (extent.x, extent.y), place: (place.x, place.y), first_node: UInt32(clamping: shown.lowerBound), node_count: UInt32(clamping: shown.count), regions: regions, flatness: flatness,
-            spread: spread, dither: dither, strokes: tracesStrokes ? 1 : 0, viewport: viewport)
+            extent: (extent.x, extent.y), place: (place.x, place.y), first_node: UInt32(shown.lowerBound), node_count: UInt32(shown.count), regions: regions, flatness: flatness, spread: spread,
+            dither: dither, strokes: tracesStrokes ? 1 : 0, viewport: viewport)
     }
 }
 
@@ -54,8 +62,8 @@ public final class VectorScene: Sendable {
     public let views: [VectorView]
     public let memory: UInt64?
 
-    private let ready = Mutex(BoundedCache<ObjectIdentifier, Prepared>())
-    private let preparations = SharedTasks<ObjectIdentifier, Prepared, RenderingError>()
+    private let ready = Mutex<Prepared?>(nil)
+    private let preparations = SharedTasks<ObjectIdentifier, (value: Prepared, observed: (prior: VectorDrawing.Counts?, hint: VectorDrawing.Counts?)?), RenderingError>()
 
     public init(_ drawing: VectorDrawing, views: [VectorView], memory: UInt64? = nil) {
         self.drawing = drawing
@@ -66,15 +74,38 @@ public final class VectorScene: Sendable {
     public convenience init(_ drawing: VectorDrawing, view: VectorView, memory: UInt64? = nil) { self.init(drawing, views: [view], memory: memory) }
 
     public func prepared(on ring: FrameRing, using library: PipelineLibrary) async throws(RenderingError) -> Prepared {
-        let key = ObjectIdentifier(library)
-        switch ready.withLock({ held in held[key] }) {
-        case let held?: return held
+        try RenderingError.checkCancellation()
+        try RenderingError.require(ring.device === library.device, .sameDevice)
+        try RenderingError.require(Double(views.count), in: 1...Double(vector_item_limit), at: "view_count")
+        switch ready.withLock({ held in held?.library === library ? held : nil }) {
+        case let held?:
+            try RenderingError.checkCancellation()
+            return held
         case nil:
-            return try await preparations.value(for: key) { [self] () async throws(RenderingError) in
-                var made = try Prepared(self, using: library)
-                while try await made.count(on: ring) {}
-                return ready.value(forKey: key) { made }
+            let result = try await preparations.value(for: ObjectIdentifier(library)) { [self] () async throws(RenderingError) in
+                let (prior, hint) = ready.withLock { prepared in (prepared, drawing.counts.withLock { $0 }) }
+                switch prior {
+                case let held? where held.library === library: return (held, nil)
+                default:
+                    var made = try Prepared(self, using: library, hint: hint)
+                    while try await made.count(on: ring) {}
+                    return (made, (prior?.counts, hint))
+                }
             }
+            let (value, displaced) = try ready.withLock { held throws(RenderingError) -> (Prepared, Prepared?) in
+                try RenderingError.checkCancellation()
+                switch (held, result.observed) {
+                case (let existing?, _) where existing.library === library: return (existing, nil)
+                case (_, let observed?) where held?.counts === observed.prior:
+                    let previous = held
+                    held = result.value
+                    drawing.counts.withLock { hint in hint = hint === observed.hint ? result.value.counts : hint }
+                    return (result.value, previous)
+                default: return (result.value, nil)
+                }
+            }
+            extendLifetime(displaced)
+            return value
         }
     }
 }
@@ -86,18 +117,20 @@ extension VectorScene {
         private let drawing: VectorDrawing
         private let views: [vector_view]
         private let memory: UInt64
-        private let library: PipelineLibrary
+        fileprivate let library: PipelineLibrary
         private(set) var kept: [vector_picture_role: Pass.Plan.Resource]
-        private var counts: [UInt32]
+        fileprivate var counts: VectorDrawing.Counts?
 
-        fileprivate init(_ scene: VectorScene, using library: PipelineLibrary) throws(RenderingError) {
+        fileprivate init(_ scene: VectorScene, using library: PipelineLibrary, hint: VectorDrawing.Counts?) throws(RenderingError) {
             let drawing = scene.drawing
+            try RenderingError.require(drawing.images.allSatisfy { image in image.device === library.device }, .sameDevice)
+            try RenderingError.require(drawing.images.allSatisfy { image in image.textureType == .type2D }, .textureType(.type2D))
             try RenderingError.require(drawing.images.allSatisfy { image in image.allows(.shaderRead) }, .textureUsage(.shaderRead))
             let images = drawing.images.map { image in PassResourceUsage(resource: image, access: .read(stages: .dispatch)) }
             (self.drawing, self.library, memory) = (drawing, library, scene.memory ?? 0)
-            views = scene.views.map { view in view.record(in: drawing) }
+            views = try scene.views.map { view throws(RenderingError) in try view.record(in: drawing) }
             kept = [.drawing: .buffer(try drawing.buffer(on: library.device), accesses: images)]
-            counts = drawing.counts.withLock { counts in counts }
+            counts = hint
         }
 
         private var background: MTLClearColor {
@@ -106,14 +139,23 @@ extension VectorScene {
         }
 
         fileprivate mutating func count(on ring: FrameRing) async throws(RenderingError) -> Bool {
+            try RenderingError.checkCancellation()
             let results = try await plan().run(label: "VectorTables", on: ring)
-            let made = Self.roles.compactMap { role in results[role].map { resource in (role, resource) } }
-            let found = try results[vector_picture_role.counts].map { _ throws(RenderingError) in try unsafe results.rows(of: UInt32.self, for: vector_picture_role.counts) }
-            let isCounting = found != nil
-            kept = kept.filter { role, _ in !isCounting || role == .drawing }.merging(made) { _, made in made }
-            counts = found ?? counts
-            drawing.counts.withLock { held in held = counts }
-            return isCounting
+            try RenderingError.checkCancellation()
+            let feedback = results[vector_picture_role.counts]
+            let counting = feedback != nil
+            let roles = Self.roles.filter { role in (role.rawValue <= vector_picture_role.edges.rawValue) == counting }
+            switch feedback {
+            case .some:
+                let words = try unsafe results.rows(of: UInt32.self, for: vector_picture_role.counts)
+                try RenderingError.require(!words.isEmpty && results[vector_picture_role.lists] != nil, .unavailable(.plan))
+                try RenderingError.require(kept[.lists] == nil || counts?.words != words, .unavailable(.plan))
+                counts = VectorDrawing.Counts(words)
+                kept = kept.filter { role, _ in role == .drawing }
+            case nil: try RenderingError.require(counts != nil && kept[.lists] != nil, .unavailable(.plan))
+            }
+            kept.merge(roles.compactMap { role in results[role].map { resource in (role, resource) } }) { _, made in made }
+            return counting
         }
 
         private func plan(
@@ -121,15 +163,17 @@ extension VectorScene {
         ) -> Pass.Plan {
             let asked: [vector_picture_role: Pass.Plan.Resource] = points.isEmpty ? [:] : [.points: .array(points)]
             let reading = kept.merging(asked) { _, point in point }
-            let size = counts.count * MemoryLayout<UInt32>.stride
+            let words = counts?.words ?? []
             return Pass.Plan(reading: reading.mapValues(Optional.some), writing: results, making: points.isEmpty ? [] : [.hits], library: .pipeline(library)) {
-                [drawing, views, counts, memory] request, storage, room, refusal in
+                [drawing, views, memory] request, storage, room, refusal in
                 drawing.block.withUnsafeBytes { block in
-                    RecordArena.with { arena in
-                        var viewing = unsafe vector_viewing(
-                            drawing: block.baseAddress.unsafelyUnwrapped, views: arena.buffer(views), view_count: views.count, counts: arena.buffer(counts), counts_size: size, scratch: memory,
-                            blended: blending ? 1 : 0, reserved: 0, query: query)
-                        return unsafe vector_picture_plan(&viewing, request, storage, room, refusal)
+                    views.withUnsafeBufferPointer { views in
+                        words.withUnsafeBytes { counts in
+                            var viewing = unsafe vector_viewing(
+                                drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress,
+                                counts_size: counts.count, scratch: memory, blended: blending ? 1 : 0, reserved: 0, query: query)
+                            return unsafe vector_picture_plan(&viewing, request, storage, room, refusal)
+                        }
                     }
                 }
             }
@@ -138,7 +182,28 @@ extension VectorScene {
         // --- [DRAWING]
 
         public func passes(into results: [vector_picture_role: any MTLTexture], blending: Bool = false) throws(RenderingError) -> [Pass] {
-            try RenderingError.requireMatchingExtent(Array(results.values), RenderingError.require(results.values.first, or: .unmet(.parameters)), sampling: drawing.images)
+            let sheet = try RenderingError.require(results.values.first, or: .unmet(.parameters))
+            try RenderingError.require(sheet.device === library.device, .sameDevice)
+            try RenderingError.requireMatchingExtent(Array(results.values), sheet, sampling: drawing.images)
+            try RenderingError.require(!blending || (results.count == 1 && results[.color] != nil), .parameters)
+            var bound = drawing.images
+            try results.forEach { role, texture throws(RenderingError) in
+                let supported =
+                    switch role {
+                    case .color: drawing.inks == 0
+                    case .inks: drawing.inks > 0
+                    case .later_inks: drawing.inks > 4
+                    case .distance, .multichannel_distance: views.allSatisfy { view in view.spread >= Float.leastNormalMagnitude }
+                    case .stroke: views.allSatisfy { view in view.strokes != 0 }
+                    case .coverage, .identity: true
+                    default: false
+                    }
+                let layout = texture.pixelFormat.layout
+                let compatible = role == .identity ? layout.component == .uint && layout.sampled == .uint : layout.sampled == .float && !layout.has_depth
+                try RenderingError.require(supported && compatible, .parameters)
+                try RenderingError.requireDisjoint(bound, from: texture)
+                bound.append(texture)
+            }
             func pass(blending: Bool) -> Pass { .plan(plan(writing: results.mapValues { target in .texture(target) }, blending: blending)) }
             return switch (blending, results.count == 1 ? results[.color] : nil) {
             case (true, let target?) where target.allows(.renderTarget): [pass(blending: true)]
@@ -157,17 +222,38 @@ extension VectorScene {
         // --- [PICKING]
 
         public func hits(at points: [SIMD2<Float>], within reach: Float = 0, upTo count: Int = 1, in view: Int = 0, on ring: FrameRing) async throws(RenderingError) -> [[vector_hit]] {
+            try RenderingError.checkCancellation()
+            switch points.first {
+            case nil: return []
+            case .some: break
+            }
+            try RenderingError.require(ring.device === library.device, .sameDevice)
+            try RenderingError.require(Double(view), in: 0...Double(views.count - 1), at: "query.view")
+            try RenderingError.require(Double(points.count), in: 1...Double(vector_item_limit), at: "query.point_count")
+            try RenderingError.require(Double(count), in: 1...Double(vector_hit_limit), at: "query.hit_count")
+            try RenderingError.require(Double(reach), in: 0...Double(vector_reach_limit), at: "query.reach")
             try RenderingError.require(points.allSatisfy(\.isFinite), .parameters)
-            let query = vector_query(view: UInt32(truncatingIfNeeded: view), point_count: UInt32(clamping: points.count), hit_count: UInt32(clamping: count), reach: reach)
-            let results = try await points.isEmpty ? nil : plan(asking: query, at: points).run(label: "VectorQuery", on: ring)
-            let found: [vector_hit] = try unsafe results?.rows(of: vector_hit.self, for: vector_picture_role.hits, in: 0..<(points.count * count)) ?? []
+            let rows = points.count * count
+            let bytes = max(rows * MemoryLayout<vector_hit>.stride, points.count * MemoryLayout<SIMD2<Float>>.stride)
+            try RenderingError.require(bytes <= ring.device.maxBufferLength, .capacity(bytes, limit: ring.device.maxBufferLength))
+            let query = vector_query(view: UInt32(view), point_count: UInt32(points.count), hit_count: UInt32(count), reach: reach)
+            let results = try await plan(asking: query, at: points).run(label: "VectorQuery", on: ring)
+            try RenderingError.checkCancellation()
             let absent = UInt32(vector_shape.absent_index)
-            return found.chunks(ofCount: max(count, 1)).map { hits in Array(hits.prefix { hit in hit.copy != absent }) }
+            return try unsafe results.withRows(of: vector_hit.self, for: vector_picture_role.hits, in: 0..<rows) { hits in
+                hits.indices.chunks(ofCount: count).map { group in group.prefix { index in hits[index].copy != absent }.map { index in hits[index] } }
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RenderingError {
+    static func require(_ value: Double, in range: ClosedRange<Double>, at field: String) throws(RenderingError) {
+        try require(range.contains(value), .refused(.init(value, outside: range, at: field, titled: field)))
+    }
+}
 
 extension Pass {
     public static func vector(_ scene: VectorScene, into results: [vector_picture_role: any MTLTexture], blending: Bool = false) -> Self {

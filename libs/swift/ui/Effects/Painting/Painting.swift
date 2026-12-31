@@ -28,10 +28,9 @@ internal import ShadingLayout
     public var motion: PictureMotion? = nil
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    public var drivers: EffectDriver {
-        let strokes: [FieldPicture?] = drawings.flatMap { drawing in [drawing.deposit, drawing.contact] }
-        return [pictures.values.drivers, strokes.compactMap(\.self).drivers, motion.map { motion in motion.drivers.union(.clock) } ?? []]
-    }
+    private var strokes: [FieldPicture] { drawings.flatMap { drawing in [drawing.deposit, drawing.contact] }.compactMap(\.self) }
+    public var drivers: EffectDriver { [pictures.values.drivers, strokes.drivers, motion.map { motion in motion.drivers.union(.clock) } ?? []] }
+    public var authoredColors: [EffectColor] { pictures.values.authoredColors + strokes.authoredColors + (motion?.authoredColors ?? []) }
 
     private var excess: [RenderingError.Refusal] {
         let counts: [RenderingError.Refusal?] = [

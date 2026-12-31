@@ -1,4 +1,5 @@
 public import AppKit
+internal import Combine
 public import CoreGraphics
 internal import Foundation
 internal import MemberwiseInit
@@ -25,6 +26,7 @@ internal import Observation
 
     public private(set) var tools: [Int: Tool] = [:]
 
+    private let departures = PassthroughSubject<Int?, Never>()
     @ObservationIgnored private var monitor: EventMonitor?
     @ObservationIgnored private var resignation: NotificationCenter.ObservationToken?
 
@@ -40,8 +42,12 @@ internal import Observation
 
     func receive(_ tool: Tool, of device: Int, isEntering: Bool) {
         let current = tools[device]
-        tools[device] = isEntering ? tool : current?.matches(tool) == true ? nil : current
+        let matches = current?.matches(tool) != false
+        tools[device] = isEntering ? tool : matches ? nil : current
+        (matches == isEntering ? nil : departures)?.send(device)
     }
+
+    func onExit(of device: Int, perform: @escaping @MainActor () -> Void) -> AnyCancellable { departures.first { $0 == nil || $0 == device }.sink { _ in perform() } }
 
     private func listen() {
         monitor = EventMonitor.local(matching: .tabletProximity) { [weak self] event in
@@ -51,7 +57,10 @@ internal import Observation
                     systemTabletID: event.systemTabletID), of: event.deviceID, isEntering: event.isEnteringProximity)
             return event
         }
-        resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in self?.tools.removeAll() }
+        resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in
+            self?.tools.removeAll()
+            self?.departures.send(nil)
+        }
     }
 }
 
@@ -81,11 +90,11 @@ extension Contact.Pen {
         .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp
     ]
 
-    @MainActor init?(_ event: NSEvent) {
+    @MainActor init?(_ event: NSEvent, on tablet: Tablet?) {
         switch event.type {
         case let type where type == .tabletPoint || Self.mouseEvents.contains(NSEvent.EventTypeMask(type: type)) && event.subtype == .tabletPoint:
             self.init(
-                device: event.deviceID, tool: Tablet.observing().tools[event.deviceID], tilt: event.tilt, rotation: CGFloat(event.rotation), tangentialPressure: CGFloat(event.tangentialPressure),
+                device: event.deviceID, tool: tablet?.tools[event.deviceID], tilt: event.tilt, rotation: CGFloat(event.rotation), tangentialPressure: CGFloat(event.tangentialPressure),
                 buttons: event.buttonMask, position: SIMD3(event.absoluteX, event.absoluteY, event.absoluteZ))
         default: return nil
         }

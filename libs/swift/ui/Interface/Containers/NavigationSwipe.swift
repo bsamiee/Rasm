@@ -12,9 +12,10 @@ struct NavigationSwipe: Equatable {
     let distance: CGFloat
     let sign: CGFloat
     var travelled: CGFloat
+    var threshold: CGFloat = 0.5
 
     var offset: CGFloat { sign * CGFloat(RubberBand.standard.clampedOffset(travelled * sign, within: 0...distance, dimension: distance)) }
-    var completes: Bool { travelled * sign >= distance / 2 }
+    var completes: Bool { travelled * sign >= distance * threshold }
 
     static func starting(_ delta: CGVector, over distance: CGFloat, layoutDirection: LayoutDirection, canStep: (NavigationDirection) -> Bool) -> Self? {
         let direction: NavigationDirection = (delta.dx > 0) == (layoutDirection == .leftToRight) ? .back : .forward
@@ -34,36 +35,44 @@ struct NavigationSwipeTarget: Equatable {
 }
 
 struct NavigationSwipeModifier: ViewModifier {
-    var distance: CGFloat = 200
+    var distance: CGFloat?
     let target: NavigationSwipeTarget?
     let canStep: @MainActor (NavigationDirection) -> Bool
     let step: @MainActor (NavigationDirection) -> Void
 
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme.motion) private var motion
+    @Environment(\.navigationSwipeDistance) private var preferredDistance
+    @Environment(\.navigationSwipeThreshold) private var threshold
 
     @State private var swipe: NavigationSwipe?
+    @State private var width: CGFloat = 0
 
     func body(content: Content) -> some View {
         let shown = motionPolicy.permitsMotion ? swipe?.offset ?? 0 : 0
-        content.offset(x: layoutDirection == .leftToRight ? shown : -shown).onRoutedWheel(receive).onChange(of: target) { settle() }
+        content.offset(x: layoutDirection == .leftToRight ? shown : -shown).onGeometryChange(for: CGFloat.self, of: \.size.width) { measured in width = measured }.onRoutedWheel(receive).onChange(
+            of: isEnabled ? target : nil
+        ) { settle() }.onChange(of: layoutDirection) { settle() }
     }
 
     private func receive(_ delivery: WheelDelivery) -> Bool {
         switch (delivery, swipe) {
         case (.packet(let wheel, _, _, _), _) where wheel.timing.stage == .impulse: return false
         case (.packet(let wheel, let native, _, .some), _):
-            let isOffered = target != nil && NSEvent.isSwipeTrackingFromScrollEventsEnabled && !Self.scrolls(under: native, by: wheel.delta.dx)
-            swipe = isOffered ? NavigationSwipe.starting(wheel.delta, over: distance, layoutDirection: layoutDirection, canStep: canStep) : nil
+            let isOffered = isEnabled && target != nil && NSEvent.isSwipeTrackingFromScrollEventsEnabled && !Self.scrolls(under: native, by: wheel.delta.dx)
+            let span = distance?.positiveFinite ?? preferredDistance?.positiveFinite ?? width
+            swipe = isOffered && span > 0 ? NavigationSwipe.starting(wheel.delta, over: span, layoutDirection: layoutDirection, canStep: canStep) : nil
+            swipe?.threshold = min(1, threshold.positiveFinite ?? 0.5)
             return swipe != nil
         case (.packet(let wheel, _, _, nil), let current?):
             let moved = current.moved(by: wheel.delta.dx)
             switch wheel.timing.stage {
             case .gesture(.began), .gesture(.changed): swipe = moved
-            case .gesture(.ended) where moved.completes && canStep(moved.direction):
-                swipe = nil
-                step(moved.direction)
+            case .gesture(.ended) where isEnabled && target != nil && moved.completes:
+                settle()
+                (canStep(moved.direction) ? step : nil)?(moved.direction)
             default: settle()
             }
             return true
@@ -92,8 +101,13 @@ extension NSScrollView {
     }
 }
 
+extension EnvironmentValues {
+    @Entry public var navigationSwipeDistance: CGFloat?
+    @Entry public var navigationSwipeThreshold: CGFloat = 0.5
+}
+
 extension View {
-    public func swipeNavigation(over distance: CGFloat = 200, canStep: @escaping @MainActor (NavigationDirection) -> Bool, step: @escaping @MainActor (NavigationDirection) -> Void) -> some View {
+    public func swipeNavigation(over distance: CGFloat? = nil, canStep: @escaping @MainActor (NavigationDirection) -> Bool, step: @escaping @MainActor (NavigationDirection) -> Void) -> some View {
         modifier(NavigationSwipeModifier(distance: distance, target: NavigationSwipeTarget(), canStep: canStep, step: step))
     }
 }

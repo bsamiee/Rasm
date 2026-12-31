@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
@@ -226,11 +225,29 @@ struct JSONValueTests {
         expectNoDifference(try json(value), text)
     }
 
-    @Test func writesSignedAndUnsignedIntegersIntoPropertyLists() throws {
-        try [0, 5, -7, Int128(Int64.max), Int128(UInt64.max)].forEach { value in
-            let written = try PropertyListEncoder().encode(["value": JSONValue.integer(value)])
-            expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), ["value": .integer(value)])
+    @Test(arguments: [Double.nan, Double.infinity, -Double.infinity]) func refusesNonfiniteFoundationNumbersAtTheirOriginalPath(value: Double) throws {
+        let invalid = ["samples": [NSNumber(value: 3), NSNumber(value: value)]]
+        let failure = try #require(throws: CodingError.self) { try JSONValue(foundation: invalid) }
+        switch failure {
+        case .encoding(.invalidValue(_, let context)):
+            #expect(context.codingPath.count == 2)
+            #expect(context.codingPath.first?.stringValue == "samples")
+            #expect(context.codingPath.last?.intValue == 1)
+        default: Issue.record("Expected an invalid number at samples[1], found \(failure)")
         }
+    }
+
+    @Test func preservesFoundationBooleanIntegerAndRealKinds() throws {
+        let numbers = [NSNumber(value: true), NSNumber(value: UInt64.max), NSNumber(value: 1.25)]
+        expectNoDifference(try JSONValue(foundation: numbers), .array([.bool(true), .integer(Int128(UInt64.max)), .number(1.25)]))
+    }
+
+    @Test(arguments: [0, 5, -7, Int128(Int64.max), Int128(UInt64.max)]) func writesSignedIntegersIntoPropertyLists(value: Int128) throws {
+        let written = try PropertyListEncoder().encode(["value": JSONValue.integer(value)])
+        expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), ["value": .integer(value)])
+    }
+
+    @Test func writesUnsignedIntegersIntoPropertyLists() throws {
         let unsigned = try PropertyListEncoder().encode([JSONValue.unsignedInteger(5)])
         expectNoDifference(try PropertyListDecoder().decode([UInt64].self, from: unsigned), [5])
     }

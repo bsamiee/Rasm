@@ -114,10 +114,19 @@ public struct FormFieldState: Equatable, Sendable {
         var reveal: (@MainActor () -> Void)?
     }
 
-    fileprivate var entry: Entry? { didSet { report() } }
+    private var stored: Entry?
+    fileprivate var entry: Entry? {
+        get { stored }
+        set {
+            stored = newValue
+            report()
+        }
+    }
     private let report: @MainActor () -> Void
 
-    fileprivate init(_ entry: Entry, report: @escaping @MainActor () -> Void) { (self.entry, self.report) = (entry, report) }
+    fileprivate init(_ entry: Entry, report: @escaping @MainActor () -> Void) { (stored, self.report) = (entry, report) }
+
+    fileprivate func refresh(_ evaluate: @escaping @MainActor () -> FieldValidation) { stored?.evaluate = evaluate }
 
     isolated deinit { report() }
 }
@@ -164,7 +173,7 @@ public struct FormFieldState: Equatable, Sendable {
     private func entries(of id: FieldID) -> [FormRegistration.Entry] { members[id, default: []].compactMap(\.registration?.entry) }
     private func visible(_ field: FormFieldState) -> FieldValidation { hasSubmitted || field.latestEvent.map { $0 >= trigger } == true ? field.validation : .valid }
 
-    private func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
+    fileprivate func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
         members[id]?.removeAll { member in member.registration?.entry == nil }
         let entries = entries(of: id)
         var field = fields[id] ?? FormFieldState()
@@ -172,6 +181,9 @@ public struct FormFieldState: Equatable, Sendable {
         field.join(entries)
         let next = entries.isEmpty ? nil : field
         switch fields[id] {
+        case _ where next == nil:
+            members[id] = nil
+            fields[id] = nil
         case next: ()
         default: fields[id] = next
         }
@@ -202,6 +214,11 @@ public struct FormFieldState: Equatable, Sendable {
 }
 
 private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>: ViewModifier {
+    private struct RegistrationID: Equatable {
+        let form: ObjectIdentifier
+        let field: FieldID
+    }
+
     let id: FieldID
     let form: FormController<FieldID>
     let evaluate: Reference<@MainActor () -> FieldValidation>
@@ -226,15 +243,16 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     }
 
     func body(content: Content) -> some View {
-        content.fieldValidation(form.visibleValidation(for: id, replacing: registration, with: evaluate.value())).focused($isFocused).accessibilityFocused($isSpoken).windowAnchor(place.follow)
+        let outcome = evaluate.value()
+        return content.fieldValidation(form.visibleValidation(for: id, replacing: registration, with: outcome)).focused($isFocused).accessibilityFocused($isSpoken).windowAnchor(place.follow)
             .onPreferenceChange(FieldDraftKey.self) { next in
                 draft = next
                 registration?.entry?.draft = next
-            }.onChange(of: [AnyHashable(ObjectIdentifier(form)), AnyHashable(id)], initial: true) {
+            }.onChange(of: RegistrationID(form: ObjectIdentifier(form), field: id), initial: true) {
                 registration?.entry = nil
                 original = value
                 registration = form.register(id, as: FormRegistration.Entry(evaluate: evaluate.value, draft: draft, isDirty: false, isFocused: isFocused, reveal: isEnabled ? reveal : nil))
-            }.onChange(of: evaluate) { registration?.entry?.evaluate = evaluate.value }.onChange(of: value) {
+            }.onChange(of: evaluate) { registration?.refresh(evaluate.value) }.onChange(of: outcome) { form.update(id) }.onChange(of: value) {
                 registration?.entry?.isDirty = value != original
                 form.record(.change, for: id)
             }.onChange(of: form.resets) { original = value }.onChange(of: isFocused) { _, focused in registration?.entry?.isFocused = focused }.onChange(of: isEnabled) { _, enabled in

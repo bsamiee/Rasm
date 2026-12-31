@@ -12,11 +12,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_limit {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_limit : uint32_t {
     imaging_plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U
 } imaging_plate_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_ink_table {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_ink_table : uint32_t {
     imaging_ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands") = 0U,
     imaging_ink_table_reflected MEANING("Light a full film turns back, two columns of four bands") = 2U,
     imaging_ink_table_facing MEANING("Color of flakes and foil seen head on, then the darkness of a solid") = 4U,

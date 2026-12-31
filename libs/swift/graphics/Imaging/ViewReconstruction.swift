@@ -165,21 +165,28 @@ private final class FrameStream: Sendable {
     ) throws(RenderingError) {
         let (revision, recording) = (graph.historyRevision, Recording(on: graph.commandQueue))
         defer { extendLifetime(recording) }
-        let (scaler, follows) = try state.withLock { state throws(RenderingError) in
+        let (held, follows) = try state.withLock { state throws(RenderingError) in
             let queue = recording.queue
             let live = state.roles.values.compactMap(\.recording?.queue) + [state.queue].compactMap(\.self)
             try RenderingError.require(state.roles[role]?.recording == nil, .exclusiveFrame)
             try RenderingError.require(live.allSatisfy { other in other === queue }, .sameQueue)
             let held = state.scaler.flatMap { scaler in scaler.device === queue.device ? scaler : nil }
-            let scaler: FrameScaler =
-                switch held {
-                case let held?: held
-                case nil: try FrameScaler(on: queue.device)
-                }
-            state = held == nil ? State(scaler: scaler) : state
+            state = state.scaler != nil && held == nil ? State() : state
             let progress = state.roles[role]
             state.roles[role, default: Progress()].recording = recording
-            return (scaler, state.queue === queue && progress?.follower === follower && progress?.last.map { last in last.time == previousTime && last.revision == revision } == true)
+            return (held, state.queue === queue && progress?.follower === follower && progress?.last.map { last in last.time == previousTime && last.revision == revision } == true)
+        }
+        let scaler: FrameScaler
+        switch held {
+        case let held?: scaler = held
+        case nil:
+            let made = try FrameScaler(on: recording.queue.device)
+            scaler = try state.withLock { state throws(RenderingError) in
+                try RenderingError.require(state.roles[role]?.recording === recording, .cancelled)
+                let installed = state.scaler ?? made
+                state.scaler = installed
+                return installed
+            }
         }
         try encode(scaler, !follows, &graph)
         settle(role, recording, on: scaler, Progress(recording: recording, follower: follower))
@@ -213,12 +220,14 @@ private final class FrameStream: Sendable {
     ) throws(RenderingError) {
         let textures: [(any MTLTexture)?] = [color, depth, motion, reactive, exposure?.texture] + extra
         let reads = textures.lazy.compactMap(\.self).map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }
+        let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
+        var frame = unsafe reconstruction_frame(
+            color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
+            reactive: reactive.map(unretained), guides: guides, interval: interval, fence: nil, view: view, vectors: vectors, content: content, pre_exposure: preExposure, color_mode: mode,
+            motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
+        try withUnsafePointer(to: frame) { frame throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_prepare(handle, frame, .metal4, error) } }
         let encoded = try graph.frameworkPass(usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch))]) { commands, fence throws(RenderingError) in
-            let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
-            let frame = unsafe reconstruction_frame(
-                color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
-                reactive: reactive.map(unretained), guides: guides, interval: interval, fence: Unmanaged.passUnretained(fence), view: view, vectors: vectors, content: content,
-                pre_exposure: preExposure, color_mode: mode, motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
+            frame.fence = Unmanaged.passUnretained(fence)
             var resources: UnsafeMutableRawPointer?
             try withUnsafePointer(to: frame) { frame throws(RenderingError) in
                 try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_encode(handle, frame, commands, &resources, error) }

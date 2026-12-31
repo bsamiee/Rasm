@@ -3,7 +3,7 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import PropertyBased
-internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -12,16 +12,15 @@ private let rows = zip(Gen.frequency((2, Gen.always([Int]())), (1, Gen.int(in: 0
 
 private let cleanupCases: [(Result<Int, FormError>, Result<Void, FormError>, Result<Int, FormError>)] = [
     (.success(7), .success(()), .success(7)), (.failure(.refused(field: 1)), .success(()), .failure(.refused(field: 1))), (.success(7), .failure(.unreleased), .failure(.unreleased)),
-    (.failure(.refused(field: 1)), .failure(.unreleased), .failure(.aggregate([.refused(field: 1), .unreleased])))
+    (.failure(.refused(field: 1)), .failure(.unreleased), .failure(.aggregate([.refused(field: 1), .unreleased]))),
+    (.failure(.aggregate([])), .failure(.unreleased), .failure(.aggregate([.aggregate([]), .unreleased])))
 ]
-
-private final class ReleaseCounter: Sendable { let count = Atomic(0) }
 
 private struct OwnedValue: ~Copyable {
     let value: Int
-    let releases: ReleaseCounter
+    let releases: Recorded<Int>
 
-    deinit { releases.count.add(1, ordering: .relaxed) }
+    deinit { releases.append(value) }
 }
 
 @CasePathable @DomainError private enum FormError: AggregateError, Equatable {
@@ -69,6 +68,9 @@ struct AggregateErrorTests {
 
     @Test func holdsNoAggregateOfFewerThanTwoErrorsAndFormatsEachOnItsOwnLine() throws {
         expectNoDifference(FormError([]), nil)
+        expectNoDifference(FormError([nil]), nil)
+        expectNoDifference(FormError([.aggregate([])]), .aggregate([]))
+        expectNoDifference(FormError([.aggregate([]), .unreleased]), .aggregate([.aggregate([]), .unreleased]))
         expectNoDifference(FormError([nil, .unreleased]), .unreleased)
         expectNoDifference(FormError.unreleased.adding([nil]), .unreleased)
         let both = FormError.unreleased.adding([.aggregate([.refused(field: 1), .refused(field: 2)])])
@@ -84,59 +86,47 @@ struct AggregateErrorTests {
     }
 
     @Test(arguments: cleanupCases) private func runsCleanupAndConsumesNoncopyableSuccessOnce(body: Result<Int, FormError>, closing: Result<Void, FormError>, expected: Result<Int, FormError>) async {
-        let expectedReleases =
-            switch body {
-            case .success: 1
-            case .failure: 0
-            }
-        let cleanupFailure: FormError? =
-            switch closing {
-            case .success: nil
-            case .failure(let error): error
-            }
-        func produce(_ releases: ReleaseCounter) throws(FormError) -> OwnedValue { OwnedValue(value: try body.get(), releases: releases) }
+        let expectedReleases = body.success.map { [$0] } ?? []
+        func produce(_ releases: Recorded<Int>) throws(FormError) -> OwnedValue { OwnedValue(value: try body.get(), releases: releases) }
 
-        let directReleases = ReleaseCounter()
-        let direct = Result { () throws(FormError) in try Result { () throws(FormError) in try produce(directReleases) }.joined(with: cleanupFailure).value }
+        let combined = Result { () throws(FormError) in try FormError.combine(body, closing).0 }
+        expectNoDifference(combined, expected)
+        let directReleases = Recorded<Int>()
+        let direct = Result { () throws(FormError) in try Result { () throws(FormError) in try produce(directReleases) }.joined(with: closing.failure).value }
         expectNoDifference(direct, expected)
-        expectNoDifference(directReleases.count.load(ordering: .relaxed), expectedReleases)
+        expectNoDifference(directReleases.elements, expectedReleases)
 
-        var syncCalls: [String] = []
-        let syncReleases = ReleaseCounter()
-        let syncOutcome = Result { () throws(FormError) in
-            try FormError.withCleanup(
-                { () throws(FormError) -> OwnedValue in
-                    syncCalls.append("body")
-                    return try produce(syncReleases)
-                },
-                cleanup: { () throws(FormError) in
-                    syncCalls.append("cleanup")
-                    try closing.get()
-                }
-            ).value
+        let calls = Recorded<String>()
+        let releases = Recorded<Int>()
+        func acquire() throws(FormError) -> OwnedValue {
+            calls.append("body")
+            return try produce(releases)
         }
-        expectNoDifference(syncOutcome, expected)
-        expectNoDifference(syncCalls, ["body", "cleanup"])
-        expectNoDifference(syncReleases.count.load(ordering: .relaxed), expectedReleases)
+        func cleanup() throws(FormError) {
+            calls.append("cleanup")
+            try closing.get()
+        }
 
-        let asyncReleases = ReleaseCounter()
-        let asyncCleanups = Atomic(0)
-        let asyncOutcome = await Result { () async throws(FormError) in
+        let synchronous = Result { () throws(FormError) in try FormError.withCleanup(acquire, cleanup: cleanup).value }
+        expectNoDifference(synchronous, expected)
+        expectNoDifference(calls.elements, ["body", "cleanup"])
+        expectNoDifference(releases.elements, expectedReleases)
+
+        let asynchronous = await Result { () async throws(FormError) in
             try await FormError.withCleanup(
                 { () async throws(FormError) -> OwnedValue in
                     await Task.yield()
-                    return try produce(asyncReleases)
+                    return try acquire()
                 },
                 cleanup: { () async throws(FormError) in
                     await Task.yield()
-                    asyncCleanups.add(1, ordering: .relaxed)
-                    try closing.get()
+                    try cleanup()
                 }
             ).value
         }
-        expectNoDifference(asyncOutcome, expected)
-        expectNoDifference(asyncCleanups.load(ordering: .relaxed), 1)
-        expectNoDifference(asyncReleases.count.load(ordering: .relaxed), expectedReleases)
+        expectNoDifference(asynchronous, expected)
+        expectNoDifference(calls.elements, ["body", "cleanup", "body", "cleanup"])
+        expectNoDifference(releases.elements, expectedReleases + expectedReleases)
     }
 
     @Test func runsTheCleanupOfACancelledBodyUncancelled() async {
@@ -145,14 +135,13 @@ struct AggregateErrorTests {
             _ = await Result { () async throws(FormError) in
                 try await FormError.withCleanup(
                     { () async throws(FormError) in
-                        _ = await AsyncStream<Int> { _ in }.first { _ in true }
+                        Task.cancelCurrent()
                         states.append(Task.isCancelled)
                     }, cleanup: { () async throws(FormError) in states.append(Task.isCancelled) })
             }
             states.append(Task.isCancelled)
             return states
         }
-        task.cancel()
         let states = await task.value
         expectNoDifference(states, [true, false, true])
     }

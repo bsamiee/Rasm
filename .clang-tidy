@@ -360,7 +360,7 @@ CustomChecks:
     # Pointer parameters express C spans, nullable borrows, deleters, callback signatures and bridged references. A nonthrowing template that runs an operation is the body of C functions and takes the pointers to C types they were given. Host interfaces also prescribe pointer results for address returns, released owners and callbacks
     - Name: nullable-pointer
       Query: |-
-          let pointer qualType(hasCanonicalType(pointerType(unless(pointee(functionType())), unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
+          let pointer qualType(hasCanonicalType(pointerType(unless(pointee(functionType())), unless(pointee(qualType(builtinType(), asString("SEL")))), unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let imported cxxMethodDecl(ofClass(hasAttr("attr::ExternalSourceSymbol")))
           let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(imported), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))

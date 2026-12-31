@@ -4,10 +4,15 @@ import { Array, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { validate } = Schema.toStandardSchemaV1(Capture, { parseOptions: { errors: 'first' } })['~standard'];
 const image = Schema.toStandardSchemaV1(Capture.Image, { parseOptions: { errors: 'first' } })['~standard'];
+const { validate } = Schema.toStandardSchemaV1(Capture, { parseOptions: { errors: 'first' } })['~standard'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const FRAME = [
+    [0, 0],
+    [40, 20],
+] as const;
 
 const RECORDING = {
     source: {
@@ -19,10 +24,6 @@ const RECORDING = {
     },
     mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 },
 } as const;
-const FRAME = [
-    [0, 0],
-    [40, 20],
-] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,4 +1,5 @@
 public import Containers
+internal import Encoding
 public import ParametersLayout
 public import ShadingLayout
 internal import Synchronization
@@ -58,8 +59,8 @@ public struct Field: Hashable, Sendable {
 // --- [SOURCES]
 
 extension Field {
-    public static func value(_ value: SIMD4<Float>, unit: parameter_unit = parameter_unit_one) -> Self { Self(field_value(value: value, least: value.min(), most: value.max(), unit: unit)) }
-    public static func value(_ value: Float, unit: parameter_unit = parameter_unit_one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
+    public static func value(_ value: SIMD4<Float>, unit: parameter_unit = .one) -> Self { Self(field_value(value: value, least: value.min(), most: value.max(), unit: unit)) }
+    public static func value(_ value: Float, unit: parameter_unit = .one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
 
     public static func ramp(_ shape: field_ramp_shape = .linear, from start: SIMD3<Float>, to end: SIMD3<Float>, past: field_repeat = .held, basis: field_basis = .frame) -> Self {
         Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z), along: 0))
@@ -68,7 +69,7 @@ extension Field {
     public static func picture(
         _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD3<Float> = .zero, fit: shading_picture_fit = .stretched,
         across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, through: shading_texture_wrap = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
-        unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
+        unit: parameter_unit = .one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
     ) -> Self {
         let width = lanes.upperBound.subtractingReportingOverflow(lanes.lowerBound)
         let first = (0...3).contains(lanes.lowerBound) ? UInt32(exactly: lanes.lowerBound) : nil
@@ -78,25 +79,28 @@ extension Field {
             picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: .zero, layer: layer, unit: unit, scale: scale,
             offset: offset, first: first ?? 0, lanes: count ?? 0, weight: channel ?? 0, staggered: isStaggered ? 1 : 0, time: Float(time))
         let body = unsafe AuthoredRecord(record, [.picture(picture, at: \.picture)], storage: field_picture.storage)
-        func refused(_ name: String, _ value: Int128, through last: Double) -> Self {
-            let refusal = RenderingError.Refusal(
-                .outside(0...last), at: "\(body.name).\(name)", value: Double(exactly: value), stating: "The picture's \(name) is \(value), outside 0 through \(Int(last))")
-            return Self(body.adding(.init(offset: -1, .refused(refusal))))
-        }
-        switch (first, count, channel) {
-        case (nil, _, _): return refused("first", Int128(lanes.lowerBound), through: 3)
-        case (_, nil, _): return refused("lanes", Int128(lanes.upperBound) - Int128(lanes.lowerBound), through: 4)
-        case (_, _, nil): return refused("weight", Int128(weight ?? 0), through: 3)
-        default: return Self(body)
+        return switch (first, count, channel) {
+        case (nil, _, _): Self(body, refusing: "first", Int128(lanes.lowerBound), through: 3)
+        case (_, nil, _): Self(body, refusing: "lanes", Int128(lanes.upperBound) - Int128(lanes.lowerBound), through: 4)
+        case (_, _, nil): Self(body, refusing: "weight", Int128(weight ?? 0), through: 3)
+        default: Self(body)
         }
     }
 
     public static func shape(
         _ figures: [field_figure], picture: FieldPicture? = nil, at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0
     ) -> Self {
-        let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(clamping: depth))
+        let last = field_limit.stack_depth.rawValue
+        let held = min(UInt32(clamping: depth), last)
+        let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: held)
         let pictures: [FieldMember<field_shape>] = unsafe picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
-        return unsafe Self(AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures))
+        let body = unsafe AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures)
+        return held == depth ? Self(body) : Self(body, refusing: "depth", Int128(depth), through: Double(last))
+    }
+
+    private init(_ record: AuthoredRecord, refusing name: String, _ value: Int128, through last: Double) {
+        let refusal = RenderingError.Refusal(.integer(value), outside: 0...last, at: "\(record.name).\(name)", titled: name)
+        self.init(record.adding(.init(offset: -1, .refused(refusal))))
     }
 
     public static func stroke(

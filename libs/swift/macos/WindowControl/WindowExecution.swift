@@ -56,6 +56,13 @@ extension WindowController {
         enum Solution: Equatable, Sendable {
             case placement(WindowPlacement)
             case zones(ZonePreview.Selection, CGRect)
+
+            var frame: CGRect {
+                switch self {
+                case .placement(let placement): placement.frame
+                case .zones(_, let frame): frame
+                }
+            }
         }
 
         public let display: Display
@@ -69,12 +76,7 @@ extension WindowController {
         let minimumSize: CGSize
         let solution: Solution
 
-        public var frame: CGRect {
-            switch solution {
-            case .placement(let placement): placement.frame
-            case .zones(_, let frame): frame
-            }
-        }
+        public var frame: CGRect { solution.frame }
     }
 }
 
@@ -131,25 +133,24 @@ extension WindowController {
 
     private func selection(for target: WindowTarget, isRequired: Bool) async throws(WindowControlError) -> WindowSnapshot? {
         let selected: WindowSnapshot?
-        switch target {
-        case .underCursor(let point) where isRequired: selected = try await pointed(at: point)
-        case .instance: selected = state.resolveWindow(for: target)
-        case _ where isRequired: selected = state.resolveWindow(for: target)
-        default: return nil
+        switch (target, isRequired) {
+        case (.underCursor(let point), true): selected = try await pointed(at: point)
+        case (.instance, _), (_, true): selected = state.resolveWindow(for: target)
+        case (_, false): return nil
         }
-        let window = try WindowControlError.require(selected, or: .windowNotFound)
-        let live = supplied == nil ? try await liveSession() : nil
-        _ = try WindowControlError.catching { try live?.current(window) }
+        let failure = target == .focused ? state.focusFailure : nil
+        let window = try WindowControlError.require(selected, or: failure ?? .windowNotFound)
+        _ = try WindowControlError.catching { try session?.current(window) }
         return window
     }
 
     private func pointed(at point: CGPoint) async throws(WindowControlError) -> WindowSnapshot? {
         switch supplied {
-        case let supplied?: return try await supplied.hit(point, state)?.window.flatMap(state.current)
+        case let supplied?: return try await supplied.hit(point, state)?.window.flatMap(state.current).flatMap(state.projectedTarget)
         case nil:
             let live = try await liveSession()
             let record = try WindowControlError.catching { try live.connection.window(at: point, reading: []) }
-            return record.flatMap { record in record.acceptsPointerInput ? state.windows[.init(rawValue: record.id)].flatMap { window in window.matches(record) ? window : nil } : nil }
+            return record.flatMap(state.pointedWindow)
         }
     }
 
@@ -177,17 +178,11 @@ extension WindowController {
             let (from, surface) = (state.surfaceKey(for: source), state.surfaceKey(for: destination))
             let isReachable =
                 from.spaceID != 0 && surface.spaceID != 0 && (current.isSticky || from.spaceID == current.spaceID) && (state.managedSurfaces.isEmpty || state.managedSurfaces.contains(surface))
-            let solution: Preview.Solution? =
-                switch placement {
-                case .undo: nil
-                case .grid, .initial, .frame: state.placement(of: placement, for: current, on: destination).map(Preview.Solution.placement)
-                case .zone, .zoneSpan: state.zoneSelection(placement, on: destination).map { selection, frame in .zones(selection, frame) }
-                }
-            let isShown = try isReachable ? isConfirmed(current, in: from.spaceID) : false
-            return (isShown ? solution : nil).map { solution in
-                Preview(
+            let solution = isReachable ? state.solution(for: placement, window: current, on: destination) : nil
+            return try solution.flatMap { solution throws(WindowControlError) -> Preview? in
+                try isConfirmed(current, in: from.spaceID) ? Preview(
                     display: destination, surface: surface, placement: placement, window: window, issuer: identity, source: source, sourceSurface: from, padding: state.policy.padding,
-                    minimumSize: state.policy.minimumWindowSize, solution: solution)
+                    minimumSize: state.policy.minimumWindowSize, solution: solution) : nil
             }
         default: return nil
         }
@@ -218,20 +213,11 @@ extension WindowController {
         let updates = placements.stream()
         let started = try await execute(.workspace(.apply(id: id))).placement
         let revision = try WindowControlError.require(started, or: .layoutNotFound(id.rawValue.uuidString)).revision
-        let settled = await updates.first { placement in
-            switch placement.revision {
-            case revision:
-                onProgress(placement)
-                return placement.pending == 0
-            default: return false
-            }
+        let settled = await updates.filter { placement in placement.revision == revision }.first { placement in
+            onProgress(placement)
+            return placement.pending == 0
         }
-        switch settled {
-        case .some: ()
-        case nil:
-            try WindowControlError.checkCancellation()
-            throw .windowServer(.notOpen)
-        }
+        try WindowControlError.require(settled != nil, Task.isCancelled ? .cancelled : .windowServer(.notOpen))
     }
 
     private func deliver(
@@ -240,26 +226,23 @@ extension WindowController {
         let shiftHeld = modifiers.contains(.shift)
         try WindowControlError.checkCancellation()
         try refusal(of: command, for: window, shiftHeld: shiftHeld)?.raise()
-        let revision = state.workspacePlacementRevision
         let result = try await apply(.execute(command: command, target: target, window: window, shiftHeld: shiftHeld, preview: preview))
-        let placement = revision == state.workspacePlacementRevision ? nil : state.pendingWorkspacePlacement?.progress
         return CommandExecutionSummary(
-            command: command, target: target, modifiers: modifiers, resolvedWindow: window, submitted: result.submitted, minimizationChanged: result.minimizationChanged, placement: placement,
+            command: command, target: target, modifiers: modifiers, resolvedWindow: window, submitted: result.submitted, minimizationChanged: result.minimizationChanged, placement: result.placement,
             frames: result.frames, spaceSwitch: result.spaceSwitch, movedToSpace: result.movedToSpace, focusedWindowID: state.focusedWindowID)
     }
 
     private func refusal(of command: WindowCommand, for window: WindowSnapshot?, shiftHeld: Bool) -> WindowControlError? {
-        func refusal(of destination: WorkspaceTarget) -> WindowControlError? { state.workspaceKey(for: destination).map(state.accepts) == true ? nil : .windowServer(.absent) }
+        func destinationError(_ destination: WorkspaceTarget) -> WindowControlError? { state.workspaceKey(for: destination).map(state.accepts) == true ? nil : .windowServer(.absent) }
         return switch command {
-        case .paired(let primary, let opposite): self.refusal(of: shiftHeld ? opposite : primary, for: window, shiftHeld: false)
-        case .workspace(.setLayoutMode(let destination, _)): refusal(of: destination)
+        case .paired(let primary, let opposite): refusal(of: shiftHeld ? opposite : primary, for: window, shiftHeld: false)
+        case .workspace(.setLayoutMode(let destination, _)): destinationError(destination)
         case .workspace(.moveWindow) where window.flatMap(state.workspaceMembershipSource(for:)) == nil: .windowNotFound
-        case .workspace(.moveWindow(let destination)): refusal(of: .logical(key: destination))
+        case .workspace(.moveWindow(let destination)): destinationError(.logical(key: destination))
         case .workspace(.switchTo(let slot, let surface)):
-            (surface ?? state.activeDisplay.map(state.surfaceKey(for:))).map { surface in refusal(of: .logical(key: LogicalWorkspaceKey(surface: surface, slot: slot))) } ?? .windowServer(.absent)
+            (surface ?? state.activeDisplay.map(state.surfaceKey(for:))).map { surface in destinationError(.logical(key: LogicalWorkspaceKey(surface: surface, slot: slot))) } ?? .windowServer(.absent)
         case .workspace(.applyNamed(let name)) where state.workspaceLayout(named: name) == nil: .layoutNotFound(name)
         case .workspace(.apply(let id)) where state.workspaceLayouts[id] == nil, .workspace(.delete(let id)) where state.workspaceLayouts[id] == nil: .layoutNotFound(id.rawValue.uuidString)
-        case _ where command.requiresTargetWindow(shiftHeld: shiftHeld) && window == nil: .windowNotFound
         default: nil
         }
     }

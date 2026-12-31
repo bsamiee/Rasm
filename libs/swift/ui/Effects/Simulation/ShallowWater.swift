@@ -26,7 +26,8 @@ public import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
+    public var drivers: EffectDriver { followed.drivers.union(.clock) }
+    public var authoredColors: [EffectColor] { followed.authoredColors }
 
     private var followed: [Field] { [bed, raised, inflow, pressure, sea, walls, movement].compactMap(\.self) }
 
@@ -51,9 +52,9 @@ public import SimulationLayout
         }
         let states = try run.state.recorded(in: graph).textures(of: simulation_shallow_role.state, at: run.last)
         return switch reading {
-        case .height: grid.field(of: states, share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
-        case .velocity: grid.field(of: states, share: run.share, lanes: 1..<3, unit: parameter_unit_meter_per_second)
-        case .depth: grid.field(of: states, share: run.share, lanes: 3..<4, unit: parameter_unit_meter)
+        case .height: grid.field(of: states, share: run.share, lanes: 0..<1, unit: .meter)
+        case .velocity: grid.field(of: states, share: run.share, lanes: 1..<3, unit: .meterPerSecond)
+        case .depth: grid.field(of: states, share: run.share, lanes: 3..<4, unit: .meter)
         }
     }
 }

@@ -17,6 +17,7 @@ internal import SwiftUI
     public var black: Float = 0
 
     public var drivers: EffectDriver { guide?.drivers ?? [] }
+    public var authoredColors: [EffectColor] { guide?.authoredColors ?? [] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         switch Result(catching: { () throws(RenderingError) in try filter(in: frame, luminance: frame.context.luminance) }) {
@@ -40,6 +41,7 @@ internal import SwiftUI
 
     func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float>) throws(RenderingError) -> imaging_guided_filter? {
         let texels = frame.pixels(radius)
+        try RenderingError.require(texels.isFinite, .invalid, at: "radius", stating: "A guided filter needs a finite radius in texels")
         func whole(_ number: Double, _ least: Double, at place: String) throws(RenderingError) -> Int {
             let most = 0x1p14
             try RenderingError.require((least...most).contains(number), .refused(.init(number, outside: least...most, at: place, titled: "The \(place) of a guided filter in texels")))

@@ -34,19 +34,21 @@ enum HoverPresence: Equatable, Sendable {
 
     isolated deinit { bridge?.exit.cancel() }
 
-    func open(in session: HoverSession) { hold = session.hold() }
+    func open(in session: HoverSession) { hold = hold ?? session.hold() }
 
     func settle(after exitDelay: Duration, on clock: any Clock<Duration>, _ close: @escaping @MainActor () -> Void) {
-        let region = (label.frame ?? .null).union(card.window?.frame ?? .null)
-        presence = presence.next(isInside: region.contains(NSEvent.mouseLocation))
+        let pointer = NSEvent.mouseLocation
+        let isInside = label.frame?.contains(pointer) == true || card.window?.frame.contains(pointer) == true
+        presence = presence.next(isInside: isInside)
         switch (presence, bridge) {
         case (.left, nil):
             let settle = { @MainActor [weak self] in self?.settle(after: exitDelay, on: clock, close) }
             bridge = Bridge(
-                monitors: EventMonitor.everywhere(matching: .mouseMoved) { _ in settle() }, deliveries: [label.window, card.window].compactMap(\.self).map(MouseMoveDelivery.acquire),
-                exit: Task { @MainActor in
+                monitors: EventMonitor.everywhere(matching: .mouseMoved) { _ in settle() }, deliveries: Set([label.window, card.window].compactMap(\.self)).map(MouseMoveDelivery.acquire),
+                exit: Task { @MainActor [weak self] in
                     try await clock.sleep(for: exitDelay)
                     try Task.checkCancellation()
+                    self?.end()
                     close()
                 })
         case (.left, .some): ()
@@ -72,19 +74,25 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
     let dwell: HoverDwell
     let stated: Binding<Bool>?
     let arrowEdge: Edge?
-    let maxWidth: CGFloat
+    let maxWidth: CGFloat?
+    let padding: CGFloat?
     let card: () -> Card
 
     func body(content: Content) -> some View {
         let session = shared ?? own
         let presentation = stated ?? $isOpen
-        let settle = { @MainActor in pointer.settle(after: dwell.exitDelay, on: clock) { presentation.wrappedValue = false } }
+        let settle = { @MainActor [weak pointer, clock, delay = dwell.exitDelay] in (presentation.wrappedValue ? pointer : nil)?.settle(after: delay, on: clock) { presentation.wrappedValue = false } }
         source(content, presentation).windowAnchor(pointer.label.follow).onHoverIntent(dwell: { HoverDwell(enterDelay: session.dwell(dwell).enterDelay) }, isEnabled: true) { isInside in
             presentation.commit(presentation.wrappedValue || isInside)
             settle()
         }.popover(isPresented: presentation, arrowEdge: arrowEdge) {
-            FittedLayout(maxWidth: .points(maxWidth), maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(theme.spacing.md) }.windowAnchor(pointer.card.follow).onHover { _ in settle() }
-        }.onChange(of: presentation.wrappedValue) { _, isShown in (isShown ? { pointer.open(in: session) } : pointer.end)() }.onDisappear {
+            FittedLayout(maxWidth: .points(maxWidth ?? theme.panels.popoverIdealWidth), maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(padding ?? theme.spacing.sm) }.windowAnchor(
+                pointer.card.follow
+            ).onHover { _ in settle() }
+        }.onChange(of: presentation.wrappedValue, initial: true) { _, isShown in
+            (isShown ? { pointer.open(in: session) } : pointer.end)()
+            settle()
+        }.onDisappear {
             isOpen = false
             pointer.end()
         }
@@ -107,7 +115,7 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
 
 extension View {
     public func hoverPopover<Card: View>(
-        isPresented: Binding<Bool>? = nil, dwell: HoverDwell = HoverDwell(enterDelay: .milliseconds(250)), arrowEdge: Edge? = nil, maxWidth: CGFloat = 300,
+        isPresented: Binding<Bool>? = nil, dwell: HoverDwell = HoverDwell(enterDelay: .milliseconds(250)), arrowEdge: Edge? = nil, maxWidth: CGFloat? = nil, padding: CGFloat? = nil,
         @ContentBuilder content: @escaping () -> Card
-    ) -> some View { modifier(HoverPopoverModifier(dwell: dwell, stated: isPresented, arrowEdge: arrowEdge, maxWidth: maxWidth, card: content)) }
+    ) -> some View { modifier(HoverPopoverModifier(dwell: dwell, stated: isPresented, arrowEdge: arrowEdge, maxWidth: maxWidth, padding: padding, card: content)) }
 }

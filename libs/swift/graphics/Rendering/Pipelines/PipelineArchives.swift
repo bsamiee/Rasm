@@ -38,8 +38,7 @@ struct PipelineArchives: Sendable {
     }
 
     func load<Archive>(_ open: (URL) -> Archive?) -> [Archive] {
-        let files = folder.archives.sorted { (first: StoredFile, second: StoredFile) -> Bool in first.url.lastPathComponent < second.url.lastPathComponent }
-        return files.compactMap { (file: StoredFile) -> Archive? in
+        folder.archives.compactMap { (file: StoredFile) -> Archive? in
             let isStale = built.map { built in file.modified < built } ?? false
             let archive = isStale ? nil : open(file.url)
             let isMalformed = archive == nil && !file.url.holdsArchive && FileManager.default.isReadableFile(atPath: file.url.path(percentEncoded: false))

@@ -3,12 +3,12 @@ internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
 public import Files
-internal import Foundation
+public import Foundation
 internal import Instrumentation
 public import Logging
 internal import MemberwiseInit
 internal import OTelSemanticConventions
-internal import Processes
+public import Processes
 public import ServiceLifecycle
 public import UnixSignals
 
@@ -23,6 +23,7 @@ public import UnixSignals
         public var records: JSONLogHandler.Configuration = .init()
         public var processMetrics: ProcessMetricsDetail = .basic
         public var signpostCacheCapacity = 128
+        public var crashReportDirectories: [URL]? = CrashReport.directories
     }
 
     public enum Observability: Sendable {
@@ -65,10 +66,10 @@ public import UnixSignals
         }
 
         func applicationDidFinishLaunching(_: Notification) {
-            let launch = launch.take()
             Task {
                 _ = await prepared.outcome()
-                await launch?(self)
+                let pending = launch.take()
+                await pending?(self)
             }
         }
 
@@ -78,9 +79,11 @@ public import UnixSignals
             return isExpected
         }
 
-        func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { shouldHandleReopen { reopen(sender, hasVisibleWindows) } }
+
+        func shouldHandleReopen(_ decide: () -> Bool) -> Bool {
             switch state {
-            case .starting, .running: reopen(sender, hasVisibleWindows)
+            case .starting, .running: decide()
             case .waitingForServices, .readyToTerminate: false
             }
         }
@@ -90,6 +93,9 @@ public import UnixSignals
         func shouldTerminate() -> NSApplication.TerminateReply {
             switch state {
             case .starting, .readyToTerminate:
+                prepare = nil
+                launch = nil
+                prepared.resolve()
                 state = .readyToTerminate
                 return .terminateNow
             case .running(let group):
@@ -200,7 +206,7 @@ public import UnixSignals
             do throws(HostingError) { try await install() } catch { logger.error("Launchd service registration failed", error: error) }
             try await gracefulShutdown()
         }
-        let diagnostics: [any Service] = installed.map { [$0.telemetry.reloader, MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: $0.watchdog)] } ?? []
+        let diagnostics: [any Service] = installed.map { [$0.telemetry.reloader, MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: $0.watchdog, directories: $0.directories)] } ?? []
         let optional: [(any Service)?] = [updates, registration.isEmpty ? nil : registrar]
         let companions = (installed?.telemetry.services ?? []) + (application.isEmpty ? [] : diagnostics + optional.compactMap(\.self))
         let primary: [any Service] = application.isEmpty ? [ClosureService(install)] : application
@@ -229,21 +235,24 @@ public import UnixSignals
         return extracted
     }
 
-    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: Telemetry, watchdog: MainThreadWatchdog.Configuration?)? {
+    private static func installTelemetry(
+        observability: Observability, scopes: [Any.Type]
+    ) throws(HostingError) -> (telemetry: Telemetry, watchdog: MainThreadWatchdog.Configuration?, directories: [URL]?)? {
         switch observability {
         case .process where processObservabilityInstalled: throw HostingError.observabilityInstalled
         case .process(let identity, let logging, let watchdog):
             processObservabilityInstalled = true
             let telemetry = Telemetry.bootstrap(scopes: scopes, identity: identity, logging: logging)
-            return (telemetry, watchdog)
+            return (telemetry, watchdog, logging.crashReportDirectories)
         case .inherited: return nil
         }
     }
 
-    private static func diagnostics(to logger: Logger, watchdog configuration: MainThreadWatchdog.Configuration?) -> ClosureService {
+    private static func diagnostics(to logger: Logger, watchdog configuration: MainThreadWatchdog.Configuration?, directories: [URL]?) -> ClosureService {
         let watchdog = configuration.map(MainThreadWatchdog.init)
+        let crashes = directories.map { CrashReportMonitor(directories: $0) }
         return ClosureService {
-            CrashReportMonitor().log(to: logger, now: .now)
+            crashes?.log(to: logger, now: .now)
             await watchdog?.stalls().cancelOnGracefulShutdown().forEach { stall in
                 let (message, stack): (Logger.Message, Logger.MetadataValue?) =
                     switch stall.phase {

@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import Concurrency
 internal import CustomDump
+internal import Darwin
 internal import Encoding
 internal import Files
 internal import Fixtures
@@ -17,7 +18,8 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
     (
         captured: "2026-11-30 16:55:31.5007 -0600", launched: "2026-11-30 16:53:26.2509 -0600", capture: Date(timeIntervalSince1970: 1_796_079_331.5007),
         launch: Date(timeIntervalSince1970: 1_796_079_206.2509)
-    ), (captured: "2026-11-29 19:27:34 -0600", launched: "2026-11-28 21:53:37 -0600", capture: Date(timeIntervalSince1970: 1_796_002_054), launch: Date(timeIntervalSince1970: 1_795_924_417))
+    ), (captured: "2026-11-29 19:27:34 -0600", launched: "2026-11-28 21:53:37 -0600", capture: Date(timeIntervalSince1970: 1_796_002_054), launch: Date(timeIntervalSince1970: 1_795_924_417)),
+    (captured: "2025-01-01 00:00:01 +0130", launched: "2024-12-31 23:59:59 +0130", capture: Date(timeIntervalSince1970: 1_735_684_201), launch: Date(timeIntervalSince1970: 1_735_684_199))
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -60,6 +62,14 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let found = CrashReport.reports(in: [folder])
         expectNoDifference(found.reports.map(\.bundleIdentifier), read)
         expectNoDifference(found.failures.count, 1 - read.count)
+    }
+
+    @Test(arguments: [("true", []), ("1", []), ("false", [7]), ("0", [7])] as [(String, [pid_t])]) func omitsSimulationsWithoutRejectingTheirReports(flag: String, reported: [pid_t]) throws {
+        let file = folder.appending(component: "Simulation.ips")
+        try Data("{\"bug_type\":\"309\"}\n{\"pid\":7,\"captureTime\":\"2025-01-01 00:00:01 +0000\",\"isSimulated\":\(flag)}".utf8).write(to: file)
+        let found = CrashReport.reports(in: [folder])
+        expectNoDifference(found.reports.map(\.pid), reported)
+        #expect(found.failures.isEmpty)
     }
 
     @Test func readsTheStackOfTheThreadThatCrashedAndOfTheExceptionBeforeIt() throws {
@@ -149,21 +159,12 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let file = folder.appending(component: "Worker.ips")
         try Data("{\"bug_type\":\"309\"}\n{".utf8).write(to: file)
         var reads = CrashReport.written(since: .distantPast, in: folder).makeAsyncIterator()
-        func delivered() async throws -> pid_t? {
-            while let read = try await reads.next(isolation: #isolation) {
-                switch read.success {
-                case let report?: return report.pid
-                case nil: continue
-                }
-            }
-            return nil
-        }
         let unfinished = try await reads.next(isolation: #isolation)
         expectNoDifference(unfinished?.failure?[case: \.decoding]?.1?.lastComponent?.string, "Worker.ips")
         try CrashReportFixture.write(to: file, pid: 42, captured: spellings[0].captured)
-        let whole = try await delivered()
+        let whole = try await reads.next(isolation: #isolation)?.get().pid
         try CrashReportFixture.write(to: folder.appending(component: "Other.ips"), pid: 43, captured: spellings[0].captured)
-        let next = try await delivered()
+        let next = try await reads.next(isolation: #isolation)?.get().pid
         expectNoDifference([whole, next], [42, 43])
     }
 

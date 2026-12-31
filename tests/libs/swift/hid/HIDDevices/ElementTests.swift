@@ -51,8 +51,6 @@ private final class Batch: Sendable {
 }
 
 extension HIDConnection.Outcome {
-    fileprivate var name: String { String(describing: self).prefix { character in character != "(" }.description }
-
     fileprivate var error: DeviceError? {
         switch self {
         case .failed(let error), .uncertain(let error), .skipped(let error): error
@@ -77,8 +75,7 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
             .read([battery], pollDevice: false), .write([second: Data([1])]), .write([second: Data([1])]), .read([battery], pollDevice: true), .write([first: Data([0])]), .write([second: Data([0])])
         ])
         expectNoDifference(batch.steps, ["read [0]", "write [[2, 1]]", "write [[2, 1]]", "poll [0]", "write [[1, 0]]"])
-        expectNoDifference(outcomes.map(\.name), ["values", "written", "missing", "failed", "uncertain", "skipped"])
-        expectNoDifference(outcomes.map(\.error), [nil, nil, nil, .ioKit(-17), .coreHID(.aborted), .coreHID(.aborted)])
+        expectNoDifference(outcomes, [.values([nil]), .written, .missing, .failed(.ioKit(-17)), .uncertain(.coreHID(.aborted)), .skipped(.coreHID(.aborted))])
         expectNoDifference(batch.budgets.prefix(2), [.seconds(60), .milliseconds(59_975)])
     }
 
@@ -137,7 +134,6 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
                 await connection.queue.drain()
                 return outcomes
             })
-        expectNoDifference(outcomes.map(\.name), ["uncertain", "skipped"])
-        expectNoDifference(outcomes.map(\.error), [.cancelled, .cancelled])
+        expectNoDifference(outcomes, [.uncertain(.cancelled), .skipped(.cancelled)])
     }
 }

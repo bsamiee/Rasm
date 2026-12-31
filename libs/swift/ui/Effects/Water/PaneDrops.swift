@@ -38,6 +38,7 @@ internal import ShadingLayout
     public var clock: SimulationClock = SimulationClock()
 
     public var drivers: EffectDriver { (whole?.light.drivers ?? []).union(.clock) }
+    public var authoredColors: [EffectColor] { whole?.light.authoredColors ?? [] }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let rows: [RenderingError.Refusal] = strokes.enumerated().flatMap { index, stroke in stroke.path.refusals.map { refusal in refusal.within("strokes[\(index)]") } }
@@ -61,20 +62,20 @@ internal import ShadingLayout
     private func plan(
         of step: SimulationStep, size: SIMD2<Int>, reading: [effect_drops_role: Pass.Plan.Resource?] = [:], writing: [effect_drops_role: Pass.Plan.Resource], stream: Pass.Plan.Stream? = nil
     ) throws(RenderingError) -> Pass.Plan {
-        let (weather, moved) = (try storm.record(), strokes.compactMap { stroke in stroke.part(of: step) })
         let longest = 0.1
-        try RenderingError.require(count: moved.count, within: 0...Int(effect_drops_most_strokes), at: "strokes", of: "strokes in one step")
         try RenderingError.require(
-            step.seconds <= longest, .refused(.init(clock.stepsPerSecond, outside: 1 / longest...Double.greatestFiniteMagnitude, at: "clock.stepsPerSecond", titled: "The rate of drops")))
+            step.time.isFinite && (0...longest).contains(step.seconds),
+            .refused(.init(clock.stepsPerSecond, outside: 1 / longest...Double.greatestFiniteMagnitude, at: "clock.stepsPerSecond", titled: "The rate of drops")))
+        let (weather, moved) = (try storm.record(), strokes.compactMap { stroke in stroke.part(of: step) })
+        try RenderingError.require(count: moved.count, within: 0...Int(effect_drops_most_strokes), at: "strokes", of: "strokes in one step")
         let kept: Set<effect_drops_role> = stream == nil ? [] : [.drops, .film]
-        return Pass.Plan(size: size, reading: reading, writing: writing, making: kept, stream: stream, step: stream.map { _ in step.index }, library: EffectLibrary.planLibrary) {
-            [drops, whole] request, storage, bytes, refusal in
-            moved.withUnsafeBufferPointer { strokes in
-                var scene = unsafe effect_drops_scene()
-                unsafe (scene.storm, scene.drops, scene.time, scene.elapsed) = (weather, drops, step.time, Float(step.seconds))
-                unsafe (scene.strokes, scene.stroke_count, scene.part) = (strokes.baseAddress, UInt32(strokes.count), whole?.metersOfPane ?? .zero)
-                return withUnsafePointer(to: scene) { scene in unsafe effect_drops_plan(scene, request, storage, bytes, refusal) }
-            }
+        return unsafe Pass.Plan(
+            effect_drops_plan, size: size, reading: reading, writing: writing, making: kept, stream: stream, step: stream.map { _ in step.index }, library: EffectLibrary.planLibrary
+        ) { [drops, whole] arena in
+            var scene = unsafe effect_drops_scene()
+            unsafe (scene.storm, scene.drops, scene.time, scene.elapsed) = (weather, drops, step.time, Float(step.seconds))
+            unsafe (scene.strokes, scene.stroke_count, scene.part) = (arena.buffer(moved), UInt32(moved.count), whole?.metersOfPane ?? .zero)
+            return unsafe scene
         }
     }
 }

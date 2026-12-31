@@ -57,6 +57,7 @@ final class Desktops: Sendable {
         let membership: skylight_space_membership
         let windows: [CGWindowID]
         let spaces: [SpaceRecord.ID]
+        var backend = skylight_space_backend.fallback
     }
 
     let state = Mutex(State())
@@ -75,9 +76,9 @@ final class Desktops: Sendable {
                     ]
                 }, windowSpaces: { [self] _, id, _ in state.withLock { held in held.answers[id] ?? held.spaces[id] } }, spaceIDs: { _, _ in [1, 2, 3, 4, 9] },
                 spaceRecord: { _, id, _ in SpaceRecord(id: id, type: .init(source: .direct, code: id == 9 ? skylight_space_unmanaged : skylight_space_desktop)) },
-                changeMembership: { [self] _, windows, spaces, membership in
+                changeMembership: { [self] _, windows, spaces, membership, backend in
                     state.withLock { held in
-                        held.changes.append(Change(membership: membership, windows: windows, spaces: spaces))
+                        held.changes.append(Change(membership: membership, windows: windows, spaces: spaces, backend: backend))
                         windows.forEach { id in
                             held.spaces[id] =
                                 switch membership {
@@ -124,7 +125,16 @@ struct SpaceTests {
     @Test(arguments: codes) func aSpaceIsNamedByTheSourceOfItsCodeAndRequestedOnlyByADirectOne(source: SpaceRecord.TypeCode.Source, code: UInt32, kind: String, requested: UInt32?) throws {
         let type = SpaceRecord.TypeCode(source: source, code: code)
         expectNoDifference(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(type))["kind"], .string(kind))
-        expectNoDifference(try? type.kind.directCode, requested)
+        let result = Result { () throws(WindowServerError) in try type.kind.directCode }
+        expectNoDifference(result, requested.map { code in .success(code) } ?? .failure(.refused))
+    }
+
+    @Test func aMissingTypeAndAnUnknownCodeDoNotAuthorizeARequestedSpaceKind() {
+        let record = SpaceRecord(id: 4, type: nil)
+        expectNoDifference(record.kind, nil)
+        #expect(!record.isManaged)
+        #expect(!record.isFullscreen)
+        #expect(throws: WindowServerError.refused) { try SpaceRecord.Kind.unknown(1).directCode }
     }
 
     // --- [NAVIGATION]
@@ -185,7 +195,7 @@ struct SpaceTests {
         _ = await waits.first { _ in true }
         moving.cancel()
         let refusal = await #expect(throws: WindowServerError.self) { try await moving.value }
-        #expect(refusal?.errors.contains(.unansweredMayHaveRun) == true)
+        expectNoDifference(refusal, .unansweredMayHaveRun)
         await #expect(throws: WindowServerError.unansweredMayHaveRun) { try await connection.move([window], toManagedSpace: 3, settlingWithin: .zero, clock: HeldClock()) }
         expectNoDifference(desktops.state.withLock(\.changes), [.init(membership: .moving, windows: [77], spaces: [3])])
     }

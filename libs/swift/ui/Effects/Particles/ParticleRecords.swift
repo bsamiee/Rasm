@@ -17,7 +17,7 @@ private let lives: [UInt32: [Int?]] = [
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable public struct ParticleLook: Codable, Equatable, Sendable {
+@DefaultedCodable public struct ParticleLook: Codable, Equatable, Sendable, EffectInput {
     private enum CodingKeys: CodingKey { case colors, covers, fadeStart, record }
 
     public var colors: [[EffectColor]]?
@@ -39,6 +39,7 @@ private let lives: [UInt32: [Int?]] = [
     }
 
     var drivers: EffectDriver { record.drivers }
+    var authoredColors: [EffectColor] { record.authoredColors + (colors?.flatMap(\.self) ?? []) }
 
     func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in

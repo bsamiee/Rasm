@@ -48,7 +48,8 @@ const runExecutor = executor(
             .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and invocations run to refresh compilerLog when it lacks a checked source or a source it lists below folders changed after it' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ commands, checks, timeLimit, results = [], artifact, stage, sdk, compilerLog, refresh, __unparsed__ }, { root, files }) {
+    function* ({ commands, checks, timeLimit, results = [], artifact, stage, sdk, compilerLog, refresh, __unparsed__ }, context) {
+        const { root, files } = context;
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv, { cwd: root }), ({ stdout }) => stdout.trim());
@@ -57,13 +58,12 @@ const runExecutor = executor(
         const products = (rows: typeof commands, action: string) => new Set(rows.filter((argv) => argv.includes(action)).flatMap((argv) => argv.filter((_, index) => argv[index - 1] === '-testProductsPath').map((path) => resolve(root, path))));
         const paired = products(commands, 'build-for-testing').intersection(products(checks, 'test-without-building'));
         const staged = new Map(yield* Effect.forEach(paired, (path) => Effect.map(fs.makeTempDirectoryScoped({ prefix: 'swift-products-' }), (folder) => [path, join(folder, basename(path))] as const)));
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, ...options }: Pick<NonNullable<Parameters<typeof runTests>[1]>, 'directory' | 'env' | 'stdout' | 'timeout'> = {}) => {
-            const words: Array.NonEmptyReadonlyArray<string> = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] : argv;
-            const [tool, ...args] = Array.map(words, (word, index) => (words[index - 1] === '-testProductsPath' ? (staged.get(resolve(root, word)) ?? word) : word));
+        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, runner, ...options }: Pick<NonNullable<Parameters<typeof runTests>[1]>, 'directory' | 'runner' | 'stdout' | 'timeout'> = {}) => {
+            const [tool, ...args] = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] as const : argv;
             const extra = argv[0] === program ? __unparsed__ : [];
-            const execution = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options } as const;
+            const execution = { cwd: root, context, staged, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...(options.timeout !== undefined && { detached: true }), ...options } as const;
             return args.includes('test-without-building')
-                ? runTests([tool, ...args], { ...execution, directory, extra })
+                ? runTests([tool, ...args], { ...execution, directory, runner, extra })
                 : runDeveloperTool([tool, ...(tool === 'clang-tidy' ? [...__unparsed__, ...args] : [...args, ...extra]), ...(args.includes('--') ? clangFlags.slice(1) : clangFlags), ...(directory === undefined ? [] : ['-resultBundlePath', join(directory, '1.xcresult')])], execution);
         };
         const invocations = UndefinedOr.map(compilerLog ?? undefined, (log) => resolve(root, log));
@@ -130,19 +130,19 @@ const runExecutor = executor(
         const runChecks = Effect.gen(function* () {
             const prerequisites = Effect.forEach(commands, (argv) => invoke(argv), { discard: true });
             const analyzedLog = yield* invocations === undefined ? Effect.as(prerequisites, undefined) : refreshLog(invocations);
-            const env = yield* artifact === undefined
-                ? Effect.succeed({})
+            const runner = yield* artifact === undefined
+                ? Effect.undefined
                 : Effect.gen(function* () {
                       const candidates = (yield* files).filter((file) => basename(file) === artifact.output);
                       const path = yield* NxError.single(candidates, artifact.output, artifact.variable);
-                      return { [`TEST_RUNNER_${artifact.variable}`]: dirname(resolve(root, path)) };
+                      return { variable: artifact.variable, directory: dirname(resolve(root, path)) };
                   });
             yield* Effect.validate(
                 checks,
                 (argv, index) =>
                     invoke(
                         Array.map(argv, (word) => (word === compilerLog ? (analyzedLog ?? word) : (sources.get(word) ?? word))),
-                        { directory: directories[index]?.[0], env, timeout },
+                        { directory: directories[index]?.[0], runner, timeout },
                     ),
                 { discard: true },
             ).pipe(Effect.mapError((errors) => errors.flat()));

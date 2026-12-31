@@ -40,7 +40,7 @@ public final class BackdropLuminanceView: NSView {
 
     isolated deinit {
         watch?.cancel()
-        withdraw()
+        track(in: nil)
         reports.finish()
     }
 
@@ -55,12 +55,12 @@ public final class BackdropLuminanceView: NSView {
         super.viewDidMoveToWindow()
         watch?.cancel()
         silence = SilenceWatch(limit: silence.limit)
-        withdraw()
+        track(in: nil)
         watch = unsafe window == nil || probe == nil ? nil : follow()
     }
 
     private func follow() -> Task<Void, Never> {
-        insert()
+        track(in: layer)
         let ticks = AsyncTimerSequence(interval: silenceTimeout, clock: SuspendingClock())
         return Task { [weak self] in await ticks.forEach { _ in self?.restartIfSilent() } }
     }
@@ -68,35 +68,29 @@ public final class BackdropLuminanceView: NSView {
     private func restartIfSilent() {
         let isVisible = unsafe !Task.isCancelled && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
         let needsRestart = silence.needsRestart(after: reports.takeReadings(), isVisible: isVisible)
-        let restart =
-            needsRestart
-            ? { [self] in
-                withdraw()
-                insert()
-            } : nil
-        restart?()
+        let restart = needsRestart ? self : nil
+        restart?.track(in: nil)
+        restart?.track(in: layer)
     }
 
-    private func insert() {
-        probe.flatMap { probe in layer.map { (probe, $0) } }.map { probe, layer in
+    private func track(in layer: CALayer?) {
+        switch probe {
+        case nil: ()
+        case let probe?:
             CATransaction.withoutActions {
-                probe.frame = bounds
-                probe.delegate = reports
-                layer.insertSublayer(probe, at: 0)
-                reports.track(true)
-                probe.tracksLuma = true
-            }
-            CATransaction.flush()
-        }
-    }
-
-    private func withdraw() {
-        reports.track(false)
-        probe.map { probe in
-            CATransaction.withoutActions {
-                probe.tracksLuma = false
-                probe.delegate = nil
-                probe.removeFromSuperlayer()
+                switch layer {
+                case nil:
+                    reports.track(false)
+                    probe.tracksLuma = false
+                    probe.delegate = nil
+                    probe.removeFromSuperlayer()
+                case let layer?:
+                    probe.frame = bounds
+                    probe.delegate = reports
+                    layer.insertSublayer(probe, at: 0)
+                    reports.track(true)
+                    probe.tracksLuma = true
+                }
             }
             CATransaction.flush()
         }

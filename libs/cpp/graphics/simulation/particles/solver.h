@@ -15,6 +15,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/simulation/fluids/flow.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -62,19 +63,17 @@ static_assert(sizeof(simulation_particle_frame) == 464U && alignof(simulation_pa
 
 #pragma clang assume_nonnull begin
 
-typedef struct REFERENCE simulation_fluid simulation_fluid;
-
 typedef struct simulation_particle_design {
     simulation_medium medium;
     simulation_particle_overflow overflow;
     uint32_t flat MEANING("1 for a system in the plane across its third axis, whose births fan out and whose swirls turn within it");
     uint32_t seed SEED("Another run of the same design");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
-    const field_node* _Nullable fields MEANING("Fields that controls of the lists below follow, in an order where each reads those before it alone");
+    const field_node* _Nullable COUNTED_BY(field_count) fields MEANING("Fields that controls of the lists below follow, in an order where each reads those before it alone");
     size_t field_count;
-    const field_node* _Nullable sources RECORD(simulation_particle_origin) MEANING("What gives birth");
+    const field_node* _Nullable COUNTED_BY(source_count) sources RECORD(simulation_particle_origin) MEANING("What gives birth");
     size_t source_count;
-    const field_node* _Nullable forces RECORD(simulation_particle_force) MEANING("What moves and changes a particle, from the first to the last. Forces add up until a move applies them");
+    const field_node* _Nullable COUNTED_BY(force_count) forces RECORD(simulation_particle_force) MEANING("What moves and changes a particle, from the first to the last. Forces add up until a move applies them");
     size_t force_count;
     const simulation_fluid* _Nullable fluid MEANING("Fluid of the same world, made before, whose air carries the particles and whose bodies stop them");
 } simulation_particle_design;
@@ -114,11 +113,11 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]] MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t simulation_particles_plan(
-    const simulation_particle_step* step, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const simulation_particle_step* step, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Counts the pictures and volumes a step reads, 0 for one the plan refuses, and names the first of them. Each takes the role as far past simulation_particles_role_pictures as "
                          "its place") size_t
-simulation_particles_pictures_read(const simulation_particle_step* step, field_picture_slot* _Nullable slots, size_t count);
+simulation_particles_pictures_read(const simulation_particle_step* step, field_picture_slot* _Nullable COUNTED_BY(count) slots, size_t count);
 
 [[gnu::nothrow]] MEANING("The type of simulation_particle_reading, for a graph whose fields read a particle") const field_type* simulation_particle_reading_type(void);
 

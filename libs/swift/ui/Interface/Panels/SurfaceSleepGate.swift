@@ -49,10 +49,14 @@ struct SurfaceSleepState: Equatable, Sendable {
             monitor
             ?? Task { @MainActor [weak self] in
                 switch Result(catching: { () throws(DesktopError) in try LoginSession.changes() }) {
-                case .success(let readings): await readings.prefix { _ in !Task.isCancelled }.forEach { reading in self?.receive(reading) }
-                case .failure(let error): self?.receive(.failure(error))
+                case .success(let readings):
+                    await readings.prefix { _ in !Task.isCancelled }.forEach { reading in self?.receive(reading) }
+                    self?.monitor = Task.isCancelled ? self?.monitor : nil
+                case .failure(let error) where !Task.isCancelled:
+                    self?.monitor = nil
+                    self?.onFailure?(error)
+                case .failure: ()
                 }
-                self?.monitor = Task.isCancelled ? self?.monitor : nil
             }
     }
 
@@ -83,7 +87,9 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    private func applyWindowState(_ windowState: WindowState) { updateState { next in (next.isWindowOccluded, next.isWindowMiniaturized) = (windowState.isOccluded, windowState.isMiniaturized) } }
+    private func applyWindowState(_ windowState: WindowState) {
+        updateState { next in (next.isWindowOccluded, next.isWindowMiniaturized) = (!windowState.isVisible || windowState.isOccluded, windowState.isMiniaturized) }
+    }
 
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state

@@ -44,6 +44,6 @@ struct SymbolCatalogTests {
 
     @Test(arguments: ["a.book.closed.rtl", "character.book.closed.rtl"]) func aDrawingForAScriptIsFoundAsTheSymbolItBelongsTo(name: String) {
         expectNoDifference(catalog.index(in: Locale(identifier: "en"), readsSpokenNames: false).ranked(name).map(\.id), ["character.book.closed"])
-        #expect(catalog["character.book.closed"]?.restriction != nil)
+        expectNoDifference(catalog["character.book.closed"]?.restriction.map { String(localized: $0) }, "The book of the language read right to left.")
     }
 }

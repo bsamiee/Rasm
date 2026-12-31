@@ -42,17 +42,18 @@ extension Retouch {
     public static let dust = Self(.defects(), repair: .init(matching: .init(within: 22)))
     public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(matching: nil, grain: .init(amount: 1)))
 
-    public var drivers: EffectDriver {
-        let masks = [source, marking].compactMap(\.self).map { mask in Varying(1, follows: mask).drivers }
-        let given = donors.flatMap { donor -> [FieldPicture?] in
+    private var masks: [Field] { [source?.field, marking?.field].compactMap(\.self) }
+    private var given: [FieldPicture] {
+        donors.flatMap { donor -> [FieldPicture] in
             switch donor {
-            case .picture(let picture, _, let motion): [picture, motion]
+            case .picture(let picture, _, let motion): [picture, motion].compactMap(\.self)
             case .frame, .place: []
             }
         }
-        return EffectDriver(masks + [given.compactMap(\.self).drivers, offsets.isEmpty ? [] : .clock])
     }
 
+    public var drivers: EffectDriver { [masks.drivers, given.drivers, offsets.isEmpty ? [] : .clock] }
+    public var authoredColors: [EffectColor] { masks.authoredColors + given.authoredColors }
     public var appliesLimit: Bool { ahead > 0 }
 
     private var excess: [RenderingError.Refusal] {

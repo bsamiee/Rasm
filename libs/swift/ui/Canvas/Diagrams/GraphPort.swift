@@ -131,7 +131,7 @@ public enum GraphPortActivation<ID: Hashable & Sendable, Kind: Hashable & Sendab
 
 public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, Space: CoordinateSpaceProtocol>: View {
     @Environment(\.graphStyle) private var graphStyle
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.colors) private var colors
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
@@ -176,8 +176,8 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         let portStyle = graphStyle.port
         let diameter = portStyle.visibleDiameter(requestedDiameter)
         let active = isPending || isConnected || isHighlighted || isHovered || isDragging
-        let color = active ? theme.colors.accent : theme.colors.border
-        let glyph = Circle().fill(active ? theme.colors.accent : theme.colors.surface).frame(width: diameter, height: diameter).hairlineBorder(
+        let color = active ? colors.accent : colors.border
+        let glyph = Circle().fill(active ? colors.accent : colors.surface).frame(width: diameter, height: diameter).hairlineBorder(
             color, in: Circle(), widthMultiplier: active ? portStyle.activeBorderWidthMultiplier : portStyle.borderWidthMultiplier
         ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).anchorPreference(
             key: GraphPortAnchorKey<ID>.self, value: .center

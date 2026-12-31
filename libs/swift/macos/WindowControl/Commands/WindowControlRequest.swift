@@ -46,22 +46,21 @@ public enum WindowControlRequest: Codable, Hashable, Sendable {
 
 extension WindowControlRequest {
     public init(_ url: URL, scheme: String) throws(WindowControlError) {
+        try WindowControlError.require(url.scheme?.lowercased() == scheme.lowercased(), .unsupportedScheme(expected: scheme, actual: url.scheme))
         let steps = ([url.host(percentEncoded: false) ?? ""] + url.pathComponents).filter { step in !["", "/"].contains(step) }
         let verb = steps.first.flatMap { step in Verb(rawValue: step.lowercased()) }
         let path = Array(steps.dropFirst(verb == nil ? 0 : 1))
+        try WindowControlError.require(path.count <= (verb == .query ? 1 : 3) && (!path.isEmpty || verb != nil), .invalidURL(url.absoluteString))
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let fields = Dictionary(items.compactMap { item in item.value.map { text in (item.name, text) } }) { _, latest in latest }
-        let stated = fields.filter { name, _ in !["target", "modifiers"].contains(name) }
-        self =
-            switch (url.scheme?.lowercased() == scheme.lowercased(), verb, path.first) {
-            case (false, _, _): throw .unsupportedScheme(expected: scheme, actual: url.scheme)
-            case (true, .query, _) where path.count > 1, (true, _, _) where path.count > 3: throw .invalidURL(url.absoluteString)
-            case (true, .query, let kind): try (kind ?? fields["kind"]).map { text throws(WindowControlError) in .query(kind: try .decoded(from: .string(text))) } ?? .query()
-            case (true, _, .some): try .execute(command: WindowCommand(path: path, fields: stated), target: WindowTarget(text: fields["target"]), modifiers: Self.modifiers(fields["modifiers"]))
-            case (true, .execute, nil), (true, .command, nil):
-                try .execute(command: .decoded(from: JSONValue(fragment: fields["command"] ?? "")), target: WindowTarget(text: fields["target"]), modifiers: Self.modifiers(fields["modifiers"]))
-            case (true, nil, nil): throw .invalidURL(url.absoluteString)
-            }
+        switch verb {
+        case .query: self = try (path.first ?? fields["kind"]).map { text throws(WindowControlError) in .query(kind: try .decoded(from: .string(text))) } ?? .query()
+        case .execute, .command, nil:
+            let command = try path.isEmpty
+                ? WindowCommand.decoded(from: JSONValue(fragment: fields["command"] ?? ""))
+                : WindowCommand(path: path, fields: fields.filter { name, _ in !["target", "modifiers"].contains(name) })
+            self = try .execute(command: command, target: WindowTarget(text: fields["target"]), modifiers: Self.modifiers(fields["modifiers"]))
+        }
     }
 
     private static func modifiers(_ text: String?) throws(WindowControlError) -> Set<Modifier> {
@@ -100,11 +99,10 @@ extension WindowController {
             case .query(let kind), .observe(let kind): await kind.reply(for: self.snapshot)
             }
         }
-        let limit = timeout.flatMap { limit in limit > .zero ? limit : nil }
         let reply =
-            switch limit {
-            case let limit?: try await Task.withDeadline(in: limit, clock: clock, dispatch)
-            case nil: try await dispatch()
+            switch timeout {
+            case let limit? where limit > .zero: try await Task.withDeadline(in: limit, clock: clock, dispatch)
+            default: try await dispatch()
             }
         return try WindowControlError.require(reply, or: .requestTimedOut)
     }
@@ -148,7 +146,7 @@ extension WindowCommand {
         let object: [String: JSONValue]
         switch steps.dropFirst(2).first {
         case let kind?:
-            let action = stated.filter { $0.key != "name" }.merging(["_tag": kind]) { _, kind in kind }
+            let action = stated.filter { name, _ in name != "name" }.merging(["_tag": kind]) { _, kind in kind }
             let frame: [String: JSONValue?] = ["by": .object(action), "name": stated["name"]]
             object = tags.merging(frame.compactMapValues(\.self)) { tag, _ in tag }
         case nil: object = tags.merging(stated) { tag, _ in tag }

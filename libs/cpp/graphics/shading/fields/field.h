@@ -15,7 +15,16 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16, field_form_constant = 41, field_kinds_constant = 42, field_rows_limit = 1U << 16U };
+enum {
+    field_places = 4,
+    field_steps_limit = 32,
+    field_controls_limit = 256,
+    field_alignment = 16,
+    field_sparse_constant = 40,
+    field_form_constant = 41,
+    field_kinds_constant = 42,
+    field_rows_limit = 1U << 16U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

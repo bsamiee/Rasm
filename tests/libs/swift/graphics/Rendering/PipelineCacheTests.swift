@@ -51,6 +51,18 @@ struct PipelineCacheTests {
         #expect(try cache.ready(for: "blur", compile: unasked) == 7)
     }
 
+    @Test func anEvictedPipelineStillAnswersTheSubmissionThatRequestedIt() async throws {
+        let cache = PipelineCache<String, Int>(limit: 0)
+        let waits = SubmissionWaits()
+        let first = try waits.collecting { () throws(RenderingError) in try cache.ready(for: "blur") { () async throws(RenderingError) in 7 } }
+        #expect(first == nil)
+        try await waits.arrive()
+        let retry = try waits.collecting { () throws(RenderingError) in try cache.prepared(for: "blur", requiring: .requiredInput, compile: unasked) }
+        #expect(retry == 7)
+        let next = try await cache.value(for: "blur") { () async throws(RenderingError) in 11 }
+        #expect(next == 11)
+    }
+
     @Test func aFailureIsRememberedUntilACallerWaitsForAnotherTry() async throws {
         let cache = PipelineCache<String, Int>()
         await #expect(throws: RenderingError.metal4Unsupported) { try await cache.value(for: "blur") { () async throws(RenderingError) in throw .metal4Unsupported } }

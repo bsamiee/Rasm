@@ -6,6 +6,7 @@ internal import SwiftUI
 private struct WindowAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         var changed: (@MainActor (NSView, NSWindow?) -> Void)?
+        var followsLayout = true
 
         override var isFlipped: Bool { true }
 
@@ -26,24 +27,31 @@ private struct WindowAnchor: NSViewRepresentable {
             report()
         }
 
+        override func setFrameOrigin(_ origin: NSPoint) {
+            super.setFrameOrigin(origin)
+            report(layout: true)
+        }
+
         override func setFrameSize(_ size: NSSize) {
             super.setFrameSize(size)
-            report()
+            report(layout: true)
         }
 
         override func layout() {
             super.layout()
-            report()
+            report(layout: true)
         }
 
-        func report() { changed?(self, isHiddenOrHasHiddenAncestor ? nil : (unsafe window)) }
+        func report(layout: Bool = false) { (layout && !followsLayout ? nil : changed)?(self, isHiddenOrHasHiddenAncestor ? nil : (unsafe window)) }
     }
 
+    let followsLayout: Bool
     let changed: @MainActor (NSView, NSWindow?) -> Void
 
     func makeNSView(context _: Context) -> Anchor { Anchor(frame: .zero) }
 
     func updateNSView(_ view: Anchor, context _: Context) {
+        view.followsLayout = followsLayout
         view.changed = changed
         view.report()
     }
@@ -54,5 +62,7 @@ private struct WindowAnchor: NSViewRepresentable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    func windowAnchor(_ changed: @escaping @MainActor (NSView, NSWindow?) -> Void) -> some View { background { WindowAnchor(changed: changed).allowsHitTesting(false).accessibilityHidden(true) } }
+    func windowAnchor(followsLayout: Bool = true, _ changed: @escaping @MainActor (NSView, NSWindow?) -> Void) -> some View {
+        background { WindowAnchor(followsLayout: followsLayout, changed: changed).allowsHitTesting(false).accessibilityHidden(true) }
+    }
 }

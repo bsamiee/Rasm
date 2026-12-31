@@ -66,8 +66,7 @@ static_assert(sizeof(effect_light_net) == 44U && alignof(effect_light_net) == 4U
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Draws the net of light that waves throw on the ground under them, over a picture of that ground") size_t effect_light_net_plan(
-    const effect_light_net_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Draws the net of light that waves throw on the ground under them, over a picture of that ground") size_t effect_light_net_plan(const effect_light_net_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

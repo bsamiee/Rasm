@@ -24,12 +24,12 @@ public import SwiftUI
     public var seed: UInt32 = 0
     public var from: Following? = nil
 
-    public var drivers: EffectDriver { position.drivers.union(Varying(1, follows: from).drivers) }
-    public var authoredColors: [EffectColor] { [tint] }
+    public var drivers: EffectDriver { position.drivers.union(from?.field.drivers ?? []) }
+    public var authoredColors: [EffectColor] { [tint] + (from?.authoredColors ?? []) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
-        let place = position.point(in: size, following: frame.context.interaction)
+        let place = position.point(in: size, following: frame.context.decorativeInteraction)
         let longest = reach.map(frame.points) ?? Double(hypot(size.width, size.height))
         let shafts = imaging_shafts(
             lamp: imaging_lamp(at: place, light: .one, radius: lampRadius), light: tint.sRGB(in: frame.context).shone(by: intensity),

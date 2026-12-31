@@ -1,14 +1,48 @@
 import { Buffer } from 'node:buffer';
+import { closeSync, openSync } from 'node:fs';
+import { Socket, type SocketConstructorOpts } from 'node:net';
 import { constants } from 'node:os';
 import { assert, describe, it, layer, vi } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { sdk } from '@rasm/darwin/sdk';
-import { Effect, Exit } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Stream } from 'effect';
+import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const CALL = { module: 'darwin', method: 'read', pathOrDescriptor: 17 };
+
+const isolated = Effect.gen(function* () {
+    const rawClose = vi.fn<typeof closeSync>(closeSync);
+    const adopted = yield* Deferred.make<Socket>();
+    const closed = yield* Deferred.make<void>();
+    vi.resetModules();
+    yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+            vi.doUnmock('node:net');
+            vi.doUnmock('node:fs');
+            vi.doUnmock('node:ffi');
+            vi.doUnmock('node:module');
+            vi.resetModules();
+        }),
+    );
+    vi.doMock(import('node:fs'), async (original) => ({ ...(await original()), closeSync: rawClose }));
+    vi.doMock(import('node:net'), async (original) => ({
+        ...(await original()),
+        Socket: class extends Socket {
+            constructor(options: SocketConstructorOpts) {
+                super(options);
+                this.once('close', () => {
+                    Deferred.doneUnsafe(closed, Effect.void);
+                });
+                Deferred.doneUnsafe(adopted, Effect.succeed(this));
+            }
+        },
+    }));
+    const fresh = yield* Effect.promise(() => import('@rasm/darwin/ffi'));
+    return { fresh, rawClose, adopted, closed };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -80,6 +114,54 @@ describe(Ffi, () => {
         const error = Ffi.statusError(group, code, { ...CALL, description });
         assert.include(error.reason, { _tag: tag, ...CALL, description: expected });
     });
+
+    it.effect(
+        'closes a regular file once on failed socket adoption and releases its request',
+        Effect.fnUntraced(function* () {
+            const { fresh, rawClose, adopted } = yield* isolated;
+            const released = vi.fn<() => void>();
+            const fd = openSync(new URL(import.meta.url), 'r');
+            const acquired = Effect.acquireRelease(Effect.succeed({ fd }), () => Effect.sync(released));
+            const failed = yield* fresh.Ffi.readDescriptor(CALL, acquired).pipe(Effect.scoped, Effect.flip);
+            assert.include(failed.reason, { syscall: 'Socket', pathOrDescriptor: fd });
+            assert.isFalse(yield* Deferred.isDone(adopted));
+            assert.deepStrictEqual(rawClose.mock.calls, [[fd]]);
+            assert.deepStrictEqual(released.mock.calls, [[]]);
+        }),
+    );
+
+    it.effect.each(['EOF', 'failure', 'timeout'] as const)(
+        'leaves the reader to its socket on %s and releases the request once',
+        Effect.fnUntraced(function* (end) {
+            const { ffi } = yield* Ffi.make;
+            const { functions } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { pipe: { arguments: ['pointer'], return: 'i32' } })));
+            const { fresh, rawClose, adopted, closed } = yield* isolated;
+            const writers = yield* Ffi.scopedStack;
+            const descriptors = Int32Array.of(-1, -1);
+            assert.strictEqual(functions.pipe(descriptors), 0);
+            const [fd = -1, writer = -1] = descriptors;
+            writers.adopt(writer, closeSync);
+            const release = vi.fn<() => void>();
+            const copy = vi.fn<() => void>();
+            const request = Effect.acquireRelease(Effect.succeed({ fd }), () => Effect.sync(release));
+            const reading = yield* fresh.Ffi.readDescriptor(CALL, request).pipe(
+                Effect.flatMap(({ bytes }) => Stream.runDrain(bytes)),
+                Effect.andThen(Effect.sync(copy)),
+                Effect.scoped,
+                Effect.timeout('1 second'),
+                Effect.result,
+                Effect.forkChild({ startImmediately: true }),
+            );
+            const socket = yield* Deferred.await(adopted);
+            yield* end === 'timeout' ? TestClock.adjust('1 second') : Effect.sync(() => (end === 'failure' ? socket.destroy(new Error('read refused')) : writers.dispose()));
+            const result = yield* Fiber.join(reading);
+            yield* Deferred.await(closed);
+            assert.strictEqual(result._tag, end === 'EOF' ? 'Success' : 'Failure');
+            assert.deepStrictEqual(copy.mock.calls, end === 'EOF' ? [[]] : []);
+            assert.deepStrictEqual(release.mock.calls, [[]]);
+            assert.deepStrictEqual(rawClose.mock.calls, []);
+        }),
+    );
 
     it.effect(
         'ignores an errno an earlier call left',
@@ -163,6 +245,53 @@ describe(Ffi, () => {
         }),
     );
 });
+
+it.effect(
+    'reuses the bundled install name without a package path and closes system images per scope',
+    Effect.fnUntraced(function* () {
+        const system = sdk.symbols.kCFBooleanTrue;
+        const opened = vi.fn<(image: string) => void>();
+        const closed = vi.fn<(image: string) => void>();
+        vi.doMock(import('node:module'), async (original) => ({ ...(await original()), findPackageJSON: () => undefined }));
+        vi.doMock(import('node:ffi'), () => ({
+            DynamicLibrary: class {
+                readonly image: string;
+
+                constructor(image: string) {
+                    this.image = image;
+                    opened(image);
+                }
+
+                getFunction(name: string) {
+                    assert.strictEqual(this.image, '@rpath/libDarwinExports.dylib');
+                    assert.strictEqual(name, 'darwin_low_power_mode_read');
+                    return () => 1;
+                }
+                getSymbol(name: string) {
+                    assert.strictEqual(this.image, system);
+                    assert.strictEqual(name, 'kCFBooleanTrue');
+                    return 7n;
+                }
+                [Symbol.dispose]() {
+                    closed(this.image);
+                }
+            },
+        }));
+        const { fresh } = yield* isolated;
+        const use = Effect.scoped(
+            Effect.gen(function* () {
+                const { functions, symbols } = yield* fresh.Ffi.make;
+                assert.strictEqual(functions.darwin_low_power_mode_read(), 1);
+                assert.strictEqual(symbols.kCFBooleanTrue(), 7n);
+            }),
+        );
+        yield* use;
+        assert.deepStrictEqual(closed.mock.calls, [[system]]);
+        yield* use;
+        assert.deepStrictEqual(opened.mock.calls, [['@rpath/libDarwinExports.dylib'], [system], [system]]);
+        assert.deepStrictEqual(closed.mock.calls, [[system], [system]]);
+    }),
+);
 
 layer(Ffi.layer)('Ffi of Core Foundation values', (suite) => {
     suite.effect.each([-9_223_372_036_854_775_809n, 18_446_744_073_709_551_616n])(

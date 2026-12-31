@@ -77,7 +77,7 @@ internal import Foundation
     func update(for document: EditorDocument, mode: EditorHost.Mode, isParked: Bool) {
         let next = mode.provider.map { provider in Request(version: document.version, provider: provider) }
         let isKept = next.map { next in shown?.request.provider == next.provider && shown?.request.version.isSameLineage(as: next.version) == true } ?? false
-        publish(isKept ? shown : nil)
+        (isKept ? nil : shown).map { _ in publish(nil) }
         switch isParked ? nil : next {
         case requested: ()
         case let wanted: begin(wanted, source: document.text, mode: mode)
@@ -150,11 +150,11 @@ internal import Foundation
         damage.ink.formUnion(changedSpans)
     }
 
-    private static func changed<Run: Equatable>(from before: [Run], to after: [Run], range: (Run) -> NSRange) -> RangeSet<Int> {
+    private static func changed<Run: Hashable>(from before: [Run], to after: [Run], range: (Run) -> NSRange) -> RangeSet<Int> {
         let shared = min(before.count, after.count)
         let prefix = (0..<shared).first { index in before[index] != after[index] } ?? shared
         let suffix = (0..<(shared - prefix)).first { offset in before[before.count - 1 - offset] != after[after.count - 1 - offset] } ?? shared - prefix
-        let changed = [before, after].flatMap { runs in runs[prefix..<(runs.count - suffix)] }
+        let changed = Set(before[prefix..<(before.count - suffix)]).symmetricDifference(after[prefix..<(after.count - suffix)])
         return RangeSet(changed.map { run in range(run).lowerBound..<range(run).upperBound })
     }
 }

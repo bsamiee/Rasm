@@ -172,11 +172,9 @@ static inline float imaging_blur_octave(const float variance, const float reads,
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t imaging_blur_plan(
-    const imaging_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t imaging_blur_plan(const imaging_blur_work* _Nonnull work, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that smear a picture along a path, around a center or after a picture of motion") RECORD(imaging_blur_role) size_t
-    imaging_path_blur_plan(const imaging_path_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that smear a picture along a path, around a center or after a picture of motion") RECORD(imaging_blur_role) size_t imaging_path_blur_plan(const imaging_path_blur_work* _Nonnull work, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

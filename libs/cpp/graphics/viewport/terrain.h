@@ -16,7 +16,7 @@
 
 typedef struct SUBJECT(form) viewport_water_lines {
     packed_float2 cell PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Spacing of heights across and down") LANES("across", "down");
-    float shore MEANING("Highest level of the water, in units of the height picture");
+    float shore PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Highest level of the water, in units of the height picture");
     float first PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the shore to the first line");
     float growth PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Amount by which each gap exceeds the one before");
 } viewport_water_lines;

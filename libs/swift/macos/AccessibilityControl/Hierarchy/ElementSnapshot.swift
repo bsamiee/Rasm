@@ -58,7 +58,7 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
 
     func requiring(_ name: NSAccessibility.Attribute) -> Self {
         var request = self
-        request.attributes = attributes.map { OrderedSet($0).union([name]).elements }
+        request.attributes = attributes.map { $0.contains(name) ? $0 : $0 + [name] }
         request.rolesByAttribute[name] = nil
         return request
     }
@@ -210,7 +210,14 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         let fields = changed + Self.fields(patch.filter { name, _ in !known.contains(name) })
         let failures = unpositionedReferenceFailures.filter { index, _ in observations.indices.contains(index) && patch[observations[index].name] == nil }
         let added = Self.protection(in: fields.filter { patch[$0.name] != nil })
-        return Self(id: id, observations: fields, metadata: metadata, unpositioned: failures, protection: added == .success(true) ? added : protection)
+        let decision =
+            switch (protection, added) {
+            case (_, .success(true)?): added
+            case (.success(false)?, .failure(let error)?) where error != .missing: added
+            case (nil, .failure?): added
+            default: protection
+            }
+        return Self(id: id, observations: fields, metadata: metadata, unpositioned: failures, protection: decision)
     }
 
     fileprivate func projecting<Other: Hashable & Sendable>(id: Other, _ project: (Field) -> ElementSnapshot<Other>.Field) -> ElementSnapshot<Other> {
@@ -236,8 +243,8 @@ extension ElementSnapshot where Reference == Element {
     ) throws(AccessibilityError) -> Value {
         let attribute = Element.names[keyPath: key]
         let sample = Result { () throws(AccessibilityError) in
-            let matches = observations.indices.filter { observations[$0].name == attribute.name }
-            let index = try (matches.indices.contains(occurrence) ? matches[occurrence] : nil).required(or: .missing)
+            let matches = observations.indices.lazy.filter { observations[$0].name == attribute.name }
+            let index = try (occurrence < 0 ? nil : matches.dropFirst(occurrence).first).required(or: .missing)
             let field = observations[index]
             try (field.error ?? field.orderedReferenceErrors.first ?? unpositionedReferenceFailures[index]?.first)?.raise()
             let value = try field.observation.requiredValue()
@@ -288,11 +295,15 @@ extension ElementSnapshot.Field {
     }
 
     fileprivate func requireCompleteness() throws(AccessibilityError) {
-        let slots = observation[case: \.value]?.list?.count
-        let missing = slots.flatMap { received in count.map { $0 - offset - received } } ?? 0
-        try (slots == nil ? nil : countError)?.raise()
-        try AccessibilityError.require(missing >= 0, .malformed)
-        try AccessibilityError.require(!truncated && missing == 0 && (slots == nil || offset == 0), .incomplete(.array))
+        switch observation {
+        case .value(.list(let items)):
+            try countError?.raise()
+            let total = count ?? .max
+            try AccessibilityError.require(offset >= 0 && offset <= total && items.count <= total - offset, .malformed)
+            try AccessibilityError.require(offset == 0 && (count ?? items.count) == items.count, .incomplete(.array))
+        default: break
+        }
+        try AccessibilityError.require(!truncated, .incomplete(.array))
     }
 
     // --- [PROJECTIONS]
@@ -418,9 +429,9 @@ extension AXUIElement {
         return isWithdrawn ? nil : value
     }
 
-    func sampled<Content>(
-        protecting isProtecting: Bool, decoding: AttributeDecoding = .init(), reading read: (_ opening: Attributes?) throws(AccessibilityError) -> Attributes,
-        extending extend: (Attributes) throws(AccessibilityError) -> (content: Content, isExtended: Bool)
+    func sampled<Scope, Content>(
+        protecting isProtecting: Bool, decoding: AttributeDecoding = .init(), reading read: (_ opening: Attributes?) throws(AccessibilityError) -> (Attributes, Scope),
+        extending extend: (Attributes, Scope) throws(AccessibilityError) -> (content: Content, isExtended: Bool)
     ) throws(AccessibilityError) -> Sampling<Content> {
         func withheld(_ batch: Attributes) throws(AccessibilityError) -> Attributes? {
             let claim = isProtecting ? Result(catching: batch.isProtected) : .success(false)
@@ -432,11 +443,11 @@ extension AXUIElement {
         case let evidence?: return .withheld(evidence)
         case nil: break
         }
-        let batch = try read(opening)
+        let (batch, scope) = try read(opening)
         switch try withheld(batch) {
         case let evidence?: return .withheld(evidence)
         case nil:
-            let (content, isExtended) = try extend(batch)
+            let (content, isExtended) = try extend(batch, scope)
             let closing = isProtecting && (isExtended || batch.isSupplemented) ? protection(decoding: decoding) : nil
             return try closing.flatMap(withheld).map(Sampling<Content>.withheld) ?? .disclosed(batch, confirmation: closing, content)
         }
@@ -453,14 +464,15 @@ extension AXUIElement {
         let recovery = AttributeRecovery(retryingOmissions: request.retryingOmissions, protecting: request.excludingProtectedContent)
         let sampling = try sampled(
             protecting: request.excludingProtectedContent,
-            reading: { opening throws(AccessibilityError) -> Attributes in
+            reading: { opening throws(AccessibilityError) -> (Attributes, [NSAccessibility.Attribute]?) in
                 let advertised = request.attributes == nil ? try attributeNames() : nil
                 let names = advertised ?? request.attributes?.filter { request.applies($0, to: knownRole) } ?? []
                 let probe = names.allSatisfy(required.contains) && required == request.protectionAttributes ? opening : nil
-                return try (probe ?? attributes(names + required.subtracting(names), recovery: recovery, required: Set(required), advertised: advertised)).answered()
+                let batch = probe ?? attributes(names + required.subtracting(names), recovery: recovery, required: Set(required), advertised: advertised)
+                return (try batch.answered(), advertised)
             },
-            extending: { batch -> (content: ElementMetadata, isExtended: Bool) in
-                let metadata = request.requiresUnscopedRead(after: batch) ? ElementMetadata() : snapshotMetadata(for: request, from: batch).metadata
+            extending: { batch, advertised -> (content: ElementMetadata, isExtended: Bool) in
+                let metadata = request.requiresUnscopedRead(after: batch) ? ElementMetadata() : snapshotMetadata(for: request, from: batch, advertised: advertised).metadata
                 return (metadata, metadata != ElementMetadata())
             })
         try AccessibilityError.checkCancellation()

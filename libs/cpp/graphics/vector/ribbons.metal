@@ -10,6 +10,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
+#include "chains.hxx"
 #include "media.h"
 #include "paints.h"
 #include "paths.h"
@@ -121,17 +122,21 @@ struct Ribbon_run {
     const device vector_joint* joints;
     const device float* distances;
 
+    auto index(const ulong place) const -> size_t {
+        return path.first_joint + (path.closed != 0U ? place % path.joint_count : metal::min(place, ulong(path.joint_count - 1U)));
+    }
+
     auto joint(const ulong place) const -> Ribbon_spot {
         const ulong laps = path.closed != 0U ? place / path.joint_count : 0UL;
-        const uint at = path.first_joint + uint(path.closed != 0U ? place % path.joint_count : metal::min(place, ulong(path.joint_count - 1U)));
+        const size_t at = index(place);
         const vector_joint held = joints[at];
         const float3 position(held.position);
         return {transform * float4(position, 1.0F), position, metal::abs(held.width), distances[at] + (laps > 0UL ? float(laps) * whole() : 0.0F), float4(held.values)};
     }
 
     auto whole() const -> float {
-        const uint last = path.first_joint + path.joint_count - 1U;
-        return distances[last] + (path.closed != 0U ? metal::distance(float3(joints[last].position), float3(joints[path.first_joint].position)) : 0.0F);
+        const size_t last = size_t(path.first_joint) + path.joint_count - 1U;
+        return distances[last] + (path.closed != 0U && !metal::signbit(joints[last].width) ? Path_length::distance(float3(joints[last].position), float3(joints[path.first_joint].position)) : 0.0F);
     }
 
     auto end(const vector_ribbon_end at) const -> Ribbon_spot {
@@ -140,11 +145,17 @@ struct Ribbon_run {
         return with<&Ribbon_spot::values>(spot, float4(at.values));
     }
 
-    auto lifts(const ulong piece) const -> bool { return metal::signbit(joints[path.first_joint + uint(piece % path.joint_count)].width); }
+    auto lifts(const ulong piece) const -> bool { return metal::signbit(joints[index(piece)].width); }
 
-    auto opens() const -> bool { return path.closed == 0U && ribbon.start.piece == 0U && ribbon.start.share <= 0.0F; }
+    auto opens() const -> bool {
+        const ulong first = ribbon.start.piece;
+        return ribbon.start.share == 0.0F && (first > 0UL ? lifts(first - 1UL) : path.closed == 0U || lifts(path.joint_count - 1U));
+    }
 
-    auto closes() const -> bool { return path.closed == 0U && ulong(ribbon.end.piece) + 2UL >= path.joint_count && ribbon.end.share >= 1.0F; }
+    auto closes() const -> bool {
+        const ulong last = ulong(ribbon.end.piece) + 1UL;
+        return ribbon.end.share == 1.0F && ((path.closed == 0U && last + 1UL == path.joint_count) || lifts(last));
+    }
 
     auto rings() const -> bool { return path.closed != 0U && ribbon.start.share <= 0.0F && ribbon.end.share >= 1.0F && ulong(ribbon.end.piece) + 1UL == ulong(ribbon.start.piece) + path.joint_count; }
 
@@ -454,7 +465,8 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
     const uint place = grid_index().x;
     const auto stated = [&] {
         const uint row = partition_point(0U, *row_capacity, [&](const uint at) { return range_sums[at + 1U] <= place; });
-        ranges[place] = {row, Ribbon_work::of(row).first_group(place - range_sums[row])};
+        const uint offset = place - range_sums[row];
+        ranges[place] = {row, offset == 0U ? 0U : Ribbon_work::of(row).first_group(offset)};
     };
     place < range_sums[*row_capacity] ? stated() : void();
 }
@@ -514,7 +526,7 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
     const Ribbon_run run{ribbon, paths[ribbon.path], transform(view.transform), joints, distances};
     const uint layer = (payload.first_group + group) / payload.groups;
     const ulong opening_piece = ulong((payload.first_group + group) % payload.groups) * vector_ribbon_group_pieces;
-    const uint count = uint(metal::min(payload.pieces + payload.tips - opening_piece, ulong(vector_ribbon_group_pieces)));
+    const uint count = run.path.joint_count > 0U ? uint(metal::min(payload.pieces + payload.tips - opening_piece, ulong(vector_ribbon_group_pieces))) : 0U;
     const ulong place = opening_piece + lane;
     const bool inked = is_function_constant_defined(inked_stated) && inked_stated;
     const uint turn = layer / (gathers() ? 2U : 1U);
@@ -544,15 +556,16 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
     };
     const auto drawn = [&] {
         const bool rings = run.rings();
-        const bool opens = place == 0UL ? !rings : run.lifts(ribbon.start.piece + place - 1UL);
-        const bool closes = place + 1UL == payload.pieces ? !rings : run.lifts(ribbon.start.piece + place + 1UL);
+        const bool opens = place == 0UL ? !rings || run.lifts(ribbon.end.piece) : run.lifts(ribbon.start.piece + place - 1UL);
+        const bool closes = place + 1UL == payload.pieces ? !rings || run.lifts(ribbon.start.piece) : run.lifts(ribbon.start.piece + place + 1UL);
         const Ribbon_spot from = run.at(place, payload.pieces);
         const Ribbon_spot to = run.at(place + 1UL, payload.pieces);
-        const Ribbon_spot held = place == 0UL && opens && run.opens() ? beyond(from, to, true) : from;
-        const Ribbon_spot next = place + 1UL == payload.pieces && closes && run.closes() ? beyond(to, from, false) : to;
+        const Ribbon_spot held = opens && (place > 0UL || run.opens()) ? beyond(from, to, true) : from;
+        const Ribbon_spot next = closes && (place + 1UL < payload.pieces || run.closes()) ? beyond(to, from, false) : to;
         const Ribbon_spot start = held.ahead(next, view.nearest);
         const Ribbon_spot end = next.ahead(held, view.nearest);
-        const bool seen = !run.lifts(ribbon.start.piece + place) && metal::min(start.clip.w, end.clip.w) >= view.nearest;
+        const bool singleton = payload.pieces == 1UL && ribbon.start.share == ribbon.end.share;
+        const bool seen = (singleton || !run.lifts(ribbon.start.piece + place)) && metal::min(start.clip.w, end.clip.w) >= view.nearest;
         const float2 a = start.pixel(extent);
         const float2 b = end.pixel(extent);
         const auto turned = [&](const Ribbon_spot other, const Ribbon_spot at, const float2 pixel) { return other.ahead(at, view.nearest).pixel(extent) - pixel; };
@@ -582,7 +595,7 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
                 half4(start.values),
                 half4(end.values),
                 float2(start.values.z, end.values.z),
-                run.whole(),
+                singleton ? start.along : run.whole(),
                 start.position,
                 end.position,
                 inked ? sided() : float3(0.0F),
@@ -596,9 +609,10 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
         const Ribbon_spot before = run.at(first_end ? 1UL : payload.pieces - 1UL, payload.pieces);
         const Ribbon_spot at = beyond(last, before, first_end);
         const Ribbon_spot from = before.ahead(at, view.nearest);
-        const bool seen = (first_end ? run.opens() : run.closes()) && vector_end_pointed(pointing) && at.clip.w >= view.nearest;
         const float2 tip = at.pixel(extent);
         const float2 along = safe_normalize(tip - from.pixel(extent));
+        const bool seen = vector_end_pointed(pointing) && at.clip.w >= view.nearest && metal::any(along != 0.0F)
+                          && (first_end ? run.opens() && !run.lifts(ribbon.start.piece) : run.closes() && !run.lifts(ribbon.end.piece));
         const float2 size = float2(pointing.arrow) * widened(at);
         const float2 aside(-along.y, along.x);
         const float2 across = (size.x + 1.0F) * aside;
@@ -614,7 +628,7 @@ inline auto Ribbon_line::dashed(const Dash_pattern stated, const float scale) co
                 half4(at.values),
                 half4(at.values),
                 float2(at.values.z),
-                run.whole(),
+                seen ? run.whole() : 0.0F,
                 at.position,
                 at.position,
                 float3(0.0F),

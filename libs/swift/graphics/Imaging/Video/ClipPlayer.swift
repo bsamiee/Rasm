@@ -1,5 +1,6 @@
+internal import Algorithms
+internal import AsyncAlgorithms
 internal import Concurrency
-internal import DequeModule
 public import Rendering
 internal import Synchronization
 
@@ -12,22 +13,10 @@ public final class ClipPlayer: Sendable {
     }
 
     private struct Track: Sendable {
-        let prefetch = Prefetch()
+        var prefetch: Prefetch?
         var asked: Duration?
         var shown: ClipEdit.Shot?
-        private var demand: Demand?
-        private var late: Demand?
-
-        mutating func ask(_ source: ClipEdit.Source?, isJump: Bool) -> Demand? {
-            let held = source.flatMap { source in demand.flatMap { demand in demand.source.shows(source) ? demand : nil } }
-            let pending = [late, held == nil ? demand : nil].lazy.compactMap(\.self).first { other in other.result == nil }
-            shown = late?.shot ?? shown
-            late = isJump ? nil : pending
-            demand = held ?? source.map(Demand.init)
-            return demand
-        }
-
-        mutating func accept(_ shot: ClipEdit.Shot) { (shown, late) = (shot, nil) }
+        var demand: Demand?
     }
 
     public let edit: ClipEdit
@@ -45,24 +34,43 @@ public final class ClipPlayer: Sendable {
     package func shot(_ reading: ClipEdit.Reading, at time: Duration, eye: ImageFrame.Eye? = nil) throws(RenderingError) -> (shot: ClipEdit.Shot?, isExact: Bool) {
         let channel = Channel(reading: reading, eye: eye)
         let source = try source(on: channel, at: time)
-        let (pace, prefetch) = tracks.withLock { tracks in
-            var track = tracks[channel] ?? Track()
-            let asked = exchange(&track.asked, with: time) ?? time
-            tracks[channel] = track
-            return (time - asked, track.prefetch)
+        let (previous, demand, opening, pace) = tracks.withLock { tracks in
+            let previous = tracks[channel] ?? Track()
+            let pace = time - (previous.asked ?? time)
+            let held = source.flatMap { source in previous.demand?.source.shows(source) == true ? previous.demand : nil }
+            let opening = held == nil ? source.map(Demand.init) : nil
+            let demand = held ?? opening
+            tracks[channel] = Track(prefetch: previous.prefetch, asked: time, shown: previous.shown, demand: demand)
+            return (previous, demand, opening, pace)
         }
-        let isJump = max(pace, .zero - pace) > ahead / 2
-        let coming = try coming(on: channel, after: time, by: pace)
-        let (demand, shown) = tracks.withLock { tracks in (tracks[channel]?.ask(source, isJump: isJump), tracks[channel]?.shown) }
-        prefetch.replace(pace == .zero ? nil : coming, isJump: isJump)
-        switch (source, demand?.result) {
+        defer { extendLifetime(previous) }
+        opening?.start()
+        let upcoming = try source == nil ? [] : coming(on: channel, after: time, by: pace)
+        let prefetch = upcoming.isEmpty ? nil : previous.prefetch ?? Prefetch()
+        let answer = source.flatMap { source in demand?.result?.map { made in ClipEdit.Shot(picture: made.picture, pace: source.pace) } }
+        let accepted = tracks.withLock { tracks in
+            switch tracks[channel] {
+            case var track? where track.demand === demand && track.asked == time:
+                track.prefetch = prefetch
+                switch answer {
+                case .success(let shot)?: track.shown = shot
+                case .failure?: track.demand = nil
+                case nil: ()
+                }
+                tracks[channel] = track
+                return true
+            default: return false
+            }
+        }
+        let updates = accepted ? prefetch : nil
+        updates?.replace(upcoming)
+        switch (source, answer) {
         case (nil, _): return (nil, true)
         case (_, .failure(let error)?): throw error
-        case (let source?, nil): return (shown ?? source.clip.latest(reading, eye: eye), false)
-        case (let source?, .success(let made)?):
-            let shot = ClipEdit.Shot(picture: made.picture, pace: source.pace)
-            tracks.withLock { tracks in tracks[channel]?.accept(shot) }
-            source.clip.show(shot, for: source.look)
+        case (let source?, nil): return (previous.shown ?? source.clip.latest(reading, eye: eye), false)
+        case (let source?, .success(let shot)?):
+            let decoder = accepted ? source.clip : nil
+            decoder?.show(shot, for: source.look)
             return (shot, true)
         }
     }
@@ -75,52 +83,45 @@ public final class ClipPlayer: Sendable {
         let offsets = step == .zero || step > half ? [] : Array(sequence(first: step) { offset in offset <= half ? offset * 2 : nil })
         let later = try offsets.map { offset throws(RenderingError) in try source(on: channel, at: time + offset * direction) }
         let entry = try offsets.isEmpty ? nil : edit.entry(of: channel.reading, from: time, toward: time + ahead * direction, eye: channel.eye, shares: shares)
-        return (later + [entry]).compactMap(\.self)
+        return Array((later + [entry]).compactMap(\.self).uniqued())
     }
 }
 
 private final class Demand: Sendable {
     let source: ClipEdit.Source
     private let outcome = Deferred<ClipEdit.Shot, RenderingError>()
-    private let read: Task<Void, Never>
+    private let read = Mutex<Task<Void, Never>?>(nil)
 
-    init(_ source: ClipEdit.Source) {
-        self.source = source
-        read = Task { [outcome] in outcome.resolve(with: await Result { () async throws(RenderingError) in try await source.shot() }) }
+    init(_ source: ClipEdit.Source) { self.source = source }
+
+    func start() {
+        switch source.made {
+        case let shot?: outcome.resolve(shot)
+        case nil:
+            let task = Task<Void, Never> { [source, outcome] in outcome.resolve(with: await Result { () async throws(RenderingError) in try await source.shot() }) }
+            read.withLock { read in read = task }
+        }
     }
 
-    deinit { read.cancel() }
+    deinit { read.withLock(\.self)?.cancel() }
 
     var result: Result<ClipEdit.Shot, RenderingError>? { outcome.result ?? source.made.map(Result.success) }
-    var shot: ClipEdit.Shot? { try? result?.get() }
 }
 
 private final class Prefetch: Sendable {
-    private struct State: Sendable {
-        var wanted: Deque<ClipEdit.Source> = []
-        var reader: Task<Void, Never>?
+    private let requests: AsyncStream<[ClipEdit.Source]>.Continuation
+    private let reader: Task<Void, Never>
+
+    init() {
+        let (stream, requests) = AsyncStream<[ClipEdit.Source]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.requests = requests
+        reader = Task { await stream.forEach { sources in await sources.lazy.filter { source in !Task.isCancelled && source.made == nil }.async.forEach { source in _ = try? await source.shot() } } }
     }
 
-    private let state = Mutex(State())
-
-    deinit { state.withLock(\.reader)?.cancel() }
-
-    func replace(_ sources: [ClipEdit.Source]?, isJump: Bool) {
-        let coming = AsyncStream<ClipEdit.Source>(unfolding: { [weak self] in self?.next() })
-        state.withLock { state in
-            let (reader, obsolete) = isJump ? (nil, state.reader) : (state.reader, nil)
-            obsolete?.cancel()
-            state.wanted = sources.map { sources in Deque(sources) } ?? state.wanted
-            state.reader = reader ?? Task { await coming.forEach { source in _ = await Result { () async throws(RenderingError) in try await source.shot() } } }
-        }
+    deinit {
+        requests.finish()
+        reader.cancel()
     }
 
-    private func next() -> ClipEdit.Source? {
-        state.withLock { state in
-            let next = Task.isCancelled ? nil : state.wanted.first { source in source.made == nil }
-            state.wanted.removeFirst(next.flatMap { next in state.wanted.firstIndex(of: next) }.map { index in index + 1 } ?? 0)
-            state.reader = next == nil && !Task.isCancelled ? nil : state.reader
-            return next
-        }
-    }
+    func replace(_ sources: [ClipEdit.Source]) { requests.yield(sources) }
 }

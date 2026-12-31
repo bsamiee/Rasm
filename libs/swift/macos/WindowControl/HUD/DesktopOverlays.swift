@@ -51,56 +51,58 @@ struct WorkspaceNavigation: Equatable, Sendable {
     let tabs: [Tabs]
 
     init?(_ key: LogicalWorkspaceKey, in desktop: DesktopState) {
-        switch desktop.projection(for: key) {
-        case let shown? where desktop.isWorkspaceVisible(key):
+        switch desktop.isWorkspaceVisible(key) ? desktop.projection(for: key) : nil {
+        case let shown?:
             workspace = key
             workspaces = desktop.workspaceKeys.filter { $0.surface == key.surface }.sorted { lhs, rhs in lhs.slot < rhs.slot }
             display = shown.display
             let settings = desktop.settings.overlays.navigation
             peeks =
-                settings.peekSize > 0 && settings.marginRatio < 0.5
-                ? shown.strip?.edgePeeks(parked: shown.offscreen) { id in desktop.windows[id].map { window in window.title.isEmpty ? window.appName : window.title } } ?? [] : []
-            let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
-            let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.lazy.compactMap { owner, ids -> Tabs? in
-                let members = IdentifiedArray(ids.compactMap { id in desktop.windows[id] }) { first, _ in first }
-                return switch (members.first, desktop.windows[owner], shown.frames[owner]) {
-                case (let first?, let active?, let region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
-                default: nil
-                }
+                settings.peekSize > 0 && settings.marginRatio < 0.5 ? shown.strip?.edgePeeks(using: shown.stripGeometry, parked: shown.offscreen) { id in desktop.windows[id]?.displayTitle } ?? [] : []
+            tabs = settings.tabHeight == 0 ? [] : shown.tabs(on: key.surface, in: desktop)
+            switch workspaces.count {
+            case ...1 where peeks.isEmpty && tabs.isEmpty: return nil
+            default: ()
             }
-            let zoned = desktop.zoneTabs.lazy.filter { slot, _ in slot.surface == key.surface }.compactMap { slot, group -> Tabs? in
-                let members = IdentifiedArray(group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }) { first, _ in first }
-                let active = group.activeWindowID.flatMap { id in members[id: id] } ?? members.first
-                return switch (active, active.flatMap { shown.floatingFrames[$0.id] }) {
-                case (let active?, let region?) where members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
-                default: nil
-                }
-            }
-            tabs =
-                settings.tabHeight == 0
-                ? []
-                : chain(tiled, zoned).sorted { lhs, rhs in
-                    switch (lhs.id, rhs.id) {
-                    case (.layout(let left), .layout(let right)): left < right
-                    case (.zone(let left), .zone(let right)): left.zoneIndex < right.zoneIndex
-                    case (.layout, .zone): true
-                    case (.zone, .layout): false
-                    }
-                }
-            switch (peeks.isEmpty && tabs.isEmpty, workspaces.count) {
-            case (true, ...1): return nil
-            default: return
-            }
-        default: return nil
+        case nil: return nil
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension WorkspaceProjection {
+    fileprivate func tabs(on surface: ZoneSurfaceKey, in desktop: DesktopState) -> [WorkspaceNavigation.Tabs] {
+        let order = strip?.columns.flatMap(\.members) ?? tree?.windowIDs ?? []
+        let tiled = Dictionary(grouping: order) { backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> WorkspaceNavigation.Tabs? in
+            let members = IdentifiedArray(ids.compactMap { id in desktop.windows[id] }) { first, _ in first }
+            return switch (members.first, members[id: owner], frames[owner]) {
+            case (let first?, let active?, let region?) where members.count > 1: .init(id: .layout(first.id), active: active, members: members, region: region)
+            default: nil
+            }
+        }
+        let zoned = desktop.zoneTabs.lazy.filter { slot, _ in slot.surface == surface }.compactMap { slot, group -> WorkspaceNavigation.Tabs? in
+            let members = IdentifiedArray(group.windowIDs.compactMap { id in floatingFrames[id] == nil ? nil : desktop.windows[id] }) { first, _ in first }
+            let active = group.activeWindowID.flatMap { id in members[id: id] } ?? members.first
+            return switch (active, active.flatMap { floatingFrames[$0.id] }) {
+            case (let active?, let region?) where members.count > 1: .init(id: .zone(slot), active: active, members: members, region: region)
+            default: nil
+            }
+        }
+        return chain(tiled, zoned).sorted { lhs, rhs in
+            switch (lhs.id, rhs.id) {
+            case (.layout(let left), .layout(let right)): left < right
+            case (.zone(let left), .zone(let right)): left.zoneIndex < right.zoneIndex
+            case (.layout, .zone): true
+            case (.zone, .layout): false
+            }
+        }
+    }
+}
+
 extension StripWorkspace {
-    func edgePeeks(parked: Set<WindowID> = [], title: (WindowID) -> String? = { _ in nil }) -> [StripEdgePeek] {
-        zip(columns.indexed(), tracks).compactMap { column, track -> StripEdgePeek? in
+    func edgePeeks(using geometry: Geometry? = nil, parked: Set<WindowID> = [], title: (WindowID) -> String? = { _ in nil }) -> [StripEdgePeek] {
+        zip(columns.indexed(), geometry?.tracks ?? tracks).compactMap { column, track -> StripEdgePeek? in
             let start = track.start - viewport.offset
             let edge: Direction? =
                 switch start {

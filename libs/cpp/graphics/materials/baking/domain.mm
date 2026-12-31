@@ -127,7 +127,7 @@ auto rows_of(const material_supply& supply) -> std::vector<material_supply_row> 
     const auto first = std::span{supply.lanes}.front().property;
     const bool normals = first == material_property_geometry_normal;
     const bool names = material_property_is_identity(first);
-    const auto stated = normals ? std::vector{material_lane{.property = material_property_height}} : lanes_of(supply.lanes, supply.lane_count, names ? 1U : material_property_lanes(first));
+    const auto stated = normals ? std::vector{material_lane{.property = material_property_height}} : lanes_of(supply);
     const auto handle = normals ? 0U : handle_of(id<MTLTexture>{supply.texture});
     const material_supply_row bare{
         .map = {.handle = names ? 0U : handle}, .names = {.handle = names ? handle : 0U}, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius
@@ -245,8 +245,13 @@ auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::ui
     }) | std::ranges::to<std::vector>();
 }
 
+auto lanes_of(const material_supply& supply) -> std::vector<material_lane> {
+    const auto first = std::span{supply.lanes}.front().property;
+    return lanes_of(supply.lanes, supply.lane_count, material_property_is_identity(first) ? 1U : material_property_lanes(first));
+}
+
 auto states_supply(const Library& library, std::size_t index, const material_supply& supply) -> std::expected<void, scheduling::Failure> {
-    const auto held = supply.lane_count <= material_plane_lanes ? lanes_of(supply.lanes, supply.lane_count, 1U) : std::vector<material_lane>{};
+    const auto held = supply.lane_count <= material_plane_lanes ? lanes_of(supply) : std::vector<material_lane>{};
     const auto names =
         held | std::views::transform([&](const material_lane& lane) { return library.catalog->name(lane.property); }) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>();
     const auto control = std::format("supplies[{}] ({})", index, names);

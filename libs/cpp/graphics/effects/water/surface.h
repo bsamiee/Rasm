@@ -126,7 +126,7 @@ typedef struct SUBJECT(light) effect_water_scene {
 #ifdef __METAL_VERSION__
     constant shading_light* lamps;
 #else
-    const shading_light* _Nullable lamps MEANING("Sun, moon and lamps. Their pictures, profiles and masks are bound by resource ID and address, and none has a spectrum");
+    const shading_light* _Nullable COUNTED_BY(lamp_count) lamps MEANING("Sun, moon and lamps. Their pictures, profiles and masks are bound by resource ID and address, and none has a spectrum");
 #endif
     uint32_t lamp_count COUNTS("lamps");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");
@@ -156,7 +156,7 @@ MEANING("Age of foam that covers a share of the water") static inline uint32_t e
 
 [[gnu::nothrow]]
 MEANING("Passes that follow light down through the waves and draw the water into a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for water it cannot draw")
-size_t effect_water_plan(const effect_water_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+size_t effect_water_plan(const effect_water_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

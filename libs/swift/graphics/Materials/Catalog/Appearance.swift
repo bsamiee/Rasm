@@ -105,7 +105,9 @@ extension MaterialLibrary {
 
     @concurrent public func appearance(of image: CGImage, spanning width: Float = 0) async throws(RenderingError) -> MaterialAppearance {
         let (shorter, longer) = (min(image.width, image.height), max(image.width, image.height))
-        let side = min(longer, Self.measuredSides.longer, max(1, longer * Self.measuredSides.shorter / shorter))
+        try RenderingError.require(shorter > 0, .parameters)
+        let scaled = Int128(longer) * Int128(Self.measuredSides.shorter) / Int128(shorter)
+        let side = min(longer, Self.measuredSides.longer, Int(clamping: scaled))
         let (fitted, columns, rows) = try CIImage(cgImage: image).fitted(longestSide: side)
         let pixels = try await ciContext.floatPixels(of: fitted, in: fitted.extent, colorSpace: PixelColorSpace.extendedLinearSRGB.cgColorSpace, alphaMode: .unpremultiplied)
         return try measured(pixels, columns: columns, rows: rows, spanning: width)

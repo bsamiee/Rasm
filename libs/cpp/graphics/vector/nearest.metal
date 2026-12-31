@@ -279,7 +279,7 @@ template <typename Value>
     const float2 low = metal::floor((point - reach) / side);
     const float2 high = metal::floor((point + reach) / side);
     const bool met = metal::all(low < grid) && metal::all(high >= 0.0F);
-    const uint2 first = uint2(metal::clamp(low, 0.0F, grid - 1.0F));
+    const uint2 first = met ? uint2(metal::clamp(low, 0.0F, grid - 1.0F)) : uint2(0U);
     const vector_tile_range asked{first, met ? uint2(metal::clamp(high, 0.0F, grid - 1.0F)) - first + 1U : uint2(0U)};
     device vector_found* const rows = found + (size_t(index) * part.window_count + part.window) * most;
     const Node_reach none{reach * reach, float2(0.0F), float2(0.0F), false};
@@ -356,7 +356,7 @@ template <typename Value>
         }).y;
     };
     const uint written = cells == 1U ? one() : cells > 0U ? several() : 0U;
-    lane == 0U ? void(each(Steps<vector_item_limit>(metal::subsat(most, written)), [&](const uint rest) { rows[written + rest].item = vector_none; })) : void();
+    lane == 0U ? void(each(Steps<vector_hit_limit>(metal::subsat(most, written)), [&](const uint rest) { rows[written + rest].item = vector_none; })) : void();
 }
 
 [[kernel]] void vector_query_hits(const device vector_found* const found [[buffer(0)]], device vector_hit* const hits [[buffer(1)]], constant vector_query_part& part [[buffer(2)]]) {
@@ -366,7 +366,7 @@ template <typename Value>
     device vector_hit* const own = hits + size_t(index) * most;
     const vector_hit empty{0U, vector_none, vector_none, {0, 0}, part.query.reach, packed_float2(0.0F)};
     const vector_found none{empty, vector_none, vector_none, 0U};
-    fold(Steps<vector_item_limit>(most), none, [&](const uint rank, const vector_found previous) {
+    fold(Steps<vector_hit_limit>(most), none, [&](const uint rank, const vector_found previous) {
         const auto next = [&](const uint window, const vector_found best) {
             const device vector_found* const list = rows + size_t(window) * most;
             const auto used = [&](const uint at) { return list[at].item != vector_none && !Painted_order::of(list[at]).below(Painted_order::of(previous)); };

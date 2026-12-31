@@ -25,30 +25,44 @@ public struct PowerSources: Equatable, Sendable {
         public var duration: Duration? { if case .estimate(let duration) = self { duration } else { nil } }
     }
 
+    public enum AccessoryReadings: Equatable, Sendable {
+        case unavailable
+        case failed(HostError)
+        case read(sources: [Accessory], issues: [HostError])
+    }
+
     public struct Accessory: Equatable, Sendable {
-        public enum Category: String, CaseIterable, Sendable {
-            case headphone = "Headphone"
-            case headset = "Headset"
-            case audioBatteryCase = "Audio Battery Case"
-            case batteryCase = "Battery Case"
-            case hearingAid = "HearingAid"
-            case speaker = "Speaker"
-            case watch = "Watch"
-            case gameController = "Game Controller"
-            case keyboard = "Keyboard"
-            case trackpad = "Trackpad"
-            case mouse = "Mouse"
-            case pencil = "Pencil"
-            case unknown = "Unknown"
+        public struct Category: RawRepresentable, CaseIterable, Hashable, Sendable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let headphone = Self(rawValue: "Headphone")
+            public static let headset = Self(rawValue: "Headset")
+            public static let audioBatteryCase = Self(rawValue: "Audio Battery Case")
+            public static let batteryCase = Self(rawValue: "Battery Case")
+            public static let hearingAid = Self(rawValue: "HearingAid")
+            public static let speaker = Self(rawValue: "Speaker")
+            public static let watch = Self(rawValue: "Watch")
+            public static let gameController = Self(rawValue: "Game Controller")
+            public static let keyboard = Self(rawValue: "Keyboard")
+            public static let trackpad = Self(rawValue: "Trackpad")
+            public static let mouse = Self(rawValue: "Mouse")
+            public static let pencil = Self(rawValue: "Pencil")
+            public static let unknown = Self(rawValue: "Unknown")
+            public static let allCases: [Self] = [
+                .headphone, .headset, .audioBatteryCase, .batteryCase, .hearingAid, .speaker, .watch, .gameController, .keyboard, .trackpad, .mouse, .pencil, .unknown
+            ]
         }
 
-        public enum Part: String, CaseIterable, Sendable {
-            case left = "Left"
-            case right = "Right"
-            case enclosure = "Case"
-            case single = "Single"
-            case combined = "Combined"
-            case other = "Other"
+        public struct Part: RawRepresentable, CaseIterable, Hashable, Sendable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let left = Self(rawValue: "Left")
+            public static let right = Self(rawValue: "Right")
+            public static let enclosure = Self(rawValue: "Case")
+            public static let single = Self(rawValue: "Single")
+            public static let combined = Self(rawValue: "Combined")
+            public static let other = Self(rawValue: "Other")
+            public static let allCases: [Self] = [.left, .right, .enclosure, .single, .combined, .other]
         }
 
         public struct Identity: Equatable, Sendable {
@@ -121,7 +135,7 @@ public struct PowerSources: Equatable, Sendable {
         public var state: State {
             switch (supply, reading.isCharging) {
             case (.offLine, _): .offLine
-            case (.batteryPower, true?), (.acPower, true?), (.upsPower, true?): .charging(timeToFullCharge: reading.timeToFullCharge?.duration, finishing: reading.isFinishingCharge)
+            case (_, true?): .charging(timeToFullCharge: reading.timeToFullCharge?.duration, finishing: reading.isFinishingCharge)
             case (.batteryPower, _), (.upsPower, _): .batteryPower(timeToEmpty: reading.timeToEmpty?.duration)
             case (.acPower, _): reading.isCharged == true ? .charged : .acPower
             }
@@ -156,20 +170,27 @@ public struct PowerSources: Equatable, Sendable {
 
     private struct Fields {
         let values: [String: Any]
-        private(set) var issues: [HostError] = []
+        var issues: [HostError] = []
 
-        func require<Raw, Value>(_ key: String, as convert: (Raw) -> Value?) throws(HostError) -> Value {
-            let raw: Raw = try HostQuery.powerSource(key).decode(values[key])
-            return try HostError.require(convert(raw), or: .unrecognized(.powerSource(key), "\(raw)"))
-        }
-
-        func require<Value>(_ key: String) throws(HostError) -> Value { try HostQuery.powerSource(key).decode(values[key]) }
+        static func capacity(_ value: Int) -> Int? { value >= 0 ? value : nil }
 
         mutating func read<Raw, Value>(_ key: String, as convert: (Raw) -> Value?) -> Value? {
-            do throws(HostError) { return try values[key] == nil ? nil : require(key, as: convert) } catch {
+            let query = HostQuery.powerSource(key)
+            do throws(HostError) {
+                return try values[key].map { value throws(HostError) in
+                    let raw: Raw = try query.decode(value)
+                    return try HostError.require(convert(raw), or: .unrecognized(query, "\(raw)"))
+                }
+            } catch {
                 issues.append(error)
                 return nil
             }
+        }
+
+        mutating func identifier<Value: CaseIterable & Equatable & RawRepresentable>(_ key: String) -> Value? where Value.RawValue == String {
+            let value = read(key, as: Value.init(rawValue:))
+            value.flatMap { value in Value.allCases.contains(value) ? nil : HostError.unrecognized(.powerSource(key), value.rawValue) }.map { issue in issues.append(issue) }
+            return value
         }
 
         mutating func read<Value>(_ key: String) -> Value? { read(key) { (value: Value) in value } }
@@ -178,13 +199,18 @@ public struct PowerSources: Equatable, Sendable {
     public static let defaultTriggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery, .connectedAccessories, .accessoryDetails, .accessoryPowerSource]
 
     public let sources: [Source]
-    public let accessoryReadings: Result<[Accessory], HostError>
+    public let accessoryReadings: AccessoryReadings
     public let provider: Supply
     public let timeRemaining: TimeRemaining
     public let batteryWarningLevel: IOPSLowBatteryWarningLevel
     public let powerAdapter: Measurement<UnitPower>?
 
-    public var accessories: [Accessory] { ((try? accessoryReadings.get()) ?? []).filter { accessory in accessory.isPresent != false } }
+    public var accessories: [Accessory] {
+        switch accessoryReadings {
+        case .read(let sources, _): sources.filter { accessory in accessory.isPresent != false }
+        case .unavailable, .failed: []
+        }
+    }
 }
 
 extension PowerSources.Supply {
@@ -200,48 +226,79 @@ extension PowerSources.Supply {
 }
 
 extension PowerSources.Accessory {
-    init(_ description: [String: Any]) {
+    init(_ description: [String: Any], nested: Bool = false, accessory: Bool = true) {
         var fields = PowerSources.Fields(values: description)
         func assigned(_ id: Int) -> Int? { id == 0xffff ? nil : id }
-        func estimate(_ minutes: Int32) -> PowerSources.TimeRemaining { minutes < 0 ? .unknown : .estimate(.seconds(60 * Int64(minutes))) }
+        func estimate(_ minutes: Int) -> PowerSources.TimeRemaining? {
+            switch minutes {
+            case -1: .unknown
+            case 0...(Int.max / 60): .estimate(.seconds(60 * minutes))
+            default: nil
+            }
+        }
         identity = Identity(
             sourceID: fields.read(kIOPSPowerSourceIDKey), accessoryIdentifier: fields.read(kIOPSAccessoryIdentifierKey), groupIdentifier: fields.read(kIOPSGroupIdentifierKey),
-            part: fields.read(kIOPSPartIdentifierKey, as: Part.init(rawValue:)))
+            part: fields.identifier(kIOPSPartIdentifierKey))
         name = fields.read(kIOPSNameKey)
         partName = fields.read(kIOPSPartNameKey)
-        category = fields.read(kIOPSAccessoryCategoryKey, as: Category.init(rawValue:))
+        category = fields.identifier(kIOPSAccessoryCategoryKey)
         transport = fields.read(kIOPSTransportTypeKey)
         hardwareSerialNumber = fields.read(kIOPSHardwareSerialNumberKey)
         vendorID = fields.read(kIOPSVendorIDKey).flatMap(assigned)
         productID = fields.read(kIOPSProductIDKey).flatMap(assigned)
         supply = fields.read(kIOPSPowerSourceStateKey, as: PowerSources.Supply.init(_:))
         isPresent = fields.read(kIOPSIsPresentKey)
-        isCharging = fields.read(kIOPSIsChargingKey)
+        isCharging =
+            accessory
+            ? fields.read(kIOPSIsChargingKey) { (value: Any) in
+                decodedProperty(value, as: Bool.self) ?? decodedProperty(value, as: Int.self).flatMap { number in (0...1).contains(number) ? number == 1 : nil }
+            } : fields.read(kIOPSIsChargingKey)
         isCharged = fields.read(kIOPSIsChargedKey)
         isFinishingCharge = fields.read(kIOPSIsFinishingChargeKey)
         isOptimizedChargingEngaged = fields.read("Optimized Battery Charging Engaged")
-        currentCapacity = fields.read(kIOPSCurrentCapacityKey)
-        maximumCapacity = fields.read(kIOPSMaxCapacityKey)
-        designCapacity = fields.read(kIOPSDesignCapacityKey)
+        currentCapacity = fields.read(kIOPSCurrentCapacityKey, as: PowerSources.Fields.capacity)
+        maximumCapacity = fields.read(kIOPSMaxCapacityKey, as: PowerSources.Fields.capacity)
+        designCapacity = fields.read(kIOPSDesignCapacityKey, as: PowerSources.Fields.capacity)
         let (toEmpty, toFull) = (fields.read(kIOPSTimeToEmptyKey, as: estimate), fields.read(kIOPSTimeToFullChargeKey, as: estimate))
         timeToEmpty = supply == .batteryPower && isCharging == false ? toEmpty : nil
         timeToFullCharge = isCharging == true ? toFull : nil
-        lowWarningLevel = fields.read(kIOPSLowWarnLevelKey)
-        combinedParts = (fields.read(kIOPSCombinedPartsKey) ?? []).map { (part: [String: Any]) in Self(part) }
+        lowWarningLevel = fields.read(kIOPSLowWarnLevelKey) { (level: Double) in (0...100).contains(level) ? level : nil }
+        let parts: [Any] = fields.read(kIOPSCombinedPartsKey) ?? []
+        combinedParts = parts.compactMap { part in
+            do throws(HostError) {
+                let query = HostQuery.powerSource(kIOPSCombinedPartsKey)
+                try HostError.require(!nested, .unsupported(query))
+                return try Self(query.decode(part), nested: true)
+            } catch {
+                fields.issues.append(error)
+                return nil
+            }
+        }
         issues = fields.issues
     }
 }
 
 extension PowerSources.Source {
     fileprivate init(_ description: [String: Any]) throws(HostError) {
-        let fields = PowerSources.Fields(values: description)
-        let kind: String = try fields.require(kIOPSTypeKey)
-        reading = PowerSources.Accessory(description)
-        id = try fields.require(kIOPSPowerSourceIDKey)
-        name = try fields.require(kIOPSNameKey)
-        supply = try fields.require(kIOPSPowerSourceStateKey, as: PowerSources.Supply.init(_:))
-        currentCapacity = try fields.require(kIOPSCurrentCapacityKey)
-        maximumCapacity = try fields.require(kIOPSMaxCapacityKey)
+        let kind: String = try HostQuery.powerSource(kIOPSTypeKey).decode(description[kIOPSTypeKey])
+        let reading = PowerSources.Accessory(description, accessory: kind == kIOPSAccessoryType)
+        func required<Value>(_ value: Value?, _ key: String) throws(HostError) -> Value {
+            let query = HostQuery.powerSource(key)
+            return try HostError.require(
+                value,
+                or: reading.issues.first { issue in
+                    switch issue {
+                    case .mistyped(query, _), .unrecognized(query, _): true
+                    default: false
+                    }
+                } ?? .absent(query))
+        }
+        self.reading = reading
+        id = try required(reading.identity.sourceID, kIOPSPowerSourceIDKey)
+        name = try required(reading.name, kIOPSNameKey)
+        supply = try required(reading.supply, kIOPSPowerSourceStateKey)
+        currentCapacity = try required(reading.currentCapacity, kIOPSCurrentCapacityKey)
+        maximumCapacity = try required(reading.maximumCapacity, kIOPSMaxCapacityKey)
         type =
             switch kind {
             case kIOPSInternalBatteryType: .internalBattery
@@ -256,20 +313,20 @@ extension PowerSources {
     public init() throws(HostError) {
         let info = try unsafe HostQuery.powerSources.require(IOPSCopyPowerSourcesInfo()?.takeRetainedValue())
         try self.init(
-            descriptions: Self.descriptions(in: info), accessories: Result(catching: Self.readAccessories), providing: unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?,
-            remainingSeconds: IOPSGetTimeRemainingEstimate(), batteryWarningLevel: IOPSGetBatteryWarningLevel(),
-            adapterWatts: (unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any])?[kIOPSPowerAdapterWattsKey] as? Int)
+            descriptions: Self.descriptions(in: info).map { row throws(HostError) in try row.get() }, accessories: Self.readAccessories(),
+            providing: unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, remainingSeconds: IOPSGetTimeRemainingEstimate(),
+            batteryWarningLevel: IOPSGetBatteryWarningLevel(),
+            adapterWatts: (unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any])?[kIOPSPowerAdapterWattsKey].flatMap { value in decodedProperty(value, as: Int.self) })
     }
 
     init(
-        descriptions: [[String: Any]], accessories: Result<[Accessory], HostError>, providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel,
+        descriptions: [[String: Any]], accessories: @autoclosure () -> AccessoryReadings, providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel,
         adapterWatts: Int?
     ) throws(HostError) {
-        let present = try descriptions.filter { description throws(HostError) -> Bool in try Fields(values: description).require(kIOPSIsPresentKey) }
+        let present = try descriptions.filter { description throws(HostError) -> Bool in try HostQuery.powerSource(kIOPSIsPresentKey).decode(description[kIOPSIsPresentKey]) }
         sources = try present.map(Source.init(_:)).sorted { left, right in left.id < right.id }
-        accessoryReadings = accessories
         let supplying = try HostQuery.powerSources.require(providing)
-        provider = try HostError.require(Supply(supplying), or: .unrecognized(.powerSources, supplying))
+        provider = try HostError.require(Supply(supplying).flatMap { $0 == .offLine ? nil : $0 }, or: .unrecognized(.powerSources, supplying))
         timeRemaining =
             switch remainingSeconds {
             case kIOPSTimeRemainingUnlimited: .unlimited
@@ -278,23 +335,32 @@ extension PowerSources {
             default: throw .outOfRange(.powerSources, remainingSeconds)
             }
         self.batteryWarningLevel = batteryWarningLevel
-        powerAdapter = adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) }
+        accessoryReadings = accessories()
+        powerAdapter = adapterWatts.flatMap(Fields.capacity).map { watts in Measurement(value: Double(watts), unit: .watts) }
     }
 
-    private static func descriptions(in info: CFTypeRef) throws(HostError) -> [[String: Any]] {
-        let list: [AnyObject] = try unsafe HostQuery.powerSources.decode(IOPSCopyPowerSourcesList(info)?.takeRetainedValue())
-        return try list.map { source throws(HostError) in try unsafe HostQuery.powerSources.decode(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()) }
+    private static func descriptions(in info: CFTypeRef, query: HostQuery = .powerSources) throws(HostError) -> [Result<[String: Any], HostError>] {
+        let retained = try unsafe query.require(IOPSCopyPowerSourcesList(info)?.takeRetainedValue())
+        defer { extendLifetime((info, retained)) }
+        let list: [AnyObject] = try query.decode(retained)
+        return list.map { source in Result { () throws(HostError) in try unsafe query.decode(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()) } }
     }
 
     // --- [ACCESSORIES]
 
-    public static func readAccessories() throws(HostError) -> [Accessory] {
-        if #_hasSymbol(IOPSCopyPowerSourcesByType) { return try accessories(descriptions(in: HostQuery.powerSources.require(IOPSCopyPowerSourcesByType(.accessories)))) }
-        throw .unsupported(.powerSources)
+    public static func readAccessories() -> AccessoryReadings {
+        if #_hasSymbol(IOPSCopyPowerSourcesByType) {
+            do throws(HostError) {
+                let query = HostQuery.accessoryPowerSources
+                let rows = try descriptions(in: query.require(IOPSCopyPowerSourcesByType(.accessories)), query: query)
+                return .read(sources: accessories(rows.compactMap(\.success)), issues: rows.compactMap(\.failure))
+            } catch { return .failed(error) }
+        }
+        return .unavailable
     }
 
     static func accessories(_ descriptions: [[String: Any]]) -> [Accessory] {
-        descriptions.map(Accessory.init(_:)).sorted { left, right in (left.identity.sourceID ?? .max) < (right.identity.sourceID ?? .max) }
+        descriptions.map { description in Accessory(description) }.sorted { left, right in (left.identity.sourceID ?? .max) < (right.identity.sourceID ?? .max) }
     }
 
     // --- [OBSERVATION]
@@ -311,9 +377,9 @@ extension PowerSources {
     ) -> some AsyncSequence<(observedAt: Date, result: Result<Self, HostError>), Never> & Sendable {
         deliveries.compactReadings(
             { @concurrent () async -> (observedAt: Date, result: Result<Self, HostError>)? in
-                await withTaskExecutorPreference(DispatchQueue.global(qos: .utility)) { () -> (observedAt: Date, result: Result<Self, HostError>) in
-                    let result = Result(catching: read)
-                    return (observedAt: now(), result: result)
+                await withTaskExecutorPreference(DispatchQueue.global(qos: .utility)) { () -> (observedAt: Date, result: Result<Self, HostError>)? in
+                    let result = Task.isCancelled ? nil : Result(catching: read)
+                    return result.map { result in (observedAt: now(), result: result) }
                 }
             }, removingDuplicates: { _, _ in false })
     }

@@ -116,7 +116,7 @@ extension Raster<SIMD4<UInt8>> {
     ) throws(AllocationError) -> Output {
         let stride = MemoryLayout<Value>.stride
         let context = try CGContext.bitmap(width, height, space, .rgba8, bitsPerComponent: UInt8.bitWidth, pixelStride: stride)
-        defer { withExtendedLifetime(context) {} }
+        defer { extendLifetime(context) }
         return switch unsafe context.data {
         case let start? where context.bitsPerPixel == stride * UInt8.bitWidth && context.bytesPerRow == width * stride:
             try unsafe body(context, UnsafeMutableRawBufferPointer(start: start, count: context.bytesPerRow * height))

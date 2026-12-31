@@ -19,7 +19,7 @@ extension TextRecognitionRequest {
         let matches = languages.map { language in (language: language, match: language.bestMatch(among: supported)) }
         let matched = Array(matches.compactMap(\.match).uniqued())
         languagePreference = (matched.isEmpty ? current.languages : matched, detectingLanguage ?? current.detectsLanguage)
-        return matches.filter { $0.match == nil }.map(\.language)
+        return matches.compactMap { $0.match == nil ? $0.language : nil }
     }
 }
 

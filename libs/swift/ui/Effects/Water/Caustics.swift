@@ -29,7 +29,7 @@ internal import simd
         let side = Float(frame.shortSide)
         let distance = Float(max(frame.points(amplitude), 0))
         let fundamental = Float(max(scale, 0)) * 2 / side
-        let wave = simd_clamp(fundamental * frequencyRatios, .zero, SIMD4(repeating: Float(1 / frame.pixelSize.width)))
+        let wave = simd_clamp(fundamental * frequencyRatios, .zero, SIMD4(repeating: Float(1 / frame.pixelSpan)))
         let angles = directions + direction.radians
         let across = SIMD4(Float(cos(angles.x)), Float(cos(angles.y)), Float(cos(angles.z)), Float(cos(angles.w))) * wave
         let down = SIMD4(Float(sin(angles.x)), Float(sin(angles.y)), Float(sin(angles.z)), Float(sin(angles.w))) * wave

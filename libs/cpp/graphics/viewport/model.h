@@ -94,7 +94,7 @@ typedef struct viewport_section {
 
 static_assert(sizeof(viewport_section) == 460U && alignof(viewport_section) == 4U && __builtin_offsetof(viewport_section, cut) == 160U);
 
-typedef enum viewport_section_constant : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) viewport_section_constant : uint32_t {
     viewport_section_constant_notched MEANING("True for a section whose cut is notched, which is then taken away pixel by pixel. A box is clipped before that"),
     viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut"),
     viewport_section_constant_selected MEANING("True when the instance list selects bodies by index")
@@ -155,8 +155,8 @@ static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U &
 typedef struct viewport_model {
     viewport_section section;
     uint32_t bodies PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Rows of the bodies");
-    const uint32_t* _Nullable shown MEANING("Row of each body shown, so a view can leave some out. Null shows all rows in order");
-    const viewport_batch* _Nullable batches;
+    const uint32_t* _Nullable COUNTED_BY(shown_count) shown MEANING("Row of each body shown, so a view can leave some out. Null shows all rows in order");
+    const viewport_batch* _Nullable COUNTED_BY(batch_count) batches;
     const viewport_layers* _Nullable layers MEANING("Lays the faces over a picture as see-through layers, in place of filling the surfaces");
     const packed_float4* _Nullable colors MEANING("Color of each material for those layers");
     uint32_t shown_count;

@@ -1,12 +1,12 @@
-import CasePathsCore
-import CoreServices.AE
-import CustomDump
-import Encoding
-import Foundation
-import Search
-import Testing
+internal import CasePathsCore
+internal import CoreServices.AE
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import Search
+internal import Testing
 
-@testable import Applications
+@testable internal import Applications
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -95,16 +95,19 @@ private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictio
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScriptingDictionaryTests {
-    let dictionary: ScriptingDictionary
+    private let dictionary: ScriptingDictionary
 
     init() throws { dictionary = try ScriptingDictionary(definition: definition) }
 
     // --- [TERMS]
 
-    @Test func listsVisibleTermsAlone() throws {
+    @Test func listsVisibleTermsAndOrdersEnumeratorsByTypeThenDeclaration() throws {
         let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(dictionary))
         expectNoDifference(listing.command.map(\.name), ["open", "do script"])
         expectNoDifference(listing.class.map(\.name), ["application", "item", "document", "page"])
+        let script = try #require(listing.command.first { $0.name == "do script" })
+        let language = try #require(script.parameters?.first { $0.name == "language" })
+        expectNoDifference(language.enumerators?.map(\.name), ["yes", "no", "javascript", "uxpscript"])
     }
 
     @Test func resolvesClassesByPluralAndSynonym() throws {
@@ -126,18 +129,11 @@ struct ScriptingDictionaryTests {
     @Test func readsPropertiesBySynonym() throws {
         expectNoDifference(try AppleEventValue.type("pages total").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "Fpgc")
         let decoded = AppleEventValue(NSAppleEventDescriptor(typeCode: try #require(FourCharCode(codeString: "Fmod"))), in: dictionary)
-        expectNoDifference(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(decoded)), .object(["_tag": .string("type"), "name": .string("modified")]))
+        expectNoDifference(try JSONValue(encoding: decoded), .object(["_tag": .string("type"), "name": .string("modified")]))
     }
 
     @Test func readsAContentsElementAsTheContentsPropertyWhereItStatesNoNameOrCode() throws {
         expectNoDifference(try AppleEventValue.type("contents").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "pcnt")
-    }
-
-    @Test func listsTheEnumeratorsOfAParameterByTypeNameThenDeclarationOrder() throws {
-        let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(dictionary))
-        let script = listing.command.first { command in command.name == "do script" }
-        let language = script?.parameters?.first { parameter in parameter.name == "language" }
-        expectNoDifference(language?.enumerators?.map(\.name), ["yes", "no", "javascript", "uxpscript"])
     }
 
     @Test(arguments: spellings) func readsEachCodeSpellingTheScriptingDefinitionAllows(text: String, code: FourCharCode?) {
@@ -180,7 +176,8 @@ struct ScriptingDictionaryTests {
         expectNoDifference(open.name, "open")
         expectNoDifference(open.parameters.first?.isOptional, true)
         expectNoDifference(try dictionary.command(.script, taking: ["runtime"]).name, "do script")
-        #expect(throws: ApplicationError.self) { try dictionary.command(.script, taking: ["language", "runtime"]) }
+        let failure = try #require(throws: ApplicationError.self) { try dictionary.command(.script, taking: ["language", "runtime"]) }
+        #expect(failure.is(\.unmatched))
     }
 
     @Test func sendsTheAdvertisedEventCodeEvenWhenTwoScriptCommandsShareAName() throws {

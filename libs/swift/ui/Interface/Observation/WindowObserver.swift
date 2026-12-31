@@ -79,7 +79,7 @@ public enum WindowEvent: Equatable, Sendable {
         let token: NotificationCenter.ObservationToken
     }
 
-    private static let registry = NSMapTable<NSWindow, WindowObserver>.weakToWeakObjects()
+    private static let registry = WindowRegistry<WindowObserver>()
 
     public private(set) weak var window: NSWindow?
     @ObservationIgnored public private(set) var currentState: WindowState
@@ -88,21 +88,24 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored private var contentFrame: ContentFrame?
     @ObservationIgnored fileprivate var handlers: OrderedDictionary<UUID, @MainActor (WindowEvent, WindowState) -> Void> = [:]
     @ObservationIgnored private var phase = Phase.open
-    @ObservationIgnored private var delivery = UUID()
+    @ObservationIgnored private var delivery: UInt64 = 0
 
     public init(state: WindowState) { currentState = state }
 
     public var state: WindowState { self[dynamicMember: \.self] }
 
     public subscript<Value: Equatable & SendableMetatype>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
-        reports[fact] =
-            reports[fact] ?? Report(differs: { previous, next in previous[keyPath: fact] != next[keyPath: fact] }, notify: { observer in observer.withMutation(keyPath: \.[dynamicMember: fact]) {} })
+        switch reports[fact] {
+        case nil:
+            reports[fact] = Report(differs: { previous, next in previous[keyPath: fact] != next[keyPath: fact] }, notify: { observer in observer.withMutation(keyPath: \.[dynamicMember: fact]) {} })
+        case .some: ()
+        }
         access(keyPath: \.[dynamicMember: fact])
         return currentState[keyPath: fact]
     }
 
     public static func observing(_ window: NSWindow) -> WindowObserver {
-        window.registered(in: registry) { window in
+        registry.value(for: window) { window in
             let observer = WindowObserver(state: WindowState(window: window))
             observer.window = window
             observer.installObservers(on: window, workspace: .shared)
@@ -110,7 +113,7 @@ public enum WindowEvent: Equatable, Sendable {
         }
     }
 
-    public static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
+    public static func existing(for window: NSWindow) -> WindowObserver? { registry[window] }
 
     public func synchronize(emitting event: WindowEvent? = nil) {
         let updated = window.map { window in
@@ -168,17 +171,25 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func deliver(_ event: WindowEvent?, _ updated: WindowState) {
-        let turn = UUID()
+        delivery &+= 1
+        let turn = delivery
         let change: WindowEvent? = currentState == updated || event == .willClose ? nil : .stateChanged(updated)
-        delivery = turn
+        let listeners = handlers.keys
         apply(updated)
-        product([event, change].compacted(), handlers.keys).lazy.prefix { _ in self.delivery == turn }.forEach { event, id in handlers[id]?(event, updated) }
-        apply(delivery == turn && phase == .closed ? .detached : currentState)
+        product([event, change].compacted(), listeners).lazy.prefix { _ in self.delivery == turn }.forEach { event, id in handlers[id]?(event, updated) }
+        switch phase {
+        case .closed where delivery == turn: apply(.detached)
+        case .open, .closed: ()
+        }
     }
 
     private func apply(_ updated: WindowState) {
-        let previous = exchange(&currentState, with: updated)
-        reports.values.filter { $0.differs(previous, updated) }.forEach { $0.notify(self) }
+        switch updated {
+        case currentState: ()
+        default:
+            let previous = exchange(&currentState, with: updated)
+            reports.values.filter { $0.differs(previous, updated) }.forEach { $0.notify(self) }
+        }
     }
 }
 

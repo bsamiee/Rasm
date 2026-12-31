@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import Dispatch
 internal import Encoding
@@ -25,9 +26,54 @@ extension BluetoothDevice {
 
 actor BluetoothLinks {
     final class Observer: NSObject, Sendable {
-        let changes = Broadcast<Void>()
+        private struct Coverage: Sendable {
+            var registrations: [ObjectIdentifier: String?] = [:]
+            var invalidated: Set<String>? = []
+            var revision: UInt64 = 0
 
-        @objc func linkChanged(_: IOBluetoothUserNotification, device _: IOBluetoothDevice) { changes.yield(()) }
+            mutating func invalidate(_ address: String?) {
+                revision &+= 1
+                switch address {
+                case let address?: _ = invalidated?.insert(address)
+                case nil: invalidated = nil
+                }
+            }
+        }
+
+        let changes = Broadcast<Void>()
+        private let coverage = Mutex(Coverage())
+
+        func observe(_ token: IOBluetoothUserNotification, address: String? = nil, cleanup: @escaping () -> Void = {}) -> Subscription {
+            let id = ObjectIdentifier(token)
+            _ = coverage.withLock { $0.registrations.updateValue(address, forKey: id) }
+            return Subscription { [self] in
+                coverage.withLock { $0.registrations[id] = nil }
+                token.unregister()
+                cleanup()
+            }
+        }
+
+        @objc func linkChanged(_ token: IOBluetoothUserNotification, device _: IOBluetoothDevice) { report(ObjectIdentifier(token)) }
+
+        func report(_ token: ObjectIdentifier) {
+            coverage.withLock { held in held.registrations[token].map { address in held.invalidate(address) } }.map { changes.yield(()) }
+        }
+
+        func invalidate(_ address: String? = nil) {
+            coverage.withLock { $0.invalidate(address) }
+            changes.yield(())
+        }
+
+        func pending() -> Set<String>? { coverage.withLock { exchange(&$0.invalidated, with: []) } }
+        var revision: UInt64 { coverage.withLock(\.revision) }
+
+        func admit(_ revision: UInt64, remaining: Duration, query: HostQuery) throws(HostError) -> BluetoothHCIPageTimeout? {
+            try coverage.withLock { held throws(HostError) in
+                try HostError.checkCancellation()
+                try HostError.require(remaining > .zero, .timedOut(query))
+                return held.revision == revision ? BluetoothLinks.pageTimeout(for: remaining) : nil
+            }
+        }
     }
 
     final class Subscription {
@@ -39,8 +85,15 @@ actor BluetoothLinks {
     }
 
     struct Calls: Sendable {
-        var paired: @Sendable () -> [String] = {
-            (IOBluetoothDevice.pairedDevices() ?? []).compactMap { member in member as? IOBluetoothDevice }.filter { device in device.isPaired() }.compactMap(\.addressString)
+        var paired: @Sendable ([ObjectIdentifier: String]) throws(HostError) -> [(id: String, device: AnyObject)] = { reserved throws(HostError) in
+            let devices: [IOBluetoothDevice] = try HostQuery.bluetooth.decode(IOBluetoothDevice.pairedDevices() ?? [])
+            return try devices.map { device throws(HostError) -> (String, AnyObject)? in
+                switch reserved[ObjectIdentifier(device)] {
+                case let address?: (address, device)
+                case nil where device.isPaired(): (try HostQuery.bluetooth.require(device.addressString), device)
+                case nil: nil
+                }
+            }.compactMap(\.self)
         }
 
         var read: @Sendable (String) -> BluetoothDevice = { id in
@@ -50,24 +103,28 @@ actor BluetoothLinks {
 
         var connections: @Sendable (Observer) -> Subscription? = { observer in
             IOBluetoothDevice.register(forConnectNotifications: observer, selector: #selector(Observer.linkChanged(_:device:))).map { token -> Subscription in
+                let id = ObjectIdentifier(token)
                 let power = [Notification.Name.IOBluetoothHostControllerPoweredOff, .IOBluetoothHostControllerPoweredOn].map { name in
-                    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in observer.changes.yield(()) }
+                    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in observer.report(id) }
                 }
-                return Subscription {
-                    token.unregister()
-                    power.forEach { token in NotificationCenter.default.removeObserver(token) }
-                }
+                return observer.observe(token) { power.forEach { token in NotificationCenter.default.removeObserver(token) } }
             }
         }
 
         var disconnection: @Sendable (String, Observer) -> Subscription? = { id, observer in
             let token: IOBluetoothUserNotification? = IOBluetoothDevice(addressString: id)?.register(forDisconnectNotification: observer, selector: #selector(Observer.linkChanged(_:device:)))
-            return token.map { token in Subscription { token.unregister() } }
+            return token.map { token in observer.observe(token, address: id) }
         }
 
-        var link: @Sendable (String, Bool, BluetoothHCIPageTimeout) -> IOReturn = { id, connected, timeout in
-            let device = IOBluetoothDevice(addressString: id)
-            return (connected ? device?.openConnection(nil, withPageTimeout: timeout, authenticationRequired: false) : device?.closeConnection()) ?? kIOReturnNoDevice
+        var link: @Sendable (String, ObjectIdentifier, Bool, () throws(HostError) -> BluetoothHCIPageTimeout?) throws(HostError) -> IOReturn? = { id, identity, connected, admit throws(HostError) in
+            let query = HostQuery.bluetoothDevice(id)
+            let paired: [IOBluetoothDevice] = try HostQuery.bluetooth.decode(IOBluetoothDevice.pairedDevices() ?? [])
+            let matches = paired.filter { ObjectIdentifier($0) == identity }
+            let device = try query.require(matches.count == 1 ? matches.first : nil)
+            try HostError.require(device.isPaired() && device.addressString == id, .absent(query))
+            return try device.isConnected() == connected ? nil : admit().map { timeout in
+                connected ? device.openConnection(nil, withPageTimeout: timeout, authenticationRequired: false) : device.closeConnection()
+            }
         }
     }
 
@@ -81,12 +138,12 @@ actor BluetoothLinks {
     private let locks = AsyncLock(keyedBy: String.self)
     private let executor = RunLoopExecutor()
     private var connections: Subscription?
-    private var disconnections: [Subscription] = []
-    private var busy: [String: BluetoothDevice] = [:]
+    private var disconnections: [String: Subscription] = [:]
+    private var busy: [String: (snapshot: BluetoothDevice, device: AnyObject, released: Deferred<Void, Never>)] = [:]
 
     init(_ calls: Calls, observer: Observer = Observer()) { (self.calls, self.observer) = (calls, observer) }
 
-    isolated deinit { (connections, disconnections) = (nil, []) }
+    isolated deinit { (connections, disconnections) = (nil, [:]) }
 
     static var shared: BluetoothLinks {
         held.withLock { held in
@@ -100,90 +157,136 @@ actor BluetoothLinks {
 
     // --- [READINGS]
 
-    func inventory(observing: Bool = false) throws(HostError) -> [BluetoothDevice] {
-        let addresses = calls.paired()
-        disconnections = try observing ? watching(addresses) : disconnections
-        return addresses.sorted().map { id in busy[id] ?? calls.read(id) }
+    private func pairings(observing: Bool, matching: (id: String, identity: ObjectIdentifier)? = nil) throws(HostError) -> [String: AnyObject] {
+        try HostError.checkCancellation()
+        connections = observing ? connections ?? calls.connections(observer) : connections
+        let reserved = Dictionary(busy.map { id, held in (ObjectIdentifier(held.device), id) }) { first, _ in first }
+        let rows = try calls.paired(reserved)
+        let devices = Dictionary(rows.map { ($0.id, $0.device) }) { first, _ in first }
+        try HostError.require(devices[""] == nil && devices.count == rows.count, .unsupported(.bluetooth))
+        switch matching {
+        case let (id, identity)?: try HostError.require(devices[id].map(ObjectIdentifier.init) == identity, .absent(.bluetoothDevice(id)))
+        case nil: break
+        }
+        try HostError.require(!observing || connections != nil, .absent(.bluetooth))
+        disconnections = try observing ? watching(devices.keys.sorted()) : disconnections
+        return devices
+    }
+
+    func inventory(observing: Bool = false) async throws(HostError) -> [BluetoothDevice] {
+        while !observing, let pending = busy.values.first?.released {
+            _ = await pending.outcome()
+            try HostError.checkCancellation()
+        }
+        let devices = try pairings(observing: observing).keys.sorted().map { id in busy[id]?.snapshot ?? calls.read(id) }
+        try HostError.checkCancellation()
+        return devices
     }
 
     nonisolated func linkChanges() -> some AsyncSequence<Result<[BluetoothDevice], HostError>, Never> & Sendable {
         observer.changes.stream(bufferingPolicy: .bufferingNewest(1)).readings { [self] in await Result { () async throws(HostError) in try await inventory(observing: true) } }
     }
 
-    private func reading(of id: String, observing: Bool = false) throws(HostError) -> BluetoothDevice {
-        try HostQuery.bluetoothDevice(id).require(inventory(observing: observing).first { device in device.id == id })
+    private func reading(of id: String, matching identity: ObjectIdentifier, observing: Bool = false) throws(HostError) -> BluetoothDevice {
+        _ = try pairings(observing: observing, matching: (id, identity))
+        return calls.read(id)
     }
 
-    private func watching(_ addresses: [String]) throws(HostError) -> [Subscription] {
-        connections = if let connections { connections } else { try HostQuery.bluetooth.require(calls.connections(observer)) }
-        return try addresses.filter { id in busy[id] == nil && calls.read(id).isConnected }.map { id throws(HostError) -> Subscription? in
-            let subscription = calls.disconnection(id, observer)
-            try HostError.require(subscription != nil || !calls.read(id).isConnected, .absent(.bluetoothDevice(id)))
-            return subscription
-        }.compactMap(\.self)
+    private func watching(_ addresses: [String]) throws(HostError) -> [String: Subscription] {
+        disconnections = observer.pending().map { affected in disconnections.filter { address, _ in !affected.contains(address) } } ?? [:]
+        let subscriptions = try addresses.map { id throws(HostError) -> (String, Subscription)? in
+            switch busy[id] {
+            case .some: return disconnections[id].map { (id, $0) }
+            case nil:
+                let connected = calls.read(id).isConnected
+                let subscription = connected ? disconnections[id] ?? calls.disconnection(id, observer) : nil
+                try HostError.require(!connected || subscription != nil || !calls.read(id).isConnected, .absent(.bluetoothDevice(id)))
+                return subscription.map { (id, $0) }
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: subscriptions.compactMap(\.self))
     }
 
     // --- [REQUESTS]
 
     nonisolated func setConnected<C: Clock<Duration>>(_ connected: Bool, _ id: String, until deadline: C.Instant, clock: C) async throws(HostError) -> BluetoothDevice {
         let query = HostQuery.bluetoothDevice(id)
-        let submitted = Mutex<IOReturn?>(nil)
+        let submission = Deferred<(status: IOReturn, reading: Result<BluetoothDevice, HostError>), Never>()
         do throws(HostError) {
             let settled = try await Task.withDeadline(at: deadline, clock: clock) { [self] () async throws(HostError) in
                 try await locks.withLock(for: id) { () async throws(HostError) in
-                    let current = try await reading(of: id)
-                    return try await current.isConnected == connected
-                        ? current
-                        : confirming(connected, id) { [self] () throws(HostError) in
-                            try HostError.checkCancellation()
-                            let remaining = clock.now.duration(to: deadline)
-                            try HostError.require(remaining > .zero, .timedOut(query))
-                            let status = calls.link(id, connected, Self.pageTimeout(for: remaining))
-                            submitted.withLock { submitted in submitted = status }
-                            try query.check(status)
-                        }
+                    try await confirming(connected, id, until: deadline, clock: clock) { status, reading in submission.resolve((status, reading)) }
                 }
             }
             try HostError.checkCancellation()
             return try HostError.require(settled, or: .timedOut(query))
         } catch {
-            let status = try MachStatus(HostError.require(submitted.withLock(\.self), or: error))
-            let readBack = await withTaskCancellationShield { await Result { () async throws(HostError) in try await reading(of: id) } }
-            throw HostError.bluetoothLink(address: id, requested: connected, status: status, readBack: readBack).adding([error == .mach(query, status) ? nil : error])
+            let (code, reading) = try HostError.require(submission.result?.get(), or: error)
+            let status = MachStatus(code)
+            let cause = error == .mach(query, status) || error == reading.failure ? nil : error
+            throw HostError.bluetoothLink(address: id, requested: connected, status: status, readBack: reading).adding([cause])
         }
     }
 
     static func pageTimeout(for remaining: Duration) -> BluetoothHCIPageTimeout {
         let slot = Duration.microseconds(625)
-        let budget = min(remaining, slot * Int(BluetoothHCIPageTimeout.max))
+        let budget = min(max(.zero, remaining), slot * Int(BluetoothHCIPageTimeout.max))
         let whole = Int(budget / slot)
         return BluetoothHCIPageTimeout(whole + (slot * whole < budget ? 1 : 0))
     }
 
-    private func reserve(_ id: String) throws(HostError) -> BluetoothDevice {
-        let device = try reading(of: id)
-        busy[id] = device
-        return device
-    }
-
-    private func release(_ id: String) {
-        busy[id] = nil
-        observer.changes.yield(())
-    }
-
-    private nonisolated func confirming(_ connected: Bool, _ id: String, _ submit: @escaping @Sendable () throws(HostError) -> Void) async throws(HostError) -> BluetoothDevice {
+    private func confirming<C: Clock<Duration>>(
+        _ connected: Bool, _ id: String, until deadline: C.Instant, clock: C,
+        record: @Sendable (IOReturn, Result<BluetoothDevice, HostError>) -> Void
+    ) async throws(HostError) -> BluetoothDevice {
+        let query = HostQuery.bluetoothDevice(id)
+        let device = try query.require(pairings(observing: false)[id])
+        defer { extendLifetime(device) }
+        let identity = ObjectIdentifier(device)
+        let initial = calls.read(id)
+        switch initial.isConnected {
+        case connected: return initial
+        default: break
+        }
         let wakes = observer.changes.stream(bufferingPolicy: .bufferingNewest(1))
-        let reserved = try await reserve(id)
-        let refusal = reserved.isConnected == connected ? nil : await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated)) { HostError.failure(of: submit) }
-        await release(id)
-        try refusal?.raise()
-        let readings = wakes.readings { [self] in await Result { () async throws(HostError) in try await reading(of: id, observing: true) } }
-        return try await HostError.require(readings.first { reading in reading.map { device in device.isConnected == connected } != .success(false) }, or: .cancelled).get()
+        var turns = chain([()].async, wakes).makeAsyncIterator()
+        var submitted: IOReturn?
+        do throws(HostError) {
+            while let _ = await turns.next(isolation: self) {
+                let revision = observer.revision
+                let current = try reading(of: id, matching: identity, observing: true)
+                try HostError.checkCancellation()
+                switch (current.isConnected, submitted) {
+                case (connected, _):
+                    submitted.map { record($0, .success(current)) }
+                    return current
+                case (_, .some): continue
+                case (_, nil):
+                    busy[id] = (current, device, Deferred())
+                    defer {
+                        busy.removeValue(forKey: id)?.released.resolve()
+                        observer.changes.yield(())
+                    }
+                    submitted = try await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated), isolation: nil) { @Sendable [calls, observer] () async throws(HostError) in
+                        try calls.link(id, identity, connected) { () throws(HostError) in
+                            try observer.admit(revision, remaining: clock.now.duration(to: deadline), query: query)
+                        }
+                    }
+                    try submitted.map(query.check)
+                }
+            }
+            throw .cancelled
+        } catch {
+            submitted.map { status in
+                record(status, withTaskCancellationShield { Result { () throws(HostError) in try reading(of: id, matching: identity) } })
+            }
+            throw error
+        }
     }
 }
 
 private final class RunLoopExecutor: SerialExecutor {
-    private let thread = DedicatedRunLoopThread(name: String(reflecting: BluetoothLinks.self))
+    private let thread = DedicatedRunLoopThread.Startup(name: String(reflecting: BluetoothLinks.self))
 
     func enqueue(_ job: consuming ExecutorJob) {
         let job = UnownedJob(job)

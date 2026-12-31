@@ -113,7 +113,10 @@ final class WordBreaker {
         var starts: Set<String.Index> = []
         tokenizer.string = text
         tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
-            starts.formUnion([range.lowerBound.samePosition(in: text)].compactMap(\.self))
+            switch range.lowerBound.samePosition(in: text) {
+            case let start?: starts.insert(start)
+            case nil: break
+            }
             return true
         }
         return starts

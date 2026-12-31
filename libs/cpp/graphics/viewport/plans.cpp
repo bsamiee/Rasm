@@ -62,6 +62,7 @@ using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::constant;
 using scheduling::Control_name;
+using scheduling::counted;
 using scheduling::each_row;
 using scheduling::entry_within_limits;
 using scheduling::every;
@@ -110,8 +111,6 @@ struct Target {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto flat(Control_name control, const shading_camera_view& camera) -> std::expected<void, scheduling_refusal> { return within(control, shading_camera_matrices_of(camera).exact, 1.0, 1.0); }
-
-auto counted(Control_name control, std::uint32_t count, bool present, double most) -> std::expected<void, scheduling_refusal> { return within(control, count, 0.0, present ? most : 0.0); }
 
 auto accepted(const auto& settings) -> std::expected<void, scheduling_refusal> { return every(flat("camera.camera.lens", settings.camera), within_limits(settings)); }
 
@@ -312,7 +311,7 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
     const auto& measure = measuring.measure;
     return every(flat("measure.camera.camera.lens", measure.camera),
         within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light),
-        counted("measure.lamps", measure.lamps, measuring.lamps != nullptr, shading_most_lamps),
+        scheduling::direct_lamps("measure.lamps", measuring.lamps, measure.lamps, shading_most_lamps),
         within_limits(measuring))
         .transform([&] {
             const auto lit = measure.reading == viewport_reading_light ? static_cast<float>(measure.lamps) : 0.0F;
@@ -808,12 +807,12 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
                 {.resources = {samples, ordered, sampled.starts, chained.contours, segments.count, joined.count}, .records = {settings, pens}});
             contours.update({.function = "viewport_line_rounds"}, states[1], {.resources = {states[2], states[0], sampled.starts, chained.contours, joined.count}});
             const auto parted = sampled.summed(states[1], lines.ribbons, 2U, 2U);
-            sampled.output({.function = "viewport_line_ribbons"},
-                as_role(viewport_drawing_role_ribbons, buffer<vector_ribbon>(lines.ribbons)),
+            const auto written = sampled.run({.function = "viewport_line_ribbons"},
+                std::array{as_role(viewport_drawing_role_ribbons, buffer<vector_ribbon>(lines.ribbons)), buffer<std::uint32_t>(1U, true)},
                 {.resources = {states[0], parted.starts, samples, ordered, sampled.starts, joined.starts, chained.contours, segments.count, parted.count}, .records = {settings, pens}});
             plan.output({.function = "viewport_line_totals", .grid = {1U, 1U, 1U}},
                 as_role(viewport_drawing_role_counts, buffer<viewport_line_counts>()),
-                {.resources = {segments.count, contours.count, sampled.count, joined.count, parted.count}});
+                {.resources = {segments.count, contours.count, sampled.count, joined.count, parted.count, written[1]}});
             return plan;
         });
 }

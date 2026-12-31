@@ -39,8 +39,7 @@ static_assert(sizeof(imaging_field_picture) == 64U && __builtin_offsetof(imaging
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that draws a field over a picture, averaged over each texel") size_t imaging_field_plan(
-    const imaging_field_picture* picture, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that draws a field over a picture, averaged over each texel") size_t imaging_field_plan(const imaging_field_picture* picture, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

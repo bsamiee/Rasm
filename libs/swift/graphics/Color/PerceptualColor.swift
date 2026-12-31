@@ -125,7 +125,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     public func bytes(_ gamut: Gamut = .sRGB) -> [UInt8] {
         let channels = simd_clamp(SIMD4(encoded(gamut), alpha), .zero, .one) * Double(UInt8.max)
-        return channels.indices.map { index in UInt8(channels[index].rounded()) }
+        return channels.indices.map { index in UInt8(exactly: channels[index].rounded()) ?? 0 }
     }
 
     // --- [GAMUT]
@@ -164,10 +164,10 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let whites = [xyz, destination.xyz]
         let areStimuli = whites.allSatisfy { white in
             let response = ChromaticAdaptation.bradford.toCones * white
-            return white.y > 0 && response.min() > 0 && response.max().isFinite
+            return white.y > 0 && all(response .> 0) && all(response .<= .greatestFiniteMagnitude)
         }
-        let matrix = ChromaticAdaptation.bradford.matrix(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y)
-        return areStimuli && (matrix * SIMD3<Double>.one).sum().isFinite ? matrix : matrix_identity_double3x3
+        let matrix = areStimuli ? ChromaticAdaptation.bradford.matrix(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y) : matrix_identity_double3x3
+        return (0..<3).allSatisfy { column in all(abs(matrix[column]) .<= .greatestFiniteMagnitude) } ? matrix : matrix_identity_double3x3
     }
 
     public func adapted(from source: Self, to destination: Self = .white) -> Self { Self(xyz: source.adaptation(to: destination) * xyz, alpha: alpha, headroom: headroom) }
@@ -206,7 +206,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         }
     }
 
-    private static func peak(_ first: Double?, _ second: Double?) -> Double? { first.map { peak in max(peak, second ?? peak) } ?? second }
+    static func peak(_ first: Double?, _ second: Double?) -> Double? { first.map { peak in max(peak, second ?? peak) } ?? second }
 }
 
 extension PerceptualColor.Interpolation.Hue {

@@ -24,7 +24,7 @@ namespace {
 
 auto drawable(const effect_star_field& field, packed_float2 extent, packed_float2 texel, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
     const auto pixel = pixel_share(extent, texel);
-    const auto farthest = 0.5F * std::hypot(extent.x, extent.y) * pixel_share(extent);
+    const auto farthest = 0.5F * std::hypot(std::max(extent.x, 1.0e-4F), std::max(extent.y, 1.0e-4F)) * pixel_share(extent);
     const auto& stars = field.stars;
     const auto& spread = field.spread;
     const auto flown = stars.flying != 0U ? 1.0F : 0.0F;

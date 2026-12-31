@@ -18,10 +18,12 @@ from numpy.typing import NDArray
 from scipy.ndimage import distance_transform_edt
 from typing_extensions import TypeForm
 
+from rasm.rasters.color.lattices import SingleFloat
 from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.frames import slope, unit_vectors
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.fields import NonNegative, Positive
 from rasm.records.progress import portion, run_steps
 from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane
 
@@ -34,7 +36,7 @@ ADDRESSES: Final = ("material:vaddressmode", "material:uaddressmode")
 CHART: Final = "material:texcoord"
 _EDGE: Final = "material:edge-meters"
 _UNIFORM: Final = "material:texel"
-_COMPONENTS: Final = "material:components"
+COMPONENTS: Final = "material:components"
 _LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
 _IDENTITY: Final = "material:identity"
@@ -362,30 +364,34 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def fields(self, without: Container[str] = (), /) -> dict[str, str]:
         """States where the texels lie and what is the same on all of them, whole properties and single lanes, as text any image file can take, `without` what else holds, as `base_color` or `base_color.3`."""
+        return self.header(without)[0]
+
+    def header(self, without: Container[str] = (), /) -> tuple[dict[str, str], dict[str, dict[int, float]]]:
+        """Pairs the fields of an image with the constant components they carry, before encoding."""
         channels = self.listing.channels
         ends = {**self.limits, **{name: extremes(plane) for name, plane in self.values.items() if plane.shape[:2] == (1, 1)}}
         even = {
-            name: {at: least for index, (least, most) in enumerate(numpy.nan_to_num(ends[name]).T.tolist()) if least == most and (at := f"{name}.{index}") not in without}
+            name: {index: least for index, (least, most) in enumerate(numpy.nan_to_num(ends[name]).T.tolist()) if least == most and f"{name}.{index}" not in without}
             for name in self.listing.distinct(ends)
             if name not in without and not channels[name].derived
         }
         whole = {name: tuple(lanes.values()) for name, lanes in even.items() if len(lanes) == channels[name].lanes}
-        apart = {at: value for name, lanes in even.items() if name not in whole for at, value in lanes.items()}
+        apart = {f"{name}.{index}": value for name, lanes in even.items() if name not in whole for index, value in lanes.items()}
         addresses = {name: "periodic" if repeated and self.uv_map is None else "clamp" for name, repeated in zip(ADDRESSES, self.repeats, strict=True)}
         placed = {name: str(value) for name, value in ((PITCH, self.pitch), (CHART, self.uv_map), (_EDGE, self.edge)) if value is not None}
-        return {**placed, **addresses, _UNIFORM: msgspec.json.encode(whole).decode(), _COMPONENTS: msgspec.json.encode(apart).decode()}
+        return {**placed, **addresses, _UNIFORM: msgspec.json.encode(whole).decode(), COMPONENTS: msgspec.json.encode(apart).decode()}, even
 
     def described(self, fields: Mapping[str, str], /) -> Outcome[Self]:
         """The same texels as the text `fields` of a file describe them: where they lie, and what they all share of the listed properties nothing here states."""
         channels = self.listing.channels
 
-        def placed(uniform: Mapping[str, tuple[float, ...]], /) -> Self:
+        def placed(uniform: Mapping[str, tuple[float, ...]], pitch: float | None, edge: float | None, /) -> Self:
             shared = {name: numpy.array([[lanes]], numpy.float32) for name, lanes in uniform.items() if name in channels and len(lanes) == channels[name].lanes}
-            pitch, edge = (float(fields[name]) if name in fields else None for name in (PITCH, _EDGE))
             rows, columns = (fields.get(name) != "clamp" for name in ADDRESSES)
             return msgspec.structs.replace(self, values=shared | dict(self.values), pitch=pitch, uv_map=fields.get(CHART), edge=edge, repeats=(rows, columns))
 
-        return decoded_field(fields, _UNIFORM, dict[str, tuple[float, ...]], {}).map(placed)
+        uniform = decoded_field(fields, _UNIFORM, dict[str, tuple[SingleFloat, ...]], {})
+        return combined(uniform, decoded_field(fields, PITCH, Positive, None), decoded_field(fields, _EDGE, NonNegative, None)).map(placed)
 
     def write(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
         """Writes one lossless OpenEXR layer for each property that varies or follows from others, and what every texel shares into the header."""
@@ -492,7 +498,7 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
                 if strangers:
                     return Error(Fault.of(Reason.OUTSIDE, path, strangers, member="properties of the listing with all their lanes"))
                 reaches, spec = {name: numpy.array(ends, numpy.float32) for name, ends in limits.items()}, file.parts[layers[0][1].part]
-                metadata = {name: text for name, text in texts.items() if name not in {PITCH, CHART, _EDGE, _UNIFORM, _COMPONENTS, _LIMITS, _PROPERTIES, *ADDRESSES}}
+                metadata = {name: text for name, text in texts.items() if name not in {PITCH, CHART, _EDGE, _UNIFORM, COMPONENTS, _LIMITS, _PROPERTIES, *ADDRESSES}}
                 return MaterialMaps(held, _level(reaches), (spec.full_height, spec.full_width), metadata, limits=reaches).described(texts)
 
             summary = decoded_field(texts, _LIMITS, dict[str, tuple[tuple[float, ...], tuple[float, ...]]], {}).bind(summarized)
@@ -554,16 +560,12 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
 # --- [FIELDS]
 
 
-def constants(fields: Mapping[str, str], /) -> Outcome[dict[str, float]]:
-    """Reads by address each component the text of a file states for all its texels, one stated apart before that of a whole property."""
-    stated = combined(decoded_field(fields, _UNIFORM, dict[str, tuple[float, ...]], {}), decoded_field(fields, _COMPONENTS, dict[str, float], {}))
-    return stated.map(lambda whole, apart: {f"{name}.{index}": value for name, lanes in whole.items() for index, value in enumerate(lanes)} | apart)
-
-
 def decoded_field[T](fields: Mapping[str, str], name: str, form: TypeForm[T], absent: T, /) -> Outcome[T]:
     """Reads what a text field of a file states as JSON."""
+    if name not in fields:
+        return Ok(absent)
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
-    return decode(fields[name]).map_error(partial(Fault.of, Reason.INVALID, name)) if name in fields else Ok(absent)
+    return decode(fields[name]).map_error(partial(Fault.of, Reason.INVALID, name))
 
 
 def _lanes(channel: Channel, /) -> tuple[str, ...]:

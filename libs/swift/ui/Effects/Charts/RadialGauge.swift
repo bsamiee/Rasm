@@ -30,22 +30,29 @@ public import SwiftUI
     public var ticks: Ticks? = nil
     public var glow: Glow? = nil
     public var margin: Double = 0
+    public var lapSpacing: Double = 0.125
+    public var cornerRadius: Float? = nil
+    public var passLimit: Int = FrameRing.Configuration.standard.passLimit
 }
 
 extension RadialGauge: Ranged {
-    private static let mostLaps = Double(FrameRing.Configuration.standard.passLimit - 3)
+    private var mostLaps: Double { Double(max(0, passLimit) - (ticks == nil ? 2 : 3)) }
+    private var rim: Double { 1 - margin - (ticks?.length ?? 0) }
+    private var hasRoom: Bool { width.isFinite && width > 0 && margin >= 0 && rim > 0 && lapSpacing >= 0 && lapSpacing.isFinite }
+    private var hasTicks: Bool { ticks.map { ticks in ticks.count > 0 && UInt32(exactly: ticks.count) != nil && ticks.width.isFinite && ticks.width > 0 && ticks.length >= 0 } ?? true }
 
     public var frame: ChartFrame {
         ChartFrame(across: ChartAxis(from: 0, to: Double(max(1, ticks?.count ?? 1))), up: ChartAxis(from: 0, to: 1), layout: .round(inner: 0, outer: 1, start: start, sweep: sweep))
     }
 
-    public var layers: [any ChartLayer] {
-        let (done, parts) = (min(share, Self.mostLaps), Double(max(1, ticks?.count ?? 1)))
-        let rim = 1 - margin - (ticks?.length ?? 0)
+    public var layers: [any ChartLayer] { hasRoom && hasTicks && share.isFinite && share <= mostLaps && share < Double(Int.max) ? rings : [] }
+
+    private var rings: [any ChartLayer] {
+        let (done, parts) = (share, Double(ticks?.count ?? 1))
         let laps = max(1, Int(done.rounded(.up)))
-        let band = min(width, rim / (Double(laps) + Double(laps - 1) / 8))
-        let gap = band / 8
-        let round = chart_edge(corners: SIMD4(repeating: 0x1p16), gap: .zero, least: .zero)
+        let band = min(width, rim / (Double(laps) + Double(laps - 1) * lapSpacing))
+        let gap = band * lapSpacing
+        let round = chart_edge(corners: SIMD4(repeating: cornerRadius ?? 0x1p16), gap: .zero, least: .zero)
         func ring(_ lap: Int, to share: Double, _ color: ChartChannel, follow: chart_follow = .row) -> BarLayer {
             let outer = rim - Double(lap) * (band + gap)
             let rows = ChartRows(across: .number(0), up: .number(outer - band), acrossEnd: .number(share * parts), upEnd: .number(outer), color: color)
@@ -75,8 +82,8 @@ extension RadialGauge: Ranged {
     public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] {
         let isFinite = [value, range.lowerBound, range.upperBound].allSatisfy(\.isFinite)
         let lost: [RenderingError.Refusal] = isFinite ? [] : [.init(.invalid, value: value, stating: "A gauge shows a finite value within finite ends")]
-        let crowded: [RenderingError.Refusal] = share <= Self.mostLaps ? [] : [.init(.outside(0...Self.mostLaps), value: share, stating: "The gauge turns more laps than one frame draws")]
-        let closed: [RenderingError.Refusal] = min(width, 1 - margin - (ticks?.length ?? 0)) > 0 ? [] : [.init(.invalid, value: width, stating: "The margin and ticks leave the band no room")]
+        let crowded: [RenderingError.Refusal] = share <= mostLaps ? [] : [.init(.outside(0...max(0, mostLaps)), value: share, stating: "The gauge turns more laps than one frame draws")]
+        let closed: [RenderingError.Refusal] = hasRoom && hasTicks ? [] : [.init(.invalid, value: width, stating: "The margin and ticks leave the band no room")]
         return lost + crowded + closed + frame.refusals(of: layers, in: place)
     }
 

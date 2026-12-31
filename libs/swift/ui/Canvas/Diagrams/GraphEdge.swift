@@ -94,9 +94,15 @@ public struct GraphEdge<Label: View>: View {
 }
 
 private struct GraphRouteResolver<Content: View>: View {
-    private var search = GraphRouteSearch<Int>()
+    @State private var cache = GraphRouteCache<Int>()
     let request: GraphRouteRequest
     let content: (Result<GraphEdgeRoute, GraphRouteFailure>) -> Content
 
-    var body: some View { content(search.outcome(for: 0, request: request) ?? request.preview()).task(id: request) { await search.settle(GraphRouteRequests([0: request])) } }
+    var body: some View {
+        content(cache.outcome(for: 0, request: request) ?? request.preview()).task(id: request) {
+            let requests = GraphRouteRequests([0: request])
+            let found = await cache.resolving(requests)
+            cache.add(Task.isCancelled ? .init() : found, for: requests)
+        }
+    }
 }

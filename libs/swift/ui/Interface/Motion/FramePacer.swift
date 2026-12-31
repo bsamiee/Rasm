@@ -64,10 +64,8 @@ public import QuartzCore
     private func install(_ makeLink: (DisplayLinkTarget, Selector) -> CADisplayLink) {
         stop()
         let proxy = DisplayLinkTarget { [weak self] link in
-            switch self?.displayLink {
-            case link?: self?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
-            case .some, nil: ()
-            }
+            let owner = self?.displayLink === link ? self : nil
+            owner?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
         }
         let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
         displayLink = link
@@ -103,12 +101,13 @@ struct FramePacerState: Equatable, Sendable {
     }
 
     mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
+        let interval = targetTimestamp - timestamp
         let duration = targetTimestamp - (previousTarget ?? timestamp)
         let advanced = elapsed + duration
-        let isDue = !isResting && timestamp.isFinite && targetTimestamp > timestamp && advanced > elapsed && advanced.isFinite
+        let isDue = !isResting && interval.positiveFinite != nil && advanced > elapsed && advanced.isFinite
         (elapsed, previousTarget) = isDue ? (advanced, targetTimestamp) : (elapsed, previousTarget)
         let requested = frameRateRange.flatMap { range in range.preferred?.positiveFinite ?? range.maximum.positiveFinite }
-        let cadence = requested.map(Double.init) ?? 1 / (targetTimestamp - timestamp)
+        let cadence = requested.map(Double.init) ?? 1 / interval
         return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: max(1, Int(exactly: cadence.rounded()) ?? .max)) : nil
     }
 

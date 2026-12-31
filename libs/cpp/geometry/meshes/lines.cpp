@@ -250,7 +250,7 @@ auto strung(std::span<const Piece> pieces, const Progress& progress) -> std::exp
 
 // --- [INTERFACE]
 
-extern "C" mesh_status mesh_lines_create(const mesh_line* _Nullable lines, size_t count, mesh_lines* _Nullable* _Nonnull made) noexcept {
+extern "C" mesh_status mesh_lines_create(const mesh_line* _Nullable lines [[clang::noescape]], size_t count, mesh_lines* _Nullable* _Nonnull made) noexcept {
     return boundary({}, [&](const Progress& progress) {
         const auto make = [&](std::span<const mesh_line> rows) {
             const bool stated = count < absent && std::ranges::all_of(rows, [](const mesh_line& line) static { return line.points != nullptr || line.count == 0UZ; });

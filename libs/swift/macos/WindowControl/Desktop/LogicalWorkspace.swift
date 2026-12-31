@@ -37,6 +37,8 @@ public struct WorkspaceSnapshot: Identifiable, Equatable, Codable, Sendable {
 
 struct WorkspaceActivation: Equatable, Sendable {
     let destination: LogicalWorkspaceKey
+    let display: Display
+    let origin: Tagged<Space, UInt64>?
     let window: WindowSnapshot?
 }
 
@@ -117,6 +119,7 @@ struct WorkspaceProjection {
     let offscreen: Set<WindowSnapshot.ID>
 
     var temporarilyParked: Set<WindowSnapshot.ID> { offscreen.union(backgroundTabs.keys) }
+    subscript(_ id: WindowSnapshot.ID) -> CGRect? { frames[id] ?? floatingFrames[id] }
 }
 
 private struct NativeTabGroup: Hashable {
@@ -202,7 +205,7 @@ extension DesktopState {
 
     func accepts(_ key: LogicalWorkspaceKey) -> Bool {
         let surface = key.surface
-        return key.slot > 0 && surface.spaceID != 0 && display(uuid: surface.displayUUID)?.isUsable == true
+        return key.slot > 0 && surface.spaceID != 0 && display(uuid: surface.displayUUID)?.isRetired == false
             && (managedSurfaces.contains(surface) || managedSurfaces.isEmpty && activeSpaceByDisplay[surface.displayUUID] == surface.spaceID)
     }
 
@@ -323,11 +326,14 @@ extension DesktopState {
             let solution = tree?.layout(in: bounds, gap: policy.padding.windowGap, minimumSize: policy.minimumWindowSize)
             let frames = geometry.flatMap { solved in strip.map { strip in solved.frames(from: bounds.origin, at: strip.viewport.offset) } } ?? solution?.frames ?? [:]
             let tabs = strip?.backgroundTabs ?? tree?.backgroundTabs ?? [:]
-            let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)
-            let offscreen =
-                strip.map { _ in Set(frames.filter { _, frame in !frame.intersection(bounds).isFiniteNonEmpty || neighbors.contains { other in frame.intersection(other).isFiniteNonEmpty } }.keys) }
-                ?? []
-            let visibleFrames = frames.filter { id, _ in tabs[id] == nil && !offscreen.contains(id) }
+            let offscreen = strip.map { _ -> Set<WindowSnapshot.ID> in
+                let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)
+                return Set(frames.compactMap { id, frame in
+                    let outside = !frame.intersection(bounds).isFiniteNonEmpty || neighbors.contains { other in frame.intersection(other).isFiniteNonEmpty }
+                    return outside ? id : nil
+                })
+            } ?? []
+            let visibleFrames = tabs.isEmpty && offscreen.isEmpty ? frames : frames.filter { id, _ in tabs[id] == nil && !offscreen.contains(id) }
             let floatingFrames = Dictionary(
                 uniqueKeysWithValues: members.filter { window in
                     !nativeTabs.contains(window.id) && (mode == .float || workspace?.tiling.states[window.id] == .floating || window.isSticky || isScratchpad(window.id))
@@ -378,14 +384,18 @@ extension DesktopState {
         case .separate: activeSpaceByDisplay[activation.displayUUID] = activation.spaceID
         case .shared: activeSpaceByDisplay = Dictionary(uniqueKeysWithValues: displays.map { display in (display.uuid, activation.spaceID) })
         }
+        let cancelled = interactionMode[case: \.swiping].map { swipe in isWorkspaceVisible(swipe.workspace) ? [] : cancelStripSwipe() } ?? []
+        settleHiddenMotions()
         let unstashed = restoreDeferredStash()
         let activated = completeWorkspaceActivation()
-        return unstashed + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
+        return cancelled + unstashed + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
     }
 
     mutating func requestSpace(for destination: LogicalWorkspaceKey, selecting window: WindowSnapshot? = nil) -> [DesktopEffect] {
-        pendingActivation = WorkspaceActivation(destination: destination, window: window)
-        return [.switchNativeSpace(.spaceID(destination.surface.spaceID))]
+        pendingActivation = (accepts(destination) ? display(uuid: destination.surface.displayUUID) : nil).map { display in
+            WorkspaceActivation(destination: destination, display: display, origin: activeSpaceByDisplay[display.uuid], window: window)
+        }
+        return pendingActivation == nil ? [] : [.switchNativeSpace(.spaceID(destination.surface.spaceID))]
     }
 
     mutating func activateWorkspace(_ destination: LogicalWorkspaceKey, selecting preferred: WindowSnapshot.ID? = nil) -> [DesktopEffect] {
@@ -394,7 +404,7 @@ extension DesktopState {
         switch activeSpaceByDisplay[destination.surface.displayUUID] {
         case destination.surface.spaceID:
             let switching = source != destination
-            let destinationDisplay = (switching || preferred != nil) && destination.slot > 0 ? display(uuid: destination.surface.displayUUID) : nil
+            let destinationDisplay = (switching || preferred != nil) && accepts(destination) ? display(uuid: destination.surface.displayUUID) : nil
             return destinationDisplay.map { display in
                 let leavesFocus = switching && focusedWindowID.flatMap { windows[$0] }.flatMap { workspaceKey(for: $0) } == source
                 let departures = switching ? workspaceMembers(source).filter { window in managed[window.id]?.home == nil } : []
@@ -412,7 +422,7 @@ extension DesktopState {
                 return cancelled + reconcile(destination, focusing: focusID, explicitly: preferred != nil, using: shown) + (leavesFocus && focusID == nil ? observeFocus(nil) : [])
                     + (switching ? [toast] : [])
             } ?? []
-        default: return accepts(destination) ? requestSpace(for: destination) : []
+        default: return requestSpace(for: destination)
         }
     }
 

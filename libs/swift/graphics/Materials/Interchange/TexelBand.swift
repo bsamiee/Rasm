@@ -49,8 +49,8 @@ extension MaterialLibrary {
 
 extension MaterialBake {
     func scan<Part: Sendable>(
-        _ rows: UInt64, within found: MaterialFindings, isWhole: Bool = false, writing bytes: Int = 0, reporting report: (@Sendable (Double) -> Void)? = nil,
-        _ read: @escaping @Sendable (Slice<TexelBand>) -> Part, take: ([Part]) async throws(RenderingError) -> Bool
+        _ rows: UInt64, within found: MaterialFindings, isWhole: Bool = false, writing bytes: Int = 0, reporting report: BakeProgress? = nil, _ read: @escaping @Sendable (Slice<TexelBand>) -> Part,
+        take: ([Part]) async throws(RenderingError) -> Bool
     ) async throws(RenderingError) {
         let lanes = found.lanes(in: rows)
         let (width, height) = lanes.isEmpty && !isWhole ? (1, 1) : (domain.width, domain.height)

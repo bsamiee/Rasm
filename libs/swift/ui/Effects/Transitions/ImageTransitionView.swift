@@ -106,7 +106,10 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
 
         init(key: Key, source: Source) { (self.key, self.source) = (key, source) }
 
-        static func == (lhs: Input, rhs: Input) -> Bool { lhs === rhs }
+        static func == (lhs: Input, rhs: Input) -> Bool {
+            func same<Value: Equatable>(_ value: Value) -> Bool { value == rhs.source as? Value }
+            return lhs === rhs || lhs.key == rhs.key && (lhs.source as? any Equatable).map { value in same(value) } == true
+        }
     }
 
     private var policy = EffectPolicy()
@@ -135,11 +138,10 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
     }
 
     public var body: some View {
-        let runs = policy.scenePhase != .background && policy.isWindowVisible && !policy.effectiveActivity.isPaused && policy.motion.permitsCrossfade
+        let runs = policy.heldTime == nil && policy.scenePhase != .background && policy.isWindowVisible && !policy.resolved().activity.isPaused && policy.motion.permitsCrossfade
         let time = clock.holding(policy.heldTime)
-        ImageCrossing(state: state, clock: time, runs: runs && policy.heldTime == nil, destinationImage: destinationImage, content: content) { id, time in
-            state = state.active?.id == id ? state.settled(at: time) : state
-        }.onGeometryChange(for: CGSize.self, of: \.size) { size in state.resize(to: size) }.onChange(of: runs, initial: true) { _, runs in clock = clock.running(runs, at: CACurrentMediaTime()) }
+        ImageCrossing(state: state, clock: time, runs: runs, destinationImage: destinationImage, content: content) { id, time in state = state.active?.id == id ? state.settled(at: time) : state }
+            .onGeometryChange(for: CGSize.self, of: \.size) { size in state.resize(to: size) }.onChange(of: runs, initial: true) { _, runs in clock = clock.running(runs, at: CACurrentMediaTime()) }
             .onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
     }
 
@@ -179,15 +181,17 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
     let settle: (UUID, TimeInterval) -> Void
 
     var body: some View {
-        let (flight, budget) = (state.active, policy.budget)
+        let (activity, budget) = policy.resolved()
+        let flight = state.active
         let spatial = policy.drawsTransitions(in: budget) ? flight : nil
         let destination = spatial.flatMap { flight in destinationImage?(flight.reversed ? flight.fromSource : flight.toSource) }
         let context = EffectContext(resolving: environment, authoredColors: spatial?.transition.authoredColors ?? [])
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: policy.effectiveActivity.frameInterval, paused: flight == nil || !runs)) { _ in
+            TimelineView(.animation(minimumInterval: activity.frameInterval, paused: flight == nil || !runs)) { _ in
                 let time = clock.time(at: CACurrentMediaTime())
                 let frame = EffectFrame(size: proxy.size, context: context, budget: budget)
-                let step = destination == nil && spatial != nil ? CGFloat(frame.texels(covering: proxy.size).y) * frame.pixelSize.height : 0
+                let pitch = frame.pixelSize.height
+                let step = destination == nil && spatial != nil ? (proxy.size.height / pitch).rounded(.up) * pitch : 0
                 let pass = spatial?.layer(at: time, in: frame, to: destination, separation: step)
                 pages(at: time, over: proxy.size, by: pass?.refusal == nil ? pass : nil, apart: pass?.refusal == nil ? step : 0, pictured: destination != nil).onChange(
                     of: pass?.refusal, initial: true
@@ -244,7 +248,7 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
         }
         let opacity: Double =
             switch (pass?.refusal, policy.motion, share) {
-            case (nil, _, _) where policy.drawsTransitions(in: budget): 1
+            case (nil, _, _) where isMeasured: 1
             case (_, .disabled, .arriving): progress >= 0.5 ? 1 : 0
             case (_, .disabled, _): progress < 0.5 ? 1 : 0
             case (_, _, _): 1 - absence

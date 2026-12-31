@@ -1,9 +1,66 @@
 internal import AppKit
+public import CoreFoundation
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+@DefaultedCodable @MemberwiseInit(.public) public struct WorkbenchMetrics: Hashable, Sendable {
+    public enum CloseVisibility: String, Codable, Sendable {
+        case always
+        case engaged
+    }
+
+    @DefaultedCodable @MemberwiseInit(.public) public struct Header: Hashable, Sendable {
+        public var material: SurfaceStyle.Thickness = .bar
+        public var horizontalPadding: CGFloat? = nil
+        public var verticalPadding: CGFloat? = nil
+        public var itemSpacing: CGFloat? = nil
+        public var labelSpacing: CGFloat? = nil
+    }
+
+    @DefaultedCodable @MemberwiseInit(.public) public struct Tab: Hashable, Sendable {
+        public var material: SurfaceStyle.Thickness = .bar
+        public var barPadding: CGFloat? = nil
+        public var spacing: CGFloat? = nil
+        public var horizontalPadding: CGFloat? = nil
+        public var verticalPadding: CGFloat? = nil
+        public var contentSpacing: CGFloat? = nil
+        public var labelSpacing: CGFloat? = nil
+        public var cornerRadius: CGFloat? = nil
+        public var closeVisibility: CloseVisibility = .always
+        public var closeWidth: CGFloat? = nil
+    }
+
+    @DefaultedCodable @MemberwiseInit(.public) public struct DropZone: Hashable, Sendable {
+        public var edgeFraction: CGFloat = 0.25
+        public var previewOpacity: Double? = nil
+
+        var band: CGFloat { edgeFraction.isFinite ? edgeFraction[within: 0...0.5] : Self().edgeFraction }
+
+        func opacity(or fallback: Double) -> Double { previewOpacity.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? fallback }
+    }
+
+    @DefaultedCodable @MemberwiseInit(.public) public struct Divider: Hashable, Sendable {
+        public var hitHalo: CGFloat = 3
+        public var accessibilityStep: CGFloat = 0.05
+        public var resizeDuration: TimeInterval? = nil
+
+        var halo: CGFloat { hitHalo.nonnegativeFinite ?? Self().hitHalo }
+        var step: CGFloat { accessibilityStep.positiveFinite.map { min(1, $0) } ?? Self().accessibilityStep }
+
+        func duration(or fallback: TimeInterval) -> TimeInterval { resizeDuration.flatMap(\.nonnegativeFinite) ?? fallback }
+    }
+
+    public static let standard = Self()
+
+    public var header: Header = .init()
+    public var tab: Tab = .init()
+    public var dropZone: DropZone = .init()
+    public var divider: Divider = .init()
+}
 
 public struct WorkbenchPaneSize: Equatable, Sendable {
     private static let keepsWidthHoldingPriority: Float = NSLayoutConstraint.Priority.defaultLow.rawValue + 10
@@ -72,39 +129,32 @@ public struct WorkbenchPaneSize: Equatable, Sendable {
 
     @MainActor static func permitsClose(_ latest: @escaping @MainActor () -> Self?, ask: (CloseQuestion) async -> CloseAnswer?, report: (any Error) async -> Void) async -> Bool {
         let current = { @MainActor in Task.isCancelled ? nil : latest().flatMap { $0.isPinned ? nil : $0 } }
-        switch current() {
-        case let asked?:
-            let answer: CloseAnswer? =
-                switch asked.question {
-                case let question?: await ask(question)
-                case nil: .discard
-                }
-            let (isSettled, coversChanges) = await settle(answer, for: asked, current, report)
-            let isAllowed = isSettled ? await current()?.shouldClose?() ?? true : false
-            let remaining = current()
-            return switch (isAllowed, remaining) {
-            case (true, let panel?) where panel.isDirty && !coversChanges: await permitsClose(latest, ask: ask, report: report)
-            case (true, .some): true
-            case (false, _), (_, nil): false
+        let asked = current()
+        let answer: CloseAnswer? =
+            switch asked?.question {
+            case let question?: await ask(question)
+            case nil: asked == nil ? nil : .discard
             }
-        case nil: return false
-        }
-    }
-
-    @MainActor private static func settle(
-        _ answer: CloseAnswer?, for asked: Self, _ current: @MainActor () -> Self?, _ report: (any Error) async -> Void
-    ) async -> (isSettled: Bool, coversChanges: Bool) {
         switch (answer, current()?.save) {
         case (.save, let save?):
-            do {
-                try await save()
-                return (true, true)
-            } catch is CancellationError { return (false, false) } catch {
+            do { try await save() } catch is CancellationError { return false } catch where current() == nil { return false } catch {
                 await report(error)
-                return (false, false)
+                return false
             }
-        case (.discard, _): return (true, asked.isDirty)
-        case (.save, nil), (.cancel, _), (nil, _): return (false, false)
+        case (.discard, _): break
+        case (.save, nil), (.cancel, _), (nil, _): return false
+        }
+        let needsAnswer = { @MainActor (panel: Self) in panel.isDirty && asked?.isDirty != true }
+        switch current() {
+        case let panel? where needsAnswer(panel): return await permitsClose(latest, ask: ask, report: report)
+        case let panel?:
+            let allowed = await panel.shouldClose?() ?? true
+            return switch allowed ? current() : nil {
+            case let remaining? where needsAnswer(remaining): await permitsClose(latest, ask: ask, report: report)
+            case .some: true
+            case nil: false
+            }
+        case nil: return false
         }
     }
 }
@@ -117,8 +167,9 @@ struct WorkbenchPaneLabel: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: spacing.length(or: theme.spacing.xs)) {
-            if panel.isBusy { ProgressView().controlSize(.mini).accessibilityLabel(Text(.inProgress)) } else { panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } }
+        HStack(spacing: spacing?.nonnegativeFinite ?? theme.spacing.xs) {
+            panel.isBusy ? ProgressView().controlSize(.mini).accessibilityLabel(Text(.inProgress)) : nil
+            (panel.isBusy ? nil : panel.systemImage).map { Image(systemName: $0).accessibilityHidden(true) }
             Text(panel.title).italic(isPreview).lineLimit(1).truncationMode(.middle).helpWhenTruncated(Text(panel.title))
             panel.detail.map { detail in Text(detail).monospacedDigit().foregroundStyle(theme.colors.secondary).lineLimit(1).layoutPriority(1) }
             panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text(.unsavedChanges)) : nil
@@ -127,6 +178,8 @@ struct WorkbenchPaneLabel: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var workbenchMetrics: WorkbenchMetrics = .standard }
 
 extension ContainerValues { @Entry var workbenchPane: WorkbenchPaneDescriptor? }
 

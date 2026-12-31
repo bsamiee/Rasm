@@ -37,7 +37,7 @@ typedef struct mesh_line_point {
 } mesh_line_point;
 
 typedef struct mesh_line {
-    const mesh_line_point* _Nullable points MEANING("Points in the order they were drawn. One point is a dab of its own");
+    const mesh_line_point* _Nullable COUNTED_BY(count) points MEANING("Points in the order they were drawn. One point is a dab of its own");
     size_t count;
     uint32_t closed MEANING("1 to join the last point to the first");
     uint32_t reserved;
@@ -52,12 +52,12 @@ typedef struct mesh_segment {
 
 static_assert(sizeof(mesh_edge_search) == 16U && sizeof(mesh_line_point) == 20U && sizeof(mesh_line) == 24U && sizeof(mesh_segment) == 52U);
 
-typedef struct REFERENCE mesh_lines mesh_lines;
+typedef struct REFERENCE SENDABLE mesh_lines mesh_lines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Takes drawn curves, painted strokes and points, or a datum such as the ground") mesh_status mesh_lines_create(
-    const mesh_line* _Nullable lines, size_t count, mesh_lines* _Nullable* _Nonnull made);
+    const mesh_line* _Nullable COUNTED_BY(count) lines [[clang::noescape]], size_t count, mesh_lines* _Nullable* _Nonnull made);
 
 [[gnu::nothrow]] MEANING("Finds the edges of one kind on a body") mesh_status mesh_lines_find(
     const mesh_scene* scene, const mesh_edge_search* search, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_lines* _Nullable* _Nonnull found);

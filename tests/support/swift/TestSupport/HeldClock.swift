@@ -6,16 +6,23 @@ internal import Synchronization
 public final class HeldClock: Clock {
     public let minimumResolution = Duration.zero
     private let instant: Mutex<ContinuousClock.Instant>
+    private let readStep: Duration
     private let pause: @Sendable (Duration) async throws -> Void
 
-    public init(now: ContinuousClock.Instant = ContinuousClock().systemEpoch, pause: @escaping @Sendable (Duration) async throws -> Void = { _ in }) {
+    public init(now: ContinuousClock.Instant = ContinuousClock().systemEpoch, readStep: Duration = .zero, pause: @escaping @Sendable (Duration) async throws -> Void = { _ in }) {
         instant = Mutex(now)
+        self.readStep = max(.zero, readStep)
         self.pause = pause
     }
 
     package static var stopped: HeldClock { HeldClock { _ in try await Task.waitForCancellation() } }
 
-    public var now: ContinuousClock.Instant { instant.withLock(\.self) }
+    public var now: ContinuousClock.Instant {
+        instant.withLock { now in
+            defer { now += readStep }
+            return now
+        }
+    }
 
     public func advance(by duration: Duration) { instant.withLock { now in now += max(.zero, duration) } }
 
@@ -24,10 +31,9 @@ public final class HeldClock: Clock {
         switch now.duration(to: deadline) {
         case ...Duration.zero: return
         case let remaining:
-            let paused = await Result { try await pause(remaining) }
+            do { try await pause(remaining) } catch where Task.isCancelled { throw CancellationError() }
             try instant.withLock { now in
                 try Task.checkCancellation()
-                try paused.get()
                 now = max(now, deadline)
             }
         }

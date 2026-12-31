@@ -11,7 +11,7 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<MaterialProperty> Sources, Func<material_texel, Vector4> Value, Vector4 Gain, Vector4 Offset) {
+internal sealed record PackedPicture(string Suffix, Either<Vector4, MaterialMaps> Source, Seq<MaterialProperty> Sources, Func<material_texel, Vector4> Value, Vector4 Gain, Vector4 Offset) {
     internal bool Color { get; init; }
     internal bool Alpha { get; init; }
     internal OutputDepth Depth { get; init; } = OutputDepth.UInt8;
@@ -24,13 +24,17 @@ internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<Mater
     internal IO<Unit> Write(Stream stream, int divisor, Option<int> quality) {
         PixelContent content = Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
         Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
-        PixelReader whole = Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Vector4.Clamp(Value(texel) * Gain + Offset, Vector4.Zero, Vector4.One)));
-        return from size in IO.lift(PixelExtent.Validated(int.Max(1, whole.Extent.Width / divisor), int.Max(1, whole.Extent.Height / divisor)))
-               from pixels in IO.lift(whole.Reduced(size))
+        (Fin<PixelReader> image, Option<UnitsNet.Length> pitch) = Source.Match(
+            Left: value => (Fin.Succ<PixelReader>(new PixelFrame(default, PixelExtent.Single, PixelExtent.Single, content, (int _) => Encoded(value))), Option<UnitsNet.Length>.None),
+            Right: maps => (PixelExtent.Validated(int.Max(1, maps.Extent.Width / divisor), int.Max(1, maps.Extent.Height / divisor))
+                .Bind(size => maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => Encoded(Value(texel))).Reduced(size)), maps.Pitch));
+        return from pixels in IO.lift(image)
                let lossless = new PictureFile.Raster(pixels, ImageFormat.Png, Depth) { Alpha = Alpha }
                from written in quality.Filter(_ => !Alpha).Fold(lossless, static (file, stated) => file with { Format = ImageFormat.Jpeg, Depth = OutputDepth.UInt8, Quality = stated, Color = JpegColor.Ycbcr444 })
-                   .Write(Metadata with { Density = Maps.Pitch.Map(pitch => 1d / (divisor * (double)pitch.Inches)) }, stream)
+                   .Write(Metadata with { Density = pitch.Map(length => 1d / (divisor * (double)length.Inches)) }, stream)
                select written;
+
+        Vector4 Encoded(Vector4 value) => encode(Vector4.Clamp(value * Gain + Offset, Vector4.Zero, Vector4.One));
     }
 
     internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
@@ -81,8 +85,6 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
 }
 
 internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps, LaneRange Range) {
-    private static readonly MaterialMaps s_single = MaterialMaps.Of(MaterialValues.Empty).ThrowIfFail();
-
     internal Vector4 Scale { get; } = Fitted(Picture, Range);
     internal Vector4 Bias { get; } = new(0f, Picture.Second is LaneFit.Span ? Range.Least.Y : 0f, 0f, 0f);
 
@@ -104,7 +106,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     internal PackedPicture Packed {
         get {
             Vector4 written = Vector4.Max(Picture.Whole, new(Lane(0), Lane(1), Lane(2), Range.Varies(3) ? 1f : 0f));
-            return new(Picture.Suffix, IsMap ? Maps : s_single, Picture.Sources, IsMap ? Picture.Sample : _ => Value, written / Scale, Vector4.One - written - written * Bias / Scale) {
+            return new(Picture.Suffix, IsMap ? Maps : Value, Picture.Sources, Picture.Sample, written / Scale, Vector4.One - written - written * Bias / Scale) {
                 Color = Picture.Color, Alpha = Range.Varies(3), Depth = Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8,
             };
 

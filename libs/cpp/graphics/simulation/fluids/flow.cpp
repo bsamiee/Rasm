@@ -28,6 +28,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/members.hxx"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/weather.h"
@@ -100,7 +101,7 @@ struct Part {
     std::size_t first;
     std::size_t last;
 
-    constexpr auto meets(const field_control& control) const -> bool { return control.offset < last && first < control.offset + control.lanes * sizeof(float); }
+    auto meets(const field_control& control) const -> bool { return control.offset < last && first < control.end(); }
 };
 
 struct Region {
@@ -209,7 +210,7 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
     const auto lit = [&] { return every(within_limits(scene, scene.fuel), within("scene.air.oxygen", scene.air.oxygen, least_normal, 1.0)); };
     const auto place_of = [&](const field_control& control) {
         const auto inside = [&](std::size_t list, std::size_t count, std::size_t length) {
-            return control.rows == list && control.row < count && control.offset + control.lanes * sizeof(float) <= length;
+            return control.rows == list && control.row < count && control.end() <= length;
         };
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
@@ -217,8 +218,10 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
     return every(within_limits(scene, scene.fluid, scene.air, scene.elevation, scene.renewal, scene.vapor, scene.mixture),
         within("scene.vapor.undiluted", scene.vapor.undiluted, scene.vapor.temperature > 0.0F ? least_normal : 0.0, greatest_finite),
         burns(scene) ? lit() : std::expected<void, scheduling_refusal>{},
-        within("scene.sources", scene.sources.count, 0U, +simulation_most_sources),
-        within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
+        scheduling::counted("scene.sources", scene.sources.count, scene.sources.first != nullptr, simulation_most_sources),
+        scheduling::counted("scene.bodies", scene.bodies.count, scene.bodies.first != nullptr, simulation_most_bodies),
+        within("scene.levels", scene.levels.count, 0U, scene.levels.first != nullptr ? scene.levels.count : 0U),
+        within("scene.follows.controls", scene.follows.control_count, 0U, scene.follows.controls != nullptr ? scene.follows.control_count : 0UZ))
         .and_then([&] {
             return each_row(borrowed(scene.sources), [](const simulation_fluid_source& source, std::uint32_t row) static {
                 return every(within("scene.sources.supply", source.supply, +simulation_supply_toward, +simulation_supply_total, row),
@@ -304,35 +307,41 @@ auto listed(const simulation_fluid_scene& scene, Field_moment moment, const simu
     });
 }
 
-auto settled(const simulation_fluid_scene& scene, Field_moment moment) -> std::expected<Whole, scheduling_refusal> {
-    const auto controls = chosen(controls_of(scene.follows, 0U), holds_everywhere);
+auto settled(const simulation_fluid_scene& scene, Field_moment moment, std::span<const field_control> controls) -> std::expected<Whole, scheduling_refusal> {
     const auto graph = graph_of(scene.follows, controls, moment);
     Whole whole{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air};
     const field_storage storage{.record = &whole};
-    const auto lowered = field_graph_lower(&graph, &storage);
-    const auto stated = borrowed(scene.follows.controls, scene.follows.control_count);
-    const auto place = std::ranges::find_if(stated, [](const field_control& control) static { return control.rows == 0U && holds_everywhere(control); });
-    const auto row = static_cast<std::uint32_t>(std::ranges::distance(stated.begin(), place)) + 1U;
+    const auto fits = [](const field_control& control) static { return control.end() <= sizeof(Whole); };
+    const auto lowered = std::ranges::all_of(controls, fits) ? field_graph_lower(&graph, &storage) : field_lowered{.refusal = field_refusal_order};
+    const auto row = [&] {
+        const auto stated = borrowed(scene.follows.controls, scene.follows.control_count);
+        const auto place = std::ranges::find_if(stated, [](const field_control& control) static { return control.rows == 0U && holds_everywhere(control); });
+        return static_cast<std::uint32_t>(place - stated.begin()) + 1U;
+    };
     return lowered.refusal != field_refusal_none ? std::expected<Whole, scheduling_refusal>{std::unexpected{refused(lowered)}}
-                                                 : within("scene.follows.controls", lowered.bytes, 0U, 0U, row).transform([&] { return whole; });
+                                                 : within("scene.follows.controls", lowered.bytes, 0U, 0U, lowered.bytes == 0U ? 0U : row()).transform([&] { return whole; });
 }
 
-auto lowered_at(const simulation_fluid_scene& scene, Field_moment moment) -> std::expected<Lowered, scheduling_refusal> {
-    const auto own = controls_of(scene.follows, 0U);
-    const bool mixes = scene.fuel.mixing > 0.0F || std::ranges::any_of(own, feeds_fire);
+auto lowering(const simulation_fluid_scene& scene [[clang::lifetimebound]]) {
+    auto controls = controls_of(scene.follows, 0U);
+    const bool mixes = scene.fuel.mixing > 0.0F || std::ranges::any_of(controls, feeds_fire);
+    const std::span<const field_control> own{std::ranges::stable_partition(controls, holds_everywhere)};
     const auto lifts = [](const field_control& control) static { return control.offset < offsetof(simulation_fluid_scene, fluid.wind); };
-    const auto changing = chosen(own, [&](const field_control& control) { return !holds_everywhere(control) && (feeds_fire(control) || fades(control) || (mixes && lifts(control))); });
-    const auto moving = chosen(own, [](const field_control& control) static { return !holds_everywhere(control) && !feeds_fire(control) && !fades(control); });
-    const auto numbers_in = [](const Listed& list) static { return list.rows.at<simulation_fluid_numbers>(0U); };
-    return settled(scene, moment).and_then([&](const Whole& whole) {
-        return listed(scene, moment, whole.numbers, changing, gives)
-            .and_then([&](Listed matter) {
-                return listed(scene, moment, numbers_in(matter), moving, pushes).transform([&](Listed forces) {
-                    return Lowered{.whole = {.numbers = numbers_in(forces), .air = whole.air}, .matter = std::move(matter), .forces = std::move(forces)};
-                });
-            })
-            .transform_error(refused);
-    });
+    auto matter_controls = chosen(own, [&](const field_control& control) { return feeds_fire(control) || fades(control) || (mixes && lifts(control)); });
+    auto force_controls = chosen(own, [](const field_control& control) static { return !feeds_fire(control) && !fades(control); });
+    controls.resize(controls.size() - own.size());
+    return [&scene, whole = std::move(controls), changing = std::move(matter_controls), moving = std::move(force_controls)](Field_moment moment) {
+        const auto numbers = [](const Listed& list) static { return list.rows.at<simulation_fluid_numbers>(0U); };
+        return settled(scene, moment, whole).and_then([&](const Whole& fixed) {
+            return listed(scene, moment, fixed.numbers, changing, gives)
+                .and_then([&](Listed matter) {
+                    return listed(scene, moment, numbers(matter), moving, pushes).transform([&](Listed forces) {
+                        return Lowered{.whole = {.numbers = numbers(forces), .air = fixed.air}, .matter = std::move(matter), .forces = std::move(forces)};
+                    });
+                })
+                .transform_error(refused);
+        });
+    };
 }
 
 auto course_of(const simulation_fluid_step& step) -> std::expected<Course, scheduling_refusal> {
@@ -341,7 +350,8 @@ auto course_of(const simulation_fluid_step& step) -> std::expected<Course, sched
     return checked(step)
         .and_then([&] {
             const auto length = step.interval / step.steps;
-            return data::outcomes::traverse(std::views::indices(steps), [&](std::uint32_t at) { return lowered_at(scene, {.time = step.time + at * length, .interval = length}); });
+            const auto at = lowering(scene);
+            return data::outcomes::traverse(std::views::indices(steps), [&](std::uint32_t index) { return at({.time = step.time + index * length, .interval = length}); });
         })
         .and_then([&](std::vector<Lowered> divided) {
             return bodies_at(scene, {.time = step.time, .interval = step.interval}).transform_error(refused).transform([&](Rows bodies) {
@@ -360,7 +370,7 @@ auto ended(const simulation_fluid_step& step, std::span<const Lowered> steps = {
         auto scene = *step.scene;
         scene.sources.count = 0U;
         const auto length = step.interval / std::max(step.steps, 1U);
-        return lowered_at(scene, {.time = step.time + step.interval - length, .interval = length})
+        return lowering(scene)({.time = step.time + step.interval - length, .interval = length})
             .transform([](const Lowered& result) static { return result.whole; })
             .transform_error([](const scheduling_refusal&) static { return scheduling::Failure{.cause = scheduling::Cause::invalid}; });
     };
@@ -895,7 +905,12 @@ extern "C" auto simulation_fluid_pictures_read(const simulation_fluid_step* step
 extern "C" auto simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quantity quantity, field_picture* volume) noexcept -> simulation_fluid_role {
     const auto record = conditions_of(*step, ended(*step));
     const auto stated = quantity_of(record, quantity);
-    *volume = field_of(record.domain, std::to_array(step->cells), stated, record.seconds);
+    const auto placed = field_of(record.domain, std::to_array(step->cells), stated, record.seconds);
+    volume->picture.path = nullptr;
+    volume->picture.content = placed.picture.content;
+    volume->picture.form = placed.picture.form;
+    constexpr auto placement = offsetof(field_picture, place);
+    std::ranges::copy(shading::bytes_in(placed).subspan(placement), std::as_writable_bytes(borrowed(volume, 1UZ)).subspan(placement).begin());
     return static_cast<simulation_fluid_role>(stated.role);
 }
 

@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -172,16 +171,17 @@ extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance c
     const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = double{clearance.gap}};
     const auto cleared = [&](const Outlined_paths& drawn) {
         const auto count = map.pixels.size();
-        const auto rowed = count - count % std::max(map.width, 1UZ);
-        return scheduling::every(scheduling::within("width", map.width, 1U, std::max(count, 1UZ)), scheduling::within("count", count, 1U, std::max(rowed, 1UZ))).transform([&] {
-            const auto measured = [&](const vector_contour& row) {
-                Measured_contour line{drawn, row};
-                return line.curves.empty() ? std::nullopt : std::optional{std::move(line)};
-            };
-            Path_record made{};
-            std::ranges::for_each(drawn.contours | std::views::transform(measured) | std::views::join, [&](const Measured_contour& line) { map.cut(made, line); });
-            return made;
-        });
+        return scheduling::every(scheduling::within("count", count, 1U, std::max(count, 1UZ)), scheduling::finite("frame", clearance.frame), scheduling::finite("gap", clearance.gap))
+            .and_then([&] { return scheduling::within("width", map.width, 1U, count); })
+            .and_then([&] { return scheduling::within("count", count, 1U, count - count % map.width); })
+            .transform([&] {
+                Path_record made{};
+                std::ranges::for_each(drawn.contours, [&](const vector_contour& row) {
+                    const Measured_contour line{drawn, row};
+                    line.curves.empty() ? void() : map.cut(made, line);
+                });
+                return made;
+            });
     };
     return scheduling::stated([&] { return Outlined_paths::trace(*paths).and_then(cleared); }, storage, size, refusal);
 }

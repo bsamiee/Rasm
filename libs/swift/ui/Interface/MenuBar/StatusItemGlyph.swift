@@ -46,39 +46,35 @@ public struct StatusItemGlyph<Artwork: View>: View {
 
     public var body: some View {
         let size = metrics.size.isPositiveFinite ? metrics.size : StatusItemMetrics().size
-        GeometryReader { geometry in
-            let proportion = geometry.size.height / size.height
-            ZStack {
-                artwork.padding(metrics.artworkInset * proportion)
-                StatusItemSparkline(values: sparkline, metrics: metrics, scale: displayScale).padding(.horizontal, metrics.sparklineInset.width * proportion).padding(
-                    .vertical, metrics.sparklineInset.height * proportion
-                ).accessibilityElement().accessibilityValue(reading).accessibilityHidden(sparkline.isEmpty)
-                VStack(spacing: 0) {
-                    ForEach(lines.enumerated(), id: \.offset) { _, line in
-                        Text(verbatim: line).font(.system(size: metrics.lineFontSize * proportion, weight: .semibold).monospacedDigit()).lineLimit(1).frame(maxHeight: .infinity)
-                    }
+        ZStack {
+            artwork.padding(metrics.artworkInset)
+            StatusItemSparkline(values: sparkline, metrics: metrics, scale: displayScale).padding(.horizontal, metrics.sparklineInset.width).padding(.vertical, metrics.sparklineInset.height)
+                .accessibilityElement().accessibilityValue(reading).accessibilityHidden(sparkline.isEmpty)
+            VStack(spacing: 0) {
+                ForEach(lines.enumerated(), id: \.offset) { _, line in
+                    Text(verbatim: line).font(.system(size: metrics.lineFontSize, weight: .semibold).monospacedDigit()).lineLimit(1).frame(maxHeight: .infinity)
                 }
-            }.frame(width: geometry.size.width, height: geometry.size.height).overlay(alignment: .bottomTrailing) {
-                hasStatusDot ? mark(size: CGSize(width: metrics.statusDotDiameter, height: metrics.statusDotDiameter), proportion: proportion) : nil
-            }.overlay(alignment: .topTrailing) {
-                switch badge {
-                case .dot: mark(size: CGSize(width: metrics.badgeDotDiameter, height: metrics.badgeDotDiameter), proportion: proportion)
-                case .pill(let text): mark(text, size: metrics.pillSize, proportion: proportion)
-                case nil: EmptyView()
-                }
-            }.compositingGroup()
-        }.frame(minWidth: 0, idealWidth: size.width, maxWidth: size.width, minHeight: 0, idealHeight: size.height, maxHeight: size.height).aspectRatio(size.width / size.height, contentMode: .fit)
+            }
+        }.frame(width: size.width, height: size.height).overlay(alignment: .bottomTrailing) {
+            hasStatusDot ? mark(size: CGSize(width: metrics.statusDotDiameter, height: metrics.statusDotDiameter)) : nil
+        }.overlay(alignment: .topTrailing) {
+            switch badge {
+            case .dot: mark(size: CGSize(width: metrics.badgeDotDiameter, height: metrics.badgeDotDiameter))
+            case .pill(let text): mark(text, size: metrics.pillSize)
+            case nil: EmptyView()
+            }
+        }.compositingGroup().frame(minWidth: 0, idealWidth: size.width, maxWidth: size.width, minHeight: 0, idealHeight: size.height, maxHeight: size.height).visualEffect { effect, geometry in
+            effect.scaleEffect(min(geometry.size.width / size.width, geometry.size.height / size.height))
+        }.aspectRatio(size.width / size.height, contentMode: .fit)
     }
 
     private var reading: Text { sparkline.last.flatMap { $0.isFinite ? Text($0, format: .percent.precision(.fractionLength(0))) : nil } ?? Text(.unavailable) }
 
-    private func mark(_ text: String? = nil, size: CGSize, proportion: CGFloat) -> some View {
-        let halo = metrics.haloWidth * proportion
+    private func mark(_ text: String? = nil, size: CGSize) -> some View {
+        let halo = metrics.haloWidth
         return ZStack {
-            text.map { text in
-                Text(verbatim: text).font(.system(size: metrics.pillFontSize * proportion, weight: .bold).monospacedDigit()).lineLimit(1).padding(.horizontal, 2 * halo).blendMode(.destinationOut)
-            }
-        }.frame(minWidth: size.width * proportion).frame(height: size.height * proportion).background { Capsule() }.compositingGroup().padding(halo).background { Capsule().blendMode(.destinationOut) }
+            text.map { text in Text(verbatim: text).font(.system(size: metrics.pillFontSize, weight: .bold).monospacedDigit()).lineLimit(1).padding(.horizontal, 2 * halo).blendMode(.destinationOut) }
+        }.frame(minWidth: size.width).frame(height: size.height).background { Capsule() }.compositingGroup().padding(halo).background { Capsule().blendMode(.destinationOut) }
     }
 }
 

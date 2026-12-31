@@ -32,6 +32,8 @@ public struct ViewportMesh: Sendable {
     @unsafe public init(
         _ body: viewport_body, vertices: Int, triangles: Int, materials: Int, largestSlot: UInt32, largestPart: UInt32, origin: SIMD3<Double> = .zero, buffers: [any MTLBuffer]
     ) throws(RenderingError) {
+        try RenderingError.require(origin.isFinite && (body.slots != 0 || largestSlot == 0) && (body.parts != 0 || largestPart == 0), .parameters)
+        try RenderingError.require(buffers.allSatisfy { buffer in buffer.device === buffers.first?.device }, .sameDevice)
         let drawn = body.count == 0 ? triangles : min(triangles, Int(body.count))
         let limit = Int(UInt32.max / viewport_section_curve_vertices)
         try RenderingError.require(vertices > 0 && drawn >= 0 && (body.materials == 0 ? materials == 0 : largestSlot < materials), .parameters)
@@ -39,7 +41,7 @@ public struct ViewportMesh: Sendable {
         try RenderingError.require(drawn <= limit, .capacity(drawn, limit: limit))
         (self.vertices, self.triangles, self.origin, self.buffers) = (vertices, drawn, origin, buffers)
         (self.materials, largest) = (materials, (largestSlot, largestPart))
-        columns = body.with { columns in columns.count = UInt32(drawn) }
+        columns = body.with { columns in (columns.count, columns.reserved) = (UInt32(drawn), 0) }
         (axes, translation) = (simd_float3x3(SIMD3<Float>(body.x), SIMD3<Float>(body.y), SIMD3<Float>(body.z)), SIMD3<Double>(SIMD3<Float>(body.origin)))
         (object, material, cutMaterial, precedence, fill) = (body.object, body.material, body.cut_material, body.precedence, body.fill)
         _ = try reads(in: .dispatch)
@@ -49,26 +51,44 @@ public struct ViewportMesh: Sendable {
         positions: [SIMD3<Float>], triangles: [UInt32], normals: [SIMD3<Float>] = [], colors: [SIMD4<Float>] = [], slots: [UInt32] = [], materials: [UInt32] = [], parts: [UInt32] = [],
         byVertex: viewport_vertex_flags = [.normals, .colors], from origin: SIMD3<Double> = .zero, on device: any MTLDevice
     ) throws(RenderingError) {
-        let (vertices, corners, inks) = (positions.count, triangles.count, colors.map { color in SIMD4<Float16>(color) })
+        let (vertices, corners) = (positions.count, triangles.count)
         let isWhole = corners > 0 && corners.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < vertices }
-        let isMatched = [normals.count, colors.count].allSatisfy([0, vertices, corners].contains) && [slots.count, parts.count].allSatisfy([0, corners / 3].contains)
-        let isFinite = positions.allSatisfy(\.isFinite) && normals.allSatisfy(\.isFinite) && inks.allSatisfy(\.isFinite)
-        try RenderingError.require(isWhole && isMatched && isFinite, .parameters)
-        try RenderingError.require(none: viewport_identity.refusals(of: Double(materials.max() ?? 0), at: \.material))
+        let faces = corners / 3
+        func matches(_ count: Int, _ flag: viewport_vertex_flags) -> Bool { count == 0 || count == (byVertex.contains(flag) ? vertices : corners) }
+        let isMatched = matches(normals.count, .normals) && matches(colors.count, .colors) && [slots.count, parts.count].allSatisfy([0, faces].contains)
+        let isFinite = positions.allSatisfy(\.isFinite) && normals.allSatisfy(\.isFinite) && colors.allSatisfy { color in SIMD4<Float16>(color).isFinite }
+        let slot = slots.max() ?? 0
+        try RenderingError.require(origin.isFinite && isWhole && isMatched && isFinite && (materials.isEmpty || slot < materials.count), .parameters)
+        try RenderingError.require(none: viewport_identity.refusals(of: Double(materials.max() ?? slot), at: \.material))
         func column<Row: BitwiseCopyable>(_ rows: [Row], _ label: String) throws(RenderingError) -> (any MTLBuffer)? { try rows.isEmpty ? nil : device.buffer(copying: rows.span, label: label) }
-        let columns = [
-            try column(positions.map { place in packed_float3(place) }, "Viewport.Positions"), try column(triangles, "Viewport.Triangles"),
-            try column(normals.map { normal in packed_float3(normal) }, "Viewport.Normals"), try column(inks, "Viewport.Colors"), try column(slots, "Viewport.Slots"),
-            try column(materials, "Viewport.Materials"), try column(parts, "Viewport.Parts")
+        let places = try device.buffer(packing: positions.lazy.map { point in packed_float3(point) }, label: "Viewport.Positions")
+        let ways = try normals.isEmpty ? nil : device.buffer(packing: normals.lazy.map { normal in packed_float3(normal) }, label: "Viewport.Normals")
+        let inks = try colors.isEmpty ? nil : device.buffer(packing: colors.lazy.map { color in SIMD4<Float16>(color) }, label: "Viewport.Colors")
+        let columns: [(any MTLBuffer)?] = try [
+            places, column(triangles, "Viewport.Triangles"), ways, inks, column(slots, "Viewport.Slots"), column(materials, "Viewport.Materials"), column(parts, "Viewport.Parts")
         ]
         let addresses = columns.map { column in column?.gpuAddress ?? 0 }
-        func flag(_ flag: viewport_vertex_flags, _ count: Int) -> viewport_vertex_flags { count == vertices && (count != corners || byVertex.contains(flag)) ? flag : [] }
         var body = viewport_body(positions: addresses[0])
         (body.triangles, body.normals, body.colors, body.slots, body.materials, body.parts) = (addresses[1], addresses[2], addresses[3], addresses[4], addresses[5], addresses[6])
-        (body.fill, body.by_vertex) = (.solid, [flag(.normals, normals.count), flag(.colors, colors.count)])
+        (body.fill, body.by_vertex) = (.solid, byVertex.intersection([normals.isEmpty ? [] : .normals, colors.isEmpty ? [] : .colors]))
         try unsafe self.init(
-            body, vertices: vertices, triangles: corners / 3, materials: materials.count, largestSlot: slots.max() ?? 0, largestPart: parts.max() ?? 0, origin: origin,
-            buffers: columns.compactMap(\.self))
+            body, vertices: vertices, triangles: corners / 3, materials: materials.count, largestSlot: slot, largestPart: parts.max() ?? 0, origin: origin, buffers: columns.compactMap(\.self))
+    }
+
+    static func selection(_ shown: [UInt32]?, in meshes: [Self], on device: any MTLDevice) throws(RenderingError) -> [Int] {
+        try RenderingError.require(!meshes.isEmpty && shown?.isEmpty != true, .requiredInput)
+        let limit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<viewport_body>.stride)
+        let count = max(meshes.count, shown?.count ?? 0)
+        try RenderingError.require(count <= limit, .capacity(count, limit: limit))
+        let order = shown?.map { index in Int(index) } ?? Array(meshes.indices)
+        try RenderingError.require(order.allSatisfy(meshes.indices.contains), .region)
+        try RenderingError.require(order.allSatisfy { index in meshes[index].buffers.first?.device === device }, .sameDevice)
+        return order
+    }
+
+    func sharesGeometry(with mesh: Self) -> Bool {
+        vertices == mesh.vertices && triangles == mesh.triangles && materials == mesh.materials && largest == mesh.largest && columns == mesh.columns
+            && buffers.elementsEqual(mesh.buffers) { one, other in one === other }
     }
 
     // --- [PLACEMENT]
@@ -77,9 +97,10 @@ public struct ViewportMesh: Sendable {
 
     func placed(from place: SIMD3<Double>, filling isFilled: Bool = false) throws(RenderingError) -> viewport_body {
         let (start, size) = (SIMD3<Float>(origin - place + translation), simd_determinant(axes))
-        let own = Double(material) + Double(columns.materials == 0 ? largest.slot : 0)
+        let own = columns.materials == 0 ? Double(material) + Double(largest.slot) : 0
         let named = isFilled ? [own, Double(cutMaterial)] : [own]
-        try RenderingError.require(start.isFinite && size.isFinite && (size != 0 || fill != .solid) && object <= .max - largest.part, .parameters)
+        let cofactors = (0..<3).allSatisfy { axis in simd_cross(axes[axis], axes[(axis + 1) % 3]).isFinite }
+        try RenderingError.require(cofactors && start.isFinite && size.isFinite && (size != 0 || fill != .solid) && object <= .max - largest.part, .parameters)
         try RenderingError.require(none: named.flatMap { number in viewport_identity.refusals(of: number, at: \.material) })
         return columns.with { body in
             (body.x, body.y, body.z, body.origin) = (packed_float3(axes.columns.0), packed_float3(axes.columns.1), packed_float3(axes.columns.2), packed_float3(start))
@@ -105,7 +126,8 @@ public struct ViewportMesh: Sendable {
         func usage<Row: BitwiseCopyable>(_ address: UInt64, _ count: Int, of _: Row.Type) throws(RenderingError) -> PassResourceUsage? {
             let place = try column(at: address)
             return try place.map { place throws(RenderingError) in
-                try PassResourceUsage(buffer: place.buffer, offset: place.offset, length: count * MemoryLayout<Row>.stride, access: access, alignment: MemoryLayout<Row>.alignment)
+                try RenderingError.require(count <= (place.buffer.length - place.offset) / MemoryLayout<Row>.stride, .region)
+                return try PassResourceUsage(buffer: place.buffer, offset: place.offset, length: count * MemoryLayout<Row>.stride, access: access, alignment: MemoryLayout<Row>.alignment)
             }
         }
         try RenderingError.require(columns.positions != 0 && (triangles == 0 || columns.triangles != 0), .requiredInput)
@@ -119,18 +141,19 @@ public struct ViewportMesh: Sendable {
 
     @unsafe func rows<Row: BitwiseCopyable>(at address: UInt64, count: Int, as _: Row.Type = Row.self) throws(RenderingError) -> UnsafeBufferPointer<Row> {
         switch try column(at: address) {
-        case nil: return unsafe UnsafeBufferPointer(start: nil, count: 0)
-        case (let buffer, let offset)?:
+        case let (buffer, offset)?:
             let bytes = try buffer.region(offset: offset, length: count * MemoryLayout<Row>.stride)
+            try RenderingError.require(bytes.lowerBound.isMultiple(of: MemoryLayout<Row>.alignment), .region)
             try RenderingError.require(buffer.storageMode == .shared, .storageMode(.shared))
             return unsafe UnsafeBufferPointer(start: (buffer.contents() + bytes.lowerBound).assumingMemoryBound(to: Row.self), count: count)
+        case nil: return unsafe UnsafeBufferPointer(start: nil, count: 0)
         }
     }
 
-    private func column(at address: UInt64) throws(RenderingError) -> (buffer: any MTLBuffer, offset: Int)? {
-        let owner = buffers.first { buffer in (buffer.gpuAddress..<buffer.gpuAddress + UInt64(buffer.length)).contains(address) }
-        try RenderingError.require(address == 0 || owner != nil, .region)
-        return owner.map { buffer in (buffer, Int(address - buffer.gpuAddress)) }
+    func column(at address: UInt64) throws(RenderingError) -> (buffer: any MTLBuffer, offset: Int)? {
+        let owners = buffers.lazy.filter { buffer in address >= buffer.gpuAddress && address - buffer.gpuAddress < UInt64(buffer.length) }
+        try RenderingError.require(address == 0 || owners.prefix(2).count == 1, .region)
+        return address == 0 ? nil : owners.first.map { buffer in (buffer, Int(address - buffer.gpuAddress)) }
     }
 }
 
@@ -152,57 +175,104 @@ extension viewport_body {
 }
 
 extension ViewportSurfaces {
-    public init(
-        of meshes: [ViewportMesh], cut section: ViewportSection = ViewportSection(), showing work: viewport_batch_flags = .all, from camera: ViewportCamera, width: Int, height: Int,
-        keeping roles: Set<viewport_surface_role> = [.depths, .normals, .identities], graph: inout PassGraph
-    ) throws(RenderingError) {
-        func plane(_ format: MTLPixelFormat, _ isKept: Bool) throws(RenderingError) -> (any MTLTexture)? {
-            try isKept ? graph.texture(.plane(format, over: SIMD2(width, height), usage: [.renderTarget, .shaderRead]), label: "Viewport.Surfaces") : nil
+    struct Model: Sendable {
+        let shown: [UInt32]
+        let placed: [viewport_body]
+        let reached: [PassResourceUsage]
+        let jobs: [(triangles: Int, work: viewport_batch_flags)]
+
+        init(_ meshes: [ViewportMesh], shown: [UInt32]?, cut section: ViewportSection, showing work: viewport_batch_flags, from camera: ViewportCamera, on device: any MTLDevice) throws(RenderingError)
+        {
+            let order = try ViewportMesh.selection(shown, in: meshes, on: device)
+            let last = Dictionary(zip(order, order.indices), uniquingKeysWith: max)
+            let selected = meshes.indices.filter { index in last[index] != nil }
+            try RenderingError.require(selected.allSatisfy { index in meshes[index].triangles > 0 }, .parameters)
+            let requested = section.planes.isEmpty ? work.intersection(.faces) : work
+            self.shown = shown ?? []
+            jobs = order.enumerated().map { position, index in meshes[index].draws(last[index] == position ? requested : requested.intersection(.faces)) }
+            placed = try meshes.enumerated().map { index, mesh throws(RenderingError) in
+                let fills = !mesh.draws(requested).work.isDisjoint(with: [.solids, .curves])
+                return try last[index] == nil ? viewport_body() : mesh.placed(from: camera.origin, filling: fills)
+            }
+            reached = try selected.map { index throws(RenderingError) in try meshes[index].reads(in: [.vertex, .fragment]) }.flatMap(\.self)
         }
-        let (positions, depths) = (try plane(.rgba32Float, roles.contains(.positions)), try plane(.depth32Float, roles.contains(.depths)))
-        let points = positions.map { positions in Points.positions(positions, depths: depths) } ?? depths.map { depths in Points.depths(depths) }
-        try self.init(
-            points: RenderingError.require(points, or: .unmet(.requiredInput)), normals: plane(.rgba16Float, roles.contains(.normals)), identities: plane(.rg32Uint, roles.contains(.identities)),
-            tint: plane(.rgba16Float, work.contains(.faces) && meshes.contains { mesh in mesh.columns.colors != 0 }), camera: camera, cuts: section.planes)
-        let results: [viewport_surface_role: (any MTLTexture)?] = [.positions: positions, .depths: depths, .normals: normals, .identities: identities]
-        let colors: [viewport_model_role: any MTLTexture] = tint.map { tint in [.colors: tint] } ?? [:]
-        try graph.encode(plan(of: meshes, cut: section, showing: work, writing: writing(results.compactMapValues(\.self)).merging(writing(colors)) { result, _ in result }))
+
+        func stored(in graph: inout PassGraph) throws(RenderingError) -> Pass.Plan.Resource {
+            let slice = try graph.scratch.allocate(placed.span)
+            return .buffer(slice.buffer, offset: slice.offset, length: slice.byteCount, accesses: reached)
+        }
+
+        func raster(
+            _ bodies: Pass.Plan.Resource, cut section: ViewportSection, showing work: viewport_batch_flags, from camera: ViewportCamera, size: SIMD2<Int>, keeping roles: Set<viewport_surface_role>,
+            graph: inout PassGraph
+        ) throws(RenderingError) -> ViewportSurfaces {
+            try RenderingError.require(!roles.isDisjoint(with: [.positions, .depths]), .requiredInput)
+            let view = try camera.views(over: size).local
+            func plane(_ format: MTLPixelFormat, _ isKept: Bool) throws(RenderingError) -> (any MTLTexture)? {
+                try isKept ? graph.texture(.plane(format, over: size, usage: [.renderTarget, .shaderRead]), label: "Viewport.Surfaces") : nil
+            }
+            let (positions, depths) = (try plane(.rgba32Float, roles.contains(.positions)), try plane(.depth32Float, roles.contains(.depths)))
+            let points = positions.map { positions in Points.positions(positions, depths: depths) } ?? depths.map { depths in Points.depths(depths) }
+            let surface = try ViewportSurfaces(
+                points: RenderingError.require(points, or: .unmet(.requiredInput)), normals: plane(.rgba16Float, roles.contains(.normals)), identities: plane(.rg32Uint, roles.contains(.identities)),
+                tint: plane(.rgba16Float, work.contains(.faces) && placed.contains { body in body.colors != 0 }), camera: camera, cuts: section.planes)
+            let results: [viewport_surface_role: (any MTLTexture)?] = [.positions: positions, .depths: depths, .normals: surface.normals, .identities: surface.identities]
+            var writing = surface.writing(results.compactMapValues(\.self))
+            writing[Pass.Plan.Role(viewport_model_role.colors)] = surface.tint.map { texture in .texture(texture) }
+            try graph.encode(plan(cut: section.record(seen: view, from: camera.origin), showing: work, size: size, reading: [.bodies: bodies], writing: writing))
+            return surface
+        }
+
+        func plan(
+            cut section: viewport_section, showing work: viewport_batch_flags, size: SIMD2<Int>, as layers: viewport_layers? = nil, colors: [SIMD4<Float>] = [],
+            reading: [viewport_model_role: Pass.Plan.Resource], writing: [Pass.Plan.Role: Pass.Plan.Resource]
+        ) throws(RenderingError) -> Pass.Plan {
+            let requested = jobs.map { job in (triangles: job.triangles, work: job.work.intersection(work)) }
+            let runs = requested.chunked { one, other in one.triangles == other.triangles && one.work == other.work }
+            let batches = try runs.filter { run in !run[run.startIndex].1.isEmpty }.map { run throws(RenderingError) in
+                let (triangles, flags) = run[run.startIndex]
+                let limit = Int(UInt32.max / max(1, section.cut.count))
+                try RenderingError.require(!flags.contains(.curves) || run.endIndex <= limit, .capacity(run.endIndex, limit: limit))
+                return viewport_batch(first: UInt32(run.startIndex), count: UInt32(run.count), triangles: UInt32(triangles), work: flags)
+            }
+            let style = layers?.held.with { style in style.colors = UInt32(colors.count) }
+            return unsafe Pass.Plan(viewport_model_plan, size: size, reading: Pass.Plan.Role.numbered(reading), writing: writing, library: EffectLibrary.planLibrary) {
+                [shown, count = UInt32(placed.count)] arena in
+                unsafe viewport_model(
+                    section: section, bodies: count, shown: arena.buffer(shown), batches: arena.buffer(batches), layers: arena.stored(style), colors: arena.buffer(colors),
+                    shown_count: UInt32(shown.count), batch_count: UInt32(batches.count))
+            }
+        }
+    }
+
+    public init(
+        of meshes: [ViewportMesh], shown: [UInt32]? = nil, cut section: ViewportSection = ViewportSection(), showing work: viewport_batch_flags = .all, from camera: ViewportCamera, width: Int,
+        height: Int, keeping roles: Set<viewport_surface_role> = [.depths, .normals, .identities], graph: inout PassGraph
+    ) throws(RenderingError) {
+        let model = try Model(meshes, shown: shown, cut: section, showing: work, from: camera, on: graph.commandQueue.device)
+        let bodies = try model.stored(in: &graph)
+        self = try model.raster(bodies, cut: section, showing: work, from: camera, size: SIMD2(width, height), keeping: roles, graph: &graph)
     }
 
     public func layered(
-        _ meshes: [ViewportMesh], as layers: viewport_layers = .glass, colors: [SIMD4<Float>] = [], cut section: ViewportSection = ViewportSection(), before nearest: (any MTLTexture)? = nil,
-        over picture: any MTLTexture
+        _ meshes: [ViewportMesh], shown: [UInt32]? = nil, as layers: viewport_layers = .glass, colors: [SIMD4<Float>] = [], cut section: ViewportSection = ViewportSection(),
+        before nearest: (any MTLTexture)? = nil, over picture: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
-        @Sendable func laid(behind hiding: [viewport_model_role: any MTLTexture]) throws(RenderingError) -> Pass {
-            .plan(try plan(of: meshes, cut: section, showing: .faces, as: layers, colors: colors, reading: writing(hiding), writing: writing([viewport_model_role.picture: picture])))
+        try RenderingError.requireMatchingExtent([points.texture, nearest].compactMap(\.self), picture)
+        try RenderingError.require(none: viewport_identity.refusals(of: Double(colors.count), at: \.material))
+        try RenderingError.require(colors.allSatisfy(\.isFinite), .parameters)
+        let model = try Model(meshes, shown: shown, cut: section, showing: .faces, from: camera, on: picture.device)
+        let cut = try section.record(seen: view, from: camera.origin)
+        let bodies = Pass.Plan.Resource.array(model.placed, accesses: model.reached)
+        @Sendable func laid(behind role: viewport_model_role, _ texture: any MTLTexture) throws(RenderingError) -> Pass {
+            .plan(
+                try model.plan(
+                    cut: cut, showing: .faces, size: picture.extent, as: layers, colors: colors, reading: [.bodies: bodies, role: .texture(texture)],
+                    writing: writing([viewport_model_role.picture: picture])))
         }
         return switch nearest {
-        case let nearest?: [try laid(behind: [.nearest: nearest])]
-        case nil: try withDepths { _, depths throws(RenderingError) in try laid(behind: [.scene: depths]) }
-        }
-    }
-
-    private func plan(
-        of meshes: [ViewportMesh], cut section: ViewportSection, showing work: viewport_batch_flags, as layers: viewport_layers? = nil, colors: [SIMD4<Float>] = [],
-        reading: [Pass.Plan.Role: Pass.Plan.Resource] = [:], writing: [Pass.Plan.Role: Pass.Plan.Resource]
-    ) throws(RenderingError) -> Pass.Plan {
-        let record = try section.record(seen: view, from: camera.origin)
-        let batches = meshes.indices.chunked { one, other in meshes[one].draws(work) == meshes[other].draws(work) }.map { run in
-            let (triangles, work) = meshes[run.startIndex].draws(work)
-            return viewport_batch(first: UInt32(run.startIndex), count: UInt32(run.count), triangles: UInt32(triangles), work: work)
-        }.filter { batch in !batch.work.isEmpty }
-        let reached = try meshes.map { mesh throws(RenderingError) in try mesh.reads(in: [.vertex, .fragment]) }.flatMap(\.self)
-        let placed = try meshes.map { mesh throws(RenderingError) -> viewport_body in
-            try mesh.placed(from: camera.origin, filling: !section.planes.isEmpty && !mesh.draws(work).work.isDisjoint(with: [.solids, .curves]))
-        }
-        let bodies: [viewport_model_role: Pass.Plan.Resource] = [.bodies: .array(placed, accesses: reached)]
-        let style = layers?.held.with { style in style.colors = UInt32(colors.count) }
-        return unsafe Pass.Plan(
-            viewport_model_plan, size: points.texture.extent, reading: reading.merging(Pass.Plan.Role.numbered(bodies)) { _, bodies in bodies }, writing: writing, library: EffectLibrary.planLibrary
-        ) { arena in
-            unsafe viewport_model(
-                section: record, bodies: UInt32(meshes.count), shown: nil, batches: arena.buffer(batches), layers: arena.stored(style), colors: arena.buffer(colors), shown_count: 0,
-                batch_count: UInt32(batches.count))
+        case let nearest?: [try laid(behind: .nearest, nearest)]
+        case nil: try withDepths { _, depths throws(RenderingError) in try laid(behind: .scene, depths) }
         }
     }
 }

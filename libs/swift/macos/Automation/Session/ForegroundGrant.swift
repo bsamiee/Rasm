@@ -21,7 +21,7 @@ internal import WindowServer
     private struct Held: ~Copyable {
         let list: PermittedFront
         let lock: OwnedFileDescriptor
-        let stopObserving: () -> Void
+        let stopObserving: @MainActor @Sendable () -> Void
         let joining: Task<Void, Never>
         var applications: [NSRunningApplication]
         var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<RunningApplication>)] = [:]
@@ -44,9 +44,9 @@ internal import WindowServer
             try sync()
         }
 
-        consuming func end() -> AutomationError? {
+        nonisolated(nonsending) consuming func end() async -> AutomationError? {
             joining.cancel()
-            stopObserving()
+            await stopObserving()
             let settled = failures.map(Optional.some) + [Result(catching: list.clear).failure]
             do throws(Errno) { try lock.close() } catch { return AutomationError(settled + [.system(error)]) }
             return AutomationError(settled)
@@ -88,13 +88,10 @@ internal import WindowServer
     }
 
     private nonisolated func holding<Value, Failure: Error>(_ hold: UUID, _ body: () async throws(Failure) -> Value) async -> (value: Result<Value, Failure>, released: AutomationError?) {
-        await withTaskGroup(of: AutomationError?.self) { group in
-            group.addTask { await self.releaseOnExpiryOrCancellation(hold) }
-            let value = await Result(catching: body)
-            group.cancelAll()
-            let released: AutomationError? = await group.next().flatMap(\.self)
-            return (value, released)
-        }
+        let timer = Task { await releaseOnExpiryOrCancellation(hold) }
+        let value = await Result(catching: body)
+        timer.cancel()
+        return (value, await timer.value)
     }
 
     func permit(_ instance: RunningApplication, _: ForegroundConsent) throws(AutomationError) { try held?.permit(instance) }
@@ -113,7 +110,7 @@ internal import WindowServer
             do throws(AutomationError) {
                 try held?.sync()
                 try admission()
-            } catch { throw error.adding([release(hold)]) }
+            } catch { throw error.adding([await release(hold)]) }
             return hold
         }
     }
@@ -123,13 +120,12 @@ internal import WindowServer
         do throws(Errno) { try await lock.descriptor.lock(.exclusive) } catch .canceled { throw .cancelled } catch { throw .system(error) }
         try admission()
         let (launches, launched) = AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.makeStream()
-        let stopObserving = list.observe(launched)
-        let applications = await list.running()
+        let (stopObserving, applications) = await MainActor.run { [list] in (list.observe(launched), list.running()) }
         do throws(AutomationError) {
             try admission()
             try list.clear()
         } catch {
-            stopObserving()
+            await stopObserving()
             let refusal = error
             do throws(Errno) { try lock.close() } catch { throw refusal.adding([.system(error)]) }
             throw refusal
@@ -152,10 +148,10 @@ internal import WindowServer
     }
 
     private func releaseOnExpiryOrCancellation(_ hold: UUID) async -> AutomationError? {
-        do { try await clock.sleep(for: limit) } catch { return release(hold) }
+        do { try await clock.sleep(for: limit) } catch { return await release(hold) }
         let logger = Logger(label: String(reflecting: Self.self))
         logger.notice("a foreground hold reached its limit", metadata: ["limit": "\(limit)"])
-        let failure = release(hold)
+        let failure = await release(hold)
         switch failure {
         case let failure?: logger.error("a foreground hold was not released cleanly", error: failure)
         case nil: ()
@@ -163,10 +159,10 @@ internal import WindowServer
         return failure
     }
 
-    private func release(_ hold: UUID) -> AutomationError? {
+    private func release(_ hold: UUID) async -> AutomationError? {
         held?.holds[hold] = nil
         return switch held?.holds.count {
-        case 0?: held.take()?.end()
+        case 0?: await held.take()?.end()
         case .some, nil: AutomationError.failure { () throws(AutomationError) in try held?.sync() }
         }
     }
@@ -177,9 +173,13 @@ struct ForegroundConsent: Sendable { fileprivate init() {} }
 struct PermittedFront: Sendable {
     static let system = Self(
         front: ProcessSerial.front, keyFocus: ProcessSerial.keyFocus,
-        application: { serial throws(WindowServerError) in try serial.owner().flatMap { owner in NSRunningApplication(processIdentifier: owner.process) } }, listed: ProcessSerial.permittedFront,
-        add: { serial throws(WindowServerError) in try serial.addToPermittedFront() }, remove: { serial throws(WindowServerError) in try serial.removeFromPermittedFront() },
-        running: { @MainActor in RunningApplication.listed }, observe: Self.observingWorkspace)
+        application: { serial throws(WindowServerError) in
+            let owner = try serial.owner()
+            let app = owner.flatMap { NSRunningApplication(processIdentifier: $0.process) }
+            let current = try serial.owner()
+            return owner?.process == current?.process && owner?.version == current?.version && app?.isTerminated == false ? app : nil
+        }, listed: ProcessSerial.permittedFront, add: { serial throws(WindowServerError) in try serial.addToPermittedFront() },
+        remove: { serial throws(WindowServerError) in try serial.removeFromPermittedFront() }, running: { @MainActor in RunningApplication.listed }, observe: Self.observingWorkspace)
 
     let front: @Sendable () throws(WindowServerError) -> ProcessSerial?
     let keyFocus: @Sendable () throws(WindowServerError) -> ProcessSerial?
@@ -188,7 +188,7 @@ struct PermittedFront: Sendable {
     let add: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
     let remove: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
     let running: @MainActor @Sendable () -> [NSRunningApplication]
-    let observe: @Sendable (AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.Continuation) -> () -> Void
+    let observe: @MainActor @Sendable (AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.Continuation) -> @MainActor @Sendable () -> Void
 
     var holders: OrderedSet<ProcessSerial> { get throws(AutomationError) { try AutomationError.catching { OrderedSet(try [front(), keyFocus()].compactMap(\.self)) } } }
 
@@ -221,7 +221,7 @@ struct PermittedFront: Sendable {
         }
     }
 
-    private static func observingWorkspace(_ launched: AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.Continuation) -> () -> Void {
+    @MainActor private static func observingWorkspace(_ launched: AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.Continuation) -> @MainActor @Sendable () -> Void {
         let (workspace, center) = (NSWorkspace.shared, NSWorkspace.shared.notificationCenter)
         let launching = center.addObserver(forName: NSWorkspace.willLaunchApplicationNotification, object: nil, queue: nil) { notification in
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication

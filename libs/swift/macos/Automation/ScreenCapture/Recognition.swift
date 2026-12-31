@@ -108,6 +108,7 @@ extension Recognition {
         let pixels = CGSize(width: image.width, height: image.height)
         let regions = try lines.map { line throws(AutomationError) in try finite(line.box.toImageCoordinates(pixels)) }
         let contrasts = try await AutomationError.catching { try await image.contrasts(in: regions, using: context) }
+        try AutomationError.checkCancellation()
         let threshold = max(policy.minimumEnabledContrast, (contrasts.max() ?? 0) * policy.enabledContrastRatio)
         return Self(
             text: try zip(lines, contrasts).map { line, contrast throws(AutomationError) in

@@ -235,8 +235,8 @@ struct DomainErrorTests {
     }
 
     @Test func suggestsWhatTheErrorBehindItSuggests() {
-        let suggested = SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion ?? SampleError.caused(Advice(text: "Sign in again")).recoverySuggestion
-        expectNoDifference(suggested, "Sign in again")
+        expectNoDifference(SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion, nil)
+        expectNoDifference(SampleError.caused(Advice(text: "Sign in again")).recoverySuggestion, "Sign in again")
     }
 
     @Test func readsTheSuggestionOfACauseOnceHoweverDeepItLies() throws {
@@ -268,6 +268,18 @@ struct DomainErrorTests {
 }
 
 struct ErrorCauseTests {
+    @Test func visitsTheSingleCauseBeforeTheAdditionalCauses() {
+        struct Failure: CustomNSError {
+            let errorCode = 7
+            var errorUserInfo: [String: Any] {
+                [NSUnderlyingErrorKey: NSError(domain: "Test", code: 3), NSMultipleUnderlyingErrorsKey: [NSError(domain: "Test", code: 11), NSError(domain: "Test", code: 5)]]
+            }
+        }
+        let causes = Failure().causes(maximumDepth: 1)
+        expectNoDifference(causes.map { ($0.error as NSError).code }, [7, 3, 11, 5])
+        expectNoDifference(causes.map(\.parent), [nil, 0, 0, 0])
+    }
+
     @Test func walksCausesBreadthFirstAndEndsACycleAtItsAncestor() throws {
         let tooDeep = NSError(domain: "Test", code: 100)
         let shared = NSError(domain: "Test", code: 99, userInfo: [NSUnderlyingErrorKey: tooDeep])

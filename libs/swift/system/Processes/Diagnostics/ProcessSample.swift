@@ -12,13 +12,14 @@ extension ProcessInstance {
 
     public func sample(for duration: Duration = .seconds(1), every interval: Duration = .milliseconds(1), in directory: URL? = nil) async throws(ProcessError) -> URL {
         try ProcessError.checkCancellation()
-        let longest = Duration.seconds(Int32.max)
-        let (whole, fraction) = min(max(.seconds(1), duration), longest).components
-        let pause = min(max(.milliseconds(1), interval), longest).components
-        let milliseconds = pause.seconds * 1_000 + pause.attoseconds / Duration.milliseconds(1).components.attoseconds
+        let (whole, fraction) = max(.seconds(1), duration).components
+        let pause = max(.milliseconds(1), interval).components
+        let unit = Duration.milliseconds(1).components.attoseconds
+        let seconds = try ProcessError.require(Int32(exactly: Int128(whole) + (fraction > 0 ? 1 : 0)), or: .system(.overflow))
+        let milliseconds = try ProcessError.require(Int32(exactly: Int128(pause.seconds) * 1_000 + Int128(pause.attoseconds / unit)), or: .system(.overflow))
         let (folder, name) = (directory ?? samplesDirectory, UUID().uuidString)
         let (partial, report) = (folder.appending(component: name), folder.appending(component: "\(name).sample.txt"))
-        let arguments = [String(pid), String(whole + (fraction > 0 ? 1 : 0)), String(milliseconds), "-mayDie", "-file", partial.path(percentEncoded: false)]
+        let arguments = [String(pid), String(seconds), String(milliseconds), "-mayDie", "-file", partial.path(percentEncoded: false)]
         try ProcessError.catching {
             try requireLive()
             try folder.createDirectory()

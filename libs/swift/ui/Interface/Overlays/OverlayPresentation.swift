@@ -14,6 +14,7 @@ extension Overlay {
         public private(set) var phase = Phase.queued
         public internal(set) var depth = 0
         public internal(set) var isEscapeArmed = false
+        var exposure = OverlaySchedule.Exposure.hidden
         public var backdropOpacity = 1.0
 
         let content = OverlayContent()
@@ -21,11 +22,12 @@ extension Overlay {
 
         @ObservationIgnored private(set) weak var controller: OverlayController?
         @ObservationIgnored private(set) var confirmation: Task<Void, any Error>?
-        @ObservationIgnored fileprivate var answer: (any Sendable)?
+        @ObservationIgnored fileprivate(set) var answer: (any Sendable)?
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
         @ObservationIgnored private var wording: (@Sendable (Locale) -> AttributedString)?
         @ObservationIgnored private var isHeldByCaller = false
         @ObservationIgnored private var readers: Set<UUID> = []
+        @ObservationIgnored private var banner: UUID?
         @ObservationIgnored let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
@@ -47,24 +49,35 @@ extension Overlay {
             case .finished: ()
             case .queued, .presenting, .presented, .confirmingClose, .dismissing:
                 self.content.update(content)
-                controller?.holdAutomaticTimeout(nil, of: id)
+                banner = nil
+                controller?.send(.automaticTimeoutHeld(id, nil))
             }
         }
 
-        public func dismiss(_ reason: DismissReason = .programmatic, animated: Bool = true) { controller?.dismiss(id, reason: reason, animated: animated) }
-        public func dismissUnlessReplaced() { controller?.dismissUnlessReplaced(id) }
+        public func dismiss(_ reason: DismissReason = .programmatic, animated: Bool = true) { controller?.send(.dismiss(id, reason, animated: animated)) }
+        public func dismissUnlessReplaced() { controller?.send(.dismissUnlessReplaced(id)) }
         public func holdReading(_ isHeld: Bool) { hold(byCaller: isHeld, readers: readers) }
-        public func renew() { controller?.renew(id) }
+        public func renew() { controller?.send(.renewed(id)) }
 
         func holdReading(_ isHeld: Bool, by source: UUID) { hold(byCaller: isHeldByCaller, readers: isHeld ? readers.union([source]) : readers.subtracting([source])) }
-        func holdAutomaticTimeout(_ isHeld: Bool) { controller?.holdAutomaticTimeout(isHeld, of: id) }
+        func holdAutomaticTimeout(_ isHeld: Bool?, by source: UUID) {
+            switch isHeld {
+            case let held?:
+                banner = source
+                controller?.send(.automaticTimeoutHeld(id, held))
+            case nil where banner == source:
+                banner = nil
+                controller?.send(.automaticTimeoutHeld(id, true))
+            case nil: ()
+            }
+        }
 
         func takeAnnouncement(in locale: Locale) -> AttributedString? {
             let wording = wording.take()
             return overlay.announcement ?? wording?(locale)
         }
 
-        func withdraw(animated: Bool) { controller?.withdraw(id, animated: animated) }
+        func withdraw(animated: Bool) { controller?.send(.withdraw(id, animated: animated)) }
 
         func confirmClose(_ reason: DismissReason, resolve: @escaping @MainActor (Bool) -> Void) {
             confirmation = overlay.shouldClose.map { shouldClose in
@@ -77,9 +90,14 @@ extension Overlay {
             }
         }
 
-        func enter(_ next: Phase) {
+        func enter(_ next: Phase, replying: Bool = false) {
+            switch next {
+            case phase: return
+            default: break
+            }
             let isConfirming = next.confirmingClose != nil
-            answer = phase.confirmingClose != nil && !isConfirming && next.endReason == nil ? nil : answer
+            let superseded = phase.confirmingClose != nil || isConfirming || phase.isLive && next == .queued || phase.endReason == nil && next.endReason != nil
+            answer = !replying && superseded ? nil : answer
             let settled = isConfirming ? nil : confirmation.take()
             settled?.cancel()
             phase = next
@@ -96,8 +114,10 @@ extension Overlay {
         }
 
         private func hold(byCaller isHeld: Bool, readers next: Set<UUID>) {
+            let previous = isHeldByCaller || !readers.isEmpty
+            let held = isHeld || !next.isEmpty
             (isHeldByCaller, readers) = (isHeld, next)
-            controller?.holdReading(isHeld || !next.isEmpty, of: id)
+            (previous == held ? nil : controller)?.send(.readingHeld(id, held))
         }
     }
 
@@ -108,7 +128,7 @@ extension Overlay {
             switch (presentation.phase, presentation.answer) {
             case (.queued, nil), (.presenting, nil), (.presented, nil):
                 presentation.answer = output
-                presentation.dismiss()
+                presentation.controller?.send(.reply(presentation.id))
             case (_, _): ()
             }
         }

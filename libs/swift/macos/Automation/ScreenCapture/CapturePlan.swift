@@ -31,80 +31,81 @@ struct CapturePlan: Sendable {
     let ownerPID: pid_t
 
     static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
-        do throws(WindowServerError) { return try await CaptureTurns.shared.shareableContent(excludingDesktopWindows: true, onScreenWindowsOnly: onScreenWindowsOnly) } catch {
-            switch error {
-            case .foundation: try await AutomationError.catching { try await CaptureTurns.shared.requireAccess() }
-            default: ()
-            }
+        do throws(WindowServerError) { return try await CaptureTurns.shared.shareableContent(excludingDesktopWindows: true, onScreenWindowsOnly: onScreenWindowsOnly) } catch .foundation(let cause) {
+            try await AutomationError.catching { try await CaptureTurns.shared.requireAccess() }
             try AutomationError.checkCancellation()
-            throw AutomationError(error)
-        }
+            throw .foundation(cause)
+        } catch { throw AutomationError(error) }
     }
 
     func capture(longestSide: PositiveInteger?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
         let options = CaptureOptions(longestSide: longestSide?.rawValue)
         func window(_ number: CGWindowID, through method: CaptureMethod) async throws(WindowServerError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
+            let presence = try WindowServerError.catching(try application.process.presence(), as: WindowServerError.system)
+            try WindowServerError.require(presence == .living, .noSuchProcess)
             let service = CaptureService(connection: connection, method: method, includesChildWindows: false)
             let captured = try await service.captureWindow(number, region: frame, options: options, ownerPID: ownerPID)
             return (captured.image, captured.bounds, method == .backingStore)
         }
-        func screen() async throws(WindowServerError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
+        func screen(_ parts: [(filter: SCContentFilter, frame: CGRect)], displays: [SCDisplay] = []) async throws(WindowServerError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
             let service = CaptureService(connection: connection, method: .screenCaptureKit, includesChildWindows: false)
-            let (parts, displays): ([(filter: SCContentFilter, frame: CGRect)], [SCDisplay]) =
-                switch content {
-                case .backingStore: ([], [])
-                case .window(let shown, let displays): ([(SCContentFilter(desktopIndependentWindow: shown), frame)], displays)
-                case .regions(let parts): (parts, [])
-                }
             return (try await service.capture(parts, in: frame, options: options, fallbackDisplays: displays).image, frame, false)
         }
-        let captured = try await AutomationError.catching { () async throws(any Error) -> (image: CGImage, frame: CGRect, backingStore: Bool) in
+        let captured = try await AutomationError.catching {
             switch content {
             case .backingStore(let number):
-                try await Self.first(try await window(number, through: .backingStore), or: try await window(number, through: .screenCaptureKit)) { error in error == .noBackingStore }
-            case .window(let shown, _): try await Self.first(try await screen(), or: try await window(shown.windowID, through: .backingStore), when: \.canRetryBackingStore)
-            case .regions: try await screen()
+                try await CaptureService.first(try await window(number, through: .backingStore), or: try await window(number, through: .screenCaptureKit)) { error in error == .noBackingStore }
+            case .window(let shown, let displays):
+                try await CaptureService.first(
+                    try await screen([(SCContentFilter(desktopIndependentWindow: shown), frame)], displays: displays), or: try await window(shown.windowID, through: .backingStore),
+                    when: \.canRetryBackingStore)
+            case .regions(let parts): try await screen(parts)
             }
         }
         try AutomationError.catching { try application.requireLive() }
         return captured
     }
-
-    private static func first<Value>(
-        _ attempt: @autoclosure () async throws(WindowServerError) -> Value, or fallback: @autoclosure () async throws(WindowServerError) -> Value, when retries: (WindowServerError) -> Bool
-    ) async throws(WindowServerError) -> Value {
-        do throws(WindowServerError) { return try await attempt() } catch where retries(error) && !Task.isCancelled {
-            do throws(WindowServerError) { return try await fallback() } catch let refused { throw error.adding([refused]) }
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ApplicationSession {
-    func capturePlan(_ source: Capture.Source, showing menus: Bool, content cached: SCShareableContent? = nil) async -> [Result<CapturePlan, AutomationError>] {
-        let pid = instance.process.pid
-        let rows: [CGWindowID: InstanceState.Window]
-        switch Result(catching: { () throws(AutomationError) in
-            try requireOpen()
-            return try InstanceState.Window.listed(in: connection, of: pid)
-        }) {
-        case .success(let listed): rows = listed.keyed(by: \.number)
-        case .failure(let unread): return Array(repeating: .failure(unread), count: source.windows?.count ?? 1)
+extension Capture.Source {
+    var windowOrder: (numbers: [CGWindowID], offsets: [Int])? {
+        self.windows.map { requested in
+            let unique = OrderedSet(requested)
+            return (unique.elements, requested.compactMap(unique.firstIndex(of:)))
         }
-        let parents = rows.compactMapValues(\.parent)
-        let presentedMenus: [CGWindowID: Set<CGWindowID>] = Dictionary(
-            grouping: open.values.filter { menus && $0.kind == .menu && !$0.closed }.flatMap { menu -> [(host: CGWindowID, menu: CGWindowID)] in
+    }
+}
+
+extension ApplicationSession {
+    func capturePlan(_ source: Capture.Source, showing menus: Bool, content cached: CaptureService.Screen? = nil) async -> [Result<CapturePlan, AutomationError>] {
+        let pid = instance.process.pid
+        let listing = Result { () throws(AutomationError) in
+            try requireOpen()
+            return try InstanceState.Window.listed(in: connection, of: pid, reading: [])
+        }
+        let rows = listing.success?.keyed(by: \.number) ?? [:]
+        let order = source.windowOrder
+        let requested = order?.numbers ?? []
+        let ancestry = requested.isEmpty ? [] : rows.values.compactMap { row in row.parent.map { ($0, row.number) } }
+        let presentedMenus =
+            menus && !requested.isEmpty
+            ? open.values.filter { $0.kind == .menu && !$0.closed }.flatMap { menu -> [(CGWindowID, CGWindowID)] in
                 let lineage = Swift.sequence(first: menu) { current in (current.parent ?? self.openedBy[current.ref]?.container).flatMap { self.open[$0] ?? self.bars[$0] } }.dropFirst().prefix(
                     open.count + bars.count)
                 return menu.window.map { number in lineage.compactMap(\.window).filter { $0 != number }.map { ($0, number) } } ?? []
-            }, by: \.host
-        ).mapValues { Set($0.map(\.menu)) }
+            } : []
+        let children = Dictionary(grouping: ancestry + presentedMenus, by: \.0).mapValues { $0.map(\.1) }
+        func target(_ number: CGWindowID, crop: CGRect? = nil) -> Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError> {
+            rows[number].map { .success(($0, crop)) } ?? .failure(.absent)
+        }
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError>] =
-            switch source {
-            case .windows(let numbers): numbers.map { number in rows[number].map { row in .success((row: row, crop: nil)) } ?? .failure(AutomationError.absent) }
-            case .element(.control(let ref)) where ref < 0: [.failure(stale(ref))]
-            case .element(let ref):
+            switch (listing.failure, source) {
+            case (let failure?, _): Array(repeating: .failure(failure), count: order?.numbers.count ?? 1)
+            case (nil, .windows): requested.map { target($0) }
+            case (nil, .element(.control(let ref))) where ref < 0: [.failure(stale(ref))]
+            case (nil, .element(let ref)):
                 [
                     await Result { () async throws(AutomationError) in
                         let placed = try await frame(of: ref)
@@ -121,55 +122,59 @@ extension ApplicationSession {
                         return (row: row, crop: placed.frame)
                     }
                 ]
-            case .region(let frame, _) where !frame.isFiniteNonEmpty: [.failure(AutomationError(CGError.illegalArgument))]
-            case .region(let frame, nil): [.success((row: nil, crop: frame))]
-            case .region(let frame, let number?): [rows[number].map { row in .success((row: row, crop: frame)) } ?? .failure(AutomationError.absent)]
+            case (nil, .region(let frame, _)) where !frame.isFiniteNonEmpty: [.failure(AutomationError(CGError.illegalArgument))]
+            case (nil, .region(let frame, nil)): [.success((row: nil, crop: frame))]
+            case (nil, .region(let frame, let number?)): [target(number, crop: frame)]
             }
-        let content: Result<SCShareableContent?, AutomationError> =
-            switch (targets.first(where: { target in target.map { resolved in resolved.row?.onScreen != false } == .success(true) }), cached) {
-            case (nil, _): .success(nil)
+        let visibleTarget = targets.first { entry in entry.success.map { target in target.row?.onScreen != false } == true }
+        let content: Result<CaptureService.Screen, AutomationError>? =
+            switch (visibleTarget, cached) {
+            case (nil, _): nil
             case (.some, let cached?): .success(cached)
-            case (.some, nil): await Result { () async throws(AutomationError) in try await CapturePlan.shareable() }
+            case (.some, nil): await Result { () async throws(AutomationError) in try await CaptureService.Screen(CapturePlan.shareable()) }
             }
-        let discovered = (try? content.get())?.windows ?? []
-        let owners: [CGWindowID: Set<pid_t?>] = Dictionary(grouping: discovered, by: \.windowID).mapValues { rows in Set(rows.map { $0.owningApplication?.processID }) }
-        let onScreen = Array(discovered.lazy.filter(\.isOnScreen).uniqued(on: \.windowID))
-        return targets.map { entry in
-            entry.flatMap { target in
-                Result { () throws(AutomationError) -> CapturePlan in
-                    let shareable: SCShareableContent? = try (target.row?.onScreen == false ? .success(nil) : content).get()
-                    let owner = target.row?.owner ?? pid
-                    try AutomationError.require(target.row.flatMap { owners[$0.number] }.map { $0 == [owner] } != false, .absent)
-                    let listed = shareable == nil ? [] : onScreen.filter { window in window.owningApplication?.processID == owner }
-                    let named = target.row.flatMap { row in listed.first { window in window.windowID == row.number } }
-                    let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
-                    let joined: [SCWindow] =
-                        (target.crop == nil ? named : nil).map { window in
-                            let menuWindows = presentedMenus[window.windowID] ?? []
-                            return listed.filter { other in
-                                other.windowID != window.windowID
-                                    && (Swift.sequence(first: other.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains(window.windowID)
-                                        || menuWindows.contains(other.windowID))
-                            }
-                        } ?? []
-                    let area = target.crop == nil ? joined.map(\.frame).reduce(bounds) { joint, next in joint.union(next) } : bounds
-                    let windows = named.map { window in [window] + joined } ?? (target.row == nil ? listed.filter { window in window.frame.intersects(area) } : [])
-                    let displays: [SCDisplay] = (shareable?.displays ?? []).filter { display in display.frame.intersects(area) }
-                    let (chosen, frame, shown): (CapturePlan.Content, CGRect, [CGWindowID]) =
-                        switch (bounds.isFiniteNonEmpty ? bounds : nil, target.row, named, joined.first, displays.first) {
-                        case (nil, _, _, _, _), (.some, nil, _, _, nil): throw .absent
-                        case (.some, .some, let window?, nil, .some): (.window(window, displays: displays), area, [window.windowID])
-                        case (.some, nil, _, _, .some) where windows.isEmpty: throw .absent
-                        case (.some, nil, _, _, .some), (.some, .some, .some, .some, .some):
-                            (
-                                .regions(displays.map { display in (filter: SCContentFilter(display: display, including: windows), frame: area.intersection(display.frame)) }), area,
-                                windows.map(\.windowID)
-                            )
-                        case (let bounds?, let row?, nil, _, _), (let bounds?, let row?, .some, _, nil): (.backingStore(row.number), bounds, [row.number])
-                        }
-                    return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, application: instance, ownerPID: owner)
+        let discovered: [SCWindow] = content?.success?.windows ?? []
+        let positions = Dictionary<CGWindowID, Int>(discovered.enumerated().compactMap { index, window in
+            window.isOnScreen && window.owningApplication != nil ? (window.windowID, index) : nil
+        }) { first, _ in first }
+        let plans: [Result<CapturePlan, AutomationError>] = targets.map { entry in
+            Result { () throws(AutomationError) -> CapturePlan in
+                let target = try entry.get()
+                let shareable = try target.row?.onScreen == false ? nil : content?.get()
+                let owner = target.row?.owner ?? pid
+                func visible(_ number: CGWindowID) throws(AutomationError) -> SCWindow? {
+                    let matched = try AutomationError.catching { try shareable?.window(number, ownedBy: owner) }
+                    return matched?.isOnScreen == true ? matched : nil
                 }
+                let named = try target.row.flatMap { row throws(AutomationError) in try visible(row.number) }
+                let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
+                try AutomationError.require(bounds.isFiniteNonEmpty, .absent)
+                let joined: [SCWindow] =
+                    try (target.crop == nil ? named : nil).map { window throws(AutomationError) in
+                        let order = CaptureService.Catalog.descendants(of: window.windowID, in: children).compactMap { positions[$0] }.sorted()
+                        return try order.map { index throws(AutomationError) in try visible(discovered[index].windowID) }.compactMap(\.self)
+                    } ?? []
+                let area = joined.reduce(bounds) { joint, next in joint.union(next.frame) }
+                let displays = shareable?.displays.filter { $0.frame.intersects(area) } ?? []
+                func regions(_ windows: [SCWindow]) throws(AutomationError) -> (CapturePlan.Content, CGRect, [CGWindowID]) {
+                    try AutomationError.require(!windows.isEmpty, .absent)
+                    let parts = displays.map { display in (filter: SCContentFilter(display: display, including: windows), frame: area.intersection(display.frame)) }
+                    return (.regions(parts), area, windows.map(\.windowID))
+                }
+                let (chosen, frame, shown): (CapturePlan.Content, CGRect, [CGWindowID]) =
+                    switch (target.row, named, displays.first) {
+                    case (let row?, nil, _), (let row?, _, nil): (.backingStore(row.number), bounds, [row.number])
+                    case (_, _, nil): throw .absent
+                    case (_, let window?, .some) where joined.isEmpty: (.window(window, displays: displays), area, [window.windowID])
+                    case (_, let window?, .some): try regions([window] + joined)
+                    case (nil, nil, .some):
+                        try regions(discovered.filter { $0.isOnScreen && $0.owningApplication?.processID == owner && $0.frame.intersects(area) }.uniqued(on: \.windowID).map {
+                            window throws(AutomationError) in try AutomationError.require(visible(window.windowID), or: .absent)
+                        })
+                    }
+                return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, application: instance, ownerPID: owner)
             }
         }
+        return order?.offsets.map { plans[$0] } ?? plans
     }
 }

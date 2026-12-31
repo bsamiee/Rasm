@@ -52,17 +52,7 @@ struct WatchdogTests {
             await #expect(processExitsWith: .exitCode(EXIT_FAILURE), observing: [\.standardErrorContent]) { [location = location as SourceLocation] in
                 alarm(10)
                 let watchdog = Watchdog(limit: .milliseconds(200))
-                let (starts, start) = AsyncStream<Void>.makeStream()
-                let second = await watchdog.run("The first") {
-                    let pending = Task {
-                        await watchdog.run("The second", sourceLocation: location) {
-                            start.yield()
-                            _ = await Result(catching: Task.waitForCancellation)
-                        }
-                    }
-                    _ = await starts.first { _ in true }
-                    return pending
-                }
+                let second = await watchdog.run("The first") { Task.immediate { await watchdog.run("The second", sourceLocation: location) { _ = await Result(catching: Task.waitForCancellation) } } }
                 await second.value
             }
         }

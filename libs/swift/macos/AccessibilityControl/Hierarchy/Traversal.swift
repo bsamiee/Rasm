@@ -281,7 +281,7 @@ extension Element {
         line: UInt = #line, _ select: @Sendable (ElementSnapshot<Element>) async throws(AccessibilityError) -> Match?
     ) async throws(AccessibilityError) -> Match? {
         let interval = requestTimeout(limitedTo: timeout)
-        let end = interval == .zero ? nil : client.currentInstant().advanced(by: interval)
+        let end = ProcessRequests.deadline(after: interval, startingAt: client.currentInstant())
         let climbing = request.requiring(.parent)
         var seen: Set<Element> = []
         func read(_ element: Element?, requesting request: ElementSnapshotRequest) async throws(AccessibilityError) -> ElementSnapshot<Element>? {
@@ -289,6 +289,7 @@ extension Element {
             case nil: return nil
             case let target?:
                 try AccessibilityError.require(seen.count <= budget, .incomplete(.nodes))
+                try AccessibilityError.require(end.map { client.currentInstant() < $0 } ?? true, .system(.timedOut))
                 return try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in try await target.snapshot(request, priority: priority, file: file, line: line) }
             }
         }

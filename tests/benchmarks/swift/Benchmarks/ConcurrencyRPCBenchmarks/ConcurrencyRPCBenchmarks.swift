@@ -1,5 +1,6 @@
 internal import BenchmarkSupport
 internal import Concurrency
+internal import Darwin
 internal import Files
 internal import Foundation
 internal import JSONRPC
@@ -19,12 +20,14 @@ private struct Socket: Sendable {
     private let lifetime: Task<Result<Void, any Error>, Never>
 
     init(concurrent count: Int) async throws(any Error) {
+        try Task.checkCancellation()
         let opened = Deferred<Connection<JSONRPCError>, any Error>()
         let lifetime = Task {
             let result = await Result { () async throws(any Error) in
-                try await URL(filePath: "/tmp", directoryHint: .isDirectory).withTemporaryDirectory { directory async throws(any Error) in
+                try await URL(filePath: _PATH_TMP, directoryHint: .isDirectory).withTemporaryDirectory { directory async throws(any Error) in
                     let transport = Transport.socket(directory.appending(component: "rpc.sock"))
                     let client = Connection<JSONRPCError>(to: transport)
+                    defer { client.close() }
                     let server = Server(on: transport, onReady: { opened.resolve(client) }) { (call: Call) in
                         switch call {
                         case .add(let left, let right): .value(left + right)
@@ -32,7 +35,7 @@ private struct Socket: Sendable {
                     }
                     try await withThrowingTaskGroup(of: Void.self) { group in
                         group.addTask { try await server.run() }
-                        group.addTask { try await opened.outcome()?.get().run() ?? client.close() }
+                        group.addTask { _ = try await opened.outcome()?.get().run() }
                         _ = try await group.next()
                         group.cancelAll()
                         try await group.waitForAll()
@@ -45,6 +48,7 @@ private struct Socket: Sendable {
         do {
             connection = try await (opened.outcome() ?? .failure(CancellationError())).get()
             _ = try await connection.processIdentifier
+            try Task.checkCancellation()
         } catch {
             lifetime.cancel()
             _ = await lifetime.value
@@ -66,40 +70,37 @@ private let add = RemoteMethod<Addition, Int>("add")
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    let drain = { @Sendable (streams: [AsyncStream<Int>]) async in
-        await streams.concurrentMap(maxConcurrent: streams.count) { stream in await stream.reduce(0) { next, message in message == next ? next + 1 : .min } }
-    }
-
-    [1, 16].forEach { count in
+    let broadcasts: [(regime: String, readers: Int, newest: Int?)] = [("drained", 1, nil), ("drained", 16, nil), ("slow-reader", 16, 8)]
+    broadcasts.forEach { regime, readers, newest in
+        let active = readers - (newest == nil ? 0 : 1)
         BenchmarkCase(
-            "broadcast-messages", "drained", count, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
+            "broadcast-messages", regime, readers, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
             run: .asynchronous { messages in
                 let broadcast = Broadcast<Int>()
-                let streams = (0..<count).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
-                async let read = drain(streams)
+                let streams = (0..<active).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
+                let slow = newest.map { broadcast.stream(bufferingNewest: $0) }
+                async let read = streams.concurrentMap(maxConcurrent: active) { stream in
+                    await stream.reduce((count: 0, sum: 0, ordered: true)) { read, message in (read.count + 1, read.sum + message, read.ordered && message == read.count) }
+                }
                 messages.forEach(broadcast.yield)
                 broadcast.finish()
-                return await read
+                let kept = await slow?.reduce(into: [(missed: Int, element: Int)]()) { kept, message in kept.append(message) }
+                return (read: await read, kept: kept)
             }
-        ) { messages, read in read == Array(repeating: messages.count, count: count) }.register()
+        ) { messages, answer in
+            let complete = answer.read.count == active && answer.read.allSatisfy { $0.ordered && $0.count == messages.count && $0.sum == 523_776 }
+            let bounded =
+                switch (newest, answer.kept) {
+                case (nil, nil): true
+                case (let limit?, let kept?):
+                    kept.elementsEqual(messages.suffix(limit).enumerated()) { message, expected in
+                        message.element == expected.element && message.missed == (expected.offset == 0 ? messages.count - limit : 0)
+                    }
+                default: false
+                }
+            return complete && bounded
+        }.register()
     }
-
-    BenchmarkCase(
-        "broadcast-messages", "slow-reader", 16, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
-        run: .asynchronous { messages in
-            let broadcast = Broadcast<Int>()
-            let streams = (1..<16).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
-            let slow = broadcast.stream(bufferingNewest: 8)
-            async let read = drain(streams)
-            messages.forEach(broadcast.yield)
-            broadcast.finish()
-            let kept = await slow.reduce(into: [(missed: Int, element: Int)]()) { kept, message in kept.append(message) }
-            return (read: await read, kept: kept)
-        }
-    ) { messages, answer in
-        answer.read == Array(repeating: messages.count, count: 15) && answer.kept.map(\.element) == messages.suffix(8)
-            && answer.kept.map(\.missed) == [messages.count - 8] + Array(repeating: 0, count: 7)
-    }.register()
 
     [1, 64].forEach { count in
         BenchmarkCase(
@@ -107,6 +108,6 @@ let benchmarks: @Sendable () -> Void = {
             run: .asynchronous { socket in
                 try await socket.requests.concurrentMap(maxConcurrent: socket.requests.count) { request async throws(JSONRPCError) in try await socket.connection.request(add, request) }
             }
-        ) { socket, sums in socket.requests.elementsEqual(sums) { request, sum in request.left + request.right == sum } }.register { socket in try await socket.close() }
+        ) { _, sums in sums.elementsEqual(1_000..<(1_000 + count)) }.register { socket in try await socket.close() }
     }
 }

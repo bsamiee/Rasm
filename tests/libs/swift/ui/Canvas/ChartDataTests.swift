@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Fixtures
 internal import Foundation
 internal import OrderedCollections
+internal import SwiftUI
 internal import Testing
 
 @testable internal import Canvas
@@ -16,11 +17,19 @@ private func slice(_ data: ChartData<Double>, style: SeriesPlotStyle) -> SeriesM
     SeriesMarks<Double>.Slice(data, style: style, visible: nil, columns: 100, size: CGSize(width: 200, height: 100), filling: 0.8)
 }
 
-private func entries(of data: ChartData<Double>, at position: Double, style: SeriesPlotStyle = .line()) -> [ChartReading.Entry]? {
-    SeriesReadings(data, positions: .init("Input"), values: .init("Weight"), style: style).reading(of: position, in: .testPOSIX)?.entries
+extension ChartData {
+    fileprivate func readings(for style: SeriesPlotStyle = .line()) -> SeriesReadings<Position> {
+        SeriesReadings(self, positions: .init("Input"), values: .init("Weight"), style: style, calendar: Calendar(identifier: .gregorian))
+    }
+
+    fileprivate func rows(includingGaps: Bool = true) -> [[String]] { table(positions: "X", series: "S", values: "Y", includingGaps: includingGaps, locale: .testPOSIX) }
+
+    fileprivate var stack: [ClosedRange<Double>] { bars(inBands: false, stacking: .standard, filling: 1).map(\.along) }
 }
 
-extension ChartData { fileprivate var stack: [ClosedRange<Double>] { bars(inBands: false, stacking: .standard, filling: 1).map(\.along) } }
+extension SeriesReadings {
+    fileprivate func entries(at position: Position.PrimitivePlottable) -> [ChartReading.Entry]? { reading(of: position, in: .testPOSIX)?.entries }
+}
 
 extension ChartData.LineMarks { fileprivate var count: Int { lines.count + bridges.count + points.count } }
 
@@ -51,19 +60,52 @@ struct ChartDataTests {
         values: [Double?], stack: [ClosedRange<Double>]
     ) { expectNoDifference(ChartData([ChartSeries("Run", samples: values.map { value in .init(1, value) })]).stack, stack) }
 
+    @Test func aGroupedBarReservesOnlyDrawableSlotsAndKeepsItsSymbol() {
+        let data: ChartData<Double> = [
+            ChartSeries("A", samples: [.init(1, 2), .init(2, 4)], style: .init(symbol: .square)), ChartSeries("Empty", samples: [.init(1, nil)]),
+            ChartSeries("B", samples: [.init(1, 3), .init(100, 5)])
+        ]
+        let bars = data.bars(inBands: false, stacking: nil, filling: 0.5)
+        expectNoDifference(bars.map(\.observation.series), [0, 2, 0, 2])
+        expectNoDifference(bars.map(\.across), [0.8125...0.9375, 1.0625...1.1875, 1.8125...1.9375, 100.0625...100.1875])
+        expectNoDifference(data.symbols(differentiatesWithoutColor: false), [0: .square])
+        expectNoDifference(data.symbols(differentiatesWithoutColor: true)[2], .diamond)
+    }
+
+    @Test(arguments: [false, true]) func barsRetainTheirOriginalReadingsAcrossStackingMethods(horizontal: Bool) {
+        let data: ChartData<Double> = [ChartSeries("A", samples: [.init(1, 2)]), ChartSeries("B", samples: [.init(1, 6)])]
+        let axis: Axis = horizontal ? .horizontal : .vertical
+        let stacked = slice(data, style: .bars(axis: axis, stacking: .standard))
+        expectNoDifference(stacked.bars.map(\.along), [0...2, 2...8])
+        expectNoDifference(stacked.bars.map(\.center), horizontal ? [0, 0] : [1, 1])
+        let overlaid = slice(data, style: .bars(axis: axis, stacking: .unstacked))
+        expectNoDifference(overlaid.bars.map(\.along), [0...2, 0...6])
+        expectNoDifference(overlaid.bars.map(\.across), stacked.bars.map(\.across))
+        [MarkStackingMethod.standard, .unstacked, .center, .normalized].forEach { method in
+            let style = SeriesPlotStyle.bars(axis: axis, stacking: method)
+            #expect(style.usesNativeStack == (method == .center || method == .normalized))
+            expectNoDifference(data.readings(for: style).entries(at: 1), [.init(name: "A", text: "2"), .init(name: "B", text: "6")])
+        }
+    }
+
     // --- [GAPS]
 
     @Test func blanksAtEitherEndKeepTheirRowsInTheCompleteTable() {
         let data: ChartData<Double> = [ChartSeries("Edge", samples: samples([0, 1, 2, 3, 4]) { $0 == 2 ? 10 : nil })]
         expectNoDifference(Array(data.positions), [0, 1, 2, 3, 4])
-        let tables = [false, true].map { gaps in data.table(positions: "X", series: "S", values: "Y", includingGaps: gaps, locale: .testPOSIX) }
+        let tables = [false, true].map(data.rows(includingGaps:))
         expectNoDifference(tables.map { rows in rows.map { row in row[0] } }, [["X", "2.0"], ["X", "0.0", "1.0", "2.0", "3.0", "4.0"]])
+        expectNoDifference(tables[1].dropFirst().map { row in row[2] }, ["", "", "10.0", "", ""])
     }
 
     @Test func aSeriesOfGapsReadsAsMissingAndTakesNoColor() {
-        let data: ChartData<Double> = [ChartSeries("Blank", samples: samples([0, 1]) { _ in nil })]
+        let keys = [0.0, 1, 2, 3]
+        let data: ChartData<Double> = [ChartSeries("Blank", samples: samples(keys) { _ in nil })]
+        let readings = data.readings()
         expectNoDifference(data.names, [:])
-        expectNoDifference([0, 1].map { position in entries(of: data, at: position) }, Array(repeating: [.init(name: "Blank", text: "Missing")], count: 2))
+        expectNoDifference(Array(readings.positions), keys)
+        expectNoDifference(keys.map { readings.neighbor(of: $0, toward: .right) }, [1, 2, 3, nil])
+        expectNoDifference(keys.map(readings.entries(at:)), Array(repeating: [.init(name: "Blank", text: "Missing")], count: keys.count))
     }
 
     @Test func aSampleWithoutAPlaceBreaksItsLine() {
@@ -83,13 +125,14 @@ struct ChartDataTests {
         let drawn = slice(data, style: .points)
         expectNoDifference(drawn.points.map(\.observation.value), [4, 6, 5])
         expectNoDifference([drawn.lines.count, drawn.bridges.count, drawn.bars.count], [0, 0, 0])
-        expectNoDifference(entries(of: data, at: 2, style: .points), [.init(name: "Weight", text: "4"), .init(name: "Weight", text: "6")])
-        expectNoDifference(entries(of: data, at: 3, style: .points), [.init(name: "Weight", text: "Missing")])
+        let readings = data.readings(for: .points)
+        expectNoDifference(readings.entries(at: 2), [.init(name: "Weight", text: "4"), .init(name: "Weight", text: "6")])
+        expectNoDifference(readings.entries(at: 3), [.init(name: "Weight", text: "Missing")])
     }
 
     @Test func equalPointsAreTwoObservations() {
         let drawn = slice([ChartSeries("Weight", samples: [.init(2, 4), .init(2, 4)])], style: .points)
-        expectNoDifference(Set(drawn.points.map(\.observation.source)).count, 2)
+        expectNoDifference(drawn.points.map(\.observation.source.ordinal), [0, 1])
     }
 
     // --- [THINNING]
@@ -101,10 +144,19 @@ struct ChartDataTests {
         let data = ChartData([ChartSeries("Noise", samples: ordered.map { index in .init(Double(index), values[index]) })])
         let marks = data.lineMarks(in: nil, columns: 100)
         #expect(marks.count <= 3 * 4 * 101)
-        func extremes(_ drawn: [ChartData<Double>.Observation]) -> [Int: [Double]] {
-            Dictionary(grouping: drawn) { Int($0.position / 39_999 * 100) }.compactMapValues { column in column.map(\.value).minAndMax().map { [$0.min, $0.max] } }
+        let drawn = (marks.lines + marks.points).sorted { first, second in first.ordinal < second.ordinal }
+        func column(_ position: Double) -> Int { Int(position / Double(values.count - 1) * 100) }
+        let source = Dictionary(grouping: ordered.lazy.filter { values[$0] != nil }) { column(Double($0)) }
+        let columns = Dictionary(grouping: drawn) { column($0.position) }
+        expectNoDifference(columns.keys.sorted(), source.keys.sorted())
+        source.forEach { column, indices in
+            let actual = columns[column] ?? []
+            let range = indices.compactMap { values[$0] }.minAndMax()
+            let limits = actual.map(\.value).minAndMax()
+            expectNoDifference([actual.first?.position, actual.last?.position], [indices.first.map(Double.init), indices.last.map(Double.init)])
+            expectNoDifference([limits?.min, limits?.max], [range?.min, range?.max])
         }
-        expectNoDifference(extremes(marks.lines + marks.points), extremes(data.samples(in: nil)))
+        expectNoDifference(drawn.filter { values[ordered[$0.ordinal]] != $0.value }, [])
     }
 
     @Test(arguments: [
@@ -117,13 +169,30 @@ struct ChartDataTests {
 
     @Test(
         arguments: [
-            ("neighbors outside the view", (0..<1_000).map(Double.init), 100...110, (99...111).map(Double.init)), ("a line that crosses the view", [0, 20], 5...10, [0, 20]),
-            ("an excursion out of the view", [5, 6, 50, 60, 8, 10], 4...12, [5, 6, 50, 60, 8, 10])
-        ] as [(String, [Double], ClosedRange<Double>, [Double])]) func aZoomedLineKeepsWhatReachesIntoItsView(name: String, positions: [Double], view: ClosedRange<Double>, drawn: [Double])
+            ((0..<1_000).map(Double.init), 100...110, [(99...111).map(Double.init)]), ([0, 20], 5...10, [[0, 20]]), ([5, 6, 50, 60, 8, 10], 4...12, [[5, 6, 50], [60, 8, 10]]),
+            ([5, 6, 50, 55, 60, 8, 10], 4...12, [[5, 6, 50], [60, 8, 10]])
+        ] as [([Double], ClosedRange<Double>, [[Double]])]) func aZoomedLineKeepsOnlyTheSubpathsReachingItsView(positions: [Double], view: ClosedRange<Double>, drawn: [[Double]])
     {
-        let marks = ChartData([ChartSeries(name, samples: samples(positions, \.self))]).lineMarks(in: view, columns: 50)
-        expectNoDifference(marks.lines.map(\.position), drawn)
+        let data = ChartData([ChartSeries("Path", samples: samples(positions, \.self))])
+        let marks = data.lineMarks(in: view, columns: 50)
+        let paths = marks.lines.chunked(on: \.run).map { group in group.1.map(\.position) }
+        expectNoDifference(paths, drawn)
         expectNoDifference(marks.bridges, [])
+    }
+
+    @Test func shrinkingThePlotOnlyThinsTheDrawing() {
+        let positions = (0...99).map(Double.init)
+        let data = ChartData([ChartSeries("Live", samples: samples(positions, \.self))])
+        let style = SeriesPlotStyle.line(area: true, points: .all, showsExtrema: true)
+        let small = SeriesMarks<Double>.Slice(data, style: style, visible: nil, columns: 2, size: CGSize(width: 2, height: 40), filling: 1)
+        #expect(small.lines.count <= 12)
+        expectNoDifference(small.points.map(\.observation.source), small.lines.map(\.observation.source))
+        expectNoDifference(small.points.filter { !$0.isDecoration }, [])
+        let readings = data.readings(for: style)
+        #expect(!small.lines.contains { $0.observation.position == 17 })
+        expectNoDifference(readings.adjacent(to: 16, direction: .increment), 17)
+        expectNoDifference(readings.entries(at: 17), [.init(name: "Live", text: "17")])
+        expectNoDifference(data.rows().dropFirst().map { Double($0[2]) }, positions)
     }
 
     @Test(arguments: [(nil, [1, 0]), (2_000...2_100, [])] as [(ClosedRange<Double>?, [Double])]) func theFirstOfEqualExtremesIsMarkedWhereItIsInView(view: ClosedRange<Double>?, marked: [Double]) {
@@ -144,14 +213,24 @@ struct ChartDataTests {
         expectNoDifference(ChartData([ChartSeries("Teams", samples: [.init("North", 1), .init("South", 2)])]).boundary(after: "South"), 1.5)
     }
 
-    @Test func integersPastTheLimitOfADoubleKeepTheirSpacing() {
+    @Test(arguments: [false, true]) func integersPastTheLimitOfADoubleKeepTheirSpacing(descending: Bool) throws {
         let base: Int64 = 9_007_199_254_740_992
-        let pair: ChartData<Int64> = [ChartSeries("Ticks", samples: [.init(base, 1), .init(base + 1, 2)])]
-        let shifted = ChartData([ChartSeries("Ticks", samples: [.init(Int64(0), 0), .init(base, 1), .init(base + 1, 2)])]).relative(to: base)
-        expectNoDifference([pair, shifted].map { data in [base, base + 1].map(data.offset(of:)) }, [[0, 1], [0, 1]])
-        expectNoDifference([pair, shifted].map { data in data.position(at: 1) }, [base + 1, base + 1])
-        expectNoDifference(pair.boundary(after: base), 0.5)
-        expectNoDifference(shifted.position(at: Double(Int64.max)), nil)
+        let keys = [base, base + 1]
+        let ordered = descending ? Array(keys.reversed()) : keys
+        let samples = ordered.map { ChartSeries<Int64>.Sample($0, Double($0 - base + 1)) }
+        let pair: ChartData<Int64> = [ChartSeries("Ticks", samples: samples)]
+        let shifted = ChartData([ChartSeries("Ticks", samples: [.init(Int64(0), 0)] + samples)]).relative(to: base)
+        try [pair, shifted].forEach { data in
+            expectNoDifference(keys.map(data.offset(of:)), [0, 1])
+            expectNoDifference(data.position(at: 1), base + 1)
+            expectNoDifference(data.boundary(after: base), 0.5)
+            expectNoDifference(data.position(at: Double(Int64.max)), nil)
+            expectNoDifference(data.rows().suffix(2).map { $0[0] }, ordered.map { String($0) })
+            let readings = data.readings()
+            expectNoDifference(readings.adjacent(to: base, direction: .increment), base + 1)
+            let headings = try keys.map { key in try #require(readings.reading(of: key, in: .testPOSIX)).heading }
+            #expect(Set(headings).count == keys.count)
+        }
     }
 
     @Test(arguments: [([0, 1, 30], 240), ([0, 1e-6 / 86_400, 365], 100_000)] as [([Double], CGFloat)]) func aScrolledPlotIsAsWideAsItsClosestStepUpToALimit(days: [Double], width: CGFloat) {
@@ -161,7 +240,7 @@ struct ChartDataTests {
 
     // --- [APPENDING]
 
-    @Test(arguments: [(99, false, 0), (0, true, 2)]) func anAppendReadsItsSamplesOnceAndOnlyForASeriesItHolds(id: Int, isTaken: Bool, reads: Int) {
+    @Test(arguments: [(99, false, 0), (0, true, 3)]) func anAppendReadsItsSamplesOnceAndOnlyForASeriesItHolds(id: Int, isTaken: Bool, pulls: Int) {
         var data: ChartData<Double> = [ChartSeries("A", samples: [.init(0, 1)])]
         var pulled = 0
         let incoming = AnyIterator {
@@ -169,20 +248,36 @@ struct ChartDataTests {
             return pulled <= 2 ? ChartSeries<Double>.Sample(Double(pulled), 1) : nil
         }
         #expect(data.append(incoming, to: id) == isTaken)
-        expectNoDifference(min(pulled, 2), reads)
-        expectNoDifference(data.positions.count, 1 + reads)
+        expectNoDifference(pulled, pulls)
+        expectNoDifference(Array(data.positions), isTaken ? [0, 1, 2] : [0])
     }
 
     @Test func aLateSampleReadsAndStacksInTheOrderOfItsSeries() {
         var data: ChartData<Double> = [ChartSeries("A", samples: [.init(0, 1)]), ChartSeries("B", samples: [.init(1, 7)])]
-        data.append([.init(1, nil), .init(1, 2)], to: 0)
-        expectNoDifference(entries(of: data, at: 1), [.init(name: "A", text: "Missing"), .init(name: "A", text: "2"), .init(name: "B", text: "7")])
+        let accepted = data.append([.init(1, nil), .init(1, 2)], to: 0)
+        #expect(accepted)
+        let original = data
+        let empty = data.append([], to: 0)
+        #expect(empty)
+        expectNoDifference(data.readings, original.readings)
+        expectNoDifference(data.positions, original.positions)
+        expectNoDifference(data.readings().entries(at: 1), [.init(name: "A", text: "Missing"), .init(name: "A", text: "2"), .init(name: "B", text: "7")])
         expectNoDifference(data.stack, [0...1, 0...2, 2...9])
+    }
+
+    @Test func aGapBetweenEqualOccurrencesKeepsItsPlaceInSpeechAndExport() {
+        var data: ChartData<Double> = [ChartSeries("Heat", samples: [])]
+        let appended = data.append([.init(1, 2), .init(1, nil), .init(1, 2)], to: 0)
+        #expect(appended)
+        expectNoDifference(data.readings().entries(at: 1)?.map(\.text), ["2", "Missing", "2"])
+        expectNoDifference(data.rows().dropFirst().map { $0[2] }, ["2.0", "", "2.0"])
+        expectNoDifference(data.stack, [0...2, 2...4])
     }
 
     @Test func aCategoryKeepsThePlaceItWasFirstSeenIn() {
         var data: ChartData<String> = [ChartSeries("A", samples: [.init("West", 1)]), ChartSeries("B", samples: [.init("East", 7)])]
-        data.append([.init("North", 2), .init("East", 1)], to: 0)
+        let accepted = data.append([.init("North", 2), .init("East", 1)], to: 0)
+        #expect(accepted)
         expectNoDifference(Array(data.positions), ["West", "East", "North"])
     }
 
@@ -190,11 +285,15 @@ struct ChartDataTests {
         arguments: [[(0, [1, 2]), (0, [3, 5]), (0, [4])], [(0, [3]), (0, [2, 1])], [(0, []), (0, [1, 1, 2])], [(0, [0, 10]), (0, [11, 30])], [(1, [1, 7]), (0, [1, 3]), (1, []), (0, [2, 1])]]
             as [[(series: Int, positions: [Double])]]) func appendedSamplesReadLikeOnesGivenAtOnce(batches: [(series: Int, positions: [Double])])
     {
-        func data(_ batches: [(series: Int, positions: [Double])]) -> ChartData<Double> {
-            ChartData([0, 1].map { id in ChartSeries("Live", samples: samples(batches.filter { $0.series == id }.flatMap(\.positions)) { $0 + Double(id) }) })
+        let additions = batches.map { id, positions in (id: id, samples: samples(positions) { $0 + Double(id) }) }
+        let collected = Dictionary(grouping: additions, by: \.id)
+        let series = [0, 1]
+        let whole = ChartData(series.map { id in ChartSeries("Live", samples: collected[id, default: []].flatMap(\.samples)) })
+        var grown = ChartData(series.map { _ in ChartSeries<Double>("Live", samples: []) })
+        additions.forEach { batch in
+            let accepted = grown.append(batch.samples, to: batch.id)
+            #expect(accepted)
         }
-        let whole = data(batches)
-        let grown = batches.reduce(into: data([])) { grown, batch in grown.append(samples(batch.positions) { $0 + Double(batch.series) }, to: batch.series) }
         expectNoDifference(grown.positions, whole.positions)
         expectNoDifference(grown.readings, whole.readings)
         expectNoDifference(grown.smallestStep, whole.smallestStep)

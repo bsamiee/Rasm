@@ -82,8 +82,8 @@ struct VectorPathTests {
 
     // --- [MARKS]
 
-    @Test func marksStandAtTheirSpacingFromTheStartOfAPath() {
-        let marks = VectorPath([.line(.zero, SIMD2(10, 0))]).placements(every: 4)
+    @Test func marksStandAtTheirSpacingFromTheStartOfAPath() throws {
+        let marks = try VectorPath([.line(.zero, SIMD2(10, 0))]).placements(every: 4)
         expectNoDifference(marks.map { mark in SIMD4(mark.place.x, mark.place.y, mark.tangent.x, mark.distance) }, [SIMD4(0, 0, 1, 0), SIMD4(4, 0, 1, 4), SIMD4(8, 0, 1, 8)])
     }
 
@@ -133,7 +133,37 @@ struct VectorPathTests {
 
     // --- [HANDS]
 
-    @Test(arguments: [(4, [0, 10.0 / 3, 20.0 / 3, 10]), (5, [0, 5, 10])] as [(Float, [Float])]) func aHandIsReadNoFartherApartThanItsSpacing(spacing: Float, distances: [Float]) throws {
+    @Test func anEmptyHandHasNoFittedPath() { #expect(throws: RenderingError.unmet(.parameters)) { try VectorPenLine.fitted(to: []) } }
+
+    @Test(arguments: [(-1, -1), (0, -1), (0, 1), (0, 0)]) func aNativeBlockNeedsItsEntireHeaderAndSpaceForItsPath(measured: Int, written: Int) {
+        let header = MemoryLayout<vector_paths>.size
+        #expect(throws: RenderingError.unavailable(.plan)) {
+            try VectorPenLine.made { _, _, storage, size, _ in
+                var block = unsafe vector_paths()
+                unsafe block.path_count = 1
+                let destination = size >= header ? storage : nil
+                unsafe destination?.storeBytes(of: block, as: vector_paths.self)
+                return storage == nil ? header + measured : size + written
+            }
+        }
+    }
+
+    @Test(arguments: [Float.zero, -1, .infinity, .nan]) func aConicRequiresAPositiveFiniteWeight(weight: Float) {
+        let rows = [vector_path(verb_count: 2, sample_count: 0, seed: 0)]
+        let verbs: [vector_verb] = [.move, .conic]
+        let points: [SIMD2<Float>] = [.zero, SIMD2(0, 1), SIMD2(1, 1)]
+        #expect(throws: RenderingError.unavailable(.plan)) { try VectorPath.paths(rows.span, verbs: verbs.span, points: points.span, weights: [weight].span) }
+    }
+
+    @Test(arguments: [(0, 1, 0), (1, 0, 0), (1, 2, 0), (1, 1, 1), (2, 1, 0)]) func aMoveNeedsOneVerbOnePointAndNoWeights(verbs: Int, points: Int, weights: Int) {
+        let rows = [vector_path(verb_count: 1, sample_count: 0, seed: 0)]
+        let moves = [vector_verb](repeating: .move, count: verbs)
+        let places = [SIMD2<Float>](repeating: .zero, count: points)
+        let conics = [Float](repeating: 1, count: weights)
+        #expect(throws: RenderingError.unavailable(.plan)) { try VectorPath.paths(rows.span, verbs: moves.span, points: places.span, weights: conics.span) }
+    }
+
+    @Test(arguments: [(-1, [0, 10]), (4, [0, 10.0 / 3, 20.0 / 3, 10]), (5, [0, 5, 10])] as [(Float, [Float])]) func aHandIsReadNoFartherApartThanItsSpacing(spacing: Float, distances: [Float]) throws {
         let line = VectorPenLine(path: VectorPath(), samples: [hand(at: 0, pressing: 0, turned: 179), hand(at: 10, pressing: 1, turned: -179)])
         let read = try line.sampling(every: spacing) { place in SIMD4(place.x, 0, 0, 1) }.samples
         try #require(read.count == distances.count)
@@ -143,20 +173,20 @@ struct VectorPathTests {
         #expect(read.filter { sample in abs(sample.azimuth) < 178 * .pi / 180 || abs(sample.roll) < 178 * .pi / 180 } == [])
     }
 
-    @Test func aSpacingOfMoreSamplesThanALineHoldsIsRefusedUnread() {
+    @Test(arguments: [Float.leastNormalMagnitude, -.infinity, .infinity, .nan]) func anInvalidSpacingIsRefusedBeforeSampling(spacing: Float) {
         let line = VectorPenLine(path: VectorPath(), samples: [hand(at: 0), hand(at: 10)])
         #expect(throws: RenderingError.unmet(.parameters)) {
-            try line.sampling(every: .leastNormalMagnitude) { _ in
+            try line.sampling(every: spacing) { _ in
                 Issue.record("The field was read")
                 return .zero
             }
         }
     }
 
-    @Test func aHandIsMeasuredFromStrokesLongEnoughAlone() {
+    @Test func aHandIsMeasuredFromStrokesLongEnoughAlone() throws {
         let (first, second) = ((0..<4).map { step in hand(at: Float(step) * 20) }, (4..<8).map { step in hand(at: Float(step) * 20) })
         let usual = vector_hand.hatching
-        #expect(usual.measured(from: [first, second]).pressure == usual.pressure)
-        #expect(abs(usual.measured(from: [first + second]).pressure - 0.7) < 4 * .ulpOfOne)
+        #expect(try usual.measured(from: [first, second]).pressure == usual.pressure)
+        #expect(try abs(usual.measured(from: [first + second]).pressure - 0.7) < 4 * .ulpOfOne)
     }
 }

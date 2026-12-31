@@ -30,7 +30,8 @@ struct RippleTests {
         let window = try #require(wave.lifetime(in: CGSize(width: 320, height: 200)))
         let record = wave.record(at: 0.1, over: SIMD2(320, 200))
         #expect(window.upperBound < 60)
-        #expect(record.frequency.isFinite && record.amplitude.isFinite)
+        #expect(record.frequency.isFinite)
+        #expect(record.amplitude.isFinite)
     }
 
     @Test func aRippleWithoutATrailDiesAwayAsFastAsItsRecordHolds() { expectNoDifference(Ripple.Wave(style: .init(trail: 0)).record(at: 0.1, over: SIMD2(320, 200)).decay, 100_000) }

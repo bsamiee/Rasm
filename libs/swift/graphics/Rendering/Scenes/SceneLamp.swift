@@ -68,7 +68,7 @@ public import ShadingLayout
         try held.requireUnowned(at: place)
         let cards = DesignStep.inner("masks", of: place)
         try RenderingError.require(masks.count <= Int(shading_light_most_masks), .invalid, at: cards, stating: "A lamp takes up to \(shading_light_most_masks) masks")
-        try masks.enumerated().encodeEach { index, mask throws(RenderingError) in try mask.requirePortable(at: "\(cards)[\(index)]") }
+        try masks.enumerated().forEach { index, mask throws(RenderingError) in try mask.requirePortable(at: "\(cards)[\(index)]") }
     }
 
     package func moved(by shift: SIMD3<Double>) -> Self {

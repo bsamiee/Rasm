@@ -172,7 +172,7 @@ typedef struct material_unit_totals {
     uint32_t units MEANING("Units found, those past the capacity included");
     uint32_t corners;
     uint32_t placed MEANING("Corners once placed, of the units within the capacity");
-    uint32_t failure MEANING("Above 0 where a count, the cuts of one unit or the copies of a zone pass what a list numbers");
+    uint32_t failure MEANING("Bit 0 marks counts, cuts or copies beyond the list limits. Bit 1 marks a reservation that exhausted its attempts");
 } material_unit_totals;
 
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {

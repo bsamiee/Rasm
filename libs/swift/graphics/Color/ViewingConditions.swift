@@ -161,7 +161,7 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
             surround: values.decode(Double.self, forKey: .surround), glare: values.decode(Double.self, forKey: .glare), adaptation: values.decode(Adaptation.self, forKey: .adaptation))
     }
 
-    private var veil: Double { glare * white.alpha }
+    private var glareCoverage: Double { glare * white.alpha }
 
     public func surrounded(by backdrop: PerceptualColor) -> Self {
         let relative = withGlare(backdrop).luminance / white.luminance
@@ -170,7 +170,7 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
 
     private static func stimulus(_ white: PerceptualColor) -> PerceptualColor {
         let cones = ChromaticAdaptation.cat16.toCones * (white.xyz * 100)
-        return white.xyz.y > 0 && cones.min() > 0 && cones.max().isFinite ? white : .white
+        return white.xyz.y > 0 && all(cones .> 0) && all(cones .<= .greatestFiniteMagnitude) ? white : .white
     }
 
     // --- [APPEARANCE]
@@ -249,22 +249,22 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         let radius = opponent.numerator / opponent.divisor
         let cones = opponentToResponse * SIMD3(achromatic, radius * axis.x, radius * axis.y) / 1403
         let xyz = ChromaticAdaptation.cat16.fromCones * (Response.expand(cones, luminance: response.luminance) / response.gain) / 100
-        let isReachable = achromatic > 0 && opponent.divisor > 0 && radius.isFinite && abs(cones).max() < 400
-        return isReachable && xyz.sum().isFinite ? PerceptualColor(xyz: xyz) : nil
+        let isReachable = achromatic > 0 && opponent.divisor > 0 && radius.isFinite && all(abs(cones) .< 400)
+        return isReachable && all(abs(xyz) .<= .greatestFiniteMagnitude) ? PerceptualColor(xyz: xyz) : nil
     }
 
     // --- [GLARE]
 
     public func withGlare(_ color: PerceptualColor) -> PerceptualColor {
-        let total = color.alpha + veil
-        let xyz = total > 0 ? (color.xyz * color.alpha + white.xyz * veil) / total : .zero
-        return glare == 0 ? color : PerceptualColor(xyz: xyz, alpha: coverage(veiling: color.alpha), headroom: color.headroom)
+        let total = color.alpha + glareCoverage
+        let xyz = total > 0 ? (color.xyz * color.alpha + white.xyz * glareCoverage) / total : .zero
+        return glare == 0 ? color : PerceptualColor(xyz: xyz, alpha: coverage(underGlare: color.alpha), headroom: color.headroom)
     }
 
     public func withoutGlare(_ color: PerceptualColor) -> PerceptualColor {
-        let residual = color.alpha == coverage(veiling: 1) ? 1 : (-veil).addingProduct(1 + glare, color.alpha)
-        let isRecoverable = residual > 0 && color.alpha > coverage(veiling: 0)
-        let xyz = isRecoverable ? color.xyz + (color.xyz - white.xyz) * (veil / residual) : .zero
+        let residual = color.alpha == coverage(underGlare: 1) ? 1 : (-glareCoverage).addingProduct(1 + glare, color.alpha)
+        let isRecoverable = residual > 0 && color.alpha > coverage(underGlare: 0)
+        let xyz = isRecoverable ? color.xyz + (color.xyz - white.xyz) * (glareCoverage / residual) : .zero
         return glare == 0 ? color : PerceptualColor(xyz: xyz, alpha: isRecoverable ? residual : 0, headroom: color.headroom)
     }
 
@@ -273,7 +273,7 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         return (glare, white.xyz, white.alpha) == (display.glare, display.white.xyz, display.white.alpha) ? color : display.withoutGlare(withGlare(color))
     }
 
-    private func coverage(veiling alpha: Double) -> Double { (alpha + veil) / (1 + glare) }
+    private func coverage(underGlare alpha: Double) -> Double { (alpha + glareCoverage) / (1 + glare) }
 
     // --- [DISTINCTION]
 

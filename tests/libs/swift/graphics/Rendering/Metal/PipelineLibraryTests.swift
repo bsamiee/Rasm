@@ -31,20 +31,20 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     let made = ["doubled", "halved"]
     let library = try await device.makeLibrary(source: shaders, options: nil)
     let files = PipelineArchives(folder: folder.appending(component: "archives"), built: nil)
+    func archives() throws -> [any MTL4Archive] { try files.load { url in url }.map { url in try device.pipelineArchive(at: url) } }
     try await made.async.forEach { name in
-        let earlier = files.load { url in try? device.pipelineArchive(at: url) }
-        let run = try PipelineLibrary(device: device, library: library, capture: .captureBinaries, lookupArchives: earlier)
+        let run = try PipelineLibrary(device: device, library: library, capture: .captureBinaries, lookupArchives: archives())
         _ = try await run.pipeline(for: ComputeRequest(name))
         try await run.flushArchive(to: files)
     }
-    let archives = files.load { url in try? device.pipelineArchive(at: url) }
+    let saved = try archives()
     let held = (made + ["raised"]).map { name in
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (library, name)
         let descriptor = MTL4ComputePipelineDescriptor()
         descriptor.computeFunctionDescriptor = function
         descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
-        return archives.contains { archive in (try? archive.makeComputePipelineState(descriptor: descriptor)) != nil }
+        return saved.contains { archive in (try? archive.makeComputePipelineState(descriptor: descriptor)) != nil }
     }
     expectNoDifference(held, [true, true, false])
 }
@@ -108,7 +108,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 
     @Test func eachRunAddsThePipelinesItMadeToTheArchivesOfTheRunsBefore() async {
         await #expect(processExitsWith: .success) {
-            try await GPU.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) } }
+            try await ExitTest.current?.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) } }
         }
     }
 

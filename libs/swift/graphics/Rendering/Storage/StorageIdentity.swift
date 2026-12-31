@@ -118,6 +118,11 @@ package enum StorageIdentity: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLAllocation {
+    var allocationBytes: Int {
+        let surface = (self as? any MTLTexture)?.iosurface.map(IOSurfaceGetAllocSize) ?? 0
+        return max(surface, allocatedSize)
+    }
+
     var storageRoot: any MTLAllocation {
         switch self {
         case let texture as any MTLTexture: texture.parent?.storageRoot ?? texture.buffer ?? texture
@@ -156,17 +161,11 @@ extension MTLAllocation {
 }
 
 extension MTLTexture {
-    package var residentByteCount: Int {
-        let surface = (storageRoot as? any MTLTexture)?.iosurface.map(IOSurfaceGetAllocSize) ?? 0
-        return residentAllocations.map(\.allocatedSize).reduce(max(allocatedSize, surface), max)
-    }
+    package var residentByteCount: Int { max(allocatedSize, storageRoot.allocationBytes, placementHeap?.allocatedSize ?? 0) }
 
-    var sliceCount: Int { arrayLength * ([.typeCube, .typeCubeArray].contains(textureType) ? 6 : 1) }
+    package var sliceCount: Int { arrayLength * ([.typeCube, .typeCubeArray].contains(textureType) ? 6 : 1) }
 
-    fileprivate var placementHeap: (any MTLHeap)? {
-        unsafe VolumePages.of(self)?.heap
-            ?? scheduling_placement_heap(Unmanaged.passUnretained(self).toOpaque()).flatMap { heap in unsafe Unmanaged<AnyObject>.fromOpaque(heap).takeUnretainedValue() as? any MTLHeap }
-    }
+    fileprivate var placementHeap: (any MTLHeap)? { isSparse == true ? VolumePages.of(self)?.heap ?? scheduling_placement_heap(self) : nil }
 
     package func canCopy(to target: any MTLTexture) -> Bool {
         device === target.device && allows([]) && target.allows([]) && width == target.width && height == target.height && depth == target.depth && pixelFormat == target.pixelFormat

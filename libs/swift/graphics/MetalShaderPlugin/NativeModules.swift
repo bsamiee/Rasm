@@ -1,0 +1,1 @@
+../../system/InterfaceDigestPlugin/NativeModules.swift

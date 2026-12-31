@@ -79,8 +79,7 @@ static_assert(sizeof(effect_indirect_light_level) == 20U && alignof(effect_indir
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t effect_indirect_light_plan(
-    const effect_indirect_light* _Nonnull light, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t effect_indirect_light_plan(const effect_indirect_light* _Nonnull light, SCHEDULING_OUTPUT);
 
 #endif
 

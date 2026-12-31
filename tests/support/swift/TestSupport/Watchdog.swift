@@ -19,7 +19,6 @@ public final class Watchdog: Sendable {
         var isPatrolled = false
     }
 
-    private static let start = SuspendingClock.now
     private static let unfinished = Atomic(0)
 
     private static let refusesEarlyExit: Void = {
@@ -39,7 +38,7 @@ public final class Watchdog: Sendable {
         Self.refusesEarlyExit
     }
 
-    private static var now: Duration { start.duration(to: .now) }
+    private static var now: Duration { SuspendingClock().systemEpoch.duration(to: .now) }
 
     public func run<Value, Failure: Error>(
         _ work: String = "The body", sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws(Failure) -> Value
@@ -54,30 +53,30 @@ public final class Watchdog: Sendable {
     }
 
     private func enter(_ name: String, _ sourceLocation: SourceLocation) -> Work {
-        let (work, isPatrolled) = watch.withLock { watch in
+        let (work, patrol) = watch.withLock { watch in
             let work = Work(id: watch.nextID, name: name, entered: Self.now, sourceLocation: sourceLocation)
             watch.nextID += 1
             watch.deadline.added(work, at: work.entered)
-            return (work, exchange(&watch.isPatrolled, with: true))
+            let patrol = watch.isPatrolled ? nil : Thread { [weak self] in AnyIterator { self?.rest() }.forEach { delay in Thread.sleep(forTimeInterval: delay / .seconds(1)) } }
+            watch.isPatrolled = true
+            return (work, patrol)
         }
-        switch isPatrolled {
-        case true: ()
-        case false: Thread.detachNewThread { [self] in AnyIterator { self.rest() }.forEach { delay in Thread.sleep(forTimeInterval: delay / .seconds(1)) } }
-        }
+        patrol?.start()
         return work
     }
 
     private func rest(completing work: Work? = nil) -> Duration? {
         watch.withLock { watch in
             let now = Self.now
-            switch watch.deadline.verdict(at: now) {
-            case .idle:
+            switch (watch.deadline.verdict(at: now), work) {
+            case (.idle, _):
                 watch.isPatrolled = false
                 return nil
-            case .waiting(let delay):
-                work.map { watch.deadline.completed($0, at: now) }
-                return delay
-            case .overdue(let oldest): expire(oldest, limit: watch.deadline.limit, elapsed: now - oldest.entered)
+            case (.waiting(let delay), nil): return delay
+            case (.waiting, let completed?):
+                watch.deadline.completed(completed, at: now)
+                return nil
+            case (.overdue(let oldest), _): expire(oldest, limit: watch.deadline.limit, elapsed: now - oldest.entered)
             }
         }
     }

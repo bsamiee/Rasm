@@ -47,9 +47,9 @@ public struct Halo: DrawnEffect {
     }
 }
 
-private struct Ring: BitwiseCopyable, Sendable {
-    let radius: Float
-    let color: SIMD4<Float>
+public struct Ring: BitwiseCopyable, Sendable {
+    public let radius: Float
+    public let color: SIMD4<Float>
 
-    var diameter: Float { 2 * radius }
+    public var diameter: Float { 2 * radius }
 }

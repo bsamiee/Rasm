@@ -24,6 +24,7 @@ import { Tool, Toolkit } from 'effect/ai';
 const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
+
 const REQUESTS = {
     open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters', 'within'] },
     close: { by: 'action:"close"', reads: ['application', 'quitMode', 'wait'] },
@@ -33,8 +34,6 @@ const REQUESTS = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof InterfaceElement.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
-
 // --- [INPUTS]
 
 const ElementTarget = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
@@ -42,15 +41,18 @@ const WindowTarget = Schema.Union([InterfaceQuery.fields.root.schema.cases.windo
 const ActionTarget = Schema.Union([InterfaceQuery.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from inspect' });
 const Image = Schema.String.check(Schema.isUUID());
 const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for desktop points. Omit for the latest whole window image, falling back to its latest crop. Take a new image if the latest capture has stale bounds.' });
+
 const Sample = Schema.Array(Schema.Finite)
     .check(Schema.isMinLength(2), Schema.isMaxLength(5))
     .pipe(Schema.refine(Schema.is(Action.PointerInput.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
+
 const Key = Schema.Union([Schema.String, Shortcut.PhysicalKeyCode])
     .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f20, ...), or virtual key code' })
     .pipe(Schema.decodeTo(Action.Step.cases.key.fields.key.schema, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
+
 const Position = Schema.Union([ActionTarget, Sample]);
 const FileLocation = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
-const timeout = (description: string) => Schema.optionalKey(AutomationRpcs.Timeout.pipe(Schema.annotateEncoded({ description })));
+
 const timing = {
     hold: Schema.optionalKey(Action.PointerInput.fields.hold.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds from down to up' }))),
     every: Schema.optionalKey(Action.PointerInput.fields.every.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds between press starts' }))),
@@ -104,6 +106,7 @@ const Step = Schema.Union([
     ),
     Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: timing.hold.schema })),
 ]);
+
 const ViewSubject = Schema.Literals(['front', 'all', 'document', 'object']);
 const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter((rectangle) => rectangle[2] > 0 && rectangle[3] > 0, { expected: 'rectangle [x, y, width, height] with positive size' }));
 
@@ -117,11 +120,13 @@ const ReportedPressure = DarwinHost.Pressure.mapFields(
         lowPowerMode: (flag) => omitDefault(flag, false),
     }),
 );
+
 const hostState = { session: Schema.optionalKey(AutomationRpcs.LoginSession).annotate({ description: 'Reported session restrictions. An omitted session gives no assurance of availability.' }), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
 const ShownImage = Capture.Image.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 
 const encodeOnly = SchemaGetter.forbidden<never, unknown>(() => 'Tool results are written, never read');
 const Label = Schema.Union([Schema.String, InterfaceElement.cases.control.fields.label.schema]).pipe(Schema.decodeTo(Schema.toType(InterfaceElement.cases.control.fields.label.schema), { decode: encodeOnly, encode: SchemaGetter.transform((label) => (label.source === undefined ? label.text : label)) }));
+
 const flattenScalar = Match.type<typeof InterfaceElement.AttributeValue.Type>().pipe(
     Match.tag('bool', 'real', 'text', 'rect', 'unsigned', 'url', ({ value }) => value),
     Match.tag('integer', ({ value }) => {
@@ -131,17 +136,21 @@ const flattenScalar = Match.type<typeof InterfaceElement.AttributeValue.Type>().
     Match.tag('date', ({ value }) => ({ date: value })),
     Match.orElse((value) => value),
 );
+
 const ShownValue = Schema.Union([InterfaceElement.Scalar, InterfaceElement.AttributeValue]).pipe(Schema.decodeTo(InterfaceElement.AttributeValue, { decode: encodeOnly, encode: SchemaGetter.transform(flattenScalar) }));
 const shownChildren = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement)), []);
+
+type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof InterfaceElement.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
 const ShownElement: Schema.Codec<ShownElement, Schema.Json> = Schema.Union([
     Schema.Struct({ ...Struct.omit(InterfaceElement.cases.container.fields, ['children', ...HIDDEN.container]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.container.fields._tag.schema.literal), children: shownChildren }),
     Schema.Struct({ ...Struct.omit(InterfaceElement.cases.control.fields, ['children', ...HIDDEN.control]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.control.fields._tag.schema.literal), label: Schema.optionalKey(Label), value: Schema.optionalKey(ShownValue), children: shownChildren }),
     Schema.Struct({ ...Struct.omit(InterfaceElement.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.option.fields._tag.schema.literal), children: shownChildren }),
 ]);
+
 const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
+const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Pasteboard = Action.Pasteboard.mapFields(({ content, ...fields }) => ({ ...Struct.omit(fields, ['locator']), content: Schema.optionalKey(Schema.Union(Record.values(Struct.evolve(content.schema.cases, { image: (image) => image.mapFields(Struct.omit(['data'])) })))) }));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions', 'referenceScope']));
-const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const RememberedItem = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
 const LogRecord = LogFile.Line.mapFields(Struct.omit(['severity_number', 'trace_flags', 'resource']));
 const decodeRecord = Schema.decodeOption(Schema.fromJsonString(LogRecord));
@@ -150,12 +159,14 @@ const LogLine = Schema.Union([LogRecord, Schema.String]).pipe(Schema.decodeTo(Sc
 // --- [TOOLS]
 
 const toolOptions = { failure: Schema.ErrorInstance(), dependencies: [Handle] };
+const timeout = (description: string) => Schema.optionalKey(AutomationRpcs.Timeout.pipe(Schema.annotateEncoded({ description })));
 const isIdentified = Schema.is(ViewSubject.pick(['document', 'object']));
 const isObject = Schema.is(ViewSubject.pick(['object']));
 const isRectangle = Schema.is(Rectangle);
 const refusals = (issues: Record.ReadonlyRecord<string, string | false>) => Record.toEntries(issues).flatMap(([field, issue]) => (issue === false ? [] : [{ path: [field], issue }]));
 
 const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.literals)[number][]>) => {
+    const { still, recording } = Capture.fields.mode.cases;
     const identified = subjects.literals.filter(isIdentified);
     const objects = identified.some(isObject);
     const choices = DISJUNCTION.format(identified.map((each) => `of:"${each}"`));
@@ -168,17 +179,19 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
         in: Schema.optionalKey(WindowTarget),
         space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
-        annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
-        text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
-        duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
-        keyFrameLimit: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
+        annotations: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.annotationStyle.schema]).annotate({ description: 'Draws each control frame and reference. Pass true for defaults or specify sRGB colors and font size in points.' })),
+        names: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.labelPolicy.schema]).annotate({ description: 'Names unlabeled controls from their image on this Mac. Pass true for defaults or specify crop margin in points, concurrency and instructions.' })),
+        text: still.fields.text.annotate({ description: 'Reads on-screen text with clickable coordinates' }),
+        duration: Schema.optionalKey(recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
+        keyFrameLimit: Schema.optionalKey(recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
         movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter((input) => {
-            const { of, id, annotations = false, text = false, duration, keyFrameLimit, movie } = input;
+            const { of, id, annotations = false, names = false, text = false, duration, keyFrameLimit, movie } = input;
+            const capture = { annotations, names, text };
             return refusals({
-                ...Record.map({ annotations, text }, (requested) => requested && isObject(of) && 'not taken with of:"object"'),
-                duration: duration !== undefined && (annotations || text || isObject(of)) && `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}`,
+                ...Record.map(capture, (requested) => requested !== false && isObject(of) && 'not taken with of:"object"'),
+                duration: duration !== undefined && (Object.values(capture).some(Boolean) || isObject(of)) && `not taken with ${DISJUNCTION.format([...Struct.keys(capture), ...(objects ? ['of:"object"'] : [])])}`,
                 ...(duration === undefined && { keyFrameLimit: keyFrameLimit !== undefined && 'takes duration', movie: movie !== undefined && 'takes duration' }),
                 id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${choices}`,
                 ...Record.map({ in: input.in, space: input.space }, (value) => value !== undefined && !isRectangle(of) && 'takes a rectangle in of'),
@@ -186,6 +199,7 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
         }),
     );
 };
+
 const applications = Tool.make('applications', {
     description: 'Lists running applications or describes one, opens one behind as target of later calls, or closes one or every one this handle opened',
     parameters: Schema.Struct({
@@ -228,6 +242,7 @@ const applications = Tool.make('applications', {
 })
     .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false), Context.add(Annotations.AlwaysLoad, true)))
     .annotate(Annotations.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
+
 const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or rectangles as images or key frames. Use the returned image ID for pixel coordinates.',
     parameters: parameters(ViewSubject),
@@ -240,6 +255,7 @@ const view = Tool.make('view', {
     }),
     ...toolOptions,
 }).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true)));
+
 const InspectParameters = Schema.Struct({
     diagnostics: AutomationRpcs.Diagnostics.payloadSchema
         .mapFields(({ since, limit, find }) => ({
@@ -272,9 +288,12 @@ const InspectParameters = Schema.Struct({
         }),
     ),
 });
+
 const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly diagnostics?: never; readonly at?: never; readonly inspection?: never; readonly query?: never; readonly parameterized?: never } =>
     input.diagnostics === undefined && input.at === undefined && input.inspection === undefined && input.query === undefined && input.parameterized === undefined && !Predicate.isObjectKeyword(input.in);
+
 const queryLocation = { ...Struct.pick(InterfaceQuery.Results.fields, ['visited', 'limits']), at: Schema.optionalKey(InterfaceElement.Point), window: Schema.optionalKey(InterfaceElement.WindowNumber) };
+
 const inspect = Tool.make('inspect', {
     description: 'Read the target interface, search native controls, inspect a point or request process diagnostics.',
     parameters: InspectParameters.check(
@@ -331,6 +350,7 @@ const clipboard = Tool.make('clipboard', {
     success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...hostState }),
     ...toolOptions,
 }).annotate(Tool.Readonly, true);
+
 const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'cancelled' | 'ended' | 'foreign' | 'reported'>[]; readonly cause: string; readonly next: string }[] = [
     { reasons: ['notOpen', 'absent', 'undelivered'], cause: 'Element closed, left the interface, or took no input', next: inspect.name },
     { reasons: ['accessibilityResponse'], cause: 'The application returned incomplete or unsupported accessibility data', next: inspect.name },
@@ -343,6 +363,7 @@ const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError[
     { reasons: ['hardwareButtonHeld'], cause: 'Person at the Mac holds a pointer button', next: 'the same step again' },
     { reasons: ['alreadyRunning'], cause: 'Application runs already, and arguments or environment reach it only at launch', next: `${applications.name} open with new` },
 ];
+
 const act = Tool.make('act', {
     description: 'Runs target steps in order until failure, uncertainty without confirmation, or exit. Use at for a control, pointer for a gesture, text or key for typing. Read proof for the result, inputDelivery for event receipt and observationFailure for missing evidence.',
     parameters: Schema.Struct({
@@ -377,6 +398,7 @@ const act = Tool.make('act', {
         ]),
     ),
 );
+
 const executeScript = Tool.make('execute_script', {
     description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
     parameters: Schema.Struct({ code: Schema.String, within: timeout('Maximum milliseconds to wait for script discovery and execution') }),
@@ -393,10 +415,12 @@ class AutomationTools extends toolkit {
             return Object.freeze(limits);
         },
     });
+
     static readonly recoveries = recoveries;
+    static readonly viewWithoutObjects = view.setParameters(parameters(ViewSubject.pick(['front', 'all', 'document'])));
+
     static readonly isRectangle = isRectangle;
     static readonly isSemanticRead = isSemanticRead;
-    static readonly viewWithoutObjects = view.setParameters(parameters(ViewSubject.pick(['front', 'all', 'document'])));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

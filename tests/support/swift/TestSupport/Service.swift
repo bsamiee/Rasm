@@ -1,4 +1,5 @@
 internal import Concurrency
+public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -7,7 +8,8 @@ public struct ServiceEndedEarly: Error {}
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public func withService<Ready: Sendable, Output: Sendable>(
-    _ run: @escaping @Sendable (_ ready: @escaping @Sendable (Ready) -> Void) async throws -> Void, _ body: @escaping @Sendable (Ready) async throws -> Output
+    sourceLocation: SourceLocation = #Testing::sourceLocation, _ run: @escaping @Sendable (_ ready: @escaping @Sendable (Ready) -> Void) async throws -> Void,
+    _ body: @escaping @Sendable (Ready) async throws -> Output
 ) async throws -> Output {
     try await withThrowingTaskGroup(of: Output?.self) { group in
         let ready = Deferred<Ready, Never>()
@@ -28,7 +30,7 @@ public func withService<Ready: Sendable, Output: Sendable>(
         }
         let first = await group.nextResult() ?? .failure(CancellationError())
         group.cancelAll()
-        let output = try await first.get { try await group.waitForAll() }
+        let output = try await first.get(sourceLocation: sourceLocation) { try await group.waitForAll() }
         try Task.checkCancellation()
         return switch output {
         case let value?: value

@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Containers
 internal import Encoding
+internal import Foundation
 internal import OrderedCollections
 internal import ParametersLayout
 
@@ -36,9 +37,9 @@ public struct RecordLayout: Equatable, Sendable {
     struct Condition: Equatable, Sendable {
         let name: String
         let place: Range<Int>
-        let value: Int128
+        let values: ClosedRange<Int128>
 
-        @unsafe fileprivate func holds(in record: UnsafeRawBufferPointer) -> Bool { unsafe Field.whole(in: record, at: place, isSigned: value < 0) == value }
+        fileprivate func holds(in record: RawSpan) -> Bool { values.contains(Field.whole(in: record, at: place, isSigned: values.lowerBound < 0)) }
     }
 
     package struct Field: Editable, Equatable, Sendable {
@@ -49,7 +50,7 @@ public struct RecordLayout: Equatable, Sendable {
         var parameter: RecordParameter?
         var rows: Rows?
         var slot: Int?
-        var absence: Range<Int>?
+        var groups: [Range<Int>] = []
         var conditions: [Condition] = []
 
         var place: Range<Int> { offset..<(offset + length) }
@@ -59,18 +60,18 @@ public struct RecordLayout: Equatable, Sendable {
         var isNamed: Bool {
             switch (scalar, parameter?.kind) {
             case (.integer, .word?): false
-            case (.integer, _): cases.isEmpty && slot == nil
+            case (.integer, _): cases.isEmpty && parameter?.mask == nil && slot == nil
             default: false
             }
         }
 
         var number: parameter_scalar? {
             switch (scalar, length) {
-            case (.real, 2): parameter_scalar_float16
-            case (.real, 4): parameter_scalar_float32
-            case (.integer(let bounds), 1) where bounds.lowerBound == 0: parameter_scalar_uint8
-            case (.integer(let bounds), 2) where bounds.lowerBound == 0: parameter_scalar_uint16
-            case (.integer(let bounds), 4): bounds.lowerBound == 0 ? parameter_scalar_uint32 : parameter_scalar_int32
+            case (.real, 2): .float16
+            case (.real, 4): .float32
+            case (.integer(let bounds), 1) where bounds == 0...Int128(UInt8.max): .uint8
+            case (.integer(let bounds), 2) where bounds.lowerBound == 0: .uint16
+            case (.integer(let bounds), 4): bounds.lowerBound == 0 ? .uint32 : .int32
             default: nil
             }
         }
@@ -93,53 +94,61 @@ public struct RecordLayout: Equatable, Sendable {
                 field.name = RecordLayout.joined(record, field.name)
                 field.offset += start
                 field.slot = slot.map { slot in slot + start }
-                field.absence = absence.map { part in (part.lowerBound + start)..<(part.upperBound + start) }
+                field.groups = groups.map { part in (part.lowerBound + start)..<(part.upperBound + start) }
                 field.conditions = conditions.map { condition in
-                    Condition(name: RecordLayout.joined(record, condition.name), place: (condition.place.lowerBound + start)..<(condition.place.upperBound + start), value: condition.value)
+                    Condition(name: RecordLayout.joined(record, condition.name), place: (condition.place.lowerBound + start)..<(condition.place.upperBound + start), values: condition.values)
                 }
             }
         }
 
-        fileprivate func holds(_ other: Self, at place: Int) -> Bool {
+        func holds(_ other: Self, at place: Int) -> Bool {
             switch (scalar, other.scalar) {
             case (.real, .real), (.integer, .integer): (offset, length) == (place, other.length)
-            case (_, .sampler), (_, .allocation), (_, .address): (offset, length) == (place, MemoryLayout<UInt64>.size) && scalar != .real
+            case (_, .sampler), (_, .allocation), (_, .address): (offset, length) == (place, MemoryLayout<UInt64>.size) && scalar != .real && scalar != .opaque && scalar != .unreflected
             case (_, .opaque), (_, .unreflected): true
             default: false
             }
         }
 
-        @unsafe func value(in record: UnsafeRawBufferPointer, from start: Int = 0) -> JSONValue {
+        func value(in record: RawSpan, from start: Int = 0) -> JSONValue {
             let at = (offset - start)..<(offset - start + length)
             return switch (scalar, length) {
-            case (.real, 2): unsafe .number(Double(record.loadUnaligned(fromByteOffset: at.lowerBound, as: Float16.self)))
-            case (.real, 4): unsafe .number(Double(record.loadUnaligned(fromByteOffset: at.lowerBound, as: Float.self)))
-            case (.real, _): unsafe .number(record.loadUnaligned(fromByteOffset: at.lowerBound, as: Double.self))
-            case (.integer(let bounds), _): unsafe .integer(Self.whole(in: record, at: at, isSigned: bounds.lowerBound < 0))
+            case (.real, 2): .number(Double(record.load(fromByteOffset: at.lowerBound, as: Float16.self)))
+            case (.real, 4): .number(Double(record.load(fromByteOffset: at.lowerBound, as: Float.self)))
+            case (.real, 8): .number(record.load(fromByteOffset: at.lowerBound, as: Double.self))
+            case (.integer(let bounds), _): .integer(Self.whole(in: record, at: at, isSigned: bounds.lowerBound < 0))
             default: .null
             }
         }
 
-        @unsafe fileprivate static func whole(in record: UnsafeRawBufferPointer, at place: Range<Int>, isSigned: Bool) -> Int128 {
-            let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << UInt8.bitWidth | UInt64(byte) }
-            let unused = UInt64.bitWidth - UInt8.bitWidth * place.count
-            return isSigned ? Int128(Int64(bitPattern: bits << unused) >> unused) : Int128(bits)
+        fileprivate static func whole(in record: RawSpan, at place: Range<Int>, isSigned: Bool) -> Int128 {
+            let offset = place.lowerBound
+            return switch (isSigned, place.count) {
+            case (true, 1): Int128(record.load(fromByteOffset: offset, as: Int8.self))
+            case (true, 2): Int128(record.load(fromByteOffset: offset, as: Int16.self))
+            case (true, 4): Int128(record.load(fromByteOffset: offset, as: Int32.self))
+            case (true, _): Int128(record.load(fromByteOffset: offset, as: Int64.self))
+            case (false, 1): Int128(record.load(fromByteOffset: offset, as: UInt8.self))
+            case (false, 2): Int128(record.load(fromByteOffset: offset, as: UInt16.self))
+            case (false, 4): Int128(record.load(fromByteOffset: offset, as: UInt32.self))
+            case (false, _): Int128(record.load(fromByteOffset: offset, as: UInt64.self))
+            }
         }
 
-        @unsafe func store(_ value: JSONValue, in record: UnsafeMutableRawBufferPointer) {
-            let number = value.double ?? 0
-            let bits: UInt64 =
-                switch (scalar, length) {
-                case (.real, 2): UInt64(Float16(number).bitPattern)
-                case (.real, 4): UInt64(Float(number).bitPattern)
-                case (.real, _): number.bitPattern
-                default: UInt64(truncatingIfNeeded: value.whole ?? 0)
-                }
-            withUnsafeBytes(of: bits.littleEndian) { bytes in unsafe record[place].copyBytes(from: bytes.prefix(length)) }
+        func store(_ value: JSONValue, in record: inout MutableRawSpan) {
+            switch (scalar, length) {
+            case (.real, 2): record.storeBytes(of: Float16(value.double ?? 0), toByteOffset: offset, as: Float16.self)
+            case (.real, 4): record.storeBytes(of: Float(value.double ?? 0), toByteOffset: offset, as: Float.self)
+            case (.real, _): record.storeBytes(of: value.double ?? 0, toByteOffset: offset, as: Double.self)
+            case (_, 1): record.storeBytes(of: UInt8(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt8.self)
+            case (_, 2): record.storeBytes(of: UInt16(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt16.self)
+            case (_, 4): record.storeBytes(of: UInt32(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt32.self)
+            case (_, _): record.storeBytes(of: UInt64(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt64.self)
+            }
         }
 
-        @unsafe func stated(in record: UnsafeRawBufferPointer, from start: Int = 0) -> JSONValue {
-            let value = unsafe value(in: record, from: start)
+        func stated(in record: RawSpan, from start: Int = 0) -> JSONValue {
+            let value = value(in: record, from: start)
             return switch (scalar, length, value.double) {
             case (.real, 2, let number?): .stated(Double(Float16(number).description) ?? number)
             case (.real, 4, let number?): .stated(Float(number))
@@ -152,27 +161,47 @@ public struct RecordLayout: Equatable, Sendable {
             let value: JSONValue? =
                 switch scalar {
                 case .real: stated.stated.flatMap { number in !number.isNaN && stored(number).isFinite == number.isFinite ? .number(number) : nil }
-                case .integer(let bounds):
-                    (cases.isEmpty ? stated.whole : cases.number(stated, isCombined: parameter?.isCombined == true)).flatMap { number in bounds.contains(number) ? .integer(number) : nil }
+                case .integer(let bounds) where cases.isEmpty && parameter?.mask == nil: stated.whole.flatMap { number in bounds.contains(number) ? .integer(number) : nil }
+                case .integer(let bounds): .integer(try cases.number(stated, isCombined: parameter?.isCombined == true, at: place, fitting: bounds.contains))
                 default: nil
                 }
-            let taken = cases.isEmpty ? "a number of its type" : "one of \(cases.map(\.name).joined(separator: ", "))"
-            return try RenderingError.require(value, or: .refused(.init(.unfit, at: place, stating: "\(place) takes \(taken), and \(stated.text) is none")))
+            let parsed = try RenderingError.require(value, or: .refused(.init(.unfit, at: place, stating: "\(place) cannot represent \(stated.text)")))
+            switch parameter {
+            case let parameter? where parameter.isCombined: try parameter.refusal(of: parsed, at: place).map(RenderingError.refused)?.raise()
+            default: break
+            }
+            return parsed
         }
 
         func refusal(of number: Double, in record: String) -> RenderingError.Refusal? {
             scalar == .real && limits.contains(stored(number)) ? nil : parameter.flatMap { parameter in parameter.refusal(of: .number(number), at: "\(record).\(parameter.name)") }
         }
 
-        @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer, of name: () -> String) -> RenderingError.Refusal? {
-            let value = unsafe value(in: UnsafeRawBufferPointer(record))
-            let (number, limits) = (value.double ?? 0, limits)
-            let isUnused: Bool = absence.map { (part: Range<Int>) -> Bool in unsafe record[part].allSatisfy { byte in byte == 0 } } ?? false
-            let isHeld = isUnused || limits.contains(number)
-            let nearest = min(max(number.isNaN ? 0 : number, limits.lowerBound), limits.upperBound)
-            unsafe store(isHeld ? value : scalar == .real ? .number(nearest) : .integer(Int128(nearest)), in: record)
-            func place() -> String { "\(name()).\(self.name)" }
-            return isHeld ? nil : parameter?.refusal(of: value, at: place()) ?? .init(.invalid, at: place(), stating: "\(place()) is not a number")
+        @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer, of name: () -> String, row: Int?) -> RenderingError.Refusal? {
+            let value = unsafe value(in: record.bytes)
+            let limits = self.limits
+            let correction: JSONValue?
+            switch (value, scalar) {
+            case (.integer(let number), .integer(let bounds)):
+                let integers = parameter?.integerLimits
+                let low = max(bounds.lowerBound, integers?.lowerBound ?? Int128(exactly: limits.lowerBound.rounded(.up)) ?? bounds.lowerBound)
+                let high = min(bounds.upperBound, integers?.upperBound ?? Int128(exactly: limits.upperBound.rounded(.down)) ?? bounds.upperBound)
+                let known = parameter?.mask.map { mask in max(number, 0) & mask } ?? number
+                let held = min(max(known, low), high)
+                correction = held == number ? nil : .integer(held)
+            case (.number(let number), .real) where !limits.contains(number): correction = .number(min(max(number.isNaN ? 0 : number, limits.lowerBound), limits.upperBound))
+            default: return nil
+            }
+            return correction.flatMap { held in
+                var bytes = unsafe record.mutableBytes
+                store(held, in: &bytes)
+                let place = "\(name()).\(self.name)"
+                return switch (scalar, parameter) {
+                case (.integer, let parameter?): parameter.refusal(of: value, at: place, row: row)
+                case _ where value.double?.isNaN == true: .init(.invalid, at: place, row: row, stating: "\(place) is not a number")
+                default: .init(value, outside: limits, at: place, titled: parameter?.title ?? self.name, row: row)
+                }
+            }
         }
     }
 
@@ -181,7 +210,8 @@ public struct RecordLayout: Equatable, Sendable {
         let offset: Int
         let layout: RecordLayout
         var condition: Condition? = nil
-        var isAbsentWhenZero = false
+        var countedBy: (name: String, place: Range<Int>, stride: Int)?
+        var optionalStride: Int?
     }
 
     let size: Int
@@ -192,12 +222,18 @@ public struct RecordLayout: Equatable, Sendable {
     let fields: [Field]
     let leaves: [Field]
     let occupied: [Range<Int>]
+    private let groups: Set<Range<Int>>
+    private let hasFixedIdentity: Bool
     private(set) var parameters: OrderedDictionary<String, RecordParameter> = [:]
 
     init(size: Int, stride: Int, alignment: Int, isRecord: Bool, fields: [Field], leaves: [Field], refusal: RenderingError.Refusal? = nil) {
         (self.size, self.stride, self.alignment, self.isRecord, self.refusal) = (size, stride, alignment, isRecord, refusal)
-        (self.fields, self.leaves) = refusal == nil ? (fields.sorted { one, other in one.offset < other.offset }, leaves) : ([], [])
+        func ordered(_ fields: [Field]) -> [Field] { refusal == nil ? fields.sorted { one, other in one.offset < other.offset } : [] }
+        self.fields = ordered(fields)
+        self.leaves = fields == leaves ? self.fields : ordered(leaves)
         occupied = Array(RangeSet(self.leaves.lazy.map(\.place)).ranges)
+        groups = Set(self.leaves.lazy.flatMap(\.groups))
+        hasFixedIdentity = self.leaves.allSatisfy { leaf in leaf.conditions.isEmpty && leaf.scalar != .address && leaf.scalar != .opaque && leaf.scalar != .unreflected }
     }
 
     static func joined(_ record: String, _ member: String) -> String { record.isEmpty || member.isEmpty || member.hasPrefix("[") ? record + member : "\(record).\(member)" }
@@ -218,8 +254,17 @@ extension RecordLayout {
             members.flatMap { member in
                 member.layout[keyPath: fields].map { field in
                     field.placed(in: member.name, at: member.offset).with { field in
-                        field.conditions += [member.condition].compactMap(\.self)
-                        field.absence = member.isAbsentWhenZero ? member.offset..<(member.offset + member.layout.size) : field.absence
+                        let counted = member.countedBy.map { count in
+                            let first = Int128((field.offset - member.offset) / count.stride) + 1
+                            return Condition(name: count.name, place: count.place, values: first...Int128.max)
+                        }
+                        field.conditions.insert(contentsOf: [member.condition, counted].compactMap(\.self), at: 0)
+                        switch member.optionalStride {
+                        case let stride?:
+                            let first = field.offset - (field.offset - member.offset) % stride
+                            field.groups.append(first..<(first + stride))
+                        case nil: break
+                        }
                     }
                 }
             }
@@ -239,10 +284,16 @@ extension RecordLayout {
     init(checking members: [Member], size: Int, stride: Int, alignment: Int) throws(RenderingError) {
         try RenderingError.require(none: members.compactMap { member in member.layout.refusal?.under(member.name) })
         try RenderingError.require(Set(members.map(\.name)).count == members.count, .repeated, stating: "A record names each member once")
-        let isInside = members.allSatisfy { member in member.offset >= 0 && member.layout.size >= 0 && member.offset <= size - member.layout.size }
-        let apart = members.filter { member in member.condition == nil }.sorted { one, other in one.offset < other.offset }
-        let isApart = apart.adjacentPairs().allSatisfy { one, other in one.offset + one.layout.size <= other.offset }
-        try RenderingError.require(isInside && isApart && size <= stride, .unfit, stating: "Members must lie apart inside the \(size) bytes of their record")
+        let isInside = members.allSatisfy { member in !member.name.isEmpty && member.offset >= 0 && member.layout.size > 0 && member.offset <= size - member.layout.size }
+        try RenderingError.require(!members.isEmpty && isInside && size <= stride, .unfit, stating: "The members must fit inside the \(size) bytes of their record")
+        let ordered = members.sorted { one, other in one.offset < other.offset }
+        let isApart = ordered.indices.allSatisfy { index in
+            let member = ordered[index]
+            return ordered[(index + 1)...].prefix { other in other.offset < member.offset + member.layout.size }.allSatisfy { other in
+                member.condition != nil && member.condition?.place == other.condition?.place && member.condition?.values != other.condition?.values
+            }
+        }
+        try RenderingError.require(isApart, .unfit, stating: "Only mutually exclusive alternatives can share a record member's storage")
         self.init(members: members, size: size, stride: stride, alignment: alignment)
     }
 
@@ -270,36 +321,68 @@ extension RecordLayout {
         return found.count == 1 ? found.first : nil
     }
 
-    @unsafe func active(in record: UnsafeRawBufferPointer, among fields: KeyPath<Self, [Field]> = \.fields) -> [Field] {
-        self[keyPath: fields].filter { field in field.conditions.allSatisfy { condition in unsafe condition.holds(in: record) } }
+    func active(in record: RawSpan, among fields: KeyPath<Self, [Field]> = \.fields) -> [Field] {
+        self[keyPath: fields].filter { field in field.conditions.allSatisfy { condition in condition.holds(in: record) } }
+    }
+
+    func unused(in record: RawSpan) -> Set<Range<Int>> {
+        groups.isEmpty ? [] : groups.subtracting(active(in: record, among: \.leaves).filter { leaf in
+            !leaf.groups.isEmpty && leaf.place.contains { offset in record[offset] != 0 }
+        }.flatMap(\.groups))
     }
 
     package func unowned<Element: BitwiseCopyable>(in values: Span<Element>, supplying supplied: Set<Int> = []) -> [RenderingError.Refusal] {
         let borrowed = leaves.filter { leaf in leaf.scalar == .address && !supplied.contains(leaf.slot ?? leaf.offset) }
         return borrowed.isEmpty
             ? []
-            : values.withUnsafeBufferPointer { rows in
-                let bytes = UnsafeRawBufferPointer(rows)
-                return product(0..<rows.count, borrowed).compactMap { index, leaf in
-                    let start = index * MemoryLayout<Element>.stride + leaf.offset
-                    let isEmpty = unsafe bytes[start..<(start + leaf.length)].allSatisfy { byte in byte == 0 }
-                    return isEmpty ? nil : .init(.unfit, at: "\(Element.self).\(leaf.name)", row: index, stating: "\(leaf.name) borrows memory this record cannot keep")
-                }
+            : product(0..<values.count, borrowed).compactMap { index, leaf in
+                let start = index * MemoryLayout<Element>.stride
+                let record = unsafe values.bytes.extracting(start..<(start + size))
+                let isEmpty = !leaf.conditions.allSatisfy { condition in condition.holds(in: record) } || record.load(fromByteOffset: leaf.offset, as: UInt.self) == 0
+                return isEmpty ? nil : .init(.unfit, at: "\(Element.self).\(leaf.name)", row: index, stating: "\(leaf.name) borrows memory this record cannot keep")
             }
     }
 
     // --- [COPIES]
 
+    @unsafe package static func copying<Row: BitwiseCopyable, Rows: BitwiseCopyable>(_ values: Span<Row>, into rows: inout Rows) throws(RenderingError) -> UInt32 {
+        let limit = min(MemoryLayout<Rows>.size / MemoryLayout<Row>.stride, Int(UInt32.max))
+        try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
+        withUnsafeMutableBytes(of: &rows) { destination in
+            let length = values.count * MemoryLayout<Row>.stride
+            unsafe copy(values, into: UnsafeMutableRawBufferPointer(rebasing: destination.prefix(length)))
+        }
+        return UInt32(values.count)
+    }
+
+    @unsafe package static func read<Rows: BitwiseCopyable, Row: BitwiseCopyable>(_ rows: borrowing Rows, count: Int, as type: Row.Type) -> [Row] {
+        withUnsafeBytes(of: rows) { source in
+            let stride = MemoryLayout<Row>.stride
+            return (0..<min(max(count, 0), source.count / stride)).map { index in unsafe source.loadUnaligned(fromByteOffset: index * stride, as: type) }
+        }
+    }
+
     @unsafe static func copy<Element: BitwiseCopyable>(_ values: Span<Element>, into destination: UnsafeMutableRawBufferPointer) { unsafe Self(of: Element.self).copy(values, into: destination) }
 
-    @unsafe private func copy<Element: BitwiseCopyable>(_ values: Span<Element>, into destination: UnsafeMutableRawBufferPointer) {
+    @unsafe private func copy<Element: BitwiseCopyable>(_ values: Span<Element>, into destination: UnsafeMutableRawBufferPointer, owned: Bool = false) {
         let stride = MemoryLayout<Element>.stride
-        let held = occupied.isEmpty ? [0..<MemoryLayout<Element>.size] : occupied
-        let isDense = held == [0..<stride]
-        let ranges = isDense ? [0..<(values.count * stride)] : product(0..<values.count, held).map { index, range in (index * stride + range.lowerBound)..<(index * stride + range.upperBound) }
-        _ = unsafe destination.initializeMemory(as: UInt8.self, repeating: 0)
+        let held = !owned && occupied.isEmpty ? [0..<MemoryLayout<Element>.size] : occupied
+        let fixed = hasFixedIdentity || !owned && leaves.allSatisfy { leaf in leaf.conditions.isEmpty }
         values.withUnsafeBufferPointer { rows in
-            ranges.forEach { range in unsafe UnsafeMutableRawBufferPointer(rebasing: destination[range]).copyMemory(from: UnsafeRawBufferPointer(rebasing: UnsafeRawBufferPointer(rows)[range])) }
+            let source = UnsafeRawBufferPointer(rows)
+            switch held.first {
+            case let range? where fixed && range == 0..<stride: unsafe destination.copyMemory(from: source)
+            default:
+                _ = unsafe destination.initializeMemory(as: UInt8.self, repeating: 0)
+                rows.indices.forEach { index in
+                    let base = index * stride
+                    let ranges = unsafe fixed ? held : identity(of: source.bytes.extracting(base..<(base + size)), includingBorrowed: !owned)
+                    ranges.forEach { range in
+                        let place = (base + range.lowerBound)..<(base + range.upperBound)
+                        unsafe destination[place].copyBytes(from: source[place])
+                    }
+                }
+            }
         }
     }
 
@@ -309,6 +392,12 @@ extension RecordLayout {
             unsafe copy(values, into: UnsafeMutableRawBufferPointer(bytes))
             count = length
         }
+    }
+
+    func owned<Element: BitwiseCopyable>(_ values: Span<Element>) -> Data {
+        var bytes = Data(count: values.count * MemoryLayout<Element>.stride)
+        unsafe bytes.withUnsafeMutableBytes { destination in unsafe copy(values, into: destination, owned: true) }
+        return bytes
     }
 
     // --- [LIMITS]
@@ -322,23 +411,30 @@ extension RecordLayout {
     }
 
     @unsafe func hold(rows: UnsafeMutableRawBufferPointer, named name: String) -> [RenderingError.Refusal] {
-        (0..<(isRecord ? rows.count / stride : 0)).flatMap { row in unsafe hold(in: UnsafeMutableRawBufferPointer(rebasing: rows[(row * stride)..<((row + 1) * stride)]), at: "\(name)[\(row)]") }
+        let count = isRecord && stride > 0 ? rows.count / stride : 0
+        return [refusal].compactMap(\.self)
+            + (0..<count).flatMap { row in unsafe hold(in: UnsafeMutableRawBufferPointer(rebasing: rows[(row * stride)..<((row + 1) * stride)]), at: "\(name)[\(row)]", row: row) }
     }
 
-    @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String) -> [RenderingError.Refusal] {
-        let held = unsafe active(in: UnsafeRawBufferPointer(record)).filter(\.isFigure).compactMap { field in unsafe field.hold(in: record, of: place) }
+    @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String, row: Int? = nil) -> [RenderingError.Refusal] {
+        let unused = unsafe unused(in: record.bytes)
+        let held = unsafe active(in: record.bytes).compactMap { field in
+            unsafe field.isFigure && unused.isDisjoint(with: field.groups) ? field.hold(in: record, of: place, row: row) : nil
+        }
         return [refusal].compactMap(\.self) + held
     }
 
     // --- [COMPARISON]
 
-    @unsafe func identity(of record: UnsafeRawBufferPointer) -> [Range<Int>] {
-        unsafe active(in: record, among: \.leaves).filter { leaf in
-            switch leaf.scalar {
-            case .real, .integer, .sampler, .allocation: true
-            case .opaque, .address, .unreflected: false
+    func identity(of record: RawSpan, includingBorrowed: Bool = false) -> [Range<Int>] {
+        hasFixedIdentity
+            ? occupied
+            : active(in: record, among: \.leaves).compactMap { leaf in
+                switch leaf.scalar {
+                case .real, .integer, .sampler, .allocation: leaf.place
+                case .opaque, .address, .unreflected: includingBorrowed ? leaf.place : nil
+                }
             }
-        }.map(\.place)
     }
 
     func refusal(of host: Self, count: Int = .max, named binding: String) -> RenderingError.Requirement? {
@@ -349,8 +445,10 @@ extension RecordLayout {
             return product(0..<min(period, count), fields.filter { field in field.length > 0 }).firstNonNil { index, field in
                 let offset = field.offset + index * stride
                 let place = offset % host.stride
-                let held = host.leaves.filter { leaf in leaf.place.contains(place) }
-                return held.contains { leaf in leaf.holds(field, at: place) } ? nil : .recordField(binding: binding, host: held.first?.name, shader: field.name, offset: offset)
+                let start = host.leaves.partitioningIndex { leaf in leaf.offset >= place }
+                let exact = host.leaves[start...].prefix { leaf in leaf.offset == place }
+                let matches = exact.contains { leaf in leaf.holds(field, at: place) }
+                return matches ? nil : .recordField(binding: binding, host: host.leaves.first { leaf in leaf.place.contains(place) }?.name, shader: field.name, offset: offset)
             }
         }
     }

@@ -46,8 +46,10 @@ struct FrameDeadlineTests {
         stuck.time.advance(by: .seconds(3))
         #expect(throws: late) { try other.send() }
         #expect(throws: late) { try other.begin(on: slot) }
+        other.schedule.release(slot)
         stuck.finish(head)
-        #expect(try other.schedule.tryAcquire() != nil)
+        #expect(other.schedule.freeSlots == [1, 2, slot])
+        #expect(try other.schedule.tryAcquire() == 1)
     }
 
     @Test(arguments: [nil, 3]) func takesWorkAgainOnceTheLateAnswerArrives(_ driver: Int?) async throws {
@@ -59,7 +61,8 @@ struct FrameDeadlineTests {
         #expect(frames.record.signaled == [head])
         #expect(frames.record.retired == [head])
         try await frames.recover()
-        #expect(try frames.schedule.tryAcquire() != nil)
+        #expect(frames.schedule.freeSlots == [1, 2, 0])
+        #expect(try frames.schedule.tryAcquire() == 1)
     }
 
     @Test func holdsOneTimerForAnyNumberOfFramesAndNoneWhenIdle() throws {

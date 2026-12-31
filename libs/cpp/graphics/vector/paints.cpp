@@ -40,26 +40,20 @@ auto straight(const packed_float4& color) -> packed_float4 { return color.w > 0.
 
 auto mixed(const packed_float4& from, const packed_float4& to, float share) -> packed_float4 { return from + (share * (to - from)); }
 
-auto each_channel(const packed_float3& color, auto curve) -> packed_float3 {
-    const auto carried = [&](float value) { return std::copysign(std::invoke(curve, std::abs(value)), value); };
-    return {.x = carried(color.x), .y = carried(color.y), .z = carried(color.z)};
-}
-
-auto decoded(const packed_float3& color, const shading_color_encoding& encoding) -> packed_float3 {
-    return encoding.transfer == shading_color_transfer_srgb ? each_channel(color, shading_srgb_decoded) : color;
-}
-
 auto entered(const packed_float4& color, const shading_color_encoding& encoding, shading_color_mixing mixing) -> packed_float4 {
-    const packed_float3 stored{.x = color.x, .y = color.y, .z = color.z};
-    const auto light = [&] { return shading_transformed(shading_color_gamut_rec709.from_xyz, shading_transformed(shading_encoding_gamut(encoding).to_xyz, decoded(stored, encoding))); };
+    const bool encoded = mixing == shading_color_mixing_encoded;
+    const auto curve = encoded ? shading_srgb_encoded : shading_srgb_decoded;
+    const bool matches = encoded == (encoding.transfer == shading_color_transfer_srgb);
+    const auto rgb = matches ? packed_float3{.x = color.x, .y = color.y, .z = color.z} : packed_float3{.x = curve(color.x), .y = curve(color.y), .z = curve(color.z)};
     switch (mixing) {
     case shading_color_mixing_oklab:
-    case shading_color_mixing_oklch:
-        return premultiplied(shading_rgb_to_oklab(encoding.primaries == shading_color_primaries_rec709 ? decoded(stored, encoding) : light()), color.w);
+    case shading_color_mixing_oklch: {
+        const auto light = encoding.primaries == shading_color_primaries_rec709 ? rgb : shading_transformed(shading_color_gamut_rec709.from_xyz, shading_transformed(shading_encoding_gamut(encoding).to_xyz, rgb));
+        return premultiplied(shading_rgb_to_oklab(light), color.w);
+    }
     case shading_color_mixing_linear:
-        return premultiplied(decoded(stored, encoding), color.w);
     case shading_color_mixing_encoded:
-        return premultiplied(encoding.transfer == shading_color_transfer_srgb ? stored : each_channel(stored, shading_srgb_encoded), color.w);
+        return premultiplied(rgb, color.w);
     }
 }
 
@@ -128,7 +122,7 @@ auto slope_at(std::span<const vector_ramp_stop> ramp, std::size_t index) -> pack
 
 }
 
-extern "C" auto vector_ramp_write(const vector_stop* stops, std::size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp) noexcept
+extern "C" auto vector_ramp_write(const vector_stop* stops [[clang::noescape]], std::size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp [[clang::noescape]]) noexcept
     -> void {
     const auto rows = data::outcomes::borrowed(ramp, count);
     std::ranges::transform(data::outcomes::borrowed(stops, count), rows.begin(), [&](const vector_stop& stop) {

@@ -29,7 +29,7 @@ typedef struct mesh_rain {
 
 static_assert(sizeof(mesh_rain) == 48U);
 
-typedef struct REFERENCE mesh_drainage mesh_drainage;
+typedef struct REFERENCE SENDABLE mesh_drainage mesh_drainage;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

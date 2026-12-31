@@ -13,27 +13,29 @@ public struct SecondOrderDynamics: Hashable, Sendable {
         fileprivate let previousTarget: Value
     }
 
-    public static let snappy = Self(angularFrequency: 2 * .pi * 3.4, damping: 0.92, response: 0)
-    public static let smooth = Self(angularFrequency: 2 * .pi * 2.2, damping: 1, response: 0)
-    public static let bouncy = Self(angularFrequency: 2 * .pi * 2.8, damping: 0.65, response: 0.5)
+    public static let snappy = Self(spring: Spring(response: 1 / 3.4, dampingRatio: 0.92))
+    public static let smooth = Self(spring: Spring(response: 1 / 2.2, dampingRatio: 1))
+    public static let bouncy = Self(spring: Spring(response: 1 / 2.8, dampingRatio: 0.65), response: 0.5)
 
     private let spring: Spring
     private let targetResponse: Double
     public let restDistance: Double
 
     public init?(frequency: Double, damping: Double, response: Double = 0, restDistance: Double? = nil) {
-        let dynamics = Self(angularFrequency: 2 * .pi * frequency, damping: damping, response: response, restDistance: restDistance)
-        let coefficients = [dynamics.spring.stiffness, dynamics.spring.damping, dynamics.targetResponse]
-        switch damping {
-        case 0... where frequency > 0 && dynamics.spring.stiffness > 0 && dynamics.restDistance.positiveFinite != nil && coefficients.allSatisfy(\.isFinite): self = dynamics
+        let angular = 2 * .pi * frequency
+        let stiffness = angular * angular
+        let drag = 2 * angular * damping
+        switch (stiffness.positiveFinite, drag.nonnegativeFinite, restDistance ?? Self.smooth.restDistance) {
+        case (let stiffness?, let drag?, let distance) where frequency > 0 && distance.positiveFinite != nil && (response * (drag / 2)).isFinite:
+            self.init(spring: Spring(stiffness: stiffness, damping: drag, allowOverDamping: true), response: response, restDistance: distance)
         default: return nil
         }
     }
 
-    private init(angularFrequency: Double, damping: Double, response: Double, restDistance: Double? = nil) {
-        spring = Spring(stiffness: angularFrequency * angularFrequency, damping: 2 * angularFrequency * damping, allowOverDamping: true)
-        targetResponse = response * angularFrequency * damping
-        self.restDistance = restDistance ?? 0.001 / 64
+    private init(spring: Spring, response: Double = 0, restDistance: Double = 0.001 / 64) {
+        self.spring = spring
+        targetResponse = response * (spring.damping / 2)
+        self.restDistance = restDistance
     }
 
     public func sample<Value: VectorArithmetic>(target: Value, at time: TimeInterval, from state: State<Value>) -> State<Value> {

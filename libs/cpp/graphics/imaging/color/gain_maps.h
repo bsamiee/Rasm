@@ -68,8 +68,7 @@ static_assert(sizeof(imaging_gain_map) == 96U && alignof(imaging_gain_map) == 4U
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that measures the gain between two pictures, or turns one into the other by it") size_t imaging_gain_map_plan(
-    const imaging_gain_map* _Nonnull map, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that measures the gain between two pictures, or turns one into the other by it") size_t imaging_gain_map_plan(const imaging_gain_map* _Nonnull map, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

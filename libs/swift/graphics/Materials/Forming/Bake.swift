@@ -79,12 +79,14 @@ extension MaterialLanes: Equatable {
             fileprivate let refusals: [RenderingError.Refusal]
             private let owner: (any AnyObject & Sendable)?
 
-            public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil) { self.init(rows, at: place, refusing: RecordLayout(of: Row.self).unowned(in: rows.span), holding: nil) }
-            @unsafe public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil, holding owner: any AnyObject & Sendable) { self.init(rows, at: place, refusing: [], holding: owner) }
+            public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil) { self.init(rows, at: place, owner: nil) }
+            @unsafe public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil, holding owner: any AnyObject & Sendable) { self.init(rows, at: place, owner: owner) }
 
-            private init<Row: BitwiseCopyable>(_ rows: [Row], at place: String?, refusing refusals: [RenderingError.Refusal], holding owner: (any AnyObject & Sendable)?) {
-                (stage, self.place, self.refusals, self.owner) = (String(describing: Row.self), place, refusals, owner)
-                self.rows = Data(RecordLayout(of: Row.self).bytes(copying: rows.span))
+            private init<Row: BitwiseCopyable>(_ rows: [Row], at place: String?, owner: (any AnyObject & Sendable)?) {
+                let layout = RecordLayout(of: Row.self)
+                (stage, self.place, self.owner) = (String(describing: Row.self), place, owner)
+                refusals = owner == nil ? layout.unowned(in: rows.span) : []
+                self.rows = Data(layout.bytes(copying: rows.span))
             }
 
             public static func == (one: Self, other: Self) -> Bool { (one.stage, one.place, one.rows) == (other.stage, other.place, other.rows) && one.owner === other.owner }
@@ -93,6 +95,7 @@ extension MaterialLanes: Equatable {
                 hasher.combine(stage)
                 hasher.combine(place)
                 hasher.combine(rows)
+                hasher.combine(owner.map(ObjectIdentifier.init))
             }
         }
 
@@ -133,8 +136,9 @@ extension MaterialLanes: Equatable {
         pace: scheduling_pace = scheduling_pace.shared
     ) throws(RenderingError) {
         (library, self.domain) = (program.library, domain)
-        unsafe handle = try program.lending(over: domain, as: instance, in: environment) { [runtime = program.library.runtime] given, grid, surroundings throws(RenderingError) in
-            try unsafe runtime.made { bake, error in unsafe runtime.bake_create(program.handle, given, grid.unsafelyUnwrapped, surroundings, memory, pace, bake, error) }
+        unsafe handle = try program.lending(as: instance, in: environment) { [runtime = program.library.runtime] arena, given, surroundings throws(RenderingError) in
+            let grid = try unsafe arena.value(domain.record(in: program.library, arena: arena))
+            return try unsafe runtime.made { bake, error in unsafe runtime.bake_create(program.handle, given, grid, surroundings, memory, pace, bake, error) }
         }
     }
 
@@ -152,7 +156,7 @@ extension MaterialLanes: Equatable {
         try await turns.withLock { () throws(RenderingError) in
             defer { extendLifetime(self) }
             assessed.withLock { held in held = nil }
-            try program.lending(as: instance, in: environment) { given, _, surroundings throws(RenderingError) in
+            try program.lending(as: instance, in: environment) { _, given, surroundings throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.bake_edit(handle, program.handle, given, surroundings, error) }
             }
         }
@@ -177,25 +181,25 @@ extension MaterialLanes: Equatable {
         of rowMask: UInt64 = MaterialMaps.allRows, storage: MTLStorageMode = .private, progress: (@Sendable (Double) async -> Void)? = nil
     ) async throws(RenderingError) -> MaterialMaps {
         try await turns.reporting(progress) { report async throws(RenderingError) in
-            let measure = try await measured(rowMask)
-            let cut = domain.isPartial ? library.rows(of: [.coverage]) : 0
+            let measure = try await measured(rowMask, reporting: report?.part(0, of: 2))
+            let cut = domain.isPartial ? material_property.coverage.rows : 0
             switch (measure.varying | cut) & rowMask {
             case 0: return MaterialMaps(uniform: measure.least, extent: SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel)
             case let varying:
                 let rows = try texture(of: 0..<domain.height, rows: varying.nonzeroBitCount, storage: storage)
-                try await written(Window(rows: rows, rowMask: varying), reporting: report)
+                try await written(Window(rows: rows, rowMask: varying), reporting: report?.part(1, of: 2))
                 return MaterialMaps(rows: rows, texel: domain.placement.texel, rowMask: varying, uniform: measure.least)
             }
         }
     }
 
-    func measured(_ rowMask: UInt64 = 0, reporting report: (@Sendable (Double) -> Void)? = nil) async throws(RenderingError) -> material_measure {
+    func measured(_ rowMask: UInt64 = 0, reporting report: BakeProgress? = nil) async throws(RenderingError) -> material_measure {
         var measure = material_measure()
         try await library.runtime.advance(reporting: report) { parts, cancelled, share, error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
         return measure
     }
 
-    func written(_ window: Window, into commands: (any MTLCommandBuffer)? = nil, reporting report: (@Sendable (Double) -> Void)? = nil) async throws(RenderingError) {
+    func written(_ window: Window, into commands: (any MTLCommandBuffer)? = nil, reporting report: BakeProgress? = nil) async throws(RenderingError) {
         let arena = RecordArena()
         defer { extendLifetime((self, window, arena, commands)) }
         var record = try unsafe window.record(in: library, arena: arena)
@@ -208,20 +212,34 @@ extension MaterialLanes: Equatable {
     // --- [COMPARING]
 
     @concurrent public func compare(
-        to other: MaterialProgram, as instance: Instance? = nil, threshold: material_threshold? = nil, into difference: any MTLTexture, progress: (@Sendable (Double) async -> Void)? = nil
+        to other: MaterialProgram, as instance: Instance? = nil, threshold: material_threshold? = nil, into difference: any MTLTexture, interval: Duration = .milliseconds(100),
+        progress: (@Sendable (Double) async -> Void)? = nil
     ) async throws(RenderingError) -> material_difference {
         try library.require(other.library)
         return try await turns.reporting(progress) { report async throws(RenderingError) in
-            let (arena, share) = (RecordArena(), AtomicCell<Double>())
+            let arena = RecordArena()
             defer { extendLifetime((self, other, instance, arena, difference)) }
             let (given, least, texture) = try unsafe (arena.lowered(instance, in: library), arena.stored(threshold), library.resident(difference))
-            async let _: Void = AsyncTimerSequence(interval: .milliseconds(100), clock: .continuous).prefix { _ in report != nil }.forEach { _ in report?(share.progress) }
-            return try await AtomicCell.stopping { cancelled throws(RenderingError) in
-                try share.withValue { share throws(RenderingError) in
+            func compare(sharing share: AtomicCell<Double>?) async throws(RenderingError) -> material_difference {
+                try await AtomicCell.stopping { cancelled throws(RenderingError) in
                     var found = material_difference()
-                    try unsafe library.runtime.settled { error in unsafe library.runtime.bake_compare(handle, other.handle, given, least, texture, cancelled, share, &found, error) }
+                    @unsafe func run(_ progress: UnsafeMutablePointer<Double>?) throws(RenderingError) {
+                        try unsafe library.runtime.settled { error in unsafe library.runtime.bake_compare(handle, other.handle, given, least, texture, cancelled, progress, &found, error) }
+                    }
+                    switch share {
+                    case let share?: try share.withValue { cell throws(RenderingError) in try unsafe run(cell) }
+                    case nil: try unsafe run(nil)
+                    }
                     return found
                 }
+            }
+            switch report {
+            case nil: return try await compare(sharing: nil)
+            case let report?:
+                try RenderingError.require(interval > .zero, .parameters)
+                let share = AtomicCell<Double>()
+                async let _: Void = AsyncTimerSequence(interval: interval, clock: .continuous).forEach { _ in report(share.progress) }
+                return try await compare(sharing: share)
             }
         }
     }
@@ -243,17 +261,35 @@ extension MaterialBake.Instance: Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+struct BakeProgress: Sendable {
+    let sink: AsyncStream<Double>.Continuation
+    private var start = 0.0
+    private var length = 1.0
+
+    init(_ sink: AsyncStream<Double>.Continuation) { self.sink = sink }
+
+    func part(_ index: Int, of count: Int) -> Self {
+        var part = self
+        part.length /= Double(count)
+        part.start += Double(index) * part.length
+        return part
+    }
+
+    func callAsFunction(_ share: Double) {
+        let progress = start + length * share
+        _ = (0..<1).contains(progress) ? sink.yield(progress) : nil
+    }
+}
+
 extension AsyncLock where Key == Never {
-    func reporting<Value: Sendable>(
-        _ progress: (@Sendable (Double) async -> Void)?, _ work: ((@Sendable (Double) -> Void)?) async throws(RenderingError) -> Value
-    ) async throws(RenderingError) -> Value {
+    func reporting<Value: Sendable>(_ progress: (@Sendable (Double) async -> Void)?, _ work: (BakeProgress?) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         switch progress {
         case nil: return try await withLock { () async throws(RenderingError) in try await work(nil) }
         case let progress?:
             let (updates, sink) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let rising = updates.prefix { share in share < 1 && !Task.isCancelled }.reductions { most, share in max(most, share) }.removeDuplicates()
+            let rising = updates.prefix { _ in !Task.isCancelled }.reductions { most, share in max(most, share) }.removeDuplicates()
             async let observer: Void = rising.forEach { share in await progress(share) }
-            let result = await Result { () async throws(RenderingError) in try await withLock { () async throws(RenderingError) in try await work { share in _ = sink.yield(share) } } }
+            let result = await Result { () async throws(RenderingError) in try await withLock { () async throws(RenderingError) in try await work(BakeProgress(sink)) } }
             sink.finish()
             await observer
             let value = try result.get()
@@ -265,17 +301,16 @@ extension AsyncLock where Key == Never {
 
 extension material_interface {
     @safe func advance(
-        reporting report: (@Sendable (Double) -> Void)?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>, UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status
+        reporting report: BakeProgress?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>, UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status
     ) async throws(RenderingError) {
-        func advancePart() async throws(RenderingError) -> Bool {
-            let share = try await AtomicCell.stopping { cancelled throws(RenderingError) in
+        try await AtomicCell.stopping { cancelled throws(RenderingError) in
+            func next() throws(RenderingError) -> Double? {
                 var share = 0.0
                 try unsafe settled { error in unsafe step(report == nil ? 0 : 1, cancelled, &share, error) }
-                return share
+                return share < 1 ? share : nil
             }
-            report?(share)
-            return share < 1
+            while let share = try next() { report?(share) }
+            report?(1)
         }
-        while try await advancePart() {}
     }
 }

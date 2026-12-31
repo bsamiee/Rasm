@@ -104,8 +104,13 @@ extension KeyedEncodingContainer {
 extension Error {
     public var underlyingErrors: [any Error] {
         switch self {
-        case let failure as any DomainError: failure.underlyingErrors
-        default: (self as NSError).underlyingErrors
+        case let failure as any DomainError: return failure.underlyingErrors
+        case let failure as any CustomNSError:
+            let info = failure.errorUserInfo
+            let first = info[NSUnderlyingErrorKey] as? any Error
+            let rest = info[NSMultipleUnderlyingErrorsKey] as? [any Error] ?? []
+            return first.map { [$0] + rest } ?? rest
+        default: return (self as NSError).underlyingErrors
         }
     }
 

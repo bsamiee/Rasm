@@ -44,18 +44,20 @@ public struct VectorPaint: Sendable {
     public static func linear(_ gradient: Gradient, from start: SIMD2<Float>, to end: SIMD2<Float>, tint: SIMD4<Float> = .one) -> Self {
         let along = SIMD2<Double>(end) - SIMD2<Double>(start)
         let length = (along * along).sum()
-        let unit = length > 0 ? along / length : .zero
+        let unit = length == 0 ? .zero : along / length
         return Self(.linear(gradient), tint: tint, frame: frame(across: SIMD2(unit.x, -unit.y), down: SIMD2(unit.y, unit.x), from: start))
     }
 
     public static func radial(
         _ gradient: Gradient, center: SIMD2<Float>, radius: Float, focalPoint: SIMD2<Float>? = nil, focalRadius: Float = 0, tint: SIMD4<Float> = .one
     ) throws(RenderingError) -> Self {
+        try RenderingError.require(radius.isFinite && radius > 0 && focalRadius >= 0, .parameters)
         let scale = 1 / Double(radius)
         let placed = frame(across: SIMD2(scale, 0), down: SIMD2(0, scale), from: center)
         let focal = SIMD2<Float>((SIMD2<Double>(focalPoint ?? center) - SIMD2<Double>(center)) * scale)
-        try RenderingError.require(scale > 0 && [placed.rows.0, placed.rows.2, focal].allSatisfy(\.isFinite), .parameters)
-        return Self(.radial(gradient, focalPoint: focal, focalRadius: Float(Double(focalRadius) * scale)), tint: tint, frame: placed)
+        let normalized = Float(Double(focalRadius) * scale)
+        try RenderingError.require(normalized.isFinite && [placed.rows.0, placed.rows.2, focal].allSatisfy(\.isFinite), .parameters)
+        return Self(.radial(gradient, focalPoint: focal, focalRadius: normalized), tint: tint, frame: placed)
     }
 
     public static func conic(_ gradient: Gradient, center: SIMD2<Float>, angle: Float = 0, sweep: Float = 1, tint: SIMD4<Float> = .one) -> Self {
@@ -63,33 +65,39 @@ public struct VectorPaint: Sendable {
         return Self(.conic(gradient, sweep: sweep), tint: tint, frame: frame(across: SIMD2(cosine, -sine), down: SIMD2(sine, cosine), from: center))
     }
 
-    func record(into tables: inout VectorPaintTables) -> vector_paint {
+    func record(into tables: inout VectorPaintTables) throws(RenderingError) -> vector_paint {
+        try RenderingError.require(frame.rows.0.isFinite && frame.rows.1.isFinite && frame.rows.2.isFinite, .parameters)
         var record = vector_paint()
         (record.frame, record.tint, record.sweep) = (frame, tint, 1)
-        func ramp(_ gradient: Gradient, _ kind: vector_paint_kind) {
-            (record.kind, record.first, record.count) = (kind, UInt32(clamping: tables.stops.count), UInt32(clamping: gradient.stops.count))
+        func ramp(_ gradient: Gradient, _ kind: vector_paint_kind) throws(RenderingError) {
+            (record.kind, record.first, record.count) = (kind, try UInt32(rows: tables.stops.count, adding: gradient.stops.count), UInt32(gradient.stops.count))
             (record.across, record.mixing, record.smoothness) = (gradient.across, gradient.mixing, gradient.smoothness)
             tables.stops += gradient.stops
         }
         switch style {
         case .solid: ()
-        case .linear(let gradient): ramp(gradient, .linear)
+        case .linear(let gradient): try ramp(gradient, .linear)
         case .radial(let gradient, let focalPoint, let focalRadius):
-            ramp(gradient, .radial)
+            try RenderingError.require(focalPoint.isFinite && focalRadius.isFinite, .parameters)
+            try ramp(gradient, .radial)
             (record.focal_point, record.focal_radius) = (focalPoint, focalRadius)
         case .conic(let gradient, let sweep):
-            ramp(gradient, .conic)
+            try RenderingError.require(sweep.isFinite, .parameters)
+            try ramp(gradient, .conic)
             record.sweep = min(max(sweep, 0x1p-20), 1)
         case .mesh(let points, let columns, let smoothness, let mixing):
-            (record.kind, record.first, record.count, record.columns) = (.mesh, UInt32(clamping: tables.meshPoints.count), UInt32(clamping: points.count), UInt16(clamping: columns))
+            (record.kind, record.first, record.count, record.columns) = (.mesh, try UInt32(rows: tables.meshPoints.count, adding: points.count), UInt32(points.count), try UInt16(rows: columns))
             (record.smoothness, record.mixing) = (smoothness, mixing)
             tables.meshPoints += points
         case .freeform(let sites, let mixing):
-            (record.kind, record.first, record.count, record.mixing) = (.freeform, UInt32(clamping: tables.sites.count), UInt32(clamping: sites.count), mixing)
+            (record.kind, record.first, record.count, record.mixing) = (.freeform, try UInt32(rows: tables.sites.count, adding: sites.count), UInt32(sites.count), mixing)
             tables.sites += sites
-        case .image(_, let across, let down): (record.kind, record.across, record.down) = (.image, across, down)
+        case .image(let texture, let across, let down):
+            tables.images.append(texture)
+            (record.kind, record.across, record.down) = (.image, across, down)
+            return Pass.attach(record, [(\.image, texture)])
         }
-        return Pass.attach(record, [(\.image, image)])
+        return record
     }
 
     private static func frame(across: SIMD2<Double>, down: SIMD2<Double>, from origin: SIMD2<Float>) -> packed_float3x2 {
@@ -98,6 +106,7 @@ public struct VectorPaint: Sendable {
 }
 
 struct VectorPaintTables {
+    var images: [any MTLTexture] = []
     var stops: [vector_stop] = []
     var meshPoints: [vector_mesh_point] = []
     var sites: [vector_color_site] = []

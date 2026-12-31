@@ -54,7 +54,8 @@ extension EffectFrame {
         }
     }
 
-    var shortSide: Double { Double(max(pixelSize.width, min(bounds.width, bounds.height))) }
+    var pixelSpan: CGFloat { max(pixelSize.width, pixelSize.height) }
+    var shortSide: Double { Double(max(pixelSpan, min(bounds.width, bounds.height))) }
     var readable: CGSize? { window.flatMap { _ in canvas?.size } }
     var texel: packed_float2 { packed_float2(pixelSize) }
     var isMeasured: Bool { placement != nil }
@@ -68,9 +69,8 @@ extension EffectFrame {
     private var placement: (origin: SIMD2<Int>, size: SIMD2<Int>, drawn: SIMD2<Int>)? {
         let (whole, pitch) = (canvas ?? bounds, pixelSize)
         func texels(_ first: CGFloat, _ length: CGFloat, _ span: CGFloat, _ step: CGFloat, _ count: Int?) -> (start: Int, size: Int, count: Int)? {
-            let ends = [first / step, (first + length) / step].map { edge in Int(exactly: edge.rounded()) }
-            return switch (ends[0], ends[1], count ?? Int(exactly: (span / step).rounded())) {
-            case (let start?, let end?, let count?) where length > 0 && count > 0: (start, end - start, count)
+            switch (Int32(exactly: (first / step).rounded()), Int32(exactly: ((first + length) / step).rounded()), count ?? Int(exactly: (span / step).rounded())) {
+            case (let start?, let end?, let count?) where end > start && length > 0 && count > 0 && count <= Int(Int32.max): (Int(start), Int(end) - Int(start), count)
             case (_, _, _): nil
             }
         }
@@ -90,7 +90,7 @@ extension EffectFrame {
             } ?? 0
         let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
         let range = budget.readsPerPixel
-        return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
+        return min(max(Int(exactly: share.rounded(.towardZero)) ?? range.upperBound, range.lowerBound), range.upperBound)
     }
 
     func pixels(_ length: EffectLength) -> Double { points(length) / Double(min(pixelSize.width, pixelSize.height)) }
@@ -100,10 +100,17 @@ extension EffectFrame {
     func sharing(_ mix: Varying, taken: Bool) -> Self { with { frame in frame.share = taken ? Share(value: share.value * mix.value, isSpatial: share.isSpatial || mix.control != nil) : Share() } }
     func sharing(_ taken: EffectShare) -> Self { with { frame in frame.share = Share(value: taken.value, isSpatial: taken.picture != nil) } }
 
-    func texels(covering size: CGSize) -> SIMD2<Int> {
-        let pitch = pixelSize
-        let count = SIMD2(Double(size.width / pitch.width), Double(size.height / pitch.height)) - 1e-6
-        return pointwiseMax(SIMD2<Int>(count.rounded(.up)), .one)
+    func texels(covering size: CGSize) throws(RenderingError) -> SIMD2<Int> {
+        let (whole, pitch) = ((canvas ?? bounds).size, pixelSize)
+        func count(_ length: CGFloat, across span: CGFloat, at pitch: CGFloat, pixels: Int?) throws(RenderingError) -> Int {
+            try RenderingError.require(length > 0 && length.isFinite && pitch > 0 && pitch.isFinite, .parameters)
+            let count = (length == span ? pixels : nil) ?? Int(exactly: (length / pitch).rounded(.up))
+            return switch count {
+            case let count? where count > 0: count
+            default: throw .unmet(.parameters)
+            }
+        }
+        return try SIMD2(count(size.width, across: whole.width, at: pitch.width, pixels: raster?.x), count(size.height, across: whole.height, at: pitch.height, pixels: raster?.y))
     }
 
     @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError?
@@ -121,6 +128,8 @@ extension EffectFrame {
             frame.raster = window.size
         }
     }
+
+    func pixels(of source: (any MTLTexture)?) -> SIMD2<Int> { part == nil ? source?.extent ?? pixels : pixels }
 
     func size(of picture: any MTLTexture) -> CGSize {
         let pitch = pixelSize

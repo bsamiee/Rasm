@@ -10,7 +10,7 @@ import { executor } from '@rasm/nx/executor';
 import { ExecutorCommand } from '@rasm/nx/executor-command';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cache, Effect, Option, Order, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Effect, Function, Option, Order, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Air } from '#/executors/analyze/air';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -113,39 +113,48 @@ const analyzeExecutor = executor.batch(
             // --- [SELECTION]
 
             const parser = yield* Effect.cached(ExecutorCommand.parse);
-            const includeFlags = (folders: readonly string[]) => folders.map((folder) => `-I${resolve(root, folder)}`);
+            const reached = new Includes({ root });
+            const located = (path: string) => reached.resolve(root, path);
+            const absolute = (path: string) => reached.absolute(located(path));
             const packageOptions = Effect.fnUntraced(function* (name: string) {
                 const { stdout } = yield* runProcess(['pkg-config', '--cflags', name], { cwd: root });
                 const flags = String.hasNonWhitespace(stdout) ? yield* Effect.fromOption((yield* parser)(stdout), NxError.undecodable(name)) : [];
-                return Includes.search(flags).map(({ option, path }) => `${option === '-I' ? '-isystem' : option}${path}`);
+                const searches = Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').filter(({ search }) => search === '-I' || search === '-isystem' || search === '-F');
+                return yield* Effect.forEach(searches, ({ word, search, path }) =>
+                    path === undefined || path === ''
+                        ? NxError.of({ _tag: 'Missing', expected: `an operand for ${word}` }, name)
+                        : Effect.succeed(`${search === '-I' ? '-isystem' : search}${absolute(path)}`),
+                );
             });
             const packages = yield* Cache.make({ capacity: Infinity, lookup: packageOptions });
+            const argumentsFor = Effect.fnUntraced(function* ({ includes, pkgConfig, options }: typeof Group.Type) {
+                const flags = yield* Effect.forEach(pkgConfig, (name) => Cache.get(packages, name));
+                return [...includes.map((folder) => `-I${absolute(folder)}`), ...Array.dedupe(flags.flat()), ...Includes.options(options, absolute).flatMap(Struct.get('args'))];
+            });
             const deployment = Array.fromNullishOr(process.env['MACOSX_DEPLOYMENT_TARGET']).map((version) => `-mmacosx-version-min=${version}`);
-            const reached = new Includes({ root });
             const native = Effect.fnUntraced(function* ({ tree, preset, units }: NonNullable<(typeof batch)[number]['options']['cmake']>) {
                 const presets = yield* new CMakeTree({ workspaceRoot: root, tree }).presets;
-                const selected = new Set(units);
+                const selected = new Map(units.map((unit) => [reached.real(unit), unit]));
                 const cwd = presets.binaryDir(preset);
                 const { stdout } = yield* runProcess(['ninja', '-t', 'compdb', 'CUSTOM_COMMAND'], { cwd });
-                const rows = (yield* decodeCommands(stdout)).flatMap((row) => {
-                    const directory = resolve(cwd, row.directory);
-                    const file = resolve(directory, row.file);
-                    const unit = reached.located(file);
-                    return row.output !== undefined && extname(row.output) === '.air' && selected.has(unit) ? [{ row, directory, file, unit, output: resolve(directory, row.output) }] : [];
-                });
+                const rows = (yield* decodeCommands(stdout)).flatMap((row) => Array.fromNullishOr(row.output).filter((output) => extname(output) === '.air').flatMap((output) => {
+                    const directory = reached.resolve(cwd, row.directory);
+                    const file = reached.real(reached.resolve(directory, row.file));
+                    return Array.fromNullishOr(selected.get(file)).map((unit) => ({ row, directory, file, unit, output: reached.real(reached.resolve(directory, output)) }));
+                }));
                 const parse = rows.some(({ row }) => row.arguments === undefined && row.command !== undefined) ? yield* parser : undefined;
                 return rows.flatMap(({ row, directory, file, unit, output }) => {
-                    const matches = (path: string | undefined, expected: string) => path !== undefined && path !== '' && reached.located(resolve(directory, path)) === reached.located(expected);
+                    const matches = (path: string | undefined, expected: string) => path !== undefined && path !== '' && reached.real(reached.resolve(directory, path)) === expected;
                     const driver = ([program, script, toolchain, workspace, , source, target]: Array.NonEmptyReadonlyArray<string>) =>
-                        basename(program) === 'metal' || (basename(program) === 'node' && matches(script, DRIVER) && toolchain !== '--link' && matches(workspace, root) && matches(source, file) && matches(target, output));
+                        basename(program) === 'metal' || (basename(program) === 'node' && matches(script, reached.real(DRIVER)) && toolchain !== '--link' && matches(workspace, reached.real(root)) && matches(source, file) && matches(target, output));
                     const command = row.arguments === undefined ? Option.flatMap(Option.fromUndefinedOr(row.command), (text) => parse?.(text, driver) ?? Option.none()) : Option.liftPredicate(row.arguments, driver);
                     const direct = (flags: readonly string[]) => {
-                        const options = Includes.options(flags, (path) => resolve(directory, path));
+                        const options = Includes.options(flags, (path) => reached.absolute(reached.resolve(directory, path)));
                         const valid = options.every(({ word, path }) => (word !== '-o' || matches(path, output)) && (word.startsWith('-') || extname(word) !== '.metal' || matches(word, file)));
-                        return valid ? options.flatMap(({ word, args }) => (word === '-o' || word === '-c' || matches(word, file) ? [] : args)) : [];
+                        return valid ? options.flatMap(({ word, args }) => (word === '-o' || word === '-c' || (!word.startsWith('-') && matches(word, file)) ? [] : args)) : [];
                     };
                     return Option.toArray(command).flatMap((args) => {
-                        const words = basename(args[0]) === 'metal' ? direct(args.slice(1)) : args.slice(7);
+                        const words = basename(args[0]) === 'metal' ? direct(args.slice(1)) : Includes.options(args.slice(7), absolute).flatMap(Struct.get('args'));
                         return Includes.inputs(words).length > 0 ? [{ unit, words }] : [];
                     });
                 });
@@ -155,33 +164,38 @@ const analyzeExecutor = executor.batch(
                 Effect.fnUntraced(function* ({ id, options: { cmake, config, groups, textures, __unparsed__ } }) {
                     const commands = cmake === undefined ? [] : yield* native(cmake);
                     const compiled = new Set(commands.map(Struct.get('unit')));
-                    const folder = UndefinedOr.map(textures, (path) => resolve(root, path));
+                    const folder = UndefinedOr.map(textures, absolute);
                     const fallback = yield* Effect.forEach(
                         groups,
-                        Effect.fnUntraced(function* ({ units, includes, pkgConfig, options }) {
-                            const remaining = units.filter((unit) => !compiled.has(unit));
-                            const flags = remaining.length === 0 ? [] : yield* Effect.forEach(pkgConfig, (name) => Cache.get(packages, name));
-                            const words = ['--config', resolve(root, config), ...deployment, ...includeFlags(includes), ...flags.flat(), ...options];
+                        Effect.fnUntraced(function* (group) {
+                            const remaining = group.units.filter((unit) => !compiled.has(unit));
+                            const flags = remaining.length === 0 ? [] : yield* argumentsFor(group);
+                            const words = ['--config', absolute(config), ...deployment, ...flags];
                             return remaining.map((unit) => ({ unit, words }));
                         }),
                     );
-                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback.flat()].map((shader) => ({ ...shader, textures: folder })) };
+                    return { id, paths: __unparsed__.map(located), shaders: [...commands, ...fallback.flat()].map((shader) => ({ ...shader, textures: folder })) };
                 }),
                 each,
             );
-            const dependencies = new Map<string, readonly string[]>();
+            const dependencies = Function.memoize(({ unit, words }: { readonly unit: string; readonly words: readonly string[] }) => reached.dependencies(unit, words));
             const indexed = (shaders: (typeof sources)[number]['shaders']) => new Map(shaders.map((shader) => [hashObject(shader), shader] as const));
-            const reads =
-                (path: string) =>
-                ({ unit, words }: { readonly unit: string; readonly words: readonly string[] }) => {
-                    const below = (file: string) => NxWorkspace.isContained(relative(path, file));
-                    return below(unit) || dependencies.getOrInsertComputed(hashObject([unit, words]), () => reached.from(unit, words)).some(below);
-                };
+            const readersOf = (path: string) => {
+                const physical = reached.real(path);
+                const below = (file: string) => NxWorkspace.isContained(relative(path, file)) || NxWorkspace.isContained(relative(physical, reached.real(file)));
+                return (shader: Parameters<typeof dependencies>[0]) => below(shader.unit) || dependencies(shader).files.some(below) || dependencies(shader).assets.some(below);
+            };
             const tasks = sources.map(({ id, paths, shaders }) => {
                 const all = indexed(shaders);
                 const found = paths.map((path) => {
-                    const chosen = all.values().filter(reads(path)).toArray();
-                    return { path, shaders: [...chosen, ...(Includes.headers.has(extname(path)) ? chosen.map((reader) => ({ ...reader, unit: path })) : [])] };
+                    const chosen = all.values().filter(readersOf(path)).toArray();
+                    const headers = Includes.header(path) && reached.present(path)
+                        ? chosen.flatMap((reader) => {
+                            const file = dependencies(reader).files.find((file) => reached.real(file) === reached.real(path));
+                            return file === undefined || file === reader.unit ? [] : [{ ...reader, unit: file }];
+                        })
+                        : [];
+                    return { path, shaders: [...chosen, ...headers] };
                 });
                 return { id, total: all.size, found, units: paths.length === 0 ? all : indexed(found.flatMap(Struct.get('shaders'))) };
             });
@@ -196,17 +210,13 @@ const analyzeExecutor = executor.batch(
                     const configured = projectGraph.nodes[project]?.data.targets?.[target];
                     return Option.toArray(readers({ ...configured?.options, ...configured?.configurations?.[configuration ?? ''], ...overrides }));
                 })
-                .flatMap(({ groups, __overrides_unparsed__ }) => __overrides_unparsed__.map((file) => ({ path: relative(root, resolve(root, file)), groups })));
+                .flatMap(({ groups, __overrides_unparsed__ }) => __overrides_unparsed__.map((file) => ({ path: located(file), groups })));
             const byPath = Map.groupBy(peers, Struct.get('path'));
-            const missing = [...uncovered].filter(
-                (path) =>
-                    !(byPath.get(path) ?? []).some(({ groups }) =>
-                        groups.some(({ units, includes, options }) => {
-                            const words = [...includeFlags(includes), ...options];
-                            return units.some((unit) => reads(path)({ unit, words }));
-                        }),
-                    ),
-            );
+            const missing = yield* Effect.filter(uncovered, (path) => {
+                const reads = readersOf(path);
+                const groups = (byPath.get(path) ?? []).flatMap(Struct.get('groups'));
+                return Effect.map(Effect.findFirst(groups, (group) => Effect.map(argumentsFor(group), (words) => group.units.some((unit) => reads({ unit, words })))), Option.isNone);
+            });
             yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Refused', detail: `no shader of ${[...owners].join(', ')} is there or includes a file there` }, missing.join(', '));
 
             // --- [ANALYSIS]
@@ -218,7 +228,7 @@ const analyzeExecutor = executor.batch(
                     .keys()
                     .flatMap((key) => Array.fromNullishOr(analyzed.get(key)))
                     .toArray();
-                const headers = Array.countBy(covered, ({ unit }) => Includes.headers.has(extname(unit)));
+                const headers = Array.countBy(covered, ({ unit }) => extname(unit) !== '.metal');
                 const kept = Array.countBy(covered, Struct.get('reused'));
                 const stopped = covered.filter(({ findings }) => findings.length > 0);
                 return { task: id, result: { success: stopped.length === 0, terminalOutput: `${gathered(stopped).join('')}Shaders ${covered.length - headers}/${total}, header contexts ${headers}. Compiled ${covered.length - kept}, unchanged ${kept}, refused ${stopped.length}\n` } };

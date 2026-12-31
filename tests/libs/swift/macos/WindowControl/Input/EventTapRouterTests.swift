@@ -4,6 +4,7 @@ internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import Dispatch
 internal import Foundation
 internal import Keyboard
 internal import OrderedCollections
@@ -72,28 +73,44 @@ internal import Testing
 
     // --- [INSTALLATION]
 
-    @Test func inputPassesWhileTheNextTapIsMade() throws {
+    @Test func unrelatedKeysPassWithoutReadingFlagsOrReplayingInput() async throws {
+        let (double, router) = try TapDouble.started(Self.untriggered)
+        let delivered = try await double.events.delivered {
+            let swallowed = try [CGEventType.keyDown, .keyUp].map { kind in try double.deliver(.keyboard(kind, code: 0)) }
+            expectNoDifference(swallowed, [false, false])
+        }
+        expectNoDifference(delivered, [])
+        expectNoDifference(double.flagReads.elements, [])
+        expectNoDifference(double.replays.elements, [])
+        extendLifetime(router)
+    }
+
+    @Test func inputPassesWhileTheNextTapIsMade() async throws {
         let (double, router) = try TapDouble.started(Self.policy)
-        let answered = DispatchSemaphore(value: 0)
-        let passed = Atomic(false)
+        let key = try CGEvent.keyboard(.keyDown, code: 0)
+        let (entered, release, installed) = (Deferred<Void, Never>(), Deferred<Void, Never>(), Deferred<Void, WindowControlError>())
         double.whileStarting.withLock { interruption in
             interruption = {
-                Thread.detachNewThread {
-                    passed.store((try? double.deliver(.keyboard(.keyDown, code: 0))) == false, ordering: .releasing)
-                    answered.signal()
-                }
-                #expect(answered.wait(timeout: .now() + .seconds(1)) == .success)
+                entered.resolve()
+                _ = release.wait()
             }
         }
-        try router.start(policy: Self.untriggered, secureInputActive: false)
-        #expect(passed.load(ordering: .acquiring) == true)
+        DispatchQueue.global().async { installed.resolve(with: Result { () throws(WindowControlError) in try router.start(policy: Self.untriggered, secureInputActive: false) }) }
+        try await withTaskCancellationHandler {
+            try await entered.value()
+            #expect(!double.deliver(key))
+            release.resolve()
+            try await installed.wait().get()
+        } onCancel: {
+            release.resolve()
+        }
         expectNoDifference(double.stopped, [true, true, false, false])
     }
 
     @Test(arguments: [CGEventTapOptions.defaultTap, .listenOnly]) func aTapThatWentOffUnannouncedIsTurnedOnAgain(options: CGEventTapOptions) throws {
         let (double, router) = try TapDouble.started(Self.policy)
         router.followPointer(true)
-        double.taps.withLock { taps in taps.indices.forEach { index in taps[index].isEnabled = false } }
+        double.disable()
         try router.start(secureInputActive: false)
         #expect(double.installed(options)?.isEnabled == true)
     }
@@ -123,19 +140,20 @@ internal import Testing
         #expect(router.isRunning)
     }
 
-    @Test func thePointerIsWatchedOnlyWhileItIsFollowed() async throws {
+    @Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput]) func thePointerIsWatchedOnlyWhileItIsFollowed(notice: CGEventType) async throws {
         let (double, router) = try TapDouble.started(Self.policy)
-        let moves = router.pointerMoves.stream()
-        let steps: [() throws -> Void] = [{}, { router.followPointer(true) }, { try router.start(policy: Self.untriggered, secureInputActive: false) }, { router.followPointer(false) }]
-        let watched = try steps.enumerated().map { index, step in
-            try step()
-            try double.deliver(.mouse(.mouseMoved, at: CGPoint(x: index, y: 7)), to: .listenOnly)
-            try double.deliver(.notice(), as: .tapDisabledByUserInput, to: .listenOnly)
-            return double.installed(.listenOnly)?.isEnabled
+        let moves = try await router.pointerMoves.delivered {
+            let steps: [() throws -> Void] = [{}, { router.followPointer(true) }, { try router.start(policy: Self.untriggered, secureInputActive: false) }, { router.followPointer(false) }]
+            let watched = try steps.enumerated().map { index, step in
+                try step()
+                try double.deliver(.mouse(.mouseMoved, at: CGPoint(x: index, y: 7)), to: .listenOnly)
+                double.disable(.listenOnly)
+                try double.deliver(.notice(), as: notice, to: .listenOnly)
+                return double.installed(.listenOnly)?.isEnabled
+            }
+            expectNoDifference(watched, [false, true, true, false])
         }
-        expectNoDifference(watched, [false, true, true, false])
-        router.pointerMoves.finish()
-        let locations = await Array(moves).map { move in move[case: \.pointerMoved]?.location }
+        let locations = moves.map { move in move[case: \.pointerMoved]?.location }
         expectNoDifference(locations, [CGPoint(x: 1, y: 7), CGPoint(x: 2, y: 7)])
     }
 
@@ -151,31 +169,31 @@ internal import Testing
         ) async throws
     {
         let (double, router) = try TapDouble.started(EventTapPolicy(triggerModifier: nil, triggerButton: MouseButton(button), dragThreshold: 10, drag: nil))
-        let stream = double.events.stream()
-        let swallowed = try zip(kinds, [0, distance, distance]).map { kind, x in try double.deliver(.mouse(kind, at: CGPoint(x: x, y: 0), button: button)) }
-        double.events.finish()
-        expectNoDifference(swallowed, [true, true, true])
+        let delivered = try await double.events.delivered {
+            let swallowed = try zip(kinds, [0, distance, distance]).map { kind, x in try double.deliver(.mouse(kind, at: CGPoint(x: x, y: 0), button: button)) }
+            expectNoDifference(swallowed, [true, true, true])
+        }
         expectNoDifference(double.replays.elements, kept)
-        let triggered = await Array(stream).map { event in event[case: \.radial]?.action }
+        let triggered = delivered.map { event in event[case: \.radial]?.action }
         expectNoDifference(triggered, actions.map(Optional.some))
         #expect(router.isRunning)
     }
 
     @Test func keysAreHeldWhileTheModifierIsDownUntilSecureInput() async throws {
         let (double, router) = try TapDouble.started()
-        let stream = double.events.stream()
         let (anchor, fn) = (CGPoint(x: 100, y: 100), Modifier.function.key)
-        let held = try [
-            double.deliver(.keyboard(.flagsChanged, code: fn.code, flags: fn.flag, at: anchor)), double.deliver(.keyboard(.keyDown, code: 123, flags: fn.flag)),
-            double.deliver(.keyboard(.flagsChanged, code: fn.code, at: anchor)), double.deliver(.keyboard(.flagsChanged, code: fn.code, flags: fn.flag, at: anchor))
-        ]
-        router.update { context in context.secureInputActive = true }
-        let secured = try double.deliver(.keyboard(.keyDown, code: 0))
-        double.events.finish()
-        expectNoDifference(held + [secured], [false, true, false, false, false])
-        let delivered = await Array(stream)
+        let delivered = try await double.events.delivered {
+            let held = try [
+                double.deliver(.keyboard(.flagsChanged, code: fn.code, flags: fn.flag, at: anchor)), double.deliver(.keyboard(.keyDown, code: 123, flags: fn.flag)),
+                double.deliver(.keyboard(.flagsChanged, code: fn.code, at: anchor)), double.deliver(.keyboard(.flagsChanged, code: fn.code, flags: fn.flag, at: anchor))
+            ]
+            router.update { context in context.secureInputActive = true }
+            let secured = try double.deliver(.keyboard(.keyDown, code: 0))
+            expectNoDifference(held + [secured], [false, true, false, false, false])
+        }
         let invocations = delivered.compactMap { event in event[case: \.radial]?.invocation }
-        try #require(Set(invocations).count == 2)
+        try #require(invocations.count == 4)
+        #expect(Set(invocations).count == 2)
         let radial = { (invocation: UUID, action: RadialInput.Action, modifiers: Set<Modifier>) in
             InputEvent.radial(RadialInput(invocation: invocation, action: action, location: anchor, modifiers: modifiers))
         }
@@ -196,13 +214,12 @@ internal import Testing
             context.desktop.bindings = BindingStore(bindings: [Self.switching])
             context.switcherShortcuts = [SystemShortcut(keyCode: closing, modifiers: [.command]): .close]
         }
-        let stream = double.events.stream()
         let start = double.now
-        let swallowed = try [Self.switching.trigger.keyCode, closing].map { code in try double.deliver(.keyboard(.keyDown, code: code, flags: .maskCommand)) }
-        double.events.finish()
-        expectNoDifference(swallowed, [true, true])
+        let delivered = try await double.events.delivered {
+            let swallowed = try [Self.switching.trigger.keyCode, closing].map { code in try double.deliver(.keyboard(.keyDown, code: code, flags: .maskCommand)) }
+            expectNoDifference(swallowed, [true, true])
+        }
         let hold = SwitcherHold(shortcut: Self.switching.trigger, link: Self.switching, beganAt: start + .milliseconds(1))
-        let delivered = await Array(stream)
         expectNoDifference(delivered, [.switcher(.began(hold, .next)), .switcher(.acted(.perform(.close), from: .keys(hold)))])
     }
 

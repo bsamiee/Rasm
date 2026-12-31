@@ -60,35 +60,31 @@ public struct ChartPointer: Sendable {
 }
 
 extension ChartPointer {
-    func folded<Held: Sendable>(over rows: Range<Int>, from start: Held, _ join: @escaping @Sendable (Held, Int) -> Held) async throws(RenderingError) -> [Held] {
-        try await rows.chunks(ofCount: 4096).concurrentMap { rows async throws(RenderingError) -> Held in
+    func nearest<Sample: Sendable>(in rows: Range<Int>, _ measure: @escaping @Sendable (Int) -> (sample: Sample, away: Double)?) async throws(RenderingError) -> (sample: Sample, away: Double)? {
+        let found = try await rows.chunks(ofCount: 4096).concurrentMap { [reach] rows async throws(RenderingError) -> (sample: Sample, away: Double)? in
             try RenderingError.checkCancellation()
-            return rows.reduce(start, join)
+            return rows.reversed().lazy.compactMap(measure).filter { $0.away <= reach }.min { one, other in one.away < other.away }
         }
+        return found.reversed().compacted().min { one, other in one.away < other.away }
     }
 
-    func nearest(in rows: Range<Int>, _ away: @escaping @Sendable (Int) -> Double?) async throws(RenderingError) -> Int? {
-        @Sendable func nearer(_ held: (row: Int, away: Double)?, _ next: (row: Int, away: Double)?) -> (row: Int, away: Double)? {
-            switch (held, next) {
-            case (let held?, let next?): held.away < next.away ? held : next
-            case (let one, nil), (nil, let one): one
-            }
-        }
-        let none: (row: Int, away: Double)? = nil
-        let found = try await folded(over: rows, from: none) { [reach] held, row in nearer(held, away(row).flatMap { away in away <= reach ? (row: row, away: away) : nil }) }
-        return found.reduce(none, nearer)?.row
-    }
-
-    func isInked(_ draw: (ChartPage, inout PassGraph) throws(RenderingError) -> [Pass]) async throws(RenderingError) -> Bool {
-        try await read(at: .zero) { graph throws(RenderingError) -> any MTLTexture in
+    func pick(
+        reading source: (cell: SIMD2<UInt32>, picture: any MTLTexture)? = nil, _ draw: (ChartPage, inout PassGraph) throws(RenderingError) -> [Pass]
+    ) async throws(RenderingError) -> SIMD4<Float>? {
+        let found = try await filled(source == nil ? 1 : 2, of: SIMD4<Float>.self) { found, graph throws(RenderingError) in
             let target = try graph.texture(.plane(.rgba16Float, over: .one, usage: [.shaderRead, .shaderWrite, .renderTarget]), label: "Chart.Pick")
             let page = ChartPage(frame, size: area.size, into: target, in: context, session: ComputeEffectSession(ring: ring), under: self)
-            try graph.encode([Pass.render(into: target, load: .clear, label: "Chart.Pick")] + draw(page, &graph), label: "Chart.Pick")
-            return target
-        }.w > 0
+            let reads = [read(.zero, of: target, into: found)] + [source.map { cell, picture in read(cell, of: picture, into: found, slot: 1) }].compactMap(\.self)
+            try graph.encode([Pass.render(into: target, load: .clear, label: "Chart.Pick")] + draw(page, &graph) + reads, label: "Chart.Pick")
+        }
+        let ink = unsafe found.contents().load(as: SIMD4<Float>.self)
+        return ink.w > 0 ? source.map { _ in unsafe found.contents().load(fromByteOffset: MemoryLayout<SIMD4<Float>>.stride, as: SIMD4<Float>.self) } ?? ink : nil
     }
 
-    func texel(at cell: SIMD2<UInt32>, of picture: any MTLTexture) async throws(RenderingError) -> SIMD4<Float> { try await read(at: cell) { _ in picture } }
+    func texel(at cell: SIMD2<UInt32>, of picture: any MTLTexture) async throws(RenderingError) -> SIMD4<Float> {
+        let found = try await filled(1, of: SIMD4<Float>.self) { found, graph throws(RenderingError) in try graph.encode([read(cell, of: picture, into: found)], label: "Chart.Cell") }
+        return unsafe found.contents().load(as: SIMD4<Float>.self)
+    }
 
     func filled<Row: BitwiseCopyable>(_ count: Int, of _: Row.Type, _ fill: (any MTLBuffer, inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> any MTLBuffer {
         let rows = try renderer.device.buffer(of: Row.self, count: count, options: .storageModeShared, label: "Chart.Read")
@@ -98,12 +94,10 @@ extension ChartPointer {
         return rows
     }
 
-    private func read(at cell: SIMD2<UInt32>, in source: (inout PassGraph) throws(RenderingError) -> any MTLTexture) async throws(RenderingError) -> SIMD4<Float> {
-        let found = try await filled(1, of: SIMD4<Float>.self) { found, graph throws(RenderingError) in
-            let read = EffectLibrary.pass("chart_cell_read", textures: [try source(&graph)], buffers: [.buffer(found), .value(cell)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
-            try graph.encode([read], label: "Chart.Cell")
-        }
-        return unsafe found.contents().load(as: SIMD4<Float>.self)
+    private func read(_ cell: SIMD2<UInt32>, of picture: any MTLTexture, into found: any MTLBuffer, slot: Int = 0) -> Pass {
+        let stride = MemoryLayout<SIMD4<Float>>.stride
+        return EffectLibrary.pass(
+            "chart_cell_read", textures: [picture], buffers: [.buffer(found, offset: slot * stride, length: stride), .value(cell)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
     }
 }
 
@@ -165,7 +159,8 @@ extension ChartPage {
 
     func scaled(
         _ values: any MTLTexture, over lattice: chart_lattice? = nil, colors: ColorScale, tinted tints: (any MTLTexture)? = nil, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil,
-        edge: chart_edge = chart_edge(), sizing: Float = 0, in channel: field_lane = .x, covering coverage: field_lane = .y, graph: inout PassGraph
+        edge: chart_edge = chart_edge(), sizing: Float = 0, in channel: field_lane = .x, covering coverage: field_lane = .y, covered: (any MTLTexture)? = nil, weight: field_lane? = nil,
+        graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Chart.Picture")
         let extent = SIMD2(Float(target.width), Float(target.height))
@@ -177,7 +172,7 @@ extension ChartPage {
         unsafe laid.lattice = lattice ?? laid.lattice
         unsafe laid.edge = chart_edge(corners: edge.corners * scale.min(), gap: edge.gap * scale, least: edge.least * scale)
         unsafe (laid.sizing, laid.encoding, laid.tone) = (sizing, placement.encoding, .z)
-        return try unsafe [colors.pass(values, in: channel, covering: coverage, lit: light, tinted: tints, into: picture, laid: laid, resolving: context)]
+        return try unsafe [colors.pass(values, in: channel, covering: coverage, covered: covered, weight: weight, lit: light, tinted: tints, into: picture, laid: laid, resolving: context)]
             + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }

@@ -79,10 +79,8 @@ extension SurfaceInteraction: Animatable {
 
     package func update(_ interaction: SurfaceInteraction?, from source: UUID) {
         sources[source] = nil
-        sources[source] = interaction
-        current =
-            sources.values.reversed().lazy.filter(\.isActive).max { first, second in first.phase < second.phase }
-            ?? SurfaceInteraction(normalizedLocation: interaction?.normalizedLocation ?? current.normalizedLocation)
+        sources[source] = interaction?.isActive == true ? interaction : nil
+        current = sources.values.reversed().max { first, second in first.phase < second.phase } ?? SurfaceInteraction(normalizedLocation: interaction?.normalizedLocation ?? current.normalizedLocation)
     }
 }
 

@@ -25,9 +25,10 @@ extension Warp {
             let source = transform.inverted()
             let across = SIMD3(Float(source.a), Float(source.b), 0)
             let down = SIMD3(Float(source.c), Float(source.d), 0)
-            return area.isNormal
+            let finite = [source.a, source.b, source.c, source.d, source.tx, source.ty].allSatisfy { value in Float(value).isFinite }
+            return area.isNormal && finite
                 ? [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(source.tx), Float(source.ty), 1)), in: frame)]
-                : [.refused(.refused(.init(.unfit, at: "transform", value: Double(area), stating: "This transform folds the picture onto a line, which no picture can be read back from")), in: frame)]
+                : [.refused(.refused(.init(.unfit, at: "transform", value: Double(area), stating: "A transform needs a finite inverse to read the picture")), in: frame)]
         }
     }
 
@@ -68,7 +69,9 @@ extension Warp {
             let x = SIMD3<Float>(1 + 0.5 * gradient.x, 0.5 * gradient.x, gradient.x)
             let y = SIMD3<Float>(0.5 * gradient.y, 1 + 0.5 * gradient.y, gradient.y)
             let shift: Float = 0.5 * (origin - 1)
-            return [WarpMap(unit: simd_float3x3(x, y, SIMD3(shift, shift, origin)), in: frame)]
+            return Float(zoom).isFinite && gradient.x.isFinite && gradient.y.isFinite && origin.isFinite
+                ? [WarpMap(unit: simd_float3x3(x, y, SIMD3(shift, shift, origin)), in: frame)]
+                : [.refused(.refused(.init(.invalid, at: "tilt", stating: "Tilt needs finite slopes and zoom")), in: frame)]
         }
     }
 

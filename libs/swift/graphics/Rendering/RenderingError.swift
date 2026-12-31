@@ -239,18 +239,44 @@ extension RenderingError.Refusal.Reason {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FixedWidthInteger {
+    package init(whole number: Int, at place: String) throws(RenderingError) {
+        let limits = Double(Self.min)...Double(Self.max)
+        self = try RenderingError.require(Self(exactly: number), or: .refused(.init(.outside(limits), at: place, value: Double(number), stating: "\(place) takes no \(number)")))
+    }
+}
+
+extension Optional {
+    func value<Failure: Error>(orMaking make: () throws(Failure) -> Wrapped) throws(Failure) -> Wrapped {
+        switch self {
+        case let value?: value
+        case nil: try make()
+        }
+    }
+
+    func bindings(_ path: (Wrapped) -> [any MTLBinding]) throws(RenderingError) -> [any MTLBinding] {
+        switch self {
+        case let reflection?: path(reflection)
+        case nil: throw .unmet(.bindingReflection)
+        }
+    }
+}
+
 extension RenderingError.Refusal {
     package init(_ number: Double, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil) {
         self.init(.stated(number), outside: limits, at: place, titled: title, row: row)
     }
 
-    init(_ number: JSONValue, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil) {
-        let text = { (number: Double) in JSONValue.stated(number).text }
+    init(_ number: JSONValue, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil, integers: ClosedRange<Int128>? = nil) {
+        let first = integers.map { bounds in String(bounds.lowerBound) } ?? JSONValue.stated(limits.lowerBound).text
+        let last = integers.map { bounds in String(bounds.upperBound) } ?? JSONValue.stated(limits.upperBound).text
         let range =
             switch (limits.lowerBound > -Double(Float.greatestFiniteMagnitude), limits.upperBound < Double(Float.greatestFiniteMagnitude)) {
-            case (true, true): "\(text(limits.lowerBound)) to \(text(limits.upperBound))"
-            case (true, false): "\(text(limits.lowerBound)) or more"
-            case (false, _): "\(text(limits.upperBound)) or less"
+            case (true, true): "\(first) to \(last)"
+            case (true, false): "\(first) or more"
+            case (false, _): "\(last) or less"
             }
         let value = number.stated.flatMap { shown in number.whole.map { whole in Int128(exactly: shown) == whole } ?? true ? shown : nil }
         self.init(.outside(limits), at: place, row: row, value: value, stating: "\(title) is \(number.text), and takes \(range)")

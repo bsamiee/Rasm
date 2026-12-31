@@ -1,5 +1,4 @@
 internal import Algorithms
-public import Color
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -91,7 +91,7 @@ inline auto Placed_mark::of(const constant chart_marks& settings, const device f
     const auto thinned = [&] {
         const Lattice lattice(settings.lattice);
         const uint cell = lattice.index(lattice.place(frame, shares));
-        const float rows = cell != ~0U ? chart_lattice_counted(lattice.held, bins, cell) : 0.0F;
+        const float rows = chart_lattice_counted(lattice.held, bins, size_t(lattice.held.columns) * lattice.held.rows, cell);
         return (1.0F - chart_handover_share(settings.crowding, rows)) / (1.0F + settings.crowding.thinning * metal::max(rows - 1.0F, 0.0F));
     };
     const auto drawn = [&] {
@@ -113,13 +113,10 @@ static inline auto bar_vertex(const device field_knot* const knots, const consta
 #pragma METAL fp math_mode(safe)
     const chart_frame frame = settings.frame;
     const auto interval_at = [&](const constant chart_rows& rows) {
-        const auto placed = [&] {
-            const float2 across(chart_value_share(frame.across, column_value(rows.across, row)), chart_value_share(frame.across, column_value(rows.across_end, row)));
-            const float2 ends(column_value(rows.up, row), column_value(rows.up_end, row));
-            const float2 up = buckets != nullptr ? float2(chart_frame_heights(frame, ends.x, ends.y)) : float2(chart_value_share(frame.up, ends.x), chart_value_share(frame.up, ends.y));
-            return float4(across.x, up.x, across.y, up.y);
-        };
-        return row < rows.count && (buckets == nullptr || buckets[row].present > 0U) ? placed() : float4(INFINITY);
+        const auto end = [&](const chart_column across, const chart_column up) { return packed_float2(column_value(across, row), column_value(up, row)); };
+        return row < rows.count && (buckets == nullptr || buckets[row].present > 0U)
+            ? float4(chart_frame_interval(frame, end(rows.across, rows.up), end(rows.across_end, rows.up_end), buckets != nullptr))
+            : float4(INFINITY);
     };
     const Page page(settings.page);
     const float4 now = interval_at(settings.rows);

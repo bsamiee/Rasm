@@ -22,9 +22,14 @@ internal import Tagged
     public var hdrBoost: Float = 0.15
 
     var clamped: Self {
-        Self(
-            tabHeight: tabHeight.map { max(0, $0) }, peekSize: max(0, peekSize), marginRatio: min(max(marginRatio, 0), 0.5), hitOutset: max(0, hitOutset), indicatorColor: indicatorColor,
-            rimColor: rimColor, hdrBoost: max(0, hdrBoost))
+        let standard = Self()
+        var result = self
+        result.tabHeight = tabHeight.flatMap { height in height.isFinite ? max(0, height) : nil }
+        result.peekSize = peekSize.clamped(fallback: standard.peekSize)
+        result.marginRatio = marginRatio.clamped(to: 0...0.5, fallback: standard.marginRatio)
+        result.hitOutset = hitOutset.clamped(fallback: standard.hitOutset)
+        result.hdrBoost = hdrBoost.clamped(fallback: standard.hdrBoost)
+        return result
     }
 
     func band(along edge: Direction, of size: CGSize, highlighted: Bool = false) -> CGRect {
@@ -38,18 +43,18 @@ internal import Tagged
 }
 
 @MainActor final class WorkspaceNavigationController {
-    private static let tabHeight = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil).fittingSize.height
-
+    private let appearance: OverlayAppearance
     private let send: @MainActor (DesktopEvent) -> Void
     private let panel: SurfacePanel<WorkspaceNavigationView>
-    private var measured: (titles: [String], bounds: CGRect, controls: [CGRect], band: CGRect?)?
+    private var measured: (titles: [String], font: NSFont, segments: CGSize, menu: CGSize)?
+    private var fitted: (bounds: CGRect, controls: [CGRect], band: CGRect?)?
 
-    init(host: PanelHost = .live, send: @escaping @MainActor (DesktopEvent) -> Void) {
-        self.send = send
+    init(host: PanelHost = .live, appearance: OverlayAppearance = .standard, send: @escaping @MainActor (DesktopEvent) -> Void) {
+        (self.appearance, self.send) = (appearance, send)
         var profile = PanelProfile.hudOverlay(interactive: true)
         profile.keyFocus = .whenNeeded
         profile.collectionPolicy = profile.collectionPolicy.subtracting(.ignoresCycle).union(.participatesInCycle)
-        panel = SurfacePanel(profile: profile, host: host)
+        panel = SurfacePanel(profile: profile, theme: appearance.theme ?? .system, host: host)
     }
 
     func hide() { panel.dismiss(animated: false) }
@@ -57,7 +62,10 @@ internal import Tagged
     func show(_ navigation: WorkspaceNavigation, configuration: WorkspaceNavigationConfiguration, accent: AdaptiveColor?) {
         let display = navigation.display.bounds
         let usable = navigation.display.usableBounds
-        let height = configuration.tabHeight ?? Self.tabHeight
+        let environment = appearance.environment(scale: navigation.display.drawingScale)
+        let font = panel.theme.typography.body.resolve(in: environment.fontResolutionContext).ctFont as NSFont
+        let sizes = controlSizes(for: navigation.workspaces.map(\.navigationTitle), font: font)
+        let height = configuration.tabHeight ?? sizes.segments.height
         let tabs: [WorkspaceNavigationView.Tab] =
             height > 0
             ? navigation.tabs.compactMap { group in
@@ -65,50 +73,64 @@ internal import Tagged
                 return region.isFiniteNonEmpty
                     ? WorkspaceNavigationView.Tab(group: group, band: region.divided(atDistance: height, from: .minYEdge).slice.offsetBy(dx: -display.minX, dy: -display.minY)) : nil
             } : []
-        let segments = Direction.allCases.flatMap { side -> [WorkspaceNavigationView.Peek] in
-            let peeks = navigation.peeks.filter { $0.edge == side }
-            return peeks.indexed().map { index, peek in WorkspaceNavigationView.Peek(item: peek, index: index, count: peeks.count) }
+        let groups = Dictionary(grouping: navigation.peeks, by: \.edge)
+        let edges = Direction.allCases.compactMap { side in groups[side].map { peeks in (peeks: peeks, hit: configuration.hitBand(along: side, of: display.size)) } }
+        let segments = edges.flatMap { edge in
+            edge.peeks.indexed().map { index, peek in WorkspaceNavigationView.Peek(item: peek, index: index, count: edge.peeks.count, hitBand: edge.hit) }
         }
-        let controls = Array(Set(navigation.peeks.map(\.edge))).map { configuration.hitBand(along: $0, of: display.size) } + tabs.map(\.band)
-        let workspaceBand = navigation.workspaces.count > 1 ? workspaceBand(for: navigation.workspaces, in: usable.offsetBy(dx: -display.minX, dy: -display.minY), excluding: controls) : nil
+        let controls = edges.map(\.hit) + tabs.map(\.band)
+        let workspaceBand = navigation.workspaces.count > 1 ? workspaceBand(for: sizes, in: usable.offsetBy(dx: -display.minX, dy: -display.minY), excluding: controls) : nil
         let reach = controls + [workspaceBand].compactMap(\.self)
         panel.setHitRegion { point, _ in reach.contains { band in band.contains(point) } }
-        switch navigation.display.appKitFrame {
-        case let frame? where frame.size == display.size:
-            panel.show(at: .frame(frame), referenceScreen: navigation.display.id.screen) {
-                WorkspaceNavigationView(
-                    navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
+        let presented = navigation.display.appKitFrame.map { frame in
+            frame.size == display.size && !navigation.display.isRetired && panel.show(at: .frame(frame), referenceScreen: navigation.display.id.screen) {
+                WorkspaceNavigationView(navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
             }
-        case .some, nil: hide()
+        }
+        switch presented {
+        case true: ()
+        default: hide()
         }
     }
 
-    private func workspaceBand(for workspaces: [LogicalWorkspaceKey], in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
-        let titles = workspaces.map(\.navigationTitle)
-        let isMeasured = measured.map { held in (held.titles, held.bounds, held.controls) == (titles, bounds, controls) } == true
-        let band = isMeasured ? measured?.band : Self.workspaceBand(titled: titles, in: bounds, excluding: controls)
-        measured = (titles, bounds, controls, band)
-        return band
+    private func controlSizes(for titles: [String], font: NSFont) -> (segments: CGSize, menu: CGSize) {
+        switch measured {
+        case let held? where held.titles == titles && held.font == font: return (held.segments, held.menu)
+        case .some, nil:
+            let segments = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
+            let menu = NSPopUpButton(frame: .zero, pullsDown: false)
+            (segments.font, menu.font) = (font, font)
+            menu.addItems(withTitles: titles)
+            let sizes = (segments.fittingSize, menu.fittingSize)
+            measured = (titles, font, sizes.0, sizes.1)
+            fitted = nil
+            return sizes
+        }
     }
 
-    private static func workspaceBand(titled titles: [String], in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
-        let segments = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil).fittingSize
-        let menu = NSPopUpButton(frame: .zero, pullsDown: false)
-        menu.addItems(withTitles: titles)
-        let vacant = [segments, menu.fittingSize].firstNonNil { size in vacancy(for: size, in: bounds, excluding: controls) }
-        let compact = CGSize(width: min(menu.fittingSize.width, bounds.width), height: min(menu.fittingSize.height, bounds.height))
-        return vacant
-            ?? (controls.isEmpty && bounds.isFiniteNonEmpty && compact.isPositiveFinite
-                ? CGRect(origin: CGPoint(x: bounds.midX - compact.width / 2, y: bounds.maxY - compact.height), size: compact) : nil)
+    private func workspaceBand(for sizes: (segments: CGSize, menu: CGSize), in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
+        switch fitted {
+        case let cached? where cached.bounds == bounds && cached.controls == controls: return cached.band
+        case .some, nil:
+            let vacant = [sizes.segments, sizes.menu].firstNonNil { size in Self.vacancy(for: size, in: bounds, excluding: controls) }
+            let compact = CGSize(width: min(sizes.menu.width, bounds.width), height: min(sizes.menu.height, bounds.height))
+            let band =
+                vacant
+                ?? (controls.isEmpty && bounds.isFiniteNonEmpty && compact.isPositiveFinite
+                    ? CGRect(origin: CGPoint(x: bounds.midX - compact.width / 2, y: bounds.maxY - compact.height), size: compact) : nil)
+            fitted = (bounds, controls, band)
+            return band
+        }
     }
 
     private static func vacancy(for size: CGSize, in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
         let x = [bounds.midX - size.width / 2, bounds.minX, bounds.maxX - size.width] + controls.flatMap { control in [control.minX - size.width, control.maxX] }
         let y = [bounds.maxY - size.height, bounds.minY] + controls.flatMap { control in [control.minY - size.height, control.maxY] }
-        let vacant = product(y.uniqued(), Array(x.uniqued())).lazy.map { top, left in CGRect(origin: CGPoint(x: left, y: top), size: size) }.first { band in
-            bounds.contains(band) && !controls.contains { control in band.intersection(control).isFiniteNonEmpty }
-        }
-        return bounds.isFiniteNonEmpty && size.isPositiveFinite ? vacant : nil
+        let candidates = product(y.uniqued(), Array(x.uniqued()))
+        return bounds.isFiniteNonEmpty && size.isPositiveFinite ? candidates.firstNonNil { top, left in
+            let band = CGRect(origin: CGPoint(x: left, y: top), size: size)
+            return bounds.contains(band) && !controls.contains { control in band.intersection(control).isFiniteNonEmpty } ? band : nil
+        } : nil
     }
 }
 
@@ -117,6 +139,7 @@ struct WorkspaceNavigationView: View {
         let item: StripEdgePeek
         let index: Int
         let count: Int
+        let hitBand: CGRect
 
         var id: UUID { item.column }
 
@@ -170,9 +193,10 @@ struct WorkspaceNavigationView: View {
         let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
         let lifted = AdaptiveColor(SwiftUI.Color(tint.resolved(for: colorScheme, contrast: contrast)).exposureAdjust(log2(1 + Double(configuration.hdrBoost))))
         let rim = configuration.rimColor.map(AdaptiveColor.init(uniform:)) ?? theme.colors[.border]
-        let hitTargets = peeks.map { peek in (id: peek.id, frame: peek.segment(of: configuration.hitBand(along: peek.item.edge, of: size))) }
+        let hitTargets = peeks.map { peek in (id: peek.id, frame: peek.segment(of: peek.hitBand)) }
         ZStack(alignment: .topLeading) {
-            ForEach(zip(peeks, hitTargets).map { (peek: $0.0, hit: $0.1.frame) }, id: \.peek.id) { peek, hit in
+            ForEach(peeks.indexed(), id: \.element.id) { index, peek in
+                let hit = hitTargets[index].frame
                 let lit = highlighted == peek.id
                 let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: pixel)
                 let (fill, range, border) = lit ? (lifted, SwiftUI.Image.DynamicRange.high, CGFloat(1)) : (theme.colors[.highlight], .standard, 0)
@@ -198,7 +222,7 @@ struct WorkspaceNavigationView: View {
                     }
                 }
                 let windows = Picker(LocalizedStringResource("Windows", bundle: .module), selection: selection) {
-                    ForEach(group.members, id: \.id) { window in Text(verbatim: window.title.isEmpty ? window.appName : window.title).tag(window.id) }
+                    ForEach(group.members) { window in Text(verbatim: window.displayTitle).tag(window.id) }
                 }.labelsHidden()
                 ViewThatFits(in: .horizontal) {
                     windows.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
@@ -211,7 +235,7 @@ struct WorkspaceNavigationView: View {
                     workspacePicker.pickerStyle(.menu)
                 }.labelsHidden().environment(\.layoutDirection, layoutDirection).frame(width: workspaceBand.width, height: workspaceBand.height).position(x: workspaceBand.midX, y: workspaceBand.midY)
             }
-        }.frame(width: size.width, height: size.height).environment(\.layoutDirection, .leftToRight)
+        }.frame(width: size.width, height: size.height).font(theme.typography.body).environment(\.layoutDirection, .leftToRight)
     }
 
     private var workspacePicker: some View {

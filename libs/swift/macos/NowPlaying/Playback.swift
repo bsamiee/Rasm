@@ -30,7 +30,7 @@ internal import MemberwiseInit
     public func seekTarget(by offset: Duration, at now: Date) -> TimeInterval? { elapsed(at: now).flatMap { elapsed in bounded(elapsed + offset / .seconds(1)) } }
 
     private func bounded(_ seconds: TimeInterval) -> TimeInterval? {
-        let end = duration.flatMap { duration in duration > 0 ? duration : nil } ?? .infinity
+        let end = duration.flatMap { duration in duration.isFinite && duration > 0 ? duration : nil } ?? .infinity
         return seconds.isFinite ? min(seconds.flooredAtZero, end) : nil
     }
 }

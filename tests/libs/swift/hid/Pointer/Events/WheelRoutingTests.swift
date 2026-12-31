@@ -44,6 +44,12 @@ private let handoff: [Step] = [.start(.began, at: 950, owner: "list"), .lift(at:
 
 private let gestures: [Gesture] = [
     Gesture(
+        testDescription: "a wheel notch over the map leaves the list in charge through the final momentum packet",
+        steps: [
+            .start(.began, at: 950, owner: "list"), Step(timing: .direct([], at: 960), offered: "map", owner: "map", capture: held("list", .gesture, at: 950), starts: true, priorOwners: [nil]),
+            .change(at: 980, owner: "list"), .lift(at: 1_000, owner: "list"), .momentum(.began, at: 1_100, owner: "list"), Step(timing: .momentum(.ended, at: 1_200), owner: "list")
+        ]),
+    Gesture(
         testDescription: "momentum inside the handoff stays with the owner of the gesture until it ends",
         steps: [
             begin, .change(at: 1_020, owner: "list"), end, .momentum(.began, at: 1_130, owner: "list"), .momentum(.changed, at: 1_500, owner: "list"),

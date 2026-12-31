@@ -29,6 +29,8 @@ public import SwiftUI
     public var indeterminateRingPeriod: TimeInterval = 1.2
     public var indeterminateRingArcFraction: Double = 0.28
     public var reducedOpacity: Double = 0.4
+    public var cancelSymbol: String = "xmark"
+    public var taskTint: SolvedColorScheme.Role = .accent
 }
 
 public struct MeterOptions: Sendable {
@@ -78,7 +80,7 @@ public struct MeterOptions: Sendable {
     }
 
     func threshold(reachedBy fraction: Double) -> SolvedColorScheme.Role? {
-        thresholds.lazy.filter { _, threshold in threshold >= 0 && threshold <= fraction }.max { lhs, rhs in lhs.value < rhs.value }?.key
+        thresholds.lazy.filter { _, threshold in threshold.nonnegativeFinite != nil && threshold <= fraction }.max { lhs, rhs in lhs.value < rhs.value }?.key
     }
 
     @ContentBuilder fileprivate func qualifiers(at fraction: Double?) -> some View {
@@ -219,15 +221,17 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
                         }
                     }
                 }
-            }.accessibilityChildren { includesVisibleLegend ? nil : ForEach(segments) { segment in Text("\(Text(segment.title)): \(Text(segment.value, format: .number))", bundle: .module) } }
-                .accessibilityHidden(includesVisibleLegend)
+            }.accessibilityChildren {
+                includesVisibleLegend
+                    ? nil : ForEach(segments.enumerated(), id: \.element.id) { index, segment in Text("\(Text(segment.title)): \(Text(reading.values[index], format: .number))", bundle: .module) }
+            }.accessibilityHidden(includesVisibleLegend)
             includesVisibleLegend
                 ? FlowLayout(spacing: theme.spacing.md, lineSpacing: theme.spacing.xs) {
-                    ForEach(segments) { segment in
+                    ForEach(segments.enumerated(), id: \.element.id) { index, segment in
                         HStack(spacing: theme.spacing.xs) {
                             Circle().fill(segment.tint).frame(width: size, height: size).accessibilityHidden(true)
                             Text(segment.title).foregroundStyle(theme.colors.primary)
-                            Text(segment.value, format: .number).monospacedDigit().foregroundStyle(theme.colors.secondary)
+                            Text(reading.values[index], format: .number).monospacedDigit().foregroundStyle(theme.colors.secondary)
                         }.font(theme.typography.caption).accessibilityElement(children: .combine)
                     }
                 } : nil
@@ -267,13 +271,11 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
                 ProgressRing(
                     fraction: configuration.fraction, diameter: theme.typography.opticalCapHeight(for: firstRole, in: fontResolutionContext) + 2 * strokeWidth, lineWidth: strokeWidth,
-                    tint: AnyShapeStyle(.theme(.accent)))
+                    tint: AnyShapeStyle(.theme(theme.progress.taskTint)))
                 ReadingLabels(label: configuration.label, value: configuration.currentValueLabel, axis: .vertical, role: .callout).firstTextMidlineGuide(role: firstRole)
             }.spoken(as: configuration.fraction, label: configuration.label, value: configuration.currentValueLabel)
             Spacer(minLength: theme.spacing.sm)
-            onCancel.map { cancel in
-                Button(LocalizedStringResource.cancel, systemImage: "xmark", action: cancel).labelStyle(.iconOnly).font(theme.typography.caption).buttonStyle(.borderless).help(Text(.cancel))
-            }
+            onCancel.map { cancel in IconButton(LocalizedStringResource.cancel, systemImage: theme.progress.cancelSymbol, action: cancel).font(theme.typography.caption) }
         }.accessibilityElement(children: .contain)
     }
 }
@@ -454,8 +456,8 @@ private struct MeterTrack<Fill: View>: View {
 
     var body: some View {
         let (edge, metrics) = (options.edge, theme.progress)
-        let depth = max(pixelLength, ((options.thickness ?? metrics.trackThickness ?? natural) * scale).rounded(toPixel: pixelLength))
-        let ideal = metrics.idealTrackWidth ?? theme.spacing.xxl * 4
+        let depth = max(pixelLength, ((options.thickness?.positiveFinite ?? metrics.trackThickness?.positiveFinite ?? natural) * scale).rounded(toPixel: pixelLength))
+        let ideal = metrics.idealTrackWidth?.positiveFinite ?? theme.panels.popoverMinWidth
         let (width, height) = edge.oriented(CGFloat?.none, depth)
         let (idealWidth, idealHeight) = edge.oriented(ideal, CGFloat?.none)
         let (ruleWidth, ruleHeight) = edge.oriented(CGFloat?.none, options.form == .track ? nil : hairline)
@@ -509,7 +511,7 @@ extension ProgressViewStyle {
     public static func meter(_ options: MeterOptions = MeterOptions()) -> Self where Self == MeterProgressViewStyle { Self(options: options) }
 
     public static func segmented<ID>(_ segments: [MeterSegment<ID>], capacity: Double? = nil, showsLegend: Bool = true) -> Self where Self == SegmentedProgressViewStyle<ID> {
-        let known = segments.uniqued(on: \.id).map { MeterSegment(id: $0.id, title: $0.title, value: $0.value.nonnegativeFinite ?? 0, tint: $0.tint) }
+        let known = segments.uniqued(on: \.id)
         return Self(segments: known, capacity: capacity, showsLegend: showsLegend)
     }
 
@@ -521,8 +523,6 @@ extension ProgressViewStyle {
 }
 
 extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
-
-extension Edge { fileprivate func oriented<Length>(_ length: Length, _ thickness: Length) -> (Length, Length) { isHorizontal ? (length, thickness) : (thickness, length) } }
 
 extension View {
     fileprivate func spoken(as fraction: Double?, label: (some View)?, value: (some View)?, options: MeterOptions = MeterOptions()) -> some View {

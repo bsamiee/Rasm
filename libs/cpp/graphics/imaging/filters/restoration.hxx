@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <vector>
 
-#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
 #include "restoration.h"

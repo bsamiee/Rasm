@@ -1,4 +1,5 @@
 internal import Accessibility
+internal import Algorithms
 public import Foundation
 internal import Search
 package import SwiftUI
@@ -59,6 +60,8 @@ extension Bundle {
 }
 
 extension Calendar {
+    package var weekdays: [Int] { Array(chain(firstWeekday...weekdaySymbols.count, 1..<firstWeekday)) }
+
     package func days(inWeekContaining date: Date) -> [Date] {
         dateInterval(of: .weekOfYear, for: date).map { week in
             Array(

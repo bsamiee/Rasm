@@ -1,4 +1,3 @@
-internal import Containers
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -13,8 +12,8 @@ extension BackgroundEffect {
         try draw(in: frame).encode(EffectTextures(destination: output, session: ComputeEffectSession(device: output.device)), in: frame, into: &graph)
     }
 
-    @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View {
-        Color.clear.surfaceEffect(BackgroundSurface(effect: self, configuration: configuration.with { $0.drawableAccess = .shaderReadWrite }))
+    @MainActor public func view(configuration: MetalSurfaceConfiguration = .init(drawableAccess: .shaderReadWrite)) -> some View {
+        Color.clear.surfaceEffect(BackgroundSurface(effect: self, configuration: configuration))
     }
 }
 

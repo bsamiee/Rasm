@@ -24,12 +24,12 @@ OS_ASSUME_NONNULL_BEGIN
 [[gnu::nothrow]] static inline size_t thread_suspended_backtrace(
     thread_act_t thread, uintptr_t stack_start, uintptr_t stack_end, uintptr_t* __counted_by_or_null(limit) _Nullable OS_NOESCAPE addresses, size_t limit) {
     mach_port_t token = MACH_PORT_NULL;
-    if (addresses == nullptr || limit == 0 || thread_suspend2(thread, &token) != KERN_SUCCESS) {
+    arm_thread_state64_t state = {};
+    if (!MACH_PORT_VALID(thread) || addresses == nullptr || limit == 0 || stack_start >= stack_end || thread_suspend2(thread, &token) != KERN_SUCCESS) {
         return 0;
     }
-    arm_thread_state64_t state;
     mach_msg_type_number_t words = ARM_THREAD_STATE64_COUNT;
-    const bool readable = thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state, &words) == KERN_SUCCESS;
+    const bool readable = thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state, &words) == KERN_SUCCESS && words == ARM_THREAD_STATE64_COUNT;
     uintptr_t lowest = readable ? arm_thread_state64_get_sp(state) & MACH_VM_ADDRESS_MASK : stack_end;
     size_t count = 0;
     if (lowest >= stack_start && lowest < stack_end) {

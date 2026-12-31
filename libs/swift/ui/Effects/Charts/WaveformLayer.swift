@@ -23,6 +23,12 @@ internal import ShadingLayout
 extension WaveformLayer {
     public var authoredColors: [EffectColor] { [played, remaining] }
 
+    private var isDrawable: Bool { bar >= 0 && gap >= 0 && Float(bar + gap).isNormal && (0...1).contains(playhead) && (0...1).contains(contrast) }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        isDrawable ? [] : [.init(.invalid, stating: "Waveform bars need a positive finite pitch and playhead and contrast between zero and one")]
+    }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         switch try window(on: page.frame, over: page.geometry) {
         case let window?:
@@ -44,15 +50,19 @@ extension WaveformLayer {
             }
             let drawn = try bars(over: window, in: buckets, on: pointer.frame, pixel: pointer.pixelSize, in: pointer.context)
             let touched = try await drawn.concurrentMap { bar, frame async throws(RenderingError) in try await bar.hit(by: pointer.holding(frame), isClipped: true) }
-            let place = Float(pointer.values.x - pointer.frame.across.origin)
+            let place = pointer.geometry.values(right: Float(pointer.place.x), down: Float(pointer.place.y)).x
             let row = touched.reversed().firstNonNil(\.self).flatMap { hit in
                 let bucket = unsafe buckets.contents().load(fromByteOffset: (window.shown.lowerBound + hit.row) * MemoryLayout<chart_bucket>.stride, as: chart_bucket.self)
-                return [bucket.first, bucket.least, bucket.most, bucket.last].min { one, other in abs(one.across - place) < abs(other.across - place) }.map { sample in Int(sample.row) }
+                let edge = window.plan.first + Float(window.shown.lowerBound + hit.row)
+                return [bucket.first, bucket.least, bucket.most, bucket.last].filter { sample in
+                    let position = pointer.geometry.across.coordinate(of: sample.across) / window.plan.size
+                    return sample.up.isFinite && Int(sample.row) < window.rows.range.count && (edge..<(edge + 1)).contains(position)
+                }.min { one, other in (abs(one.across - place), other.row) < (abs(other.across - place), one.row) }.map { sample in Int(sample.row) }
             }
             let value = try await window.rows.up.reader(using: pointer.ring)
             return row.flatMap { row in
                 let at = Double(window.rows.range.lowerBound + row)
-                return value(row).map { value in ChartHit(row: window.rows.range.lowerBound + row, across: at...at, up: value...value, value: value) }
+                return value(row, 0).map { value in ChartHit(row: window.rows.range.lowerBound + row, across: at...at, up: value...value, value: value) }
             }
         case nil: return nil
         }
@@ -78,8 +88,9 @@ extension WaveformLayer {
 
     private func window(on frame: ChartFrame, over geometry: chart_frame) throws(RenderingError) -> Window? {
         let (scale, pitch, rows) = (frame.across.scale, Float(bar + gap), ChartRows(up: samples).joined())
+        try RenderingError.require(isDrawable, .parameters)
         let plan = chart_buckets(over: geometry, page: pitch, most: chart_most_buckets, from: frame.across.origin)
-        try RenderingError.require(bar >= 0 && gap >= 0 && plan.count > 0, .parameters)
+        try RenderingError.require(plan.count > 0, .parameters)
         func bucket(_ value: Float) -> Float { scale.coordinate(of: value) / plan.size - plan.first }
         let (middle, half) = (Int(plan.count / 2), geometry.lengths.x / pitch / 2)
         let isBent = (scale.middle - scale.lowest) * (scale.middle - scale.highest) < 0
@@ -94,7 +105,7 @@ extension WaveformLayer {
         func column(_ member: PartialKeyPath<chart_bucket>) throws(RenderingError) -> ChartColumn {
             try ChartColumn(buckets, member: member, count: window.shown.count, first: window.shown.lowerBound)
         }
-        let (origin, head, quiet) = (frame.up.origin, min(max(playhead, 0), 1), 1 - min(max(contrast, 0), 1))
+        let (origin, head, quiet) = (frame.up.origin, playhead, 1 - contrast)
         let (past, ahead) = (played.sRGB(in: context), remaining.sRGB(in: context))
         func layer(from low: ChartColumn, to high: ChartColumn, colored colors: (SIMD4<Float>) -> SIMD4<Float>) -> BarLayer {
             let ends: [(share: Float, color: SIMD4<Float>)] = [(0, past), (head, past), (head, ahead), (1, ahead)]

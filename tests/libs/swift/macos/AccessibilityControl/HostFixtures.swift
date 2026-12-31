@@ -19,10 +19,17 @@ final class RecordedObserver: NativeObserver {
     }
 
     private let answer: @Sendable (NSAccessibility.Notification, RecordedObserver) -> AXError
+    private let removal: @Sendable (NSAccessibility.Notification) -> AXError
     private let record = Mutex<(calls: [Call], registrations: [(context: UInt, element: AXUIElement)])>(([], []))
     let detached = Deferred<Void, Never>()
+    let notices = AsyncStream<NSAccessibility.Notification>.makeStream()
 
-    init(answering answer: @escaping @Sendable (NSAccessibility.Notification, RecordedObserver) -> AXError = { _, _ in .success }) { self.answer = answer }
+    func receive(_ event: ElementNotification<AXElementHandle>) { notices.continuation.yield(event.name) }
+
+    init(
+        answering answer: @escaping @Sendable (NSAccessibility.Notification, RecordedObserver) -> AXError = { _, _ in .success },
+        removing removal: @escaping @Sendable (NSAccessibility.Notification) -> AXError = { _ in .success }
+    ) { (self.removal, self.answer) = (removal, answer) }
 
     var calls: [Call] { record.withLock(\.calls) }
 
@@ -43,8 +50,9 @@ final class RecordedObserver: NativeObserver {
     }
 
     func remove(_ name: CFString, on _: AXUIElement) -> AXError {
-        record.withLock { $0.calls.append(.remove(.init(rawValue: name as String))) }
-        return .success
+        let notification = NSAccessibility.Notification(rawValue: name as String)
+        record.withLock { $0.calls.append(.remove(notification)) }
+        return removal(notification)
     }
 
     func detach() {
@@ -52,10 +60,13 @@ final class RecordedObserver: NativeObserver {
         detached.resolve()
     }
 
-    func deliver(_ name: NSAccessibility.Notification, through registration: Int) {
+    func delivery(_ name: NSAccessibility.Notification, through registration: Int) -> () -> Void {
         let (context, element) = record.withLock { $0.registrations[registration] }
-        unsafe SharedObserver.callbacks[UnsafeRawPointer(bitPattern: context)]?(element, name.rawValue as CFString, [:] as CFDictionary)
+        let callback = unsafe SharedObserver.callbacks[UnsafeRawPointer(bitPattern: context)]
+        return { callback?(element, name.rawValue as CFString, [:] as CFDictionary) }
     }
+
+    func deliver(_ name: NSAccessibility.Notification, through registration: Int) { delivery(name, through: registration)() }
 }
 
 extension HostCalls {

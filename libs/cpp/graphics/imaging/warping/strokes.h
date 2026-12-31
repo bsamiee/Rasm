@@ -94,8 +94,7 @@ static inline packed_float2 imaging_warp_stroke_farthest(const imaging_warp_stro
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]]
-MEANING("Passes that lay strokes over a plane of offsets, whose size the request states. A stroke that freezes holds against every stroke after it") RECORD(imaging_warp_strokes_role) size_t
-    imaging_warp_strokes_plan(const imaging_warp_brushing* _Nonnull brushing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Passes that lay strokes over a plane of offsets, whose size the request states. A stroke that freezes holds against every stroke after it") RECORD(imaging_warp_strokes_role) size_t imaging_warp_strokes_plan(const imaging_warp_brushing* _Nonnull brushing, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Texels along a short side by which a plane holds the finest brush, at most as many as the picture has. A print and its preview then read one "
                          "plane") float

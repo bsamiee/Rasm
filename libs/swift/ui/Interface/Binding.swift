@@ -35,6 +35,18 @@ extension Optional where Wrapped: CasePathable {
 
 extension Binding where Value: FixedWidthInteger { public var real: Binding<Double> { self[dynamicMember: \.real] } }
 
+extension Binding where Value: BinaryFloatingPoint { public var real: Binding<Double> { self[dynamicMember: \.real] } }
+
+extension BinaryFloatingPoint {
+    fileprivate var real: Double {
+        get { Double(self) }
+        set {
+            let number = Self(newValue)
+            self = number.isFinite ? number : self
+        }
+    }
+}
+
 extension FixedWidthInteger {
     fileprivate var real: Double {
         get { Double(self) }

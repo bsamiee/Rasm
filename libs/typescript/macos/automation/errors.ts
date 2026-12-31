@@ -22,6 +22,41 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     ...Struct.pick(failureFields, ['message', 'recoverySuggestion']),
     cause: Schema.optionalKey(Schema.Defect()),
 }) {
+    static readonly Json: Schema.Codec<AutomationError, unknown> = Schema.Union([Schema.Struct({ _tag: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String), ...failureFields }), Schema.Struct({ name: Schema.String, ...failureFields })]).pipe(
+        Schema.decodeTo(
+            Schema.toType(AutomationError),
+            SchemaTransformation.transform({
+                decode: (wire) => AutomationError.make('name' in wire ? { ...Struct.omit(wire, ['name']), domain: wire.name, reason: { _tag: 'foreign' } } : { ...Struct.omit(wire, ['_tag']), domain: wire._tag, reason: reasonOf(wire.reason) }),
+                encode: (error) => {
+                    const { domain, reason, values, message, recoverySuggestion, cause } = error;
+                    return {
+                        ...Reason.matchOrElse(reason, { foreign: () => ({ name: domain }) }, (automationReason) => ({ _tag: domain, reason: codeOf(automationReason), values })),
+                        message,
+                        ...(recoverySuggestion !== undefined && { recoverySuggestion }),
+                        ...(cause !== undefined && { cause: AutomationError.classify(cause, error) }),
+                    };
+                },
+            }),
+        ),
+    );
+
+    static readonly Thrown: Schema.Codec<AutomationError | SearchError, unknown> = Schema.Union([SearchError, AutomationError.Json]);
+
+    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } =>
+        Object.assign(
+            Schema.Union([
+                Schema.Unknown.pipe(
+                    Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
+                    Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
+                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
+                ),
+                value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
+            ]),
+            { success: value },
+        );
+
+    // --- [OPERATIONS]
+
     static readonly of = (reason: AutomationError['reason'], subject: string, { values = [], ...rest }: Partial<Pick<AutomationError, 'values' | 'recoverySuggestion' | 'cause'>> = {}): AutomationError =>
         AutomationError.make({ reason, values, message: [subject, String.noCase(codeOf(reason)), values.join(', ')].filter(String.isNonEmpty).join(' '), ...rest });
 
@@ -47,39 +82,6 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
         (failure: unknown): failure is AutomationError =>
             isAutomationError(failure) && tags.includes(failure.reason._tag);
 
-    // --- [CODECS]
-
-    static readonly Json: Schema.Codec<AutomationError, unknown> = Schema.Union([Schema.Struct({ _tag: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String), ...failureFields }), Schema.Struct({ name: Schema.String, ...failureFields })]).pipe(
-        Schema.decodeTo(
-            Schema.toType(AutomationError),
-            SchemaTransformation.transform({
-                decode: (wire) => AutomationError.make('name' in wire ? { ...Struct.omit(wire, ['name']), domain: wire.name, reason: { _tag: 'foreign' } } : { ...Struct.omit(wire, ['_tag']), domain: wire._tag, reason: reasonOf(wire.reason) }),
-                encode: (error) => {
-                    const { domain, reason, values, message, recoverySuggestion, cause } = error;
-                    return {
-                        ...Reason.matchOrElse(reason, { foreign: () => ({ name: domain }) }, (automationReason) => ({ _tag: domain, reason: codeOf(automationReason), values })),
-                        message,
-                        ...(recoverySuggestion !== undefined && { recoverySuggestion }),
-                        ...(cause !== undefined && { cause: AutomationError.classify(cause, error) }),
-                    };
-                },
-            }),
-        ),
-    );
-    static readonly Thrown: Schema.Codec<AutomationError | SearchError, unknown> = Schema.Union([SearchError, AutomationError.Json]);
-    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } =>
-        Object.assign(
-            Schema.Union([
-                Schema.Unknown.pipe(
-                    Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
-                    Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
-                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
-                ),
-                value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
-            ]),
-            { success: value },
-        );
-
     // --- [REPORTING]
 
     override get name(): string {
@@ -99,6 +101,8 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     }
 }
 
+const Unread = Schema.Json.pipe(Schema.decodeTo(Schema.toType(AutomationError), SchemaTransformation.transform({ decode: (unread) => AutomationError.make({ domain: 'Defect', reason: { _tag: 'foreign' }, message: textOf(unread) }), encode: Struct.get('message') })));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const codeOf = Reason.matchOrElse({ reported: ({ code }) => code }, ({ _tag }): string => _tag);
@@ -107,7 +111,6 @@ const reasonOf = (code: string) => (isNamed(code) ? Reason.cases[code].make({}) 
 const isAutomationError = Schema.is(AutomationError);
 const isThrown = Schema.is(Schema.Union([AutomationError, SearchError]));
 const textOf = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
-const Unread = Schema.Json.pipe(Schema.decodeTo(Schema.toType(AutomationError), SchemaTransformation.transform({ decode: (unread) => AutomationError.make({ domain: 'Defect', reason: { _tag: 'foreign' }, message: textOf(unread) }), encode: Struct.get('message') })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,9 +1,19 @@
+internal import Foundation
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @attached(extension, conformances: Codable, names: named(CodingKeys), named(encode(to:)), named(init(from:))) public macro DefaultedCodable() =
     #externalMacro(module: "EncodingMacros", type: "DefaultedCodableMacro")
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+package func decodedProperty<Value>(_ value: Any, as _: Value.Type = Value.self) -> Value? {
+    switch Value.self {
+    case is Bool.Type: (value as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0 as? Value : nil }
+    case is any BinaryInteger.Type, is Double.Type: (value as? NSNumber).flatMap { CFGetTypeID($0) == CFNumberGetTypeID() && $0.doubleValue.isFinite ? $0 as? Value : nil }
+    default: value as? Value
+    }
+}
 
 extension Decoder {
     public func decode<Value: Comparable & Decodable>(within limits: some RangeExpression<Value>) throws(any Error) -> Value {
@@ -31,12 +41,12 @@ extension KeyedDecodingContainer {
 
 extension SingleValueDecodingContainer {
     public func decodeIfMatching<Value: Decodable>(_ type: Value.Type) throws(any Error) -> Value? {
-        func matches(_ context: DecodingError.Context) -> Bool {
-            context.codingPath.elementsEqual(codingPath) { left, right in left.stringValue == right.stringValue && left.intValue == right.intValue }
-        }
+        func matches(_ context: DecodingError.Context) -> Bool { context.codingPath.elementsEqual(codingPath, by: sameKey) }
         do { return try decode(type) } catch DecodingError.typeMismatch(_, let context) where matches(context), DecodingError.valueNotFound(_, let context) where matches(context) { return nil }
     }
 }
+
+func sameKey(_ left: any CodingKey, _ right: any CodingKey) -> Bool { left.stringValue == right.stringValue && left.intValue == right.intValue }
 
 extension KeyedEncodingContainer {
     public mutating func encode<Element: CaseIterable & Encodable & Hashable>(_ elements: Set<Element>, forKey key: Key) throws(any Error) {

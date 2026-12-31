@@ -8,6 +8,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "graphics/vector/chains.hxx"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
 
@@ -42,10 +43,11 @@ constant bool ribbon_deep [[function_constant(0)]];
         const Scatter_lattice lattice = elements.lattice(level);
         const float2 minimum = metal::ceil((-0.5F * sides - lattice.origin) / lattice.cell - 0.5F);
         const float2 maximum = metal::floor((0.5F * sides - lattice.origin) / lattice.cell - 0.5F);
-        const uint2 cells = uint2(metal::max(1.0F, maximum - minimum + 1.0F));
+        const uint2 cells = uint2(metal::clamp(maximum - minimum + 1.0F, 1.0F, metal::nextafter(float(UINT_MAX), 0.0F)));
         const ulong slots = ulong(cells.x) * ulong(cells.y);
-        const ulong slot = ((ulong(index) * slots) / flight.count + branch(flight.seed, phase)) % slots;
-        const int2 cell = int2(minimum) + int2(uint2(uint(slot % cells.x), uint(slot / cells.x)));
+        const ulong offset = index * (slots / flight.count) + (index * (slots % flight.count)) / flight.count;
+        const ulong slot = (offset + branch(flight.seed, phase)) % slots;
+        const int2 cell = as_type<int2>(wrap_hash_cell<uint2>(minimum) + uint2(uint(slot % cells.x), uint(slot / cells.x)));
         const Scatter_element element = elements.element(lattice, cell, 0.0F, scatter_followed(fields, span, starts.time));
         const float2 share = element.site / sides + 0.5F;
         const float gain = metal::all(share >= 0.0F && share < 1.0F) ? element.gain * element.share : 0.0F;
@@ -92,26 +94,20 @@ constant bool ribbon_deep [[function_constant(0)]];
     const uint first = index * length;
     const uint count = head.y;
     const auto sample = [&](const uint age) { return history[first + (age <= head.x ? head.x - age : length - (age - head.x))]; };
-    const auto position = [&](const effect_ribbon_station station, const uint age) {
-        const float3 place(station.place);
-        return age + 1U < count && station.gain > 0.0F ? metal::mix(float3(sample(age + 1U).place), place, look.share) : place;
-    };
-    const auto joint = [&](const uint age) {
+    const auto written = [&](const uint age) {
         const effect_ribbon_station station = sample(age);
+        const float3 place(station.place);
+        const float3 position = age + 1U < count && station.gain > 0.0F ? metal::mix(float3(sample(age + 1U).place), place, look.share) : place;
         const float share = float(age) / float(length - 1U);
         const float thin = 1.0F - look.taper * share;
         const float left = look.fading > 0.0F ? metal::powr(metal::saturate(station.left), look.fading) : 1.0F;
         const auto scaled = [&] { return Value_colors{look.speeds, shading_texture_table{}, {{knots, look.knots, 0U}, look.blend, field_measure_value}}.at(station.speed); };
         const float4 ink = metal::mix(float4(look.root), float4(look.tip), share) * (look.knots > 0U ? scaled() : float4(1.0F));
         const float4 color = ink * float4(float3(metal::abs(station.gain)), thin * thin * left);
-        return vector_joint{packed_float3(position(station, age)), metal::copysign(station.width * thin, station.gain), packed_float4(color)};
-    };
-    const auto written = [&](const uint age) {
-        const vector_joint row = joint(age);
-        joints[first + age] = row;
+        joints[first + age] = {packed_float3(position), metal::copysign(station.width * thin, station.gain), packed_float4(color)};
         const auto segment = [&] {
             const effect_ribbon_station newer = sample(age - 1U);
-            return newer.gain > 0.0F ? metal::distance(float3(row.position), position(newer, age - 1U)) : 0.0F;
+            return newer.gain > 0.0F ? Path_length::distance(position, metal::mix(place, float3(newer.place), look.share)) : 0.0F;
         };
         return age > 0U ? segment() : 0.0F;
     };

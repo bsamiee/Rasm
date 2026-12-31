@@ -24,22 +24,23 @@ const test = it.extend('suite', async ({ installed, benchmarks }) => {
     installed.commands({
         swift: `case "$* " in "run "*|"package "*" benchmark "*) ;; *) PATH="\${PATH#*"\${0%/*}:"}" exec swift "$@" ;; esac
 { printf '%s\\000' "$PWD" "$BENCHMARK_MODE" "$@"; printf '\\n'; } >> '${log}'
-out=""
-while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done
-[ -z "$out" ] && exit 0
+while (( $# )) && [[ $1 != --path ]]; do shift; done
+(( $# )) || exit 0
+out=$2
 mkdir -p "$out"
 run="$out/Current_run.CoreBenchmarks.Basic_n=16"
 case "$BENCHMARK_MODE" in
 timed)
-    { printf 'Time (wall clock) (ns)\\n'; seq 1000 1019; } > "$run.wallClock.histogram.samples.tsv"
-    { printf 'Throughput (# / s) (#)\\n'; seq 1 20; } > "$run.throughput.histogram.samples.tsv"
-    { printf 'Time (total CPU) (ns)\\n'; seq 750 769; } > "$run.cpuTotal.histogram.samples.tsv"
-    { printf '%s\\n' 'gpu_ns '; seq 500 519; } > "$run.gpu_ns.histogram.samples.tsv" ;;
-counted) { printf '%s\\n' 'Malloc (total) '; printf '%s\\n' '400'; } > "$run.mallocCountTotal.histogram.samples.tsv"
-    { printf 'Malloc (bytes total) \\n'; printf '8192\\n'; } > "$run.mallocBytesCount.histogram.samples.tsv"
-    { printf 'Malloc / free Δ (bytes) \\n'; printf '0\\n'; } > "$run.memoryLeakedBytes.histogram.samples.tsv"
+    printf '%s\\n' 'Time (wall clock) (ns)' {1000..1019} > "$run.wallClock.histogram.samples.tsv"
+    printf '%s\\n' 'Throughput (# / s) (#)' {1..20} > "$run.throughput.histogram.samples.tsv"
+    printf '%s\\n' 'Time (total CPU) (ns)' {750..769} > "$run.cpuTotal.histogram.samples.tsv"
+    printf '%s\\n' 'gpu_ns ' {500..519} > "$run.gpu_ns.histogram.samples.tsv" ;;
+counted)
+    printf '%s\\n' 'Malloc (total) ' 400 > "$run.mallocCountTotal.histogram.samples.tsv"
+    printf '%s\\n' 'Malloc (bytes total) ' 8192 > "$run.mallocBytesCount.histogram.samples.tsv"
+    printf '%s\\n' 'Malloc / free Δ (bytes) ' 0 > "$run.memoryLeakedBytes.histogram.samples.tsv"
     for metric in retainCount releaseCount retainReleaseDelta; do printf '%s \\n0\\n' "$metric" > "$run.$metric.histogram.samples.tsv"; done ;;
-instructions) { printf 'Instructions \\n'; seq 10000 10019; } > "$run.instructions.histogram.samples.tsv" ;;
+instructions) printf '%s\\n' 'Instructions ' {10000..10019} > "$run.instructions.histogram.samples.tsv" ;;
 esac
 case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$file" "$out/Current_run.PreviousBenchmarks.Basic_n=16.\${file#"$run".}"; done ;; esac
 `,

@@ -154,12 +154,12 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_warp_role : uint3
 
 typedef struct imaging_warp {
     imaging_warp_sampling sampling;
-    const void* _Nonnull moments MEANING("Chain of each moment, then that of the fields the sampling follows. A parameter_step opens a chain and each of its maps, the latest effect first");
+    const void* _Nonnull SIZED_BY(bytes) moments MEANING("Chain of each moment, then that of the fields the sampling follows. A parameter_step opens a chain and each of its maps, the latest effect first");
     size_t bytes MEANING("Length of the moments");
-    const imaging_warp_frame* _Nullable frames
+    const imaging_warp_frame* _Nullable COUNTED_BY(frame_count) frames
         MEANING("Pictures of the first plane, the newest first, then those of the next plane. They and the pictures of the maps stand as IDs, so the caller lists them in graphics_operation.reached");
     size_t frame_count;
-    const imaging_warp_content* _Nullable contents MEANING("What each plane holds");
+    const imaging_warp_content* _Nullable COUNTED_BY(plane_count) contents MEANING("What each plane holds");
     size_t plane_count;
     imaging_warp_placement placement MEANING("For the role of the places");
     imaging_warp_regions regions MEANING("For the roles of the regions and their delays");
@@ -188,12 +188,12 @@ MEANING("Pixels around a place that its filter reads") METAL_INLINE float imagin
 
 [[gnu::nothrow]]
 MEANING("Passes that move every plane of a picture through a chain in one reading, and write its places and the regions it reads. The reach of the plan is what imaging_warp_reach answers")
-size_t imaging_warp_plan(const imaging_warp* _Nonnull warp, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+size_t imaging_warp_plan(const imaging_warp* _Nonnull warp, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Bound of what a part of the result reads, from the bytes the kernel takes: the chains of every moment after their sampling. The part is stated in pixels of the source, onto "
                          "which the result is "
                          "scaled. A number that follows a field stands at the value that moves farthest") imaging_warp_bounds
-imaging_warp_reach(const imaging_warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, imaging_warp_box part);
+imaging_warp_reach(const imaging_warp_sampling* _Nonnull sampling, const void* _Nonnull SIZED_BY(bytes) moments __attribute__((noescape)), size_t bytes, packed_float2 extent, imaging_warp_box part);
 
 [[gnu::nothrow]] MEANING("Farthest strokes move a point of the picture, in short sides right and down, for the picture map that reads their plane") packed_float2 imaging_warp_strokes_farthest(
     const imaging_warp_brushing* _Nonnull brushing);

@@ -113,9 +113,9 @@ enum TableDamage: CaseIterable {
 struct ReferenceSlotsTests {
     @Test func givesAHandleOneSlotUntilAnotherProcessAnswersForIt() {
         var slots = ReferenceSlots<String, Int>(limit: 8)
-        let bound = [("a", 1), ("b", 1), ("a", 1), ("a", 2), ("a", 2)].map { handle, receiver in slots.bind(handle, owner: 1, receiver: receiver) }
-        expectNoDifference(bound, [0, 1, 0, 2, 2])
-        expectNoDifference((0...3).map { slot in slots.reference(in: slot)?.handle }, [nil, "b", "a", nil])
+        let bound = [("a", 1, 1), ("b", 1, 1), ("a", 1, 1), ("a", 1, 2), ("a", 1, 2), ("a", 3, 2)].map { handle, owner, receiver in slots.bind(handle, owner: owner, receiver: receiver) }
+        expectNoDifference(bound, [0, 1, 0, 2, 2, 3])
+        expectNoDifference((0...4).map { slot in slots.reference(in: slot)?.handle }, [nil, "b", nil, "a", nil])
     }
 
     @Test func retiresTheHandleBoundLongestAgoPastItsLimit() {

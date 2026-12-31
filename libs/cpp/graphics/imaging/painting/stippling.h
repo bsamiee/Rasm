@@ -67,8 +67,7 @@ static_assert(sizeof(imaging_stipple) == 108U + sizeof(shading_motion_field) && 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t imaging_stipple_plan(
-    const imaging_stipple* _Nonnull stipple, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_stipple_plan(const imaging_stipple* _Nonnull stipple, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

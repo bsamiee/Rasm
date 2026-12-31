@@ -3,11 +3,9 @@ internal import Encoding
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Sequence {
-    func encodeEach<Failure: Error>(_ encode: (Element) throws(Failure) -> Void) throws(Failure) { for element in self { try encode(element) } }
-
     func folded<Value, Failure: Error>(from start: Value, _ step: (Value, Element) throws(Failure) -> Value) throws(Failure) -> Value {
         var value = start
-        try encodeEach { element throws(Failure) in value = try step(value, element) }
+        try forEach { element throws(Failure) in value = try step(value, element) }
         return value
     }
 

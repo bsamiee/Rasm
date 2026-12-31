@@ -23,7 +23,7 @@ package final class ProcessRequests: Sendable {
         var id: ObjectIdentifier { ObjectIdentifier(admission) }
 
         func requireAdmission(on expected: ProcessRequests) throws(AccessibilityError) {
-            let isAdmitted = worker === expected && thread == ObjectIdentifier(Thread.current) && ProcessRequests.schedule.withLock { $0.active[id] != nil }
+            let isAdmitted = worker === expected && thread == ObjectIdentifier(Thread.current) && ProcessRequests.schedule.withLock { $0.active[id]?.destroyed.isEmpty == true }
             try AccessibilityError.require(isAdmitted, .notOpen)
         }
 
@@ -38,15 +38,19 @@ package final class ProcessRequests: Sendable {
             return [bound, deadline].compactMap(\.self).min()
         }
 
-        func configure(_ element: AXUIElement, until limit: ContinuousClock.Instant?) throws(AccessibilityError) -> (end: ContinuousClock.Instant?, allowance: Duration) {
+        func configure(_ element: AXUIElement, until limit: ContinuousClock.Instant?) throws(AccessibilityError) -> ContinuousClock.Instant? {
             try requireAdmission(on: worker)
-            let end = [try reserve(element, until: nil), limit].compactMap(\.self).min()
-            let allowance = end.map { worker.currentInstant().duration(to: $0) } ?? .zero
+            let end = try reserve(element, until: limit)
             try requireTime(until: end)
-            ProcessRequests.schedule.withLock { $0.active[id]?.leases[ObjectIdentifier(element)]?.isConfigured = true }
-            try (element == ProcessRequests.system ? .success : worker.setTimeout(allowance, on: element)).check()
-            try requireTime(until: end)
-            return (end, allowance)
+            switch element {
+            case ProcessRequests.system: return end
+            default:
+                let allowance = end.map { worker.currentInstant().duration(to: $0) }
+                try AccessibilityError.require(allowance.map { $0 > .zero } ?? true, .system(.timedOut))
+                try worker.setTimeout(allowance ?? .zero, on: element).check()
+                ProcessRequests.schedule.withLock { $0.active[id]?.leases[ObjectIdentifier(element)]?.isConfigured = true }
+                return end
+            }
         }
     }
 
@@ -98,14 +102,16 @@ package final class ProcessRequests: Sendable {
 
     // --- [DEADLINES]
 
-    package static var deadline: ContinuousClock.Instant? { current?.deadline }
+    package static var deadline: ContinuousClock.Instant? { [current?.deadline, enclosingDeadline].compactMap(\.self).min() }
+    static var currentWorker: ProcessRequests? { current?.worker }
 
-    func deadline(after timeout: Duration, startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
-        [timeout == .zero ? nil : start.advanced(by: timeout), Self.deadline, Self.enclosingDeadline].compactMap(\.self).min()
+    static func deadline(after timeout: Duration, startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        [timeout == .zero ? nil : start.advanced(by: timeout), deadline].compactMap(\.self).min()
     }
 
     static func withDeadline<Value, Failure: Error>(_ end: ContinuousClock.Instant?, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
-        let outcome = await $current.withValue(nil) { await $enclosingDeadline.withValue([end, enclosingDeadline].compactMap(\.self).min()) { await Result(catching: body) } }
+        let bound = [end, deadline].compactMap(\.self).min()
+        let outcome = await $current.withValue(nil) { await $enclosingDeadline.withValue(bound) { await Result(catching: body) } }
         return try outcome.get()
     }
 
@@ -141,7 +147,9 @@ package final class ProcessRequests: Sendable {
     }
 
     @concurrent func perform<Value: Sendable>(_ options: RequestOptions, _ operation: @escaping @Sendable () throws(AccessibilityError) -> Value) async throws(AccessibilityError) -> Value {
-        let deadline = self.deadline(after: options.timeout ?? policy.messagingTimeout, startingAt: options.start ?? currentInstant())
+        let timeout = options.timeout ?? policy.messagingTimeout
+        try AccessibilityError.require(timeout >= .zero, .init(.illegalArgument))
+        let deadline = Self.deadline(after: timeout, startingAt: options.start ?? currentInstant())
         let admission = Deferred<Void, AccessibilityError>()
         let response = Deferred<Value, AccessibilityError>()
         let request = RequestSchedule.Request(on: self, precedence: options.priority, target: options.target, until: deadline, admission: admission) { [self] permit in
@@ -151,9 +159,9 @@ package final class ProcessRequests: Sendable {
             }
             response.resolve(with: outcome)
         }
-        let ready = Self.schedule.withLock { $0.submit(request, waiting: true) }
+        let ready = try Self.schedule.withLock { $0.submit(request, waiting: true) }?.get() != nil
         let expiry = deadline.map { end in
-            Task { [self] in
+            Task.detached { [self] in
                 try await pause(end)
                 release(admission, rejecting: .system(.timedOut))
             }
@@ -163,11 +171,7 @@ package final class ProcessRequests: Sendable {
             _ = await expiry?.result
         }
         return try await withTaskCancellationHandler {
-            let permit: Result<Void, AccessibilityError> =
-                switch ready {
-                case let result?: result
-                case nil: await admission.outcome() ?? .failure(.cancelled)
-                }
+            let permit: Result<Void, AccessibilityError> = ready ? .success(()) : await admission.outcome() ?? .failure(.cancelled)
             switch permit {
             case .failure(let reason): return Result<Value, AccessibilityError>.failure(reason)
             case .success: break
@@ -199,7 +203,7 @@ package final class ProcessRequests: Sendable {
                 return try operation()
             }
         case nil:
-            let deadline = self.deadline(after: policy.messagingTimeout, startingAt: currentInstant())
+            let deadline = Self.deadline(after: policy.messagingTimeout, startingAt: currentInstant())
             let request = RequestSchedule.Request(on: self, precedence: .high, until: deadline)
             let ready = Self.schedule.withLock { $0.submit(request, waiting: false) }
             defer { release(request.admission) }
@@ -229,9 +233,11 @@ package final class ProcessRequests: Sendable {
         let revision = state.withLock(\.circuit.revision)
         let context = RequestContext(admission: admission, worker: self, deadline: deadline, owner: options.owner)
         do throws(AccessibilityError) {
+            try context.requireAdmission(on: self)
             try context.requireTime(until: deadline)
             try (options.ignoresCircuit ? nil : obstruction(at: start))?.raise()
             try context.requireTime(until: deadline)
+            try context.requireAdmission(on: self)
         } catch {
             record(error)
             return .failure(error)
@@ -239,7 +245,11 @@ package final class ProcessRequests: Sendable {
         let outcome = Self.$current.withValue(context) { Result(catching: operation) }
         let elapsed = start.duration(to: currentInstant())
         let request = Self.schedule.withLock { $0.active[context.id] }
-        let resets = request?.configured.map { setTimeout(.zero, on: $0) } ?? []
+        let resets =
+            request?.configured.compactMap { element -> AXError? in
+                let destroyed = Self.schedule.withLock { $0.active[context.id]?.destroyed.contains(AXElementHandle(element)) == true }
+                return destroyed ? nil : setTimeout(.zero, on: element)
+            } ?? []
         let failure = outcome[case: \.failure]?.cause
         let isSilent = request?.reply == nil && (failure == .unanswered || failure == .unansweredMayHaveRun)
         let isUnresponsive = request?.isUnresponsive == true || isSilent && (Self.isSlow(elapsed, within: deadline.map { start.duration(to: $0) }) || hasMeasuredStall)
@@ -292,8 +302,7 @@ package final class ProcessRequests: Sendable {
     package func timed(_ element: AXUIElement, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> AXUIElement {
         let context = try Self.current.required(or: .notOpen)
         try context.requireAdmission(on: self)
-        try context.requireTime(until: context.deadline)
-        _ = try context.reserve(element, until: deadline)
+        try context.requireTime(until: context.reserve(element, until: deadline))
         return element
     }
 
@@ -302,11 +311,15 @@ package final class ProcessRequests: Sendable {
     ) throws(AccessibilityError) -> AXError {
         let context = try current.required(or: .notOpen)
         let worker = context.worker
-        let (end, allowance) = try context.configure(element, until: limit)
+        let end = try context.configure(element, until: limit)
         let writer = call == .action ? worker : nil
         writer?.forget([element])
         defer { writer?.forget([element]) }
+        try context.requireTime(until: end)
+        try context.requireAdmission(on: worker)
         let start = worker.currentInstant()
+        let allowance = end.map { start.duration(to: $0) }
+        try AccessibilityError.require(allowance.map { $0 > .zero } ?? true, .system(.timedOut))
         let answer = try operation()
         let now = worker.currentInstant()
         let isLate = end.map { $0 <= now } == true
@@ -393,7 +406,7 @@ package final class ProcessRequests: Sendable {
         }
     }
 
-    package func finish() async { await drained.wait().get().concurrentForEach { await $0() } }
+    package func finish() async { await withTaskCancellationShield { await drained.wait().get().concurrentForEach { await $0() } } }
 
     private func finishIfDrained() {
         let joins = state.withLock(\.joins)

@@ -81,8 +81,10 @@
                             "window": 101
                         }
                     ],
+                    "annotationStyle": { "fillColor": { "red": 0.5, "green": 0.25, "blue": 0, "alpha": 0.75 }, "textColor": { "red": 1, "green": 1, "blue": 0 }, "fontSize": 17 },
                     "text": true,
-                    "names": true
+                    "names": true,
+                    "labelPolicy": { "margin": 0, "maxConcurrent": 3, "instructions": "Name each tool" }
                 }
             }
         },
@@ -419,7 +421,7 @@
                                     "count": 10,
                                     "offset": 9,
                                     "observation": { "_tag": "value", "value": { "_tag": "list", "values": [{ "_tag": "list", "values": [{ "_tag": "element", "id": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 } }, { "_tag": "null" }, { "_tag": "malformed" }, { "_tag": "unresolved" }] }] } },
-                                    "referenceErrors": { "3": { "_tag": "AutomationError", "reason": "notOpen", "values": [], "message": "not open" } }
+                                    "referenceErrors": { "3": { "_tag": "AutomationError", "reason": "notOpen", "values": [], "message": "not open", "recoverySuggestion": "Read the nearest open container or application again. Resolve the current window or control before acting." } }
                                 }
                             ],
                             "edges": [
@@ -718,7 +720,7 @@
         { "_tag": "session", "read": { "onConsole": true, "locked": false, "asleep": false, "secureInput": {} } },
         { "_tag": "session", "read": { "onConsole": true, "asleep": false } },
         { "_tag": "session", "read": { "onConsole": false, "locked": true, "asleep": true, "secureInput": { "frontmostWhenEnabled": 4242 } } },
-        { "_tag": "session", "read": { "$error": { "_tag": "AutomationError", "reason": "screenLocked", "values": [], "message": "session screen locked" } } },
+        { "_tag": "session", "read": { "$error": { "_tag": "AutomationError", "reason": "screenLocked", "values": [], "message": "screen locked", "recoverySuggestion": "Unlock the macOS screen before running desktop automation." } } },
         { "_tag": "changed", "referenceScope": "00000000-0000-4000-8000-000000000042", "read": { "instance": "42@1700000000", "sequence": 1, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "started", "identifier": "com.apple.TextEdit", "name": "TextEdit", "url": "file:///System/Applications/TextEdit.app" } } },
         {
             "_tag": "changed",

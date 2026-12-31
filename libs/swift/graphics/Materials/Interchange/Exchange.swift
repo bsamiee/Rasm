@@ -33,13 +33,23 @@ struct PictureFile: Sendable {
         return try PNGWriter(PNG(width: width, height: height, channels: lanes, isDeep: isDeep, isColor: isColor, pixelsPerMeter: density, text: text), to: folder.appending(component: name))
     }
 
+    var full: Float { Float(isDeep ? UInt16.max : UInt16(UInt8.max)) }
+
+    private func code(_ share: Float, at lane: Int) -> UInt16 {
+        let coded = isColor && lane < 3 ? shading_srgb_encoded(share) : share
+        return UInt16(exactly: (coded * full).rounded()) ?? 0
+    }
+
     func append(_ value: SIMD4<Float>, to samples: inout [UInt16]) {
-        let shown: SIMD4<Float> = value * gain + offset
-        let (shares, full) = (simd_clamp(shown, .zero, .one), Float(isDeep ? UInt16.max : UInt16(UInt8.max)))
-        samples += (0..<lanes).map { lane in
-            let coded: Float = isColor && lane < 3 ? shading_srgb_encoded(shares[lane]) : shares[lane]
-            return UInt16((coded * full).rounded())
-        }
+        let shares = simd_clamp(value * gain + offset, .zero, .one)
+        (0..<lanes).forEach { lane in samples.append(code(shares[lane], at: lane)) }
+    }
+
+    func identity(_ value: Float, at lane: Int) -> Float {
+        let share = min(1, max(0, value * gain[lane] + offset[lane]))
+        let coded = Float(code(share, at: lane)) / full
+        let decoded = isColor && lane < 3 ? shading_srgb_decoded(coded) : coded
+        return gain[lane] == 0 ? value : ((decoded - offset[lane]) / gain[lane]).rounded()
     }
 }
 
@@ -79,7 +89,8 @@ struct MeasuredPicture: Sendable {
         var count = 0.0
         var isPartClear = false
 
-        mutating func take(_ value: SIMD4<Float>) {
+        mutating func take(_ sample: SIMD4<Float>) {
+            let value = sample.replacing(with: 0, where: sample .!= sample)
             let endless = simd_abs(value) .>= .greatestFiniteMagnitude
             least = pointwiseMin(least, value.replacing(with: .infinity, where: endless))
             most = pointwiseMax(most, value.replacing(with: -.infinity, where: endless))
@@ -87,7 +98,7 @@ struct MeasuredPicture: Sendable {
             isPartClear = isPartClear || value.w > 0 && value.w < 1
         }
 
-        func range(_ lane: Int) -> ClosedRange<Float> { least[lane] <= most[lane] ? least[lane]...most[lane] : 0...0 }
+        func range(_ lane: Int) -> ClosedRange<Float> { least[lane]...most[lane] }
 
         func joined(_ other: Self) -> Self {
             Self(least: pointwiseMin(least, other.least), most: pointwiseMax(most, other.most), sum: sum + other.sum, count: count + other.count, isPartClear: isPartClear || other.isPartClear)
@@ -112,13 +123,13 @@ struct MeasuredPicture: Sendable {
             switch picture.second {
             case .unit: whole
             case .peak: most.y > 0 ? most.y : 1
-            case .span: varies(1) ? most.y - bounds.least.y : 1
+            case .span: varies(1) ? (most.y - bounds.least.y).finiteValue : 1
             }
         return SIMD4(whole, second, whole, 1)
     }
 
-    func varies(_ lane: Int) -> Bool { bounds.least[lane] != most[lane] }
-    func needsTexture(_ lane: Int) -> Bool { varies(lane) || picture.unfactored.map { stated in stated.lanes.contains(lane) && most[lane] != stated.usual[lane] } ?? false }
+    func varies(_ lane: Int) -> Bool { bounds.least[lane] < bounds.most[lane] }
+    func needsTexture(_ lane: Int) -> Bool { bounds.count > 0 && (varies(lane) || picture.unfactored.map { stated in stated.lanes.contains(lane) && most[lane] != stated.usual[lane] } ?? false) }
     func factor(_ lane: Int) -> Float { varies(lane) ? scale[lane] : most[lane] }
 
     func file(of stem: String) -> PictureFile {
@@ -178,14 +189,13 @@ struct ShapeVertices: Sendable {
         let coordinates = unsafe body.coordinates.map { first in unsafe Array(UnsafeBufferPointer(start: first, count: triangles.count)) } ?? []
         try RenderingError.require(!coordinates.isEmpty && triangles.allSatisfy { vertex in Int(vertex) < stated.count }, .requiredInput)
         let frame = unsafe body.frame.map { frame in unsafe frame.pointee }
-        let axes = frame.map { frame in simd_float3x3(SIMD3(frame.x), SIMD3(frame.y), SIMD3(frame.z)) } ?? matrix_identity_float3x3
+        let axes = frame?.axes ?? matrix_identity_float3x3
         let isMirrored = axes.determinant < 0
-        try RenderingError.require(axes.determinant.isNormal, .parameters)
         let origin: SIMD3<Float> = frame.map { frame in SIMD3(frame.origin) } ?? .zero
         let places = stated.map { place in axes * place + origin }
         let turn = axes.inverse.transpose
         let facing = normals?.map { normal in turn * normal }
-        try RenderingError.require(places.allSatisfy(\.isFinite) && facing?.allSatisfy { normal in simd_length(normal).isNormal } != false, .parameters)
+        try RenderingError.require(coordinates.allSatisfy(\.isFinite) && places.allSatisfy(\.isFinite) && facing?.allSatisfy { normal in simd_length(normal).isNormal } != false, .parameters)
         self.init(
             stride(from: 0, to: triangles.count, by: 3).flatMap { first -> [Corner] in
                 let corners = (isMirrored ? [0, 2, 1] : [0, 1, 2]).map { corner in first + corner }
@@ -196,7 +206,9 @@ struct ShapeVertices: Sendable {
             }, isOriented: isOriented)
     }
 
-    var bounds: (least: SIMD3<Float>, most: SIMD3<Float>) { (positions.reduce(SIMD3<Float>(repeating: .infinity), simd_min), positions.reduce(SIMD3<Float>(repeating: -.infinity), simd_max)) }
+    var bounds: (least: SIMD3<Float>, most: SIMD3<Float>) {
+        positions.reduce((SIMD3<Float>(repeating: .infinity), SIMD3<Float>(repeating: -.infinity))) { bounds, point in (simd_min(bounds.0, point), simd_max(bounds.1, point)) }
+    }
 
     var tangents: [SIMD4<Float>] {
         let sums = stride(from: 0, to: triangles.count, by: 3).reduce(into: [SIMD3<Float>](repeating: .zero, count: positions.count)) { sums, first in
@@ -221,7 +233,7 @@ struct ShapeVertices: Sendable {
 extension MaterialLibrary {
     var exchangedRows: UInt64 {
         let relief: [material_property] = [.height, .coat_height, .visibility, .slope, .slope_variance, .slope_covariance, .coat_slope, .coat_slope_variance, .coat_slope_covariance]
-        return MaterialMaps.surface | rows(of: relief)
+        return MaterialMaps.surface | relief.rows
     }
 
     public func response(of surfaces: [shading_surface_properties], at temperature: Float) throws(RenderingError) -> (gains: [SIMD3<Float>], colors: shading_lamp_colors) {
@@ -231,8 +243,11 @@ extension MaterialLibrary {
             return [light.x, light.y, light.z, light.w, band.x, band.y]
         }
         var (gains, colors) = ([Float](repeating: 0, count: max(1, 3 * surfaces.count)), shading_lamp_colors())
-        withUnsafeMutableBytes(of: &colors) { colors in
-            unsafe runtime.lamp_response(temperature, surfaces.count, bodies, &gains, colors.assumingMemoryBound(to: Float.self).baseAddress.unsafelyUnwrapped)
+        defer { extendLifetime(self) }
+        withUnsafeMutablePointer(to: &colors) { colors in
+            unsafe colors.withMemoryRebound(to: Float.self, capacity: MemoryLayout<shading_lamp_colors>.stride / MemoryLayout<Float>.stride) { first in
+                unsafe runtime.lamp_response(temperature, surfaces.count, bodies, &gains, first)
+            }
         }
         return (surfaces.indices.map { body in SIMD3(gains[3 * body], gains[3 * body + 1], gains[3 * body + 2]) }, colors)
     }
@@ -246,35 +261,46 @@ extension MaterialLibrary {
 }
 
 extension MaterialBake {
-    func measured(_ pictures: [ExchangePicture], within found: MaterialFindings) async throws(RenderingError) -> [String: MeasuredPicture] {
-        let bounds = try await bounds(of: pictures.map(\.pack), from: library.exchangedRows, within: found, library.exchanged)
+    func measured(
+        _ pictures: [ExchangePicture], within found: MaterialFindings, reporting report: BakeProgress?
+    ) async throws(RenderingError) -> (pictures: [String: MeasuredPicture], maps: [MeasuredPicture]) {
+        let bounds = try await bounds(of: pictures.map(\.pack), from: library.exchangedRows, within: found, reporting: report, library.exchanged)
         let held = Dictionary(uniqueKeysWithValues: zip(pictures, bounds).map { picture, bounds in (picture.suffix, MeasuredPicture(picture: picture, bounds: bounds)) })
-        return held.filter { _, own in own.picture.weight.map { weight in (held[weight.suffix]?.most[weight.lane] ?? 0) > 0 } ?? true }
+        let shown = held.filter { _, own in own.picture.weight.map { weight in (held[weight.suffix]?.most[weight.lane] ?? 0) > 0 } ?? true }
+        return (shown, shown.values.filter(\.isMap).sorted { one, other in one.picture.suffix < other.picture.suffix })
     }
 
     func bounds<Surface: Sendable>(
-        of reads: [@Sendable (Surface) -> SIMD4<Float>], from rows: UInt64, within found: MaterialFindings, _ lower: @escaping @Sendable (material_texel) -> Surface
+        of reads: [@Sendable (Surface) -> SIMD4<Float>], from rows: UInt64, within found: MaterialFindings, reporting report: BakeProgress?, _ lower: @escaping @Sendable (material_texel) -> Surface
     ) async throws(RenderingError) -> [MeasuredPicture.Bounds] {
         var bounds = reads.map { _ in MeasuredPicture.Bounds() }
-        try await scan(reads.isEmpty ? 0 : rows, within: found) { texels in
+        try await scan(reads.isEmpty ? 0 : rows, within: found, reporting: report) { texels in
             texels.lazy.filter(\.isCovered).reduce(into: reads.map { _ in MeasuredPicture.Bounds() }) { held, texel in
                 let surface = lower(texel)
                 reads.indices.forEach { index in held[index].take(reads[index](surface)) }
             }
         } take: { parts in
-            bounds = parts.reduce(bounds) { held, part in zip(held, part).map { one, other in one.joined(other) } }
+            parts.forEach { part in bounds.indices.forEach { index in bounds[index] = bounds[index].joined(part[index]) } }
             return reads.isEmpty
         }
-        return bounds
+        return bounds.map { bounds in
+            let empty = bounds.least .> bounds.most
+            var values = bounds
+            values.least.replace(with: 0, where: empty)
+            values.most.replace(with: 0, where: empty)
+            return values
+        }
     }
 
     func write<Surface: Sendable>(
-        _ pictures: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, from rows: UInt64, within found: MaterialFindings,
-        reporting report: (@Sendable (Double) -> Void)?, _ lower: @escaping @Sendable (material_texel) -> Surface
+        _ pictures: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, from rows: UInt64, within found: MaterialFindings, reporting report: BakeProgress?,
+        _ lower: @escaping @Sendable (material_texel) -> Surface
     ) async throws(RenderingError) {
         let single = pictures.compactMap { file, _ in file.texel.map { texel in (file: file, texel: texel) } }
         try await single.concurrentForEach { [domain] picture async throws(RenderingError) in
-            try await picture.file.opened(in: folder, over: domain).append([picture.texel].reduce(into: []) { samples, texel in picture.file.append(texel, to: &samples) })
+            var samples = [UInt16]()
+            picture.file.append(picture.texel, to: &samples)
+            try await picture.file.opened(in: folder, over: domain).append(samples)
         }
         let files = pictures.filter { file, _ in file.texel == nil }
         let writers = try files.map { file, _ throws(RenderingError) in try file.opened(in: folder, over: domain) }
@@ -296,6 +322,7 @@ extension MaterialLibrary {
         over mesh: MaterialScene.Mesh, texels: SIMD2<Int>, padding: Int = 8, tile: SIMD2<Float> = .zero, slot: UInt32 = .max
     ) async throws(RenderingError) -> MaterialProgram.Domain {
         try RenderingError.checkCancellation()
+        _ = try requiredDevice
         let arena = RecordArena()
         defer { extendLifetime((self, mesh, arena)) }
         let body = try unsafe mesh.record(in: arena)

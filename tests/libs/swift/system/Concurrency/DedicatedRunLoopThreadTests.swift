@@ -1,4 +1,5 @@
 @unsafe @preconcurrency internal import CoreFoundation
+internal import Darwin
 internal import Foundation
 internal import TestSupport
 internal import Testing
@@ -8,26 +9,27 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DedicatedRunLoopThreadTests {
-    @Test @MainActor func configuresRequestedThreadAndRunsOperationsInOrder() async {
+    @Test(arguments: [0, 1]) @MainActor func roundsTheStackUpToAPageAndRunsOperationsInOrder(extraBytes: Int) async {
         let stack = 2 * 1_024 * 1_024
-        let thread = DedicatedRunLoopThread(name: #function, qualityOfService: .utility, stackSize: stack)
+        let thread = await DedicatedRunLoopThread(name: #function, qualityOfService: .utility, stackSize: stack + extraBytes)
         let configured = Deferred<(Int, QualityOfService, Bool), Never>()
         let second = Deferred<Bool, Never>()
         thread.runLoop.perform { configured.resolve((Thread.current.stackSize, Thread.current.qualityOfService, Thread.isMainThread)) }
         thread.runLoop.perform { second.resolve(configured.isResolved) }
         let settings = await configured.outcome()?.get()
-        #expect(settings?.0 == stack)
+        #expect(settings?.0 == stack + (extraBytes == 0 ? 0 : Int(getpagesize())))
         #expect(settings?.1 == .utility)
         #expect(settings?.2 == false)
         #expect(await second.outcome() == .success(true))
     }
 
-    @Test func aReleasedThreadFirstRunsWhatItWasHandedInOrder() async {
+    @Test(arguments: [false, true]) func closingDuringStartupDrainsSubmittedOperationsInOrder(stopBeforeRelease: Bool) async {
         let (ran, finished) = (Recorded<Int>(), Deferred<Void, Never>())
         do {
-            let thread = DedicatedRunLoopThread(name: #function)
-            (0..<3).forEach { index in thread.perform { ran.append(index) } }
-            thread.perform { finished.resolve() }
+            let startup = DedicatedRunLoopThread.Startup(name: #function)
+            (0..<3).forEach { index in startup.perform { ran.append(index) } }
+            startup.perform { finished.resolve() }
+            (stopBeforeRelease ? startup : nil)?.stop()
         }
         #expect(await finished.outcome() != nil)
         #expect(ran.elements == [0, 1, 2])
@@ -35,19 +37,14 @@ internal import Testing
 
     @Test func aReadyThreadRunsInlineAndRemotelyWithTypedFailures() throws {
         let thread = DedicatedRunLoopThread(name: #function)
-        let answer = try thread.runLoop.run { () throws(Refusal) in
-            try thread.runLoop.run { () throws(Refusal) in
-                #expect(CFRunLoopGetCurrent() === thread.runLoop)
-                return 7
-            }
-        }
-        #expect(answer == 7)
+        let answer = try thread.runLoop.run { () throws(Refusal) in try thread.runLoop.run { () throws(Refusal) in CFRunLoopGetCurrent() === thread.runLoop } }
+        #expect(answer)
         let failure = Refusal("work")
         #expect(throws: failure) { try thread.runLoop.run { () throws(Refusal) in throw failure } }
     }
 
     @Test func detachingOneSourceKeepsItsNeighborDelivering() async {
-        let thread = DedicatedRunLoopThread(name: #function)
+        let thread = await DedicatedRunLoopThread(name: #function)
         let delivered = Deferred<Bool, Never>()
         var context = unsafe CFRunLoopSourceContext()
         unsafe context.perform = { _ in }

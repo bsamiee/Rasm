@@ -10,6 +10,7 @@ internal import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
+internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Privacy
@@ -42,6 +43,12 @@ extension RunningApplication {
                 }
             } catch .system(.noSuchProcess) { return nil }
         }
+    }
+
+    @MainActor func reveal(requiring admission: @Sendable () throws(AutomationError) -> Void) throws(AutomationError) {
+        try AutomationError.catching(requireLive)
+        try admission()
+        try AutomationError.require(!application.isHidden || application.unhide() || !application.isHidden, .refused)
     }
 
     func bringForward(showing window: CGWindowID?, replacing holder: ProcessInstance? = nil, requiring admission: @Sendable () throws(AutomationError) -> Void) async throws(AutomationError) {
@@ -79,15 +86,19 @@ extension SessionPolicy {
     ) async throws(AutomationError) -> Matched?? {
         let exited = AutomationError.system(.noSuchProcess)
         let matched = try await Task.withDeadline(at: deadline ?? clock.now.advanced(by: timing.messaging), clock: clock) { () async throws(AutomationError) -> Matched? in
-            let fresh = stream.reductions((newest: Int.min, message: ApplicationSession.Message?.none)) {
-                (held: (newest: Int, message: ApplicationSession.Message?), message: ApplicationSession.Message) -> (newest: Int, message: ApplicationSession.Message?) in
-                switch message.event?.sequence {
-                case let replayed? where replayed <= held.newest: (held.newest, nil)
-                case let sequence?: (sequence, message)
-                case nil: (held.newest, message)
+            let fresh = stream.reductions(into: (newest: Int.min, prompts: Set<Int>(), message: ApplicationSession.Message?.none)) { held, message in
+                switch message.event {
+                case let event? where event.sequence < held.newest: held.message = nil
+                case let event?:
+                    let advanced = event.sequence > held.newest
+                    held.newest = event.sequence
+                    held.prompts = advanced ? [] : held.prompts
+                    let fresh = event.change.prompting.map { held.prompts.insert($0.container).inserted } ?? advanced
+                    held.message = fresh ? message : nil
+                case nil: held.message = message
                 }
             }
-            let verdicts = fresh.compactMap { (held: (newest: Int, message: ApplicationSession.Message?)) async -> Result<Matched, AutomationError>? in
+            let verdicts = fresh.compactMap { held async -> Result<Matched, AutomationError>? in
                 switch held.message {
                 case .failure(let failure), .state(.failed(let failure)): .failure(failure)
                 case .state(.exited): .failure(exited)
@@ -103,7 +114,12 @@ extension SessionPolicy {
 }
 
 extension ElementSnapshot {
-    private static var surfaceRoles: Set<NSAccessibility.Role> { [.sheet, .drawer, .popover] }
+    var isTransientSurface: Bool {
+        switch role {
+        case .sheet?, .drawer?, .popover?: true
+        default: false
+        }
+    }
     private static var dialogSubroles: Set<NSAccessibility.Subrole> { [.dialog, .systemDialog, .applicationDialog, .applicationAlertDialog] }
 
     var withholding: Int {
@@ -115,7 +131,7 @@ extension ElementSnapshot {
     }
 
     fileprivate func isSurface(created: Bool = false) -> Bool {
-        role.map(Self.surfaceRoles.contains) == true || (role == .window && (flag(.modal) == true || subrole.map(Self.dialogSubroles.contains) == true || created))
+        isTransientSurface || (role == .window && (flag(.modal) == true || subrole.map(Self.dialogSubroles.contains) == true || created))
     }
 }
 
@@ -156,13 +172,13 @@ extension ApplicationSession {
     func eventReports() async throws(AutomationError) -> AsyncStream<EventReceipt>? {
         await register()
         try requireOpen()
-        return switch (receiptSupport, observer) {
+        return switch (observation.receiptSupport, observation.subscriptions) {
         case (.success(false)?, _): nil
         case (.failure(let failure)?, _): throw AutomationError(failure)
         case (_, .failure(let failure)?): throw failure
-        case (_, .success(let registered)?) where registered.receives(.eventProcessed): channels.eventReceipts.stream()
+        case (_, .success(let registered)?) where registered.observer.receives(.eventProcessed): channels.eventReceipts.stream()
         case (_, .success(let registered)?) where registered.isUnsupported(.eventProcessed): nil
-        case (_, .success(let registered)?): throw AutomationError(registered.failure(of: .eventProcessed) ?? .missing)
+        case (_, .success(let registered)?): throw AutomationError(registered.failure(of: .eventProcessed))
         case (_, nil): throw .unanswered
         }
     }
@@ -299,16 +315,23 @@ extension ApplicationSession {
 
     var pasteboardReference: Int? { elementReferences.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
 
-    func intern(_ element: AXUIElement) -> ElementID { elementReferences.intern(element) }
-    func intern(_ element: Element) -> ElementID { elementReferences.intern(element) }
-    func intern(_ locator: Locator) -> Int { elementReferences.intern(locator) }
+    func intern(_ element: Element) -> ElementID {
+        switch elementReferences.identities[element.element] {
+        case let id? where elementReferences.bindings[id] == element: return id
+        case let id? where elementReferences.bindings[id] != nil: retireElements([element.element])
+        default: break
+        }
+        return elementReferences.intern(element)
+    }
+
+    func intern(_ locator: Locator) -> Int { elementReferences.table.intern(locator) }
 
     func intern(_ locators: [Locator]) -> [Int] {
         defer { saveLocators() }
         return locators.map { locator in intern(locator.stored) }
     }
 
-    func saveLocators() { do throws(AutomationError) { try elementReferences.save() } catch { send(.failure(error)) } }
+    func saveLocators() { do throws(AutomationError) { try elementReferences.table.save() } catch { send(.failure(error)) } }
 
     func number(of reference: ElementReference?) -> Int? {
         switch reference {
@@ -342,8 +365,7 @@ extension ApplicationSession {
         case (0, 0, let count) where count > policy.limits.handles:
             let roots = ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in identities[element] }
             let live = Set(elementReferences.located.values).union(elementReferences.liveHandleIDs).union(roots)
-            elementReferences.discard(identities.filter { _, id in !live.contains(id) }.keys)
-            reconciliation.forget(reconciliation.disclosures.keys.filter { !live.contains($0) } + reconciliation.walked.keys.filter { !live.contains($0) })
+            reconciliation.forget(elementReferences.discard(identities.filter { _, id in !live.contains(id) }.keys))
             reconciliation.invalidated.formIntersection(live)
         default: ()
         }
@@ -360,22 +382,26 @@ extension ApplicationSession {
     }
 
     func retireElements(_ elements: some Collection<AXUIElement>) {
-        let (ids, removed, owners) = elementReferences.retire(elements)
-        reconciliation.invalidated.formUnion(owners.compactMap { ref in (open[ref] ?? bars[ref]).flatMap { root(of: $0.locator) } })
-        reconciliation.invalidated.subtract(ids)
-        reconciliation.forget(ids)
-        shut(open.values.filter { !removed.isEmpty && !removed.isDisjoint(with: enclosing($0.ref)) })
-        owners.forEach { ref in
-            sent[ref]?.snapshot = nil
-            open[ref]?.controls.removeAll { removed.contains($0.ref) }
-            bars[ref]?.controls.removeAll { removed.contains($0.ref) }
+        let retired = elements.isEmpty ? nil : elementReferences.retire(elements)
+        switch retired {
+        case nil: return
+        case (let ids, let removed, let owners)?:
+            reconciliation.invalidated.formUnion(owners.compactMap { ref in (open[ref] ?? bars[ref]).flatMap { root(of: $0.locator) } })
+            reconciliation.invalidated.subtract(ids)
+            reconciliation.forget(ids)
+            shut(open.values.filter { !removed.isEmpty && !removed.isDisjoint(with: enclosing($0.ref)) })
+            owners.forEach { ref in
+                publication.sent[ref]?.snapshot = nil
+                open[ref]?.controls.removeAll { removed.contains($0.ref) }
+                bars[ref]?.controls.removeAll { removed.contains($0.ref) }
+            }
+            publication.secured = publication.secured.filter { !removed.contains($0.value.ref) }
+            removed.forEach { ref in
+                bars[ref] = nil
+                publication.sent[ref] = nil
+            }
+            accessibility.forget(elements)
         }
-        secured = secured.filter { !removed.contains($0.value.ref) }
-        removed.forEach { ref in
-            bars[ref] = nil
-            sent[ref] = nil
-        }
-        accessibility.forget(elements)
     }
 
     func invalidate(window number: CGWindowID?) {
@@ -427,7 +453,7 @@ extension ApplicationSession {
         }
         let noticed = { (names: Set<NSAccessibility.Notification>) in marked.filter { _, held in held.includes(anyOf: names) }.keys }
         let candidateWindows: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) }
-        let records = try AutomationError.catching { try connection.windows(candidateWindows.isEmpty ? .ids([]) : .all) }
+        let records: IdentifiedArrayOf<WindowRecord> = try candidateWindows.isEmpty ? [] : AutomationError.catching { try connection.windows() }
         let namedResults: [Result<CGWindowID?, AccessibilityError>] = await accessibility.access(candidateWindows) { target throws(AccessibilityError) -> CGWindowID? in
             try target.value(.role)?.text == NSAccessibility.Role.window.rawValue ? target.drawingWindow(using: records) : nil
         }
@@ -444,7 +470,7 @@ extension ApplicationSession {
         let generation = sequence
         let changedReads = await readBatch(changed.map { element in (element, Self.contentRequest) }, startingAt: asked)
         try requireOpen()
-        return if changed.isEmpty || hasCurrentContent(changed, since: asked, at: generation) { try await reconcile(marked, reading: Array(zip(changed, changedReads)), asked: asked) } else { marked }
+        return try await changed.isEmpty || hasCurrentContent(changed, since: asked, at: generation) ? reconcile(marked, reading: Array(zip(changed, changedReads)), asked: asked) : marked
     }
 
     private func reconcile(
@@ -473,9 +499,9 @@ extension ApplicationSession {
     }
 
     func hasCurrentContent(_ elements: [AXUIElement], since asked: ContinuousClock.Instant, at generation: Int) -> Bool {
-        let deferred = reconciliation.deferredNotifications
-        return generation == sequence && hasCurrentElements(since: asked)
-            && !elements.contains { element in (channels.pendingMark(on: element) ?? deferred[element]).map { $0.since >= asked } == true }
+        let targets = Set(elements)
+        return generation == sequence && hasCurrentElements(since: asked) && !channels.hasPendingMark(on: targets, since: asked)
+            && !reconciliation.deferredNotifications.contains { element, mark in mark.since >= asked && targets.contains(element) }
     }
 
     @discardableResult func restate(_ values: [ElementSnapshot<ElementID>], showing projection: Control? = nil, asked: ContinuousClock.Instant) throws(AutomationError) -> Set<ElementID> {
@@ -521,7 +547,7 @@ extension ApplicationSession {
         let descendants = open.values.filter { !changed.isEmpty && !changed.isDisjoint(with: enclosing($0.ref).dropFirst()) }
         reconciliation.invalidated.formUnion(updates.compactMap { root(of: $0.current.locator) })
         let affected = Array((refreshed + descendants).uniqued(on: \.ref))
-        affected.forEach { container in sent[container.ref]?.snapshot = nil }
+        affected.forEach { container in publication.sent[container.ref]?.snapshot = nil }
         try AutomationError.catching { try affected.forEach(observe) }
         return Set(restated.compactMap(\.sample?.id)).union(values.lazy.map(\.id).filter { samples[$0] == nil })
     }
@@ -636,10 +662,13 @@ extension ApplicationSession {
 
     // --- [ACTIVATION]
 
-    func activationMessages(frontmost expected: Bool) throws(AutomationError) -> some AsyncSequence<Message, Never> & Sendable {
+    func changingFront<C: Clock<Duration>>(to expected: Bool, clock: C, until expiry: C.Instant, _ change: () async throws(AutomationError) -> Void) async throws(AutomationError) {
         let pid = instance.process.pid
-        let session = messages()
         let changes = try AutomationError.catching { try connection.notifications(for: [.frontmostApplicationChanged]) }
+        defer { changes.cancel() }
+        try await change()
+        channels.wake([.update])
+        let settled = try isFront() == expected && (!expected || !instance.isHidden)
         let notifications = changes.results().compactMap { change -> Message? in
             switch change {
             case .success(.frontmostApplicationChanged(let front)): .signal(.frontmost(active: front == pid))
@@ -647,7 +676,7 @@ extension ApplicationSession {
             case .failure(let failure): .failure(AutomationError(failure))
             }
         }
-        return merge(session, notifications).filter { ($0.signal?.frontmost ?? expected) == expected }
+        let _: Bool?? = try await settled ? nil : policy.next({ message in message.signal?.frontmost == expected ? expected : nil }, in: merge(messages(), notifications), clock: clock, until: expiry)
     }
 
     func activate<C: Clock<Duration>>(_ consent: ForegroundConsent, clock: C, until end: C.Instant? = nil) async throws(AutomationError) -> ActivationState {
@@ -660,6 +689,7 @@ extension ApplicationSession {
         }
         try requireTime()
         try await foregroundGrant.permit(instance, consent)
+        try requireTime()
         let active = try isFront()
         activation.active = active
         return try await active && !instance.isHidden ? .foreground : bringForward(clock: clock, until: expiry, requiring: requireTime)
@@ -673,18 +703,18 @@ extension ApplicationSession {
     private func bringForward<C: Clock<Duration>>(
         clock: C, until expiry: C.Instant, requiring requireTime: @Sendable () throws(AutomationError) -> Void
     ) async throws(AutomationError) -> ActivationState {
-        let signals = try activationMessages(frontmost: true)
-        try requireOpen()
-        try requireTime()
-        try AutomationError.require(!instance.isHidden || instance.application.unhide(), .refused)
-        _ = await Task.withDeadline(at: expiry, clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) }
-        let rows = try InstanceState.Window.listed(in: connection, of: instance.process.pid, reading: [])
-        let frontWindow = InstanceState.Window.front(among: windows(rows, blocking: false))
-        try requireOpen()
-        try await instance.bringForward(showing: frontWindow, requiring: requireTime)
-        channels.wake([.update])
-        let isSettled = try isFront() && !instance.isHidden
-        let _: Bool?? = try await isSettled ? nil : policy.next({ $0.signal?.frontmost }, in: signals, clock: clock, until: expiry)
+        try await changingFront(to: true, clock: clock, until: expiry) { () async throws(AutomationError) in
+            try requireOpen()
+            try await instance.reveal(requiring: requireTime)
+            _ = await Task.withDeadline(at: expiry, clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) }
+            try requireOpen()
+            try requireTime()
+            try AutomationError.require(!instance.isHidden, .unanswered)
+            let rows = try InstanceState.Window.listed(in: connection, of: instance.process.pid, reading: [])
+            let frontWindow = InstanceState.Window.front(among: windows(rows, blocking: false))
+            try requireOpen()
+            try await instance.bringForward(showing: frontWindow, requiring: requireTime)
+        }
         try AutomationError.require(isFront() && !instance.isHidden, .unanswered)
         return .foreground
     }
@@ -759,7 +789,7 @@ extension ApplicationSession {
         defer {
             steps -= 1
             pruneHandles()
-            await watch(mode)
+            await withTaskCancellationShield { await watch(observation.mode) }
             channels.stepped.yield(())
         }
         channels.demanded.yield(())
@@ -777,11 +807,11 @@ extension ApplicationSession {
 
     // --- [DOCUMENTS]
 
-    var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
+    var documentFiles: [URL] { publication.openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 
     func documents() -> [CGWindowID: URL] {
         Dictionary(open.values.compactMap { container in container.window.flatMap { window in container.document.map { url in (window, url) } } }) { first, _ in first }
     }
 
-    func addOpenCommandDocuments(_ documents: [URL]) { openCommandDocuments.append(contentsOf: documents) }
+    func addOpenCommandDocuments(_ documents: [URL]) { publication.openCommandDocuments.append(contentsOf: documents) }
 }

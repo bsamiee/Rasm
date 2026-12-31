@@ -70,7 +70,7 @@ static_assert(sizeof(effect_aurora_drawing) == 336U && alignof(effect_aurora_dra
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(light) effect_aurora {
-    const field_waypoint* _Nullable way
+    const field_waypoint* _Nullable COUNTED_BY(way_count) way
         MEANING("Places a curtain hangs over, in meters along x and z of the scene, as seen from above. The pressure is the share of the light there. Several ways hang "
                 "several curtains, and none leaves it to the painted current");
     uint32_t way_count;
@@ -109,8 +109,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_aurora_role : ui
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t effect_aurora_plan(
-    const effect_aurora* _Nonnull aurora, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t effect_aurora_plan(const effect_aurora* _Nonnull aurora, SCHEDULING_OUTPUT);
 
 #endif
 

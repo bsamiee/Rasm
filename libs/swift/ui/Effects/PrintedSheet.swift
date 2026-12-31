@@ -17,11 +17,11 @@ internal import ShadingLayout
         case scan(_ scan: imaging_scan, moved: [imaging_scan_key] = [], printing: imaging_photocopier? = nil, times: Int = 1, onto: ImagePrint? = nil)
         case photograph(_ photograph: imaging_page_photograph)
 
-        fileprivate var plates: [ImagePrint.Plate] {
+        fileprivate var sheet: ImagePrint? {
             switch self {
-            case .print(let print, _): print.plates
-            case .scan(_, _, _, _, let sheet): sheet?.plates ?? []
-            case .photograph: []
+            case .print(let print, _): print
+            case .scan(_, _, _, _, let sheet): sheet
+            case .photograph: nil
             }
         }
 
@@ -37,14 +37,6 @@ internal import ShadingLayout
             switch self {
             case .print(_, let pictures): pictures
             case .scan, .photograph: [:]
-            }
-        }
-
-        fileprivate var isSheet: Bool {
-            switch self {
-            case .print: true
-            case .scan(_, _, _, _, let sheet): sheet != nil
-            case .photograph: false
             }
         }
 
@@ -93,12 +85,13 @@ internal import ShadingLayout
     public var sheetsPerSecond: Double = 0
     public var redrawn: [Draw]? = nil
 
-    public var drivers: EffectDriver {
-        let plates = EffectDriver(steps.flatMap(\.plates).flatMap { $0.members.map(\.part.drivers) })
-        return steps.flatMap(\.pictures.values).drivers.union(plates).union(sheetsPerSecond > 0 ? .clock : [])
-    }
+    private var members: [AuthoredRecord.Member] { steps.lazy.compactMap(\.sheet).flatMap(\.plates).flatMap(\.members).map(\.part) }
+    private var inputs: [FieldPicture] { steps.flatMap(\.pictures.values) }
 
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) + steps.flatMap(\.plates).flatMap { $0.members.compactMap(\.part.read).flatMap(\.refusals) } }
+    public var drivers: EffectDriver { inputs.drivers.union(members.drivers).union(sheetsPerSecond > 0 ? .clock : []) }
+    public var authoredColors: [EffectColor] { inputs.authoredColors + members.authoredColors }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) + members.compactMap(\.read).flatMap(\.refusals) }
 
     // --- [TEXTURES]
 
@@ -138,7 +131,7 @@ internal import ShadingLayout
         try textures.present(shown, as: encoding, in: frame, into: &graph)
     }
 
-    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] { steps.indices.contains(index) && steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
+    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] { steps.indices.contains(index) && steps[index].sheet != nil ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
 
     private func pictures(
         of step: Step, as encoding: shading_color_pixel, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
@@ -161,9 +154,15 @@ internal import ShadingLayout
         over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         func printed(_ print: ImagePrint, of picture: (any MTLTexture)? = nil, reading inputs: [imaging_print_role: any MTLTexture]) throws(RenderingError) -> [Pass] {
-            let key = ComputeEffectSession.Identity(ComputeEffectSession.RecordKey(print.held.process))
+            var held = print.held
+            let key = ComputeEffectSession.Identity(ComputeEffectSession.RecordKey(held.process))
             let stream = try textures.session.instance(index).resources(of: Self.self, for: key, in: graph) { _ in Pass.Plan.Stream() }
-            let plan = try dealt(print, in: run).plan(of: picture, reading: inputs, writing: planes, on: stream, time: frame.context.time) { source throws(RenderingError) in
+            held.process.texel_size = run.texel
+            held.process.size = held.process.size == .zero ? run.size : held.process.size
+            held.interval = run.interval ?? held.interval
+            held.impression &+= redrawn == nil ? Int(run.draw) : 0
+            redrawn?.forEach { part in held[keyPath: part.seed].draw &+= run.draw }
+            let plan = try held.plan(of: picture, reading: inputs, writing: planes, on: stream, time: frame.context.time) { source throws(RenderingError) in
                 try graph.standing(for: source, in: textures, of: frame)
             }
             return [.plan(plan)]
@@ -174,20 +173,13 @@ internal import ShadingLayout
             (scan.texel_size, scan.size, scan.seed.draw) = (run.texel, run.size, scan.seed.draw &+ run.draw &* (copier == nil ? 1 : UInt32(clamping: times)))
             let copy = try sheet.map { _ throws(RenderingError) in try graph.effectTexture(like: page.picture, format: .rgba16Float, label: "Effects.Copy") } ?? next.picture
             let laid = try sheet.map { sheet throws(RenderingError) in try printed(sheet, reading: [.toner: copy]) } ?? []
-            return [.plan(scan.held.plan(of: page.picture, relief: page.planes[.relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + laid
+            return try [.plan(scan.held.plan(of: page.picture, relief: page.planes[.relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + laid
         case .photograph(var photograph):
             photograph.size = run.size
             return [.plan(photograph.held.plan(of: page.picture, planes: page.planes, into: next.picture))]
         }
     }
 
-    private func dealt(_ print: ImagePrint, in run: Run) -> ImagePrint {
-        var print = print.held
-        (print.process.texel_size, print.process.size, print.interval) = (run.texel, print.process.size == .zero ? run.size : print.process.size, run.interval ?? print.interval)
-        print.impression &+= redrawn == nil ? Int(run.draw) : 0
-        redrawn?.forEach { part in print[keyPath: part.seed].draw &+= run.draw }
-        return print
-    }
 }
 
 @MemberwiseInit(.public) public struct HalftonePrint: ComputeEffect, UnkeptEffect {

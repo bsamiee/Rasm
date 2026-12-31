@@ -1,14 +1,14 @@
-import EffectsLayout
-import Fixtures
-import Foundation
-@unsafe @preconcurrency import Metal
-import ShadingLayout
-import SwiftUI
-import TestSupport
-import Testing
-import simd
+internal import EffectsLayout
+internal import Fixtures
+internal import Foundation
+@unsafe @preconcurrency internal import Metal
+internal import ShadingLayout
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
+internal import simd
 
-@testable import Effects
+@testable internal import Effects
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

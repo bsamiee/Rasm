@@ -94,13 +94,11 @@ extension Recording {
     ) async throws(AutomationError) -> KeyFrameSelection {
         let time = seed.time
         let marks = Mutex<[(shown: Date, marker: KeyFrame.Marker)]?>([])
-        let opened = try await Task.withDeadline(in: bound, clock: clock) { () async throws(AutomationError) -> KeyFrameSelection? in
-            switch try await first() {
-            case let frame?: try await seed.opening(with: frame)
-            case nil: nil
-            }
+        let opened = try await Task.withDeadline(in: bound, clock: clock) { () async throws(AutomationError) -> KeyFrameSelection in
+            try await seed.opening(with: AutomationError.require(first(), or: .cancelled))
         }
-        let opening = try AutomationError.require(AutomationError.require(opened, or: .unanswered), or: .cancelled)
+        try AutomationError.checkCancellation()
+        let opening = try AutomationError.require(opened, or: .unanswered)
         let folded = Deferred<KeyFrameSelection, AutomationError>()
         return try await Task.race(
             { () async throws(AutomationError) -> KeyFrameSelection in
@@ -120,8 +118,8 @@ extension Recording {
                 completed(outcome)
                 finish()
                 var selection = try await folded.value()
-                selection.markers = markers ?? []
                 try await selection.settle()
+                selection.markers = markers ?? []
                 return selection
             },
             against: {
@@ -134,6 +132,23 @@ extension Recording {
                 case .failure(let failure): return .failure(failure)
                 }
             })
+    }
+
+    static func result<Value: Sendable>(
+        _ frames: Result<[KeyFrame], AutomationError>, restored: AutomationError?, attempted: Result<Value, AutomationError>?, unrecorded: Unrecorded,
+        run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
+    ) async -> (value: Result<Value, AutomationError>, frames: Result<[KeyFrame], AutomationError>, restored: AutomationError?) {
+        let failure = frames.failure
+        let outcome: Result<Value, AutomationError>? =
+            switch (attempted, failure) {
+            case (nil, let failure?) where unrecorded == .run && !Task.isCancelled && !failure.errors.contains(.cancelled):
+                await Result { () async throws(AutomationError) in
+                    try AutomationError.checkCancellation()
+                    return try await run { _ in }
+                }
+            default: attempted
+            }
+        return (outcome?.mapError { $0.adding([failure]) } ?? .failure(failure ?? .absent), frames, restored)
     }
 }
 
@@ -168,6 +183,7 @@ struct RecordedFrame: Sendable {
 
 extension RecordedFrame {
     init(_ sample: WindowFrameSample, viewport: CGRect?, longestSide: PositiveInteger?, using context: CIContext) async throws(AutomationError) {
+        defer { extendLifetime(sample.frame) }
         let raster = sample.frame.image
         let space = raster.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
         let source = sample.frame.bounds
@@ -251,23 +267,18 @@ struct KeyFrameSelection: Sendable {
     }
 
     func frames(activation: ApplicationSession.ActivationState?) -> [Recording.KeyFrame] {
-        let owners = Dictionary(grouping: markers) { mark in max(kept.partitioningIndex { frame in frame.at > mark.shown } - 1, kept.startIndex) }
+        var remaining = markers[...]
         return kept.indexed().map { index, shown in
-            let change = index == kept.indices.last ? nil : shown.changed
+            let next = index + 1
+            let last = next == kept.endIndex
+            let assigned = last ? remaining : remaining.prefix { $0.shown < kept[next].at }
+            remaining = remaining[assigned.endIndex...]
+            let change = last ? nil : shown.changed
             let (image, frame) = change.flatMap { shown.image.captureCrop($0, in: shown.bounds) } ?? (shown.image, shown.bounds)
             return Recording.KeyFrame(
                 at: shown.at, changed: shown.changed, screenshot: Capture(image: image, frame: frame, windows: windows, document: document, activation: index == kept.startIndex ? activation : nil),
-                markers: owners[index]?.map(\.marker) ?? [])
+                markers: assigned.map(\.marker))
         }
-    }
-}
-
-extension ApplicationSession {
-    private struct RecordingSource {
-        let filter: SCContentFilter
-        let configuration: SCStreamConfiguration
-        let windows: [CGWindowID]
-        let viewport: CGRect?
     }
 }
 
@@ -278,83 +289,94 @@ extension ApplicationSession {
         _ options: Recording.Options, unrecorded: Recording.Unrecorded = .skip, run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
     ) async -> (value: Result<Value, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?) {
         let ran = Mutex<Result<Value, AutomationError>?>(nil)
-        let recorded: Result<(value: Result<KeyFrameSelection, AutomationError>, activation: ActivationState?, restored: AutomationError?), AutomationError> = await Result {
-            () async throws(AutomationError) in
-            try requireOpen()
-            _ = try await AutomationError.catching { try await LoginSession.require() }
-            return try await Capture.granted { () async throws(AutomationError) in
-                try await withCaptureSource(options.source) { () async -> Result<KeyFrameSelection, AutomationError> in
-                    await Result { () async throws(AutomationError) in try await select(options, completed: { outcome in ran.withLock { held in held = outcome } }, run: run) }
-                }
+        let frames: Result<[Recording.KeyFrame], AutomationError>
+        let restored: AutomationError?
+        do throws(AutomationError) {
+            try await requireCaptureAccess()
+            let recording = try await withCaptureSource(options.source) {
+                await Result { () async throws(AutomationError) in try await select(options, completed: { outcome in ran.withLock { held in held = outcome } }, run: run) }
             }
-        }
-        let attempted: Result<Value, AutomationError>? = ran.withLock(\.self)
-        let selected: Result<KeyFrameSelection, AutomationError> = recorded.flatMap { recording in recording.value }
-        let activation: ActivationState? = recorded.success?.activation
-        let frames: Result<[Recording.KeyFrame], AutomationError> = selected.map { selection in selection.frames(activation: activation) }
-        let unread: AutomationError? = frames.failure
-        let isPermitted = attempted == nil && unrecorded == .run && !Task.isCancelled && unread != .cancelled
-        let late: Result<Value, AutomationError>? = isPermitted ? await Result { () async throws(AutomationError) -> Value in try await run { _ in } } : nil
-        let outcome: Result<Value, AutomationError> = attempted ?? late ?? .failure(unread ?? .absent)
-        let isRun = attempted != nil || late != nil
-        let value = outcome.mapError { failure -> AutomationError in isRun ? failure.adding([unread]) : failure }
-        return (value, frames, recorded.success?.restored)
+            frames = recording.value.map { $0.frames(activation: recording.activation) }
+            restored = recording.restored
+        } catch { (frames, restored) = (.failure(error), nil) }
+        return await Recording.result(frames, restored: restored, attempted: ran.withLock(\.self), unrecorded: unrecorded, run: run)
     }
 
     private func select<Value: Sendable>(
         _ options: Recording.Options, completed: @escaping @Sendable (Result<Value, AutomationError>) -> Void,
         run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> KeyFrameSelection {
-        let documents = self.documents()
+        let documents = documents()
         let source = try await recordingSource(options)
         let movie = try options.movie.map(movie)
-        let (process, windows, bound) = (instance.process, source.windows, policy.timing.recording)
+        let (process, windows, bound) = (instance.process, source.windows.map(\.windowID), policy.timing.recording)
         let seed = KeyFrameSelection(
             windows: windows, document: windows.firstNonNil { number in documents[number] }, limit: options.keyFrameLimit.rawValue, time: RecordingClock(), viewport: source.viewport,
             longestSide: options.longestSide, context: CapturePlan.imageContext)
         let label = "\(SCStream.self) of \(windows.map { number in "window \(number)" }.formatted(.list(type: .and)))"
         return try await ProcessInfo.processInfo.withActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: label) { () async throws(AutomationError) in
-            var consumed = Result<KeyFrameSelection, AutomationError>.failure(.cancelled)
+            var consumed: Result<KeyFrameSelection, AutomationError>?
             let streamed = await Result { () async throws(WindowServerError) in
                 try await CaptureService.stream(
-                    .filter(source.filter), configuration: source.configuration, recording: movie, prepare: { _ in try WindowServerError.require(process.presence() == .living, .noSuchProcess) }
+                    .filter(source.filter, requiring: source.windows), configuration: source.configuration, recording: movie,
+                    prepare: { _ in try WindowServerError.require(process.presence() == .living, .noSuchProcess) }
                 ) { stream async throws(WindowServerError) in
+                    let remaining = Mutex(Disconnected(Optional(stream.changes.makeAsyncIterator())))
                     consumed = await Result { () async throws(AutomationError) in
                         try await Recording.consume(
                             into: seed, within: bound,
                             opening: { () async throws(AutomationError) -> StreamedWindowFrame? in
-                                try await AutomationError.catching { try await stream.changes.first { change in change.frame != nil }?.frame }
+                                var changes = remaining.withLock { $0.exchange(newValue: nil) }
+                                do throws(WindowServerError) {
+                                    let frame = try await changes?.next(isolation: nil)?.frame
+                                    var rest = Disconnected(changes)
+                                    remaining.withLock { held in swap(&held, &rest) }
+                                    return frame
+                                } catch { throw AutomationError(error) }
                             },
                             folding: { opening async throws(AutomationError) -> KeyFrameSelection in
-                                try await AutomationError.catching { try await stream.changes.reduce(into: opening) { held, change in try await held.take(change) } }
+                                try await AutomationError.catching {
+                                    var selection = opening
+                                    var changes = remaining.withLock { $0.exchange(newValue: nil) }
+                                    while let change = try await changes?.next(isolation: nil) { try await selection.take(change) }
+                                    return selection
+                                }
                             }, finish: { stream.finish() }, register: { id, sink async throws(AutomationError) in try await self.register(id, receiving: sink) },
                             unregister: { id in await self.unregister(id) }, completed: completed, run: run)
                     }
                 }
             }
-            switch (consumed, streamed.mapError { AutomationError($0) }.failure) {
-            case (_, nil): return try consumed.get()
-            case (.failure(let failure), let ended?) where failure != .cancelled && failure != ended: throw failure.adding([ended])
-            case (_, let ended?): throw ended
-            }
+            let ended = streamed.failure.map { AutomationError($0) }
+            let outcome = try AutomationError.require(consumed, or: ended ?? .cancelled)
+            let reported = outcome.failure?.errors ?? []
+            let additional = ended?.errors.filter { !reported.contains($0) } ?? []
+            return try outcome.joined(with: AutomationError(additional))
         }
     }
 
-    private func recordingSource(_ options: Recording.Options) async throws(AutomationError) -> RecordingSource {
+    private func recordingSource(
+        _ options: Recording.Options
+    ) async throws(AutomationError) -> (filter: SCContentFilter, configuration: SCStreamConfiguration, windows: [SCWindow], viewport: CGRect?) {
         let pid = instance.process.pid
         let requested = options.source.windows.map { numbers in Array(numbers.uniqued()) }
         let isWindowBound = requested.map { $0.count == 1 } ?? (options.source.element != nil || options.source.region?.window != nil)
-        let content = try await CapturePlan.shareable(onScreenWindowsOnly: !isWindowBound)
-        let plans = try await requested == nil ? capturePlan(options.source, showing: true, content: content).map { plan throws(AutomationError) in try plan.get() } : []
-        let windows = requested ?? Array(plans.flatMap(\.windows).uniqued())
-        let wanted = Set(windows)
-        let owners = Dictionary(plans.flatMap { plan in plan.windows.map { number in (number, plan.ownerPID) } }) { first, _ in first }
-        let recorded = Set(owners.values).union([pid])
-        let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == (owners[window.windowID] ?? pid) }
-        let window = try AutomationError.require(selected.count == wanted.count ? selected.first : nil, or: .absent)
-        let area = (requested.map { _ in selected.map(\.frame) } ?? plans.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
+        let content = try await CaptureService.Screen(CapturePlan.shareable(onScreenWindowsOnly: !isWindowBound))
+        let plan: CapturePlan? =
+            switch requested {
+            case .some: nil
+            case nil: try await capturePlan(options.source, showing: true, content: content).first?.get()
+            }
+        let windows: [CGWindowID] = requested ?? plan?.windows ?? []
+        let owner = plan?.ownerPID ?? pid
+        let selected = try windows.map { number throws(AutomationError) -> SCWindow in
+            let matched = try AutomationError.catching { try content.window(number, ownedBy: owner) }
+            return try AutomationError.require(matched, or: .absent)
+        }
+        let window = try AutomationError.require(selected.first, or: .absent)
+        let area = plan?.frame ?? selected.reduce(CGRect.null) { joint, window in joint.union(window.frame) }
         let displays = content.displays.filter { display in display.frame.intersects(area) }
-        let framing = try Recording.Framing(wanted, over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in recorded.contains(row.owner) })
+        let framing = try Recording.Framing(
+            Set(windows), over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in row.owner == pid || row.owner == owner })
         let (filter, display, viewport): (SCContentFilter, SCDisplay?, CGRect?) =
             switch (framing, displays.first, displays.count) {
             case (.window, _, _) where requested != nil: (SCContentFilter(desktopIndependentWindow: window), nil, nil)
@@ -368,14 +390,11 @@ extension ApplicationSession {
             case (_, .some, _): throw .spansDisplays
             }
         let shown = display.map { area.intersection($0.frame) } ?? window.frame
-        let size = try AutomationError.require(
-            fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: viewport == nil ? options.longestSide?.rawValue : nil), or: AutomationError(CGError.illegalArgument))
-        let configuration = SCStreamConfiguration()
-        (configuration.width, configuration.height) = (size.width, size.height)
+        let configuration = try AutomationError.catching { try filter.streamConfiguration(for: shown, longestSide: viewport == nil ? options.longestSide?.rawValue : nil) }
         (configuration.showsCursor, configuration.includeChildWindows, configuration.ignoreGlobalClipSingleWindow) = (false, false, true)
         (configuration.ignoreShadowsSingleWindow, configuration.ignoreShadowsDisplay) = (true, true)
         configuration.sourceRect = display.map { shown.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY) } ?? .zero
-        return RecordingSource(filter: filter, configuration: configuration, windows: windows, viewport: viewport)
+        return (filter, configuration, selected, viewport)
     }
 
     private func movie(to url: URL) throws(AutomationError) -> CaptureStream.Recording {

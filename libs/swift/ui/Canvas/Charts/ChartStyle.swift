@@ -1,8 +1,8 @@
 internal import Algorithms
 public import Charts
 internal import Color
-internal import Foundation
-internal import Interface
+public import Foundation
+public import Interface
 internal import MemberwiseInit
 internal import OrderedCollections
 public import SwiftUI
@@ -27,6 +27,8 @@ public import SwiftUI
         }
     }
 
+    public static let standard = Self()
+
     public var color: Color?
     public var lineWidth: CGFloat?
     public var dash: [CGFloat]?
@@ -41,6 +43,21 @@ public import SwiftUI
         public var legendSwatchCornerRatio: CGFloat = 0.25
         public var intensityStops: [Double] = [0, 0.25, 0.5, 0.75, 1]
         public var thresholds: [Int]?
+        public var lowerLabel: LocalizedStringResource?
+        public var upperLabel: LocalizedStringResource?
+        public var weekdayEdge: HorizontalEdge = .leading
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(cellSize)
+            hasher.combine(cellFillRatio)
+            hasher.combine(legendSwatchScale)
+            hasher.combine(legendSwatchCornerRatio)
+            hasher.combine(intensityStops)
+            hasher.combine(thresholds)
+            hasher.combine(lowerLabel?.key)
+            hasher.combine(upperLabel?.key)
+            hasher.combine(weekdayEdge)
+        }
 
         var fillRatio: Double { min(max(0, cellFillRatio), 1) }
 
@@ -54,12 +71,39 @@ public import SwiftUI
         public var width: CGFloat = 960
         public var height: CGFloat = 540
         public var scale: CGFloat = 2
+        public var dynamicRange: Image.DynamicRange? = .standard
+        public var showsMenu: Bool = true
+
+        var isRenderable: Bool {
+            [width, height, scale].allSatisfy { $0.isFinite && $0 > 0 } && (width * scale).rounded(.up) * (height * scale).rounded(.up) < CGFloat(Int.max / MemoryLayout<SIMD4<Float>>.stride)
+        }
     }
 
     public var xAxis: Visibility = .visible
     public var yAxis: Visibility = .visible
     public var legend: Visibility = .automatic
+    public var legendEdge: Edge = .bottom
+    public var legendAlignment: TextAlignment?
+    public var ticks: Axis.Set = .horizontal
+    public var grid: Axis.Set = [.horizontal, .vertical]
+    public var tickColor: AdaptiveColor?
+    public var gridColor: AdaptiveColor?
+    public var background: AdaptiveColor?
+    public var histogramColor: AdaptiveColor?
+    public var emptyTitle: LocalizedStringResource?
+    public var emptySymbol: String?
     public var showsHover: Bool = true
+    public var pinsOnTap: Bool = true
+    public var showsCallout: Bool = true
+    public var inspectionSurface: SurfaceStyle.Tier = .panel
+    public var inspectionColor: AdaptiveColor?
+    public var ringColor: AdaptiveColor?
+    public var handleColor: AdaptiveColor?
+    public var handleCornerRadius: CGFloat?
+    public var handlePadding: CGFloat?
+    public var inspectionLineWidth: CGFloat?
+    public var curveSegmentLength: Double = 2
+    public var maximumCurveSegments: Int = 64
     public var lineWidth: CGFloat = 2
     public var seriesDashPatterns: [[CGFloat]] = [[], [6, 4], [2, 3], [8, 3, 2, 3]]
     public var areaFillOpacity: Double = 0.2
@@ -77,9 +121,72 @@ public import SwiftUI
     public var heatmap: Heatmap = Heatmap()
     public var export: Export? = Export()
 
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(xAxis)
+        hasher.combine(yAxis)
+        hasher.combine(legend)
+        hasher.combine(legendEdge)
+        hasher.combine(legendAlignment)
+        hasher.combine(ticks.rawValue)
+        hasher.combine(grid.rawValue)
+        hasher.combine(tickColor)
+        hasher.combine(gridColor)
+        hasher.combine(background)
+        hasher.combine(histogramColor)
+        hasher.combine(emptyTitle?.key)
+        hasher.combine(emptySymbol)
+        hasher.combine(showsHover)
+        hasher.combine(pinsOnTap)
+        hasher.combine(showsCallout)
+        hasher.combine(inspectionSurface)
+        hasher.combine(inspectionColor)
+        hasher.combine(ringColor)
+        hasher.combine(handleColor)
+        hasher.combine(handleCornerRadius)
+        hasher.combine(handlePadding)
+        hasher.combine(inspectionLineWidth)
+        hasher.combine(curveSegmentLength)
+        hasher.combine(maximumCurveSegments)
+        hasher.combine(lineWidth)
+        hasher.combine(seriesDashPatterns)
+        hasher.combine(areaFillOpacity)
+        hasher.combine(maximumVisibleMarks)
+        hasher.combine(defaultMarkBudget)
+        hasher.combine(maximumScrollWidth)
+        hasher.combine(axisLineWidthMultiplier)
+        hasher.combine(guideLineWidth)
+        hasher.combine(guideDashPattern)
+        hasher.combine(inspectionMarkSize)
+        hasher.combine(inspectionRingWidth)
+        hasher.combine(symbolSize)
+        hasher.combine(barFillRatio)
+        hasher.combine(legendIndicatorSize)
+        hasher.combine(heatmap)
+        hasher.combine(export)
+    }
+
+    var legendPosition: AnnotationPosition {
+        switch legendEdge {
+        case .top: .top
+        case .bottom: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
+        }
+    }
+
+    func alignment(default edge: TextAlignment) -> Alignment {
+        switch legendAlignment ?? edge {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
+    }
+
+    @MainActor func empty(symbol: String) -> some View { ContentUnavailableView(emptyTitle ?? LocalizedStringResource("No Chart Data", bundle: .module), systemImage: emptySymbol ?? symbol) }
+
     func columns(for series: Int, across pixels: CGFloat?) -> Int {
         let drawn = pixels.flatMap { Int(exactly: $0.rounded(.up)) }.flatMap { $0 > 0 ? $0 : nil }
-        return max(1, maximumVisibleMarks.map { $0 / (4 * max(1, series)) } ?? drawn ?? defaultMarkBudget / 4)
+        return max(1, min((Int.max / 4) - 1, maximumVisibleMarks.map { $0 / max(1, series) / 4 } ?? drawn ?? defaultMarkBudget / 4))
     }
 }
 
@@ -98,7 +205,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let styles = palette.chartColors(for: series, overrides: overrides)
-        return yAxis(xAxis(legend(colored(content, styles: styles), styles: styles))).background(theme.colors.canvas)
+        return yAxis(xAxis(legend(colored(content, styles: styles), styles: styles))).background(chartStyle.background ?? theme.colors.canvas)
     }
 
     @ContentBuilder private func colored(_ content: Content, styles: [AdaptiveColor]) -> some View {
@@ -112,25 +219,25 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
 
     @ContentBuilder private func xAxis(_ content: some View) -> some View {
         switch chartStyle.xAxis {
-        case .automatic: content
-        case .visible: content.chartXAxis { axis(showsTicks: true, label: xLabel) }
+        case .automatic where xLabel == nil: content
+        case .automatic, .visible: content.chartXAxis { axis(.horizontal, label: xLabel) }
         case .hidden: content.chartXAxis(.hidden)
         }
     }
 
     @ContentBuilder private func yAxis(_ content: some View) -> some View {
         switch chartStyle.yAxis {
-        case .automatic: content
-        case .visible: content.chartYAxis { axis(showsTicks: false, label: yLabel) }
+        case .automatic where yLabel == nil: content
+        case .automatic, .visible: content.chartYAxis { axis(.vertical, label: yLabel) }
         case .hidden: content.chartYAxis(.hidden)
         }
     }
 
-    private func axis(showsTicks: Bool, label: ((AxisValue) -> String?)?) -> some AxisContent {
+    private func axis(_ direction: Axis.Set, label: ((AxisValue) -> String?)?) -> some AxisContent {
         let stroke = StrokeStyle(lineWidth: hairline * chartStyle.axisLineWidthMultiplier)
         return AxisMarks { tick in
-            AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
-            showsTicks ? AxisTick(stroke: stroke).foregroundStyle(theme.colors.border) : nil
+            chartStyle.grid.contains(direction) ? AxisGridLine(stroke: stroke).foregroundStyle(chartStyle.gridColor ?? theme.colors.borderSubtle) : nil
+            chartStyle.ticks.contains(direction) ? AxisTick(stroke: stroke).foregroundStyle(chartStyle.tickColor ?? theme.colors.border) : nil
             switch (label, label?(tick)) {
             case (_, let text?): AxisValueLabel { Text(verbatim: text).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
             case (.some, nil): AxisMarkBuilder.buildBlock()
@@ -144,7 +251,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @ContentBuilder private func legend(_ content: some View, styles: [AdaptiveColor]) -> some View {
         switch labels {
         case let labels? where !labels.isEmpty:
-            content.chartLegend(position: .bottom, alignment: .leading) {
+            content.chartLegend(position: chartStyle.legendPosition, alignment: chartStyle.alignment(default: .leading)) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: theme.spacing.sm) { entries(labels, styles: styles) }
                     VStack(alignment: .leading, spacing: theme.spacing.xxs) { entries(labels, styles: styles) }

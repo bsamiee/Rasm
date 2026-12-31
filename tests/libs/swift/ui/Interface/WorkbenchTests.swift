@@ -9,6 +9,22 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WorkbenchTests {
+    @MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aBatchSkipsAnOpeningThatHasBeenReplacedBeforeItsFirstTurn(reopens: Bool) async {
+        let window = WorkbenchWindow<Int, String>()
+        let (commits, commit) = AsyncStream<Int>.makeStream()
+        window.adopt([1: "Plan", 2: "Notes"], panels: [:])
+        let first = window.occurrence(of: 1)
+        window.requestClose([1, 2], .init(overlays: nil) { id in commit.yield(id) })
+        window.adopt(reopens ? [2: "Notes"] : [1: "Draft", 2: "Notes"], panels: [:])
+        window.adopt([1: reopens ? "Plan" : "Draft", 2: "Notes"], panels: [:])
+        let closed = await commits.first { @Sendable _ in true }
+        #expect(closed == 2)
+        #expect(window.occurrence(of: 2) == nil)
+        #expect(window.occurrence(of: 1)?.id == 1)
+        #expect(window.occurrence(of: 1) != first)
+        #expect(!window.isClosing(1))
+    }
+
     private static let tree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75)
 
     @MainActor private static func shown() -> WorkbenchSplitViewController<String, Text> {
@@ -77,12 +93,15 @@ struct WorkbenchTests {
         let overlays = OverlayController(host: PanelHost(offscreen: .detached, answer: { _ in .alertFirstButtonReturn }))
         let closing = WorkbenchWindow<WorkbenchTab<String>.ID, String>.Closing(overlays: overlays) { id in layout = layout.owner(of: id).map { owner in layout.closing(id, in: owner.pane) } ?? layout }
         let close = try #require(window.requestClose(notes.id, closing))
+        #expect(window.isClosing(notes.id))
         _ = await started.first { @Sendable _ in true }
         layout = layout.moving(notes.id, to: .group(2))
         adopt(isReopened ? [plan, log] : layout.orderedTabs)
         adopt(layout.orderedTabs)
+        #expect(window.isClosing(notes.id) != isReopened)
         finish.yield()
         let isClosed = await close.value
+        #expect(!window.isClosing(notes.id))
         #expect(isClosed == !isReopened)
         expectNoDifference(layout.groups.mapValues { group in group.tabs.map(\.document) }, [1: ["Plan"], 2: isReopened ? ["Log", "Notes"] : ["Log"]])
     }

@@ -8,54 +8,80 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SurfaceRetentionTests {
-    private static func turn(_ retention: SurfaceRetention, shown: Bool, permitted: Bool = true, for rest: Duration? = .seconds(10)) -> SurfaceRetention {
-        retention.next(isShown: shown, permitsShaders: permitted, hiddenRetention: rest)
+    @Test(
+        arguments: [
+            (.held, .seconds(10), .leaving(.seconds(10))), (.leaving(.seconds(10)), .seconds(10), .leaving(.seconds(10))), (.leaving(.seconds(10)), .seconds(3), .leaving(.seconds(3))),
+            (.rested, .seconds(10), .rested), (.empty, .seconds(10), .empty), (.held, nil, .held), (.leaving(.seconds(10)), nil, .held), (.rested, nil, .rested), (.empty, nil, .empty)
+        ] as [(SurfaceRetention, Duration?, SurfaceRetention)]) func onlyAnActiveTimerFollowsAChangedRetentionPeriod(current: SurfaceRetention, duration: Duration?, hidden: SurfaceRetention)
+    {
+        #expect(current.next(isShown: false, permitsShaders: true, hiddenRetention: duration) == hidden)
+        #expect(current.next(isShown: true, permitsShaders: true, hiddenRetention: duration) == .held)
+        #expect(current.next(isShown: false, permitsShaders: false, hiddenRetention: duration) == .empty)
+        #expect(current.next(isShown: true, permitsShaders: false, hiddenRetention: duration) == .empty)
     }
 
-    @Test func aHiddenSurfaceReturnsItsMemoryHoweverOftenItsValueChanges() {
-        let hidden: [SurfaceRetention] = [.leaving(.seconds(10)), .rested, .empty]
-        expectNoDifference(Self.turn(.held, shown: false), .leaving(.seconds(10)))
-        expectNoDifference(hidden.map { left in Self.turn(left, shown: false) }, hidden)
-        expectNoDifference(hidden.map { left in Self.turn(left, shown: true) }, [.held, .held, .held])
-    }
+    enum Event: String, CaseIterable, Codable { case pressureBeforeRest, pressureAtRest, pressureAfterRest, finished, returned }
 
-    @Test(arguments: [(true, nil, .held), (false, .seconds(10), .empty), (false, nil, .empty)] as [(Bool, Duration?, SurfaceRetention)]) func onlyABudgetWithoutShadersTakesWhatACallerKeeps(
-        permitted: Bool, rest: Duration?, next: SurfaceRetention
-    ) { expectNoDifference(Self.turn(.held, shown: false, permitted: permitted, for: rest), next) }
-
-    @MainActor @Test(.timeLimit(.minutes(1))) func pressureDuringARestEmptiesTheSurfaceAtOnce() async {
+    @MainActor @Test(.timeLimit(.minutes(1)), arguments: Event.allCases) func hiddenMemoryFollowsTheSamePressureStreamThroughRest(event: Event) async throws {
         let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
-        [MemoryPressure.normal, .critical, .normal].forEach { level in report.yield(level) }
-        var settled: [SurfaceRetention] = []
-        await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock.stopped, pressure: pressure) { next in settled.append(next) }
-        expectNoDifference(settled, [.empty])
-    }
-
-    @MainActor @Test(.timeLimit(.minutes(1))) func pressureAfterARestStillEmptiesTheSurface() async {
-        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
-        var settled: [SurfaceRetention] = []
-        await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(), pressure: pressure) { next in
-            settled.append(next)
-            [MemoryPressure.critical, .normal].forEach { level in report.yield(level) }
+        let (pauses, pause) = Call<Duration, Void>.held()
+        var waits = pauses.makeAsyncIterator()
+        let (changes, change) = AsyncStream<SurfaceRetention>.makeStream()
+        let spike: [MemoryPressure] = [event == .pressureBeforeRest ? .warning : .critical, .normal]
+        func send(_ readings: [MemoryPressure]) { readings.forEach { reading in report.yield(reading) } }
+        let waiting = Task { @MainActor in
+            var settled: [SurfaceRetention] = []
+            await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(pause: pause), pressure: pressure) { next in
+                settled.append(next)
+                change.yield(next)
+                send(event == .pressureAtRest && next == .rested ? spike : [])
+            }
+            change.finish()
+            return settled
         }
-        expectNoDifference(settled, [.rested, .empty])
-    }
-
-    @MainActor @Test(.timeLimit(.minutes(1))) func aRestRunsItsTimeOnceNoPressureCanCome() async {
-        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
-        report.finish()
-        var settled: [SurfaceRetention] = []
-        await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(), pressure: pressure) { next in settled.append(next) }
-        expectNoDifference(settled, [.rested])
-    }
-
-    @MainActor @Test(.timeLimit(.minutes(1))) func aWaitThatEndsAfterTheSurfaceCameBackTakesNothing() async {
-        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
-        var settled: [SurfaceRetention] = []
-        let waiting = Task { @MainActor in await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(), pressure: pressure) { next in settled.append(next) } }
-        waiting.cancel()
-        report.yield(.critical)
-        await waiting.value
-        expectNoDifference(settled, [])
+        defer {
+            report.finish()
+            waiting.cancel()
+        }
+        let deadline = try #require(await waits.next())
+        #expect(deadline.input == .seconds(10))
+        let act: @MainActor () async -> [SurfaceRetention] =
+            switch event {
+            case .pressureBeforeRest:
+                {
+                    send(spike)
+                    return [.empty]
+                }
+            case .pressureAtRest:
+                {
+                    deadline.answer()
+                    return [.rested, .empty]
+                }
+            case .pressureAfterRest:
+                {
+                    deadline.answer()
+                    let rested = await changes.first { _ in true }
+                    #expect(rested == .rested)
+                    send(spike)
+                    return [.rested, .empty]
+                }
+            case .finished:
+                {
+                    report.finish()
+                    deadline.answer()
+                    return [.rested]
+                }
+            case .returned:
+                {
+                    waiting.cancel()
+                    deadline.answer()
+                    send(spike)
+                    return []
+                }
+            }
+        send([.normal])
+        let expected = await act()
+        let settled = await waiting.value
+        expectNoDifference(settled, expected)
     }
 }

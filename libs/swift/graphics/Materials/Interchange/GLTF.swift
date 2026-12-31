@@ -1,8 +1,11 @@
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import MaterialsLayout
+internal import ParametersLayout
 internal import Rendering
 internal import ShadingLayout
+internal import System
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,6 +55,11 @@ private struct GltfBuffer {
         case bytes(Data)
         case file(URL, count: Int)
 
+        init(contentsOf url: URL) throws(RenderingError) {
+            let size = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+            self = .file(url, count: try RenderingError.require(size, or: .unmet(.requiredInput)))
+        }
+
         var count: Int {
             switch self {
             case .bytes(let data): data.count
@@ -80,10 +88,14 @@ private struct GltfBuffer {
         return .integer(Int128(views.count - 1))
     }
 
-    func write(to file: FileHandle) throws(any Error) {
-        try parts.forEach { part in
-            try file.write(contentsOf: part.data())
-            try file.write(contentsOf: Data(count: RecordArena.aligned(part.count, alignment: 4) - part.count))
+    func write(to url: URL, after header: Data) throws(any Error) {
+        let file = try FileDescriptor.open(url.localPath, .writeOnly, options: [.create, .truncate], permissions: [.ownerReadWrite, .groupReadWrite, .otherReadWrite])
+        try file.closeAfter {
+            try file.writeAll(header)
+            try parts.forEach { part in
+                try file.writeAll(part.data())
+                try file.writeAll(Data(count: RecordArena.aligned(part.count, alignment: 4) - part.count))
+            }
         }
     }
 }
@@ -157,10 +169,11 @@ private struct GltfAsset {
             } ?? [:]
         let opacity = pictures["basecolor"]
         let mode = opacity?.bounds.least.w == 1 ? "OPAQUE" : opacity?.bounds.isPartClear == true ? "BLEND" : "MASK"
-        let own: [String: JSONValue] = [
-            "name": .string(name), "doubleSided": .bool(!isSolid), "alphaMode": .string(mode), "pbrMetallicRoughness": .object(fields[.metallicRoughness] ?? [:]), "extensions": .object(extensions),
+        var own: [String: JSONValue] = [
+            "name": .string(name), "doubleSided": .bool(!isSolid), "alphaMode": .string(mode), "pbrMetallicRoughness": .object(fields[.metallicRoughness] ?? [:]),
             "extras": .object(extras.merging(relief) { _, value in value })
         ]
+        own["extensions"] = extensions.isEmpty ? nil : .object(extensions)
         return (.object(own.merging(fields[.material] ?? [:]) { one, _ in one }), extensions.keys.sorted())
     }
 
@@ -201,12 +214,13 @@ private struct GltfAsset {
                 let own: [String: JSONValue] = ["bufferView": view, "componentType": .integer(code), "count": .integer(Int128(count)), "type": .string(type)]
                 return .object(own.merging(bounds) { one, _ in one })
             }
-            let bounds = ["min": vertices.bounds.least, "max": vertices.bounds.most].mapValues { side in JSONValue.array([side.x, side.y, side.z].map(JSONValue.init)) }
+            let (least, most) = vertices.bounds
+            let bounds = ["min": least, "max": most].mapValues { side in JSONValue.array([side.x, side.y, side.z].map(JSONValue.init)) }
             let count = vertices.positions.count
-            func lanes(_ rows: [SIMD3<Float>]) -> [Float] { rows.flatMap { row in [row.x, row.y, row.z] } }
             let turned = vertices.coordinates.map { place in SIMD2<Float>(place.x, 1 - place.y) }
             let stated: [(String, Data, String, [String: JSONValue])] = [
-                ("POSITION", packed(lanes(vertices.positions)), "VEC3", bounds), ("NORMAL", packed(lanes(vertices.normals)), "VEC3", [:]), ("TEXCOORD_0", packed(turned), "VEC2", [:])
+                ("POSITION", packed(vertices.positions.map(packed_float3.init)), "VEC3", bounds), ("NORMAL", packed(vertices.normals.map(packed_float3.init)), "VEC3", [:]),
+                ("TEXCOORD_0", packed(turned), "VEC2", [:])
             ]
             let tangents: [(String, Data, String, [String: JSONValue])] = isTurned ? [("TANGENT", packed(vertices.tangents), "VEC4", [:])] : []
             let rows = stated + tangents
@@ -229,16 +243,15 @@ private struct GltfAsset {
         var buffer = GltfBuffer()
         let laid = try geometry(in: &buffer)
         func link(_ file: String) -> JSONValue { .string(file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file) }
-        let pictured = try order.map { suffix throws(RenderingError) in
-            let image = "\(name)_\(suffix).png"
-            let url = folder.appending(component: image)
-            let size = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
-            let place: (key: String, value: JSONValue) = isPacked ? ("bufferView", buffer.add(.file(url, count: size))) : ("uri", link(image))
-            return JSONValue.object(["name": .string(suffix), "mimeType": .string("image/png"), place.key: place.value])
+        let images = order.map { suffix in "\(name)_\(suffix).png" }
+        let pictured = try zip(order, images).map { suffix, image throws(RenderingError) in
+            let (key, value) = isPacked ? ("bufferView", try buffer.add(.init(contentsOf: folder.appending(component: image)))) : ("uri", link(image))
+            return JSONValue.object(["name": .string(suffix), "mimeType": .string("image/png"), key: value])
         }
         let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.names.gltf) }
-        let bytes = JSONValue.integer(Int128(buffer.count))
-        let whole: [String: JSONValue] = isPacked ? ["byteLength": bytes] : ["byteLength": bytes, "uri": link("\(name).bin")]
+        let binary = isPacked || buffer.count == 0 ? nil : "\(name).bin"
+        var whole: [String: JSONValue] = ["byteLength": .integer(Int128(buffer.count))]
+        whole["uri"] = binary.map(link)
         let buffers: [String: JSONValue] = buffer.count == 0 ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
         let textures: [String: JSONValue] =
             order.isEmpty
@@ -254,21 +267,15 @@ private struct GltfAsset {
         let encoder = JSONEncoder()
         encoder.outputFormatting = isPacked ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
         let text = try RenderingError.bridging(as: RenderingError.unwritten) { try encoder.encode(JSONValue.object(document)) }
-        let binary = isPacked || buffer.count == 0 ? file : "\(name).bin"
-        let opened = try [binary: Data()].merging([file: isPacked ? Self.head(text, before: buffer.count) : text]) { _, latest in latest }
+        let url = folder.appending(component: file)
+        let output = isPacked ? url : binary.map { name in folder.appending(component: name) }
+        let header = isPacked ? try Self.head(text, before: buffer.count) : Data()
+        let separate = isPacked ? nil : text
         try RenderingError.bridging(as: RenderingError.unwritten) {
-            try opened.forEach { name, data in try data.write(to: folder.appending(component: name)) }
-            let held = try FileHandle(forWritingTo: folder.appending(component: binary))
-            let written = Result {
-                _ = try held.seekToEnd()
-                try buffer.write(to: held)
-            }
-            let closed = Result { try held.close() }
-            try written.get()
-            try closed.get()
+            try output.map { output in try buffer.write(to: output, after: header) }
+            try separate?.write(to: url)
         }
-        let images: [String] = isPacked ? [] : order.map { suffix in "\(name)_\(suffix).png" }
-        return images + (binary == file ? [] : [binary])
+        return isPacked ? [] : images + [binary].compactMap(\.self)
     }
 
     private static func head(_ text: Data, before count: Int) throws(RenderingError) -> Data {
@@ -284,7 +291,7 @@ private struct GltfAsset {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension JSONValue { fileprivate init(_ value: Float) { self = .number(Double(value)) } }
+extension JSONValue { fileprivate init(_ value: Float) { self = .number(Double(value.finiteValue)) } }
 
 extension ExchangePicture {
     fileprivate static func gltf(facing index: Float) -> [Self] {
@@ -323,16 +330,16 @@ extension ExchangePicture {
 }
 
 extension MaterialBake {
-    func writeGltf(to url: URL, on shape: MaterialShape?, from found: MaterialFindings, reporting report: (@Sendable (Double) -> Void)?) async throws(RenderingError) -> [URL] {
-        let pictures = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior).upperBound), within: found)
-        let (stem, maps) = (url.stem, pictures.values.filter(\.isMap).sorted { one, other in one.picture.suffix < other.picture.suffix })
+    func writeGltf(to url: URL, on shape: MaterialShape?, from found: MaterialFindings, reporting report: BakeProgress?) async throws(RenderingError) -> [URL] {
+        let (pictures, maps) = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior).upperBound), within: found, reporting: report?.part(0, of: 2))
+        let stem = url.stem
         let isTurned = pictures["anisotropy"] != nil || maps.contains { map in ["normal", "clearcoat_normal"].contains(map.picture.suffix) }
         let asset = GltfAsset(
             name: stem, pictures: pictures, order: maps.map(\.picture.suffix), found: found, domain: domain,
             vertices: try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain, isOriented: isTurned) }, isTurned: isTurned,
             statement: try found.statement(for: .gltf, over: domain, besides: [.coat, .coat_ior, .coat_darkening]))
         return try await delivered(to: url) { staging async throws(RenderingError) in
-            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, from: library.exchangedRows, within: found, reporting: report, library.exchanged)
+            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, from: library.exchangedRows, within: found, reporting: report?.part(1, of: 2), library.exchanged)
             return try asset.write(url.lastPathComponent, in: staging)
         }
     }

@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <new>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -426,8 +427,9 @@ private:
 
         auto store(std::span<const std::byte> bytes, std::size_t alignment) -> std::span<std::byte> {
             const auto before = used_;
-            const auto first = (before + alignment - 1U) / alignment * alignment;
-            used_ = first + bytes.size();
+            const auto padding = (alignment - before % alignment) % alignment;
+            std::size_t first{};
+            __builtin_add_overflow(before, padding, &first) || __builtin_add_overflow(first, bytes.size(), &used_) ? throw std::bad_alloc{} : void();
             const auto room = used_ <= room_.size() ? room_.subspan(before, used_ - before) : std::span<std::byte>{};
             const auto place = room.last(std::min(room.size(), bytes.size()));
             std::ranges::fill(room.first(room.size() - place.size()), std::byte{});
@@ -820,14 +822,61 @@ struct Field_view {
 
 // --- [CONTENT]
 
-inline constexpr auto spelled = [](const char* _Nullable text) static {
-    return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
+inline constexpr auto spelled = [](const char* _Nullable text) static { return std::string{data::outcomes::text_of(text)}; };
+
+template <std::invocable<std::size_t, std::size_t, std::size_t, std::size_t, std::size_t> Write>
+auto tile_rows(std::span<const scheduling_region> boxes, std::array<std::size_t, 3> tile, Write write) -> std::size_t {
+    const auto cover = [&] {
+        std::vector<std::array<std::size_t, 4>> rows;
+        const auto filled = [](const scheduling_region& box) static { return !std::ranges::contains(box.extent, 0U); };
+        std::ranges::for_each(boxes | std::views::filter(filled), [&](const scheduling_region& region) {
+            const auto along = [&](std::size_t axis) {
+                const auto first = std::size_t{std::span{region.origin}[axis]};
+                const auto last = first + std::span{region.extent}[axis] - 1U;
+                return std::views::iota(first / tile[axis], last / tile[axis] + 1U);
+            };
+            const auto across = along(0U);
+            std::ranges::for_each(along(2U), [&](std::size_t z) {
+                rows.append_range(along(1U) | std::views::transform([&](std::size_t y) { return std::array{z, y, across.front(), across.back() + 1U}; }));
+            });
+        });
+        std::ranges::sort(rows);
+        std::size_t offset{};
+        const auto emit = [&](const auto& row) {
+            const auto& [z, y, x, end] = row;
+            const auto before = offset;
+            __builtin_add_overflow(before, end - x, &offset) ? throw std::bad_alloc{} : std::invoke(write, x, y, z, end - x, before);
+        };
+        const auto merged = std::ranges::fold_left_first(rows, [&](auto held, const auto& row) {
+            const bool joins = held[0] == row[0] && held[1] == row[1] && row[2] <= held[3];
+            const auto separate = [&] {
+                emit(held);
+                return row;
+            };
+            return joins ? std::array{held[0], held[1], held[2], std::max(held[3], row[3])} : separate();
+        });
+        std::ranges::for_each(merged, emit);
+        return offset;
+    };
+    return std::ranges::contains(tile, 0UZ) ? 0UZ : cover();
+}
+
+struct Preparation {
+    const scheduling_plan* _Nullable child;
+    std::vector<std::size_t> places{};
 };
 
-inline auto preparations_of(std::span<const scheduling_resource> resources) {
-    return resources
-           | std::views::chunk_by([](const scheduling_resource& held, const scheduling_resource& next) static { return held.source == next.source && held.made == next.made; })
-           | std::views::filter([](std::span<const scheduling_resource> outputs) static { return outputs.front().source == scheduling_source_prepared; });
+inline auto preparations_of(std::span<const scheduling_resource> resources) -> std::vector<Preparation> {
+    std::map<const scheduling_plan* _Nullable, std::size_t> positions;
+    std::vector<Preparation> groups;
+    const auto prepared = [&](std::size_t place) { return resources[place].source == scheduling_source_prepared; };
+    std::ranges::for_each(std::views::indices(resources.size()) | std::views::filter(prepared), [&](std::size_t place) {
+        const auto* const child = resources[place].made;
+        const auto [position, first] = positions.try_emplace(child, groups.size());
+        auto& group = first ? groups.emplace_back(Preparation{.child = child}) : groups[position->second];
+        group.places.push_back(place);
+    });
+    return groups;
 }
 
 constexpr auto planes(scheduling_format format, std::uint32_t width, std::uint32_t height, std::uint32_t count) -> scheduling_resource {
@@ -941,6 +990,13 @@ inline auto sized(const scheduling_request& request, double most = shading_grid_
     return every(within("width", request.width, 1.0, most), within("height", request.height, 1.0, most));
 }
 
+inline auto sized(packed_float2 extent, packed_float2 texel) -> std::expected<void, scheduling_refusal> {
+    return every(within("texel.x", texel.x, 0x1p-10, 0x1p10), within("texel.y", texel.y, 0x1p-10, 0x1p10)).and_then([&] {
+        return every(within("width", std::ceil(double{extent.x} / double{texel.x}), 1.0, shading_grid_longest_side),
+            within("height", std::ceil(double{extent.y} / double{texel.y}), 1.0, shading_grid_longest_side));
+    });
+}
+
 inline auto supplies(const scheduling_request& request, std::uint32_t role, Control_name control, bool needed = true, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
 }
@@ -956,8 +1012,8 @@ auto inside_whole(const auto& shown, const scheduling_request& request) -> std::
 
 template <auto Planner>
 inline constexpr scheduling_planner planner_of =
-    []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) static -> scheduling_planner {
-    return [](const void* settings, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) static {
+    []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, SCHEDULING_OUTPUT)) static -> scheduling_planner {
+    return [](const void* settings, SCHEDULING_OUTPUT) static {
         return Planner(static_cast<const Settings*>(settings), request, storage, size, refusal);
     };
 }(Planner);
@@ -972,11 +1028,7 @@ inline auto answered(const std::expected<void, scheduling_refusal>& found, std::
 }
 
 auto answered(packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal, std::invocable auto check) noexcept -> bool {
-    const auto sized = every(within("texel.x", texel.x, 0x1p-10, 0x1p10),
-        within("texel.y", texel.y, 0x1p-10, 0x1p10),
-        within("width", std::ceil(double{extent.x} / double{texel.x}), 1.0, shading_grid_longest_side),
-        within("height", std::ceil(double{extent.y} / double{texel.y}), 1.0, shading_grid_longest_side));
-    return answered(sized.and_then(std::move(check)), data::outcomes::borrowed(refusal));
+    return answered(sized(extent, texel).and_then(std::move(check)), data::outcomes::borrowed(refusal));
 }
 
 template <std::invocable Operation>
@@ -995,8 +1047,7 @@ auto stated(Operation operation, void* _Nullable storage, std::size_t size, sche
 }
 
 #define SCHEDULING_PLAN(name, type, input) \
-    extern "C" auto name##_plan(const type* _Nonnull(input), const scheduling_request* _Nonnull request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept \
-        -> std::size_t { \
+    extern "C" auto name##_plan(const type* _Nonnull(input), SCHEDULING_OUTPUT) noexcept -> std::size_t { \
         return graphics::scheduling::stated([&] { return planned(*(input), *request); }, storage, size, refusal); \
     }
 

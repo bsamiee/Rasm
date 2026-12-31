@@ -122,7 +122,7 @@ static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __bui
 [[gnu::nothrow]] MEANING("Passes that rain and blow on a height field, wear it, carry what they wore and lay it down, a meter of ground alike in every picture. Water fills a hollow and "
                          "runs on over the lowest place of its rim. What it carries settles where it slackens, and is gone past an open edge, by shedding and with drops off an underside. "
                          "What lands of them comes back in the supply. A dune that goes far takes a longer travel, as wind moves a small share of the slope of rest at each step") size_t
-imaging_erosion_plan(const imaging_erosion* _Nonnull erosion, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_erosion_plan(const imaging_erosion* _Nonnull erosion, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

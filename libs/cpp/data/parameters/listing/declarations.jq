@@ -49,6 +49,14 @@ def annotations: [.inner[]? | select(.kind == "AnnotateAttr") | .inner | map(arg
 
 # --- [SOURCE_LOCATIONS]
 
+def sources: reduce inputs as $line ({}; (input_filename | gsub("\\\\"; "/")) as $file | (.[$file] | .[length]) = $line);
+
+def inclusions($physical):
+    reduce ($ARGS.named.trace | paths[] | capture("^(?<depth>\\.+) (?<file>.+)$")) as $line ({stack: [], edges: {}};
+        ($line.depth | length) as $level | .stack[$level - 1] as $parent | $physical[$line.file] as $child
+        | .stack[$level] = $child | (select($parent and $child) | .edges[$parent] | .[length]) = $child)
+    | .edges;
+
 def positions($files):
     def place: (.file // "" | gsub("\\\\"; "/")) as $file | {path: ($files[$file] // $file), line, col};
     def coordinates: {file, line, col} | present;
@@ -60,7 +68,7 @@ def positions($files):
             | {key: $point.id, value: (($spelling + ($location.expansionLoc | coordinates) | place)
                 + (if $location.spellingLoc then {spelling: ($spelling | place)} else {} end))})] | from_entries;
 
-def spelling($places): first(.inner[]? | select(.kind == "SwiftNameAttr") | $places[.id]) // null;
+def spelling($places): first(.inner[]? | select(.kind == "SwiftNameAttr") | $places[.id] + ({name} | present)) // null;
 def attributes($places): [.inner[]? | select(.kind == "SwiftAttrAttr") | $places[.id]];
 
 # --- [DECLARATIONS]
@@ -121,7 +129,8 @@ def numbered($places): reduce (.inner[]? | select(.kind == "EnumConstantDecl")) 
     . + [$case | [.inner[]? | select(.kind | endswith("Attr") | not) | .. | objects] as $stated | {
         symbol: .name, notes: annotations, value: first($stated[] | select(.kind == "ConstantExpr") | .value | integer) // null,
         after: first($stated[] | .referencedDecl?.name | values) // null, swift: spelling($places)} + $places[.id] | present]
-    | .[-1].value //= ((.[-2].value // -1) + 1));
+    | .[-1].value //= (if length == 1 then 0 elif .[-2].value | type == "number" then .[-2].value + 1
+        else {measured: "FLAGS(typeof(\($case.name)), \($case.name))"} end));
 
 def enumerations($types; $places): definitions("EnumDecl"; $types; $places) | map(select(.complete) | . as $definition | .name as $type | .node
     | {key: $type, value: {home: $definition.home, conflicts: $definition.conflicts, swift: (spelling($places) // $types.byName[$type].swift),
@@ -152,16 +161,27 @@ def scalars($records; $enumerations; $aliases): ($enumerations.parameter_scalar.
       + ($records | with_entries(select(.key | test("^(packed|simd)_")) | .value.fields[0].type as $lane
             | select($types[$lane // ""] != null and all(.value.fields[]; .type == $lane and .pointer == 0 and .count == null)) | .value |= ($types[$lane] + {lanes: (.fields | length)})));
 
-def declarations($given): ($given.names | paths) as $names | ($given.files | paths) as $files
+def declarations: $ARGS.named as $given | ($given.names | paths) as $names | ($given.files | paths) as $files
     | ([$names | to_entries[] | {key: .value, value: $files[.key]}] | from_entries) as $physical
+    | [($given.roots, $given.packages) | paths[]] as $roots
+    | (INDEX($files[]; .) + $physical | with_entries(.key as $path
+        | select(any($roots[]; . as $root | $path == $root or ($path | startswith("\($root)/")))))) as $headers
+    | INDEX($headers[]; .) as $local
     | positions($physical) as $places | types($places) as $types | records($types; $places) as $records
     | def stated: (.stated_by as [$record, $member] | first($records[$record // ""].fields[]? | select(.name == $member).notes) // {}) + .;
     (enumerations($types; $places) | map_values(.cases[].notes |= stated)) as $enumerations
-    | {included: ($given.included | paths), files: ($files | unique),
-        homes: (($records + $enumerations) | map_values(.home | select(.path != null and .path != "") | select(.path as $path
-            | any(($given.roots, $given.packages) | paths[]; . as $root | $path == $root or ($path | startswith("\($root)/")))))),
+    | {included: ($given.included | paths), files: ($local | keys), links: ($headers | with_entries(select(.key != .value))), inclusions: inclusions($physical),
+        homes: (($records + $enumerations) | map_values(.home | select($local[.path // ""]))),
         $records, $enumerations, kinds: kinds($enumerations; $places), scalars: scalars($records; $enumerations; $types.byName),
         aliases: $types.byName, constants: constants($places), functions: functions($types), operations: [declared("FunctionDecl")[].name]};
+
+# --- [MEASUREMENTS]
+
+def expressions: .. | objects | select(.measured | strings);
+
+def measurements: .state as $state | ($ARGS.named.source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail]
+    | $head, (select(.projection) | [expressions.measured] | to_entries[] | "listing_value_\(.key) = (__int128)(\(.value)),"),
+      (select(.projection | not) | expressions.measured), $tail;
 
 # --- [DOCUMENTS]
 
@@ -217,14 +237,20 @@ def bare: all(.[]; .notes == {});
 def slot($record): .notes.slot[0] // $record.notes.slot[0];
 def row_type: first(.fields[]? | select(.name == "first" and .pointer == 1) | .type);
 
+def reached(next):
+    unique | {all: ., new: .} | until(.new == [];
+        .new = ([.new[] | next] - .all | unique) | .all += .new) | .all | sort;
+
 def contained($book):
-    def parts: [.[] | $book.records[.] as $record | $record.fields[]?
+    reached($book.records[.] as $record | $record.fields[]?
         | select(.pointer == 0 or ($record.notes.slot[0] == "rows" and .name == "first"))
         | (.type, (select(.notes.slot[0] == "rows") | $book.records[.type] | row_type))
-        | select($book.records[.] != null and $book.scalars[.] == null)];
-    unique | until(parts - . == []; . + parts | unique);
+        | select($book.records[.] != null and $book.scalars[.] == null));
 
-def alternative($book; $fields): if .either then . as $member
+def alternative($book; $fields): if .notes.when then .notes.when as [$tag, $choice]
+    | first($fields[] | select(.name == $tag) | $book.enumerations[.type].cases[]?
+        | select(.symbol == $choice.symbol) | {path: $tag, case: .name}) // error("names no matching choice of \($tag)")
+    elif .either then . as $member
     | [$fields[] | .name as $tag | .type as $enum | $book.enumerations[$enum] | select(. != null and ($member.alternatives - (.cases | map(.name))) == [])
         | .cases[] | select(.name == $member.name) | {path: $tag, case: .name}]
     | if length == 1 then .[0] else error("shares its memory and needs one choice naming every alternative") end
@@ -233,7 +259,7 @@ def alternative($book; $fields): if .either then . as $member
 def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .name as $name | .notes as $notes | .type as $type | $book.records[$type] as $record | $book.enumerations[$type] as $enum | $book.scalars[$enum.underlying? // $type] as $scalar
     | (($scalar.scalar // "") | startswith("float")) as $real
     | {title: ($notes.title[0] // (.name | titled)), meaning: ($notes | meaning), subject: ($notes | subject), count, type, counts: $notes.counts[0],
-        when: alternative($book; $fields)}
+        when: (if .either then alternative($book; $fields) else null end)}
     + ($notes | {supplied, share, seed, per_piece, per_surface, own_name, color_spread} | map_values(values | true)) + (if .pointer == 1 or ($enum != null and $notes.parameter == null) then {} else $notes | limits($book.codes; $scalar.scalar) end) + (
         if .pointer == 1 then {kind: "rows", part: $type, count: (if .listed then null else 1 end), pointer: true}
         elif slot($record) != null then slot($record) as $slot | {
@@ -244,6 +270,12 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
         elif $scalar.scalar != null then $scalar + {part: $notes.entry[0], lane_names: $notes.lanes, kind: (first("color", "field", "surface", "word", "entry" | select($notes[.] != null)) // "number")}
         elif $record != null then {kind: "part", part: $type}
         else error("holds a \($type), neither a scalar of parameter.h nor a record declared in full") end)
+    | if .counts then .counts as $list
+        | (first($fields[] | select(.name == $list)) // error("counts no member named \($list)")) as $target
+        | if $target.pointer > 0 then .
+          elif $target.dimensions[0] then .least = ([0, .least | values] | max) | .most = ([$target.dimensions[0], .most | values] | min)
+          else error("counts \($list), which is neither an array nor a pointer") end
+      else . end
     | .subject //= (if .kind == "color" then "color" elif .seed then "variation" else null end) | del(.lane)
     | .refused = (if ($book.projection | not) and $name == "base" and ($operands or .supplied | not) then "has the name by which a look says what it stands on, so no look could state it"
         elif ($notes.parameter[0] | type) == "string" then "names its unit by text, and takes a parameter_unit"

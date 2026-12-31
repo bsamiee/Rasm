@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_pose_role : uin
 } imaging_pose_role;
 
 typedef struct SUBJECT(motion) imaging_pose_hold {
-    const imaging_pose* _Nullable poses MEANING("Objects from back to front. Unlisted objects move every frame behind the listed ones");
+    const imaging_pose* _Nullable COUNTED_BY(count) poses MEANING("Objects from back to front. Unlisted objects move every frame behind the listed ones");
     uint32_t count PARAMETER(parameter_unit_one, 0, 65536, "Number of poses");
     uint32_t frame SUPPLIED("Frames from the start of this shot, zero on a cut");
     shading_motion_field camera SUPPLIED("How to read the camera motion. A zero span takes pixels back one frame");
@@ -48,8 +48,7 @@ typedef struct SUBJECT(motion) imaging_pose_hold {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Keeps the pose and silhouette of each object for whole frames while the camera and the ground continue moving") RECORD(imaging_pose_role) size_t
-    imaging_pose_hold_plan(const imaging_pose_hold* _Nonnull hold, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Keeps the pose and silhouette of each object for whole frames while the camera and the ground continue moving") RECORD(imaging_pose_role) size_t imaging_pose_hold_plan(const imaging_pose_hold* _Nonnull hold, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

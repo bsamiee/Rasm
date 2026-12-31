@@ -15,7 +15,12 @@ private let refusals: [(packets: Set<Data>, closing: DeviceError?)] = [([bytes("
 private let stamp = SuspendingClock().systemEpoch
 
 private actor Host: VirtualKeyboard.Device {
-    nonisolated let log = Recorded<String>()
+    enum Operation: Equatable, Sendable {
+        case exclude, activate, release
+        case dispatch(Data)
+    }
+
+    nonisolated let log = Recorded<Operation>()
 
     private let activated: @Sendable () -> Void
     private let answer: @Sendable (Data) async throws -> Void
@@ -27,18 +32,18 @@ private actor Host: VirtualKeyboard.Device {
     }
 
     nonisolated func exclude() -> @Sendable () -> Void {
-        log.append("exclude")
-        return { [log] in log.append("release") }
+        log.append(.exclude)
+        return { [log] in log.append(.release) }
     }
 
     func activate(delegate: any HIDVirtualDeviceDelegate) {
-        log.append("activate")
+        log.append(.activate)
         self.delegate = delegate as? VirtualKeyboard.Delegate
         activated()
     }
 
     func dispatchInputReport(data: Data, timestamp _: SuspendingClock.Instant) async throws(any Error) {
-        log.append(data.map { byte in unsafe String(format: "%02X", byte) }.joined(separator: " "))
+        log.append(.dispatch(data))
         try await answer(data)
     }
 }
@@ -60,7 +65,7 @@ private func attach(_ host: Host, _ usages: Set<HIDUsage> = [keyA]) async throws
         let host = Host(activating: { Task.cancelCurrent() })
         let opening = Task { try await attach(host).keyboard }
         await #expect(throws: DeviceError.cancelled) { try await opening.value }
-        expectNoDifference(host.log.elements, ["exclude", "activate", "release"])
+        expectNoDifference(host.log.elements, [.exclude, .activate, .release])
     }
 
     @Test func aDeviceIsExcludedBeforeItsActivationUntilItsNeutralEnd() async throws {
@@ -70,7 +75,7 @@ private func attach(_ host: Host, _ usages: Set<HIDUsage> = [keyA]) async throws
         #expect(results.map(\.id.rawValue) == [2, 2])
         await #expect(throws: DeviceError.unsupportedReport) { try await keyboard.send([.pressed(keyA), .pressed(keyB)], at: stamp) }
         try await keyboard.finish()
-        expectNoDifference(host.log.elements, ["exclude", "activate", "02 02", "02 00", "release"])
+        expectNoDifference(host.log.elements, [.exclude, .activate, .dispatch(bytes("02 02")), .dispatch(bytes("02 00")), .release])
     }
 
     @Test(arguments: refusals) func aRefusedReportEndsItsBatchAndIsNeutralizedFirst(packets: Set<Data>, closing: DeviceError?) async throws {
@@ -83,12 +88,13 @@ private func attach(_ host: Host, _ usages: Set<HIDUsage> = [keyA]) async throws
         await #expect(throws: DeviceError.cancelled) { try await keyboard.send([.released(keyA)], at: stamp) }
         let ending = await Result { () async throws(DeviceError) in try await keyboard.finish() }
         #expect(ending.failure == closing)
-        expectNoDifference(host.log.elements, ["exclude", "activate", "01 01", "02 01", "02 00", "01 00", "release"])
+        expectNoDifference(host.log.elements, [.exclude, .activate, .dispatch(bytes("01 01")), .dispatch(bytes("02 01")), .dispatch(bytes("02 00")), .dispatch(bytes("01 00")), .release])
     }
 
     @Test func aHostReadsTheLastAcceptedReportWithinItsLimit() async throws {
         let (dispatches, dispatch) = Call<Data, Void>.held()
-        let (keyboard, delegate) = try await attach(Host(answering: dispatch))
+        let host = Host(answering: { data in try await (data == bytes("01 01") ? dispatch : nil)?(data) })
+        let (keyboard, delegate) = try await attach(host)
         var calls = dispatches.makeAsyncIterator()
         let down = Task { try await keyboard.send([.pressed(keyA)], at: stamp) }
         let call = try #require(await calls.next())
@@ -97,6 +103,22 @@ private func attach(_ host: Host, _ usages: Set<HIDUsage> = [keyA]) async throws
         _ = try await down.value
         #expect(try await delegate.get(.input, id: firstID, maxSize: 2) == bytes("01 01"))
         await #expect(throws: HIDDeviceError.messageTooLarge) { try await delegate.get(.input, id: firstID, maxSize: 1) }
+        try await keyboard.finish()
+        expectNoDifference(host.log.elements, [.exclude, .activate, .dispatch(bytes("01 01")), .dispatch(bytes("01 00")), .release])
+    }
+
+    @Test func cancellationAfterTheFirstDispatchLeavesOnlyThatKeyToRelease() async throws {
+        let host = Host(answering: { data in (data == bytes("01 01") ? Task.cancelCurrent : nil)?() })
+        let (keyboard, _) = try await attach(host, [keyA, keyB])
+        let empty = try await keyboard.send([], at: stamp)
+        #expect(empty.isEmpty)
+        let sending = Task { try await keyboard.send([.pressed(keyA), .pressed(keyB)], at: stamp) }
+        let sent = try await sending.value
+        expectNoDifference(sent.map(\.id.rawValue), [1])
+        expectNoDifference(sent.map(\.result.failure), [nil])
+        await #expect(throws: DeviceError.cancelled) { try await keyboard.send([.pressed(keyB)], at: stamp) }
+        try await keyboard.finish()
+        expectNoDifference(host.log.elements, [.exclude, .activate, .dispatch(bytes("01 01")), .dispatch(bytes("01 00")), .release])
     }
 
     @Test func everyCloserWaitsForTheDispatchUnderWayAndSharesItsNeutralFailure() async throws {
@@ -113,27 +135,29 @@ private func attach(_ host: Host, _ usages: Set<HIDUsage> = [keyA]) async throws
         #expect(try await head.value.map(\.id.rawValue) == [1])
         await #expect(throws: DeviceError.cancelled) { try await queued.value }
         let neutral = try #require(await calls.next())
-        expectNoDifference(host.log.elements, ["exclude", "activate", "01 01", "01 00"])
+        expectNoDifference(host.log.elements, [.exclude, .activate, .dispatch(bytes("01 01")), .dispatch(bytes("01 00"))])
         neutral.refuse(HIDDeviceError.ioError)
         await #expect(throws: DeviceError.coreHID(.ioError)) { try await first.value }
         await #expect(throws: DeviceError.coreHID(.ioError)) { try await second.value }
-        expectNoDifference(host.log.elements.last, "release")
+        expectNoDifference(host.log.elements.last, .release)
     }
 
     @Test func theHostsCapsLockReachesEachSubscriberUntilTheEnd() async throws {
         let (keyboard, delegate) = try await attach(Host())
         try await delegate.set(.output, id: secondID, data: bytes("02"))
         var states = await keyboard.capsLockChanges().makeAsyncIterator()
+        var slow = await keyboard.capsLockChanges().makeAsyncIterator()
         let locked = await states.next()
         try await delegate.set(.output, id: secondID, data: bytes("02 01"))
         let unlocked = await states.next()
-        expectNoDifference([locked, unlocked], [true, false])
+        let latest = await slow.next()
+        expectNoDifference([locked, unlocked, latest], [true, false, false])
         #expect(try await delegate.get(.output, id: secondID, maxSize: 2) == bytes("02 01"))
         await #expect(throws: HIDDeviceError.badArgument) { try await delegate.set(.output, id: secondID, data: bytes("03 02")) }
         try await keyboard.finish()
         var late = await keyboard.capsLockChanges().makeAsyncIterator()
-        let endings = [await states.next(), await late.next()]
-        expectNoDifference(endings, [nil, nil])
+        let endings = [await states.next(), await slow.next(), await late.next()]
+        expectNoDifference(endings, [nil, nil, nil])
         await #expect(throws: HIDDeviceError.notReady) { try await delegate.set(.output, id: secondID, data: bytes("02")) }
     }
 }

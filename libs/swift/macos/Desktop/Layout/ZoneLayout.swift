@@ -82,6 +82,8 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
 }
 
 public struct ZoneLayout: Hashable, Codable, Sendable {
+    package static let quickHotkeys = 0...9
+
     public struct Defaults: Hashable, Sendable {
         public static let standard = Self()
 
@@ -89,8 +91,8 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         public let spacing: Double
 
         public init(sensitivityRadius: Double = 20, spacing: Double = 16) {
-            self.sensitivityRadius = max(0, sensitivityRadius)
-            self.spacing = max(0, spacing)
+            self.sensitivityRadius = sensitivityRadius.isFinite ? max(0, sensitivityRadius) : 0
+            self.spacing = spacing.isFinite ? max(0, spacing) : 0
         }
     }
 
@@ -111,8 +113,10 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
             case .canvas: 0
             case .blank, .focus, .columns, .rows, .grid, .priorityGrid: Defaults.standard.spacing
             }
-        (self.id, self.name, self.kind, self.sensitivityRadius, self.spacing) = (id, name, kind, max(0, sensitivityRadius), max(0, spacing ?? standard))
-        (self.quickHotkey, self.overlappingAlgorithm) = (quickHotkey.map { key in min(max(key, 0), 9) }, overlappingAlgorithm)
+        let metrics = Defaults(sensitivityRadius: sensitivityRadius, spacing: spacing ?? standard)
+        (self.id, self.name, self.kind, self.sensitivityRadius, self.spacing) = (id, name, kind, metrics.sensitivityRadius, metrics.spacing)
+        self.quickHotkey = quickHotkey.map { key in min(max(key, Self.quickHotkeys.lowerBound), Self.quickHotkeys.upperBound) }
+        self.overlappingAlgorithm = overlappingAlgorithm
     }
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -169,7 +173,7 @@ extension ZoneLayout {
             selections.lazy.compactMap { selection in selection.zones.combinedZonesRect(selection.indices) }.union
         }
 
-        private func rect(at index: Int) -> CGRect? { rects.element(at: index).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil } }
+        package func rect(at index: Int) -> CGRect? { rects.element(at: index).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil } }
     }
 }
 

@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Encoding
 @unsafe @preconcurrency internal import Metal
 internal import SchedulingLayout
 
@@ -46,7 +47,7 @@ struct PreparedPass: Sendable {
             let prepared = try commands.map { command in Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, renderer: renderer, library: library) } }.settled()
             let segments = try RenderCommand.segments(prepared, of: descriptor, label: render.label, outputs: attachments, device: device)
             self.init(render.label, amount: pass.weight * max(area, prepared.reduce(0) { total, command in total + command.amount })) { graph throws(RenderingError) in
-                try segments.encodeEach { segment throws(RenderingError) in try segment.encode(into: &graph) }
+                try segments.forEach { segment throws(RenderingError) in try segment.encode(into: &graph) }
             }
         case .transfer(let transfer): self.init(transfer.label, try ComputeCommand(transfer, device: device))
         case .recorded(let label, let target, let record):
@@ -97,13 +98,13 @@ struct PreparedPass: Sendable {
 
     static func encode(_ passes: [Self], into graph: inout PassGraph, label: String?, measuring heap: (any MTL4CounterHeap)? = nil) throws(RenderingError) {
         heap.map { heap in graph.writeTimestamp(counterHeap: heap, index: 0) }
-        try passes.indices.chunked { first, second in passes[first].command != nil && passes[second].command != nil }.encodeEach { group throws(RenderingError) in
+        try passes.indices.chunked { first, second in passes[first].command != nil && passes[second].command != nil }.forEach { group throws(RenderingError) in
             switch passes[group.startIndex].body {
             case .encoded(let encode): try encode(&graph)
             case .command:
                 let usages = passes[group].flatMap { pass in pass.command?.usages ?? [] }
                 try graph.computePass(label: label ?? passes[group.startIndex].label, usages: usages) { scope, frame throws(RenderingError) in
-                    try group.encodeEach { index throws(RenderingError) in
+                    try group.forEach { index throws(RenderingError) in
                         try passes[index].command?.encode(into: &scope, in: &frame)
                         (index == group.endIndex - 1 ? nil : heap).map { heap in scope.writeTimestamp(counterHeap: heap, index: index + 1) }
                     }

@@ -99,7 +99,8 @@ struct OverlayTests {
 
     @Test(arguments: FocusBorderStyle.allCases) func aBorderFinishesItsPulseWithinOneTurn(style: FocusBorderStyle) {
         let pulses = FocusBorderConfiguration(style: style).defaultLayers(of: Self.bordered).flatMap(\.styles).compactMap(\.line).map(\.line.wave.pulse)
-        #expect(!pulses.isEmpty && pulses.allSatisfy { pulse in pulse.rise + pulse.hold + pulse.fall <= 1 })
+        #expect(!pulses.isEmpty)
+        #expect(pulses.allSatisfy { pulse in pulse.rise + pulse.hold + pulse.fall <= 1 })
     }
 
     // --- [MOVES]
@@ -174,7 +175,7 @@ struct OverlayTests {
         let second = first.applying(.split(0, along: .vertical))
         var model = second
         undo.beginUndoGrouping()
-        undo.registerUndo(of: Binding(get: { model }, set: { next in model = next }), from: first, to: second, named: "Split", on: target)
+        undo.registerUndo(to: first, in: Binding(get: { model }, set: { next in model = next }), named: "Split", on: target)
         undo.endUndoGrouping()
         undo.undo()
         expectNoDifference(model, first)

@@ -23,14 +23,9 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let failureHandler: Reference<@MainActor (any Error) -> Void>?
     }
 
-    private enum Indication {
-        case hidden
-        case held
-        case released
-    }
-
     private struct IndicatedAttempt: Equatable {
         let id: ObjectIdentifier
+        let isRunning: Bool
         let indicator: ActionPresentation.Indicator
     }
 
@@ -47,8 +42,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     @State private var held = ActionRun()
-    @State private var indication = Indication.hidden
-    @State private var isHovered = false
+    @State private var indication: (clock: AnyClock<Duration>, start: AnyClock<Duration>.Instant)?
 
     public init(
         role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
@@ -75,7 +69,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let execution = run.execution
         let status = run.statusMessage
         let isRunning = run.isRunning
-        let isIndicated = indication != .hidden && presentation.indicator != nil
+        let isIndicated = indication != nil && presentation.indicator != nil
         let isStoppable = concurrency == .cancelWhileRunning && isRunning
         let value: Text? =
             switch (execution, status) {
@@ -87,41 +81,38 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             }
         let attachment = Attachment(
             callbacks: callbacks, run: ObjectIdentifier(run), concurrency: concurrency, isEnabled: isEnabled, cancelsOnDisappear: cancelsOnDisappear, failureHandler: failureHandler)
-        let attempt = presentation.indicator.flatMap { indicator in run.progress.map { progress in IndicatedAttempt(id: ObjectIdentifier(progress), indicator: indicator) } }
+        let attempt = presentation.indicator.flatMap { indicator in run.progress.map { progress in IndicatedAttempt(id: ObjectIdentifier(progress), isRunning: isRunning, indicator: indicator) } }
         let start = launch(for: run, owner: owner)
         let shake = presentation.feedback.failure ?? .init(amplitude: 0, cycles: 0)
         return Button(role: role) {
             _ = start()
         } label: {
-            ActionLabel(progress: run.progress, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
+            ActionLabel(progress: run.progress, isIndicated: isIndicated, isStoppable: isStoppable, title: label)
         }.accessibilityAddTraits(isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
-            isStoppable ? Text(.stop) : nil
-            switch presentation.indicator?.placement {
-            case .inPlaceOfLabel? where isIndicated: label
-            case .inPlaceOfLabel?, .beside?, nil: existing
+            switch (isStoppable, presentation.indicator?.placement) {
+            case (true, _): Text(.stop)
+            case (false, .inPlaceOfLabel?) where isIndicated: label
+            default: existing
             }
-        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).onHoverIntent { isInside in isHovered = isInside }.accessibilityValue(
-            value ?? Text(verbatim: ""), isEnabled: value != nil
-        ).environment(\.actionExecution, execution).environment(\.actionStatusMessage, status).task(id: attempt) {
-            switch attempt?.indicator {
-            case let indicator?: try? await show(indicator, for: run)
-            case nil: indication = .hidden
+        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(
+            \.actionExecution, execution
+        ).environment(\.actionStatusMessage, status).task(id: attempt) {
+            switch (attempt, indication) {
+            case (let attempt?, nil) where attempt.isRunning:
+                let timeline = clock.timeline
+                let elapsed = (try? await timeline.sleep(for: attempt.indicator.delay)) != nil
+                let visible = elapsed && !Task.isCancelled && run.isRunning && run.progress.map(ObjectIdentifier.init) == attempt.id
+                indication = visible ? (timeline, timeline.now) : indication
+            case (let attempt?, let visible?) where !attempt.isRunning:
+                try? await visible.clock.sleep(until: visible.start.advanced(by: attempt.indicator.minimumDuration))
+                indication = Task.isCancelled || run.isRunning ? indication : nil
+            case (nil, _): indication = nil
+            default: ()
             }
-        }.onChange(of: isRunning) { indication = indication == .released ? .hidden : indication }.onAppear { run.attach(owner, action: start) }.onChange(of: attachment) { _, _ in
-            run.attach(owner, action: start)
-        }.onDisappear {
-            indication = .hidden
+        }.onChange(of: attachment, initial: true) { run.attach(owner, action: start) }.onDisappear {
+            indication = nil
             run.detach(owner)
         }.id(ObjectIdentifier(run))
-    }
-
-    private func show(_ indicator: ActionPresentation.Indicator, for run: ActionRun) async throws(any Error) {
-        try await clock.sleep(for: indication == .hidden ? indicator.delay : .zero)
-        try Task.checkCancellation()
-        indication = run.isRunning && indication == .hidden ? .held : indication
-        try await clock.sleep(for: indicator.minimumDuration)
-        try Task.checkCancellation()
-        indication = run.isRunning ? .released : .hidden
     }
 
     private func launch(for run: ActionRun, owner: ObjectIdentifier) -> @MainActor () -> Bool {
@@ -145,41 +136,30 @@ extension AsyncActionButton where Label == Text {
     ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
 }
 
-struct ActionIconLabel: View {
-    let systemImage: String
-    let title: Text
-
-    @Environment(\.buttonMetrics.minimumDimension) private var target
-
-    var body: some View {
-        Label {
-            title
-        } icon: {
-            SystemSymbol(systemImage).resolved.image
-        }.labelStyle(.iconOnly).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
-    }
-}
-
 private struct ActionLabel<Title: View>: View {
     let progress: ProgressManager?
     let isIndicated: Bool
     let isStoppable: Bool
-    let isHovered: Bool
     let title: Title
 
+    @State private var isHovered = false
+
+    @Environment(\.actionHover) private var inheritedHover
     @Environment(\.actionExecution) private var execution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.configuredTheme.spacing) private var spacing
     @Environment(\.isFocused) private var isFocused
 
-    var body: some View {
+    var body: some View { content.onHoverIntent(dwell: { .immediate }, isEnabled: isStoppable && inheritedHover == nil, { isHovered = $0 }) }
+
+    @ContentBuilder private var content: some View {
         switch presentation.indicator?.placement {
         case .beside(let edge)?:
             HStack(spacing: spacing.xs) {
-                place(edge == .leading ? marker : nil)
+                edge == .leading ? marker : nil
                 title
-                place(edge == .trailing ? marker : nil)
+                edge == .trailing ? marker : nil
             }
         case .inPlaceOfLabel(false)? where isIndicated: indicator
         case .inPlaceOfLabel?, nil:
@@ -190,7 +170,13 @@ private struct ActionLabel<Title: View>: View {
         }
     }
 
-    @ContentBuilder private var marker: some View { if isIndicated { indicator } else { warning } }
+    private var marker: some View {
+        let extent = max(0, metrics.minimumDimension - 2 * metrics.padding.height)
+        return SwiftUI.Color.clear.frame(width: extent, height: extent).overlay {
+            isIndicated ? indicator : nil
+            isIndicated ? nil : warning
+        }
+    }
 
     private var indicator: some View {
         let fraction =
@@ -201,12 +187,12 @@ private struct ActionLabel<Title: View>: View {
             }
         return presentation.indicator.map { look in
             ZStack {
-                switch (isStoppable && (isHovered || isFocused), fraction) {
+                switch (isStoppable && ((inheritedHover ?? isHovered) || isFocused), look.isCircular) {
                 case (true, _): SystemSymbol(look.stopSymbol).resolved.image
-                case (false, let value?): ProgressView(value: value).progressViewStyle(.circular).controlSize(look.controlSize)
-                case (false, nil): ProgressView().progressViewStyle(.circular).controlSize(look.controlSize)
+                case (false, true): ProgressView(value: fraction).progressViewStyle(.circular)
+                case (false, false): ProgressView(value: fraction)
                 }
-            }.accessibilityHidden(true)
+            }.controlSize(look.controlSize).accessibilityHidden(true)
         }
     }
 
@@ -215,10 +201,6 @@ private struct ActionLabel<Title: View>: View {
         return symbol.map { name in SystemSymbol(name).resolved.image.accessibilityHidden(true) }
     }
 
-    private func place(_ marker: (some View)?) -> some View {
-        let extent = metrics.minimumDimension - 2 * metrics.padding.height
-        return SwiftUI.Color.clear.frame(width: extent, height: extent).overlay { marker }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

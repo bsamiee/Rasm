@@ -81,7 +81,7 @@ typedef struct SUBJECT(light) imaging_film_projection {
 
 typedef struct SUBJECT(tone) imaging_film_process {
     imaging_film_stage camera MEANING("Film in the camera, its exposure and its development");
-    imaging_film_stage print MEANING("Print film, paper or a scanner that inverts, none to look at the camera film itself");
+    imaging_film_stage print UNUSED_WHEN_ZERO MEANING("Print film, paper or a scanner that inverts, none to look at the camera film itself");
     imaging_film_printing printing;
     imaging_film_projection projection;
     shading_color_gamut working MEANING("Primaries of the picture, those of Rec.709 where none are stated");

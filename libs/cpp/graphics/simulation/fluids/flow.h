@@ -347,11 +347,11 @@ extern "C" {
 // --- [PASS_ORDER]
 
 [[gnu::nothrow]] MEANING("One frame from the state before it to a fresh one, divided as the record says, by which the same scene gives the same bytes") size_t simulation_fluid_plan(
-    const simulation_fluid_step* step, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const simulation_fluid_step* step, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Counts the pictures and volumes the fields of a frame read, each once, 0 for a frame the plan refuses, and names the first of them. Each takes the role as far past "
                          "simulation_fluid_role_pictures as its place") size_t
-simulation_fluid_pictures_read(const simulation_fluid_step* step, field_picture_slot* _Nullable slots, size_t count);
+simulation_fluid_pictures_read(const simulation_fluid_step* step, field_picture_slot* _Nullable COUNTED_BY(count) slots, size_t count);
 
 [[gnu::nothrow]] MEANING("Fills a volume with how the end of a frame states a quantity, all but its texture and slot, and answers the role of that texture") simulation_fluid_role
 simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quantity quantity, field_picture* volume);
@@ -363,7 +363,7 @@ simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quant
 [[gnu::nothrow]]
 MEANING("Carry a volume from either end of the interval along the velocity of that end. Forward and backward take staggered velocity, before and after take the quantity to carry") RECORD(
     simulation_blend_role) size_t
-    simulation_fluid_blend_plan(const simulation_fluid_blend* blend, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    simulation_fluid_blend_plan(const simulation_fluid_blend* blend, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("A frame of this flow alone at the requested time between two held frames. Neither the stored states nor the clock advance") scheduling_status simulation_fluid_play(
     const simulation_fluid* fluid,

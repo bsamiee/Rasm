@@ -16,11 +16,11 @@ public struct ChartAxis: Equatable, Sendable {
 
     public init(from lowest: Double, to highest: Double, transfer: shading_value_transfer = .linear) {
         let span = abs(highest - lowest)
-        let step = exp2(log2(span).rounded(.up))
+        let step = span.significand == 1 ? span : span.binade * 2
         let isFar = span > 0 && max(abs(lowest), abs(highest)) > 0x1p10 * span
         let base = span == 0 ? lowest : isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
         let high = Double(Float(base))
-        origin = transfer == .linear && high.isFinite ? high + Double(Float(base - high)) : 0
+        origin = transfer == .linear && high.isFinite ? span == 0 ? lowest : high + Double(Float(base - high)) : 0
         let (low, end) = (Float(lowest - origin), Float(highest - origin))
         scale = shading_value_scale(from: low, to: lowest != highest && low == end ? .nan : end)
         scale.transfer = transfer
@@ -35,15 +35,11 @@ public struct ChartAxis: Equatable, Sendable {
     var projection: ComputeEffectSession.Identity { .init(scale.transfer.rawValue, scale.strength, scale.period, scale.lowest > scale.highest, shading_value_scale_axis(scale).z) }
 
     public func widened(by share: Double) -> Self {
-        let rest = (highest - lowest) * share
-        let (low, high) = (scale.coordinate(of: scale.lowest), scale.coordinate(of: scale.highest))
-        return scale.transfer == .linear
-            ? Self(from: lowest - rest, to: highest + rest)
-            : Self(
-                scale.with { wide in
-                    wide.lowest = shading_value_scale_at_coordinate(scale, low - (high - low) * Float(share))
-                    wide.highest = shading_value_scale_at_coordinate(scale, high + (high - low) * Float(share))
-                })
+        var wide = self
+        wide.scale.lowest = scale.value(at: -Float(share))
+        wide.scale.highest = scale.value(at: 1 + Float(share))
+        wide.scale.middle = shading_value_scale_axis(scale).z == 0.5 ? wide.scale.lowest : scale.middle
+        return share == 0 ? self : wide
     }
 }
 
@@ -62,7 +58,7 @@ extension ChartFrame {
     var origin: SIMD2<Double> { SIMD2(across.origin, up.origin) }
 
     public func widened(by margin: CGFloat, around size: CGSize) -> Self {
-        Self(across: across.widened(by: Double(margin / size.width)), up: up.widened(by: Double(margin / size.height)), layout: layout)
+        margin == 0 ? self : Self(across: across.widened(by: Double(margin / size.width)), up: up.widened(by: Double(margin / size.height)), layout: layout)
     }
 
     public func place(of values: SIMD2<Double>, in area: CGRect) -> CGPoint {
@@ -111,6 +107,7 @@ extension ChartFrame {
         at place: CGPoint, of layers: [any ChartLayer], size: CGSize, reach: Double = 4, raster: SIMD2<Int>? = nil, in context: EffectContext = .idle, on renderer: Renderer? = nil
     ) async throws(RenderingError) -> ChartHit? {
         try requireDrawable(over: size)
+        try RenderingError.require(place.x.isFinite && place.y.isFinite && reach.isFinite && raster.map { $0.min() > 0 } != false, .parameters)
         let renderer = try renderer.orShared()
         let drawing = EffectFrame(bounds: CGRect(origin: .zero, size: size), context: context, raster: raster)
         let pointer = ChartPointer(
@@ -132,7 +129,7 @@ extension ChartFrame {
 extension ChartFrame {
     private func requireDrawable(over size: CGSize) throws(RenderingError) {
         let isSized = [size.width, size.height].allSatisfy { length in length > 0 && length.isFinite }
-        try RenderingError.require(isSized && across.isProjectable && up.isProjectable, .parameters)
+        try RenderingError.require(isSized && size.width < CGFloat(Int.max) && size.height < CGFloat(Int.max) && across.isProjectable && up.isProjectable, .parameters)
     }
 }
 

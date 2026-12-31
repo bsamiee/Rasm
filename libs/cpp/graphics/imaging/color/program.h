@@ -155,7 +155,7 @@ static_assert(sizeof(imaging_color_step) == sizeof(parameter_step) && alignof(im
 typedef struct imaging_color_function {
     const char* _Nullable name MEANING("Step of another library, by its stitchable function. Null for one of the codes");
     shading_color_alpha alpha MEANING("Form of the color that function takes and leaves");
-    const scheduling_constant* _Nullable constants MEANING("Constants of the named step, independent of the program and its other steps");
+    const scheduling_constant* _Nullable COUNTED_BY(constant_count) constants MEANING("Constants of the named step, independent of the program and its other steps");
     size_t constant_count;
 } imaging_color_function;
 
@@ -165,10 +165,10 @@ typedef struct imaging_color_texture {
 } imaging_color_texture;
 
 typedef struct imaging_color_work {
-    const void* _Nullable steps MEANING("Steps one after the other, each an imaging_color_step with its record behind it");
+    const void* _Nullable SIZED_BY(bytes) steps MEANING("Steps one after the other, each an imaging_color_step with its record behind it");
     size_t bytes;
     const imaging_color_function* _Nullable functions MEANING("A row for each step where one comes from another library, null where none does");
-    const imaging_color_texture* _Nullable textures;
+    const imaging_color_texture* _Nullable COUNTED_BY(texture_count) textures;
     uint32_t step_count PARAMETER(parameter_unit_one, 0, imaging_color_program_limit_steps, "Steps in the list. Changes of alpha the plan puts between them do not count. 0 copies the picture");
     uint32_t texture_count PARAMETER(parameter_unit_one, 0, imaging_color_program_limit_textures, "Textures in the list. A table of ACES the plan makes counts as one");
     shading_color_alpha given MEANING("Form of the picture. The plan changes it wherever a step takes the other one. An opaque picture covers every pixel, whatever it stores");
@@ -197,11 +197,9 @@ extern "C" {
 
 [[gnu::nothrow]] imaging_color_operation imaging_color_operation_of(imaging_color_step_code code);
 
-[[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(
-    const imaging_color_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(const imaging_color_work* _Nonnull work, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that makes the table an ACES step reads. A list of steps makes its own where nobody names one") size_t imaging_aces_table_plan(
-    const imaging_aces_rendering* _Nonnull rendering, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that makes the table an ACES step reads. A list of steps makes its own where nobody names one") size_t imaging_aces_table_plan(const imaging_aces_rendering* _Nonnull rendering, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

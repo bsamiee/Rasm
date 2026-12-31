@@ -1,4 +1,6 @@
 internal import CustomDump
+internal import Encoding
+internal import Foundation
 internal import Testing
 internal import Vision
 
@@ -21,6 +23,36 @@ private let branches: [(path: [(content: Page, step: RecognizedDocument.List.Ste
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RecognizedDocumentTests {
+    @Test func aMergedCellAppearsOnlyAtItsAnchorEvenInASlice() {
+        struct Cell: Equatable {
+            let name: String
+            let rows: ClosedRange<Int>
+            let columns: ClosedRange<Int>
+        }
+        let heading = Cell(name: "Heading", rows: 1...2, columns: 0...0)
+        let merged = Cell(name: "Amount", rows: 2...4, columns: 7...8)
+        let last = Cell(name: "Total", rows: 4...4, columns: 0...0)
+        let rows = [[], [heading], [heading, merged, merged], [merged, merged], [last, merged, merged]]
+        expectNoDifference(RecognizedDocument.Table.anchored(rows[2...], rowRange: \.rows, columnRange: \.columns), [[merged], [], [last]])
+    }
+
+    @Test func emptyProjectionsRemainDistinctFromUnrequestedOnes() {
+        let absent = RecognizedDocument.Text(transcript: "", bounds: nil, alignment: nil, lines: [], words: nil, detectedData: nil)
+        let empty = RecognizedDocument.Text(transcript: "", bounds: nil, alignment: .leading, lines: [], words: [], detectedData: [])
+        expectNoDifference(try JSONValue(encoding: absent), .object(["transcript": .string(""), "lines": .array([])]))
+        expectNoDifference(try JSONValue(encoding: empty), .object(["transcript": .string(""), "alignment": .string("leading"), "lines": .array([]), "words": .array([]), "detectedData": .array([])]))
+    }
+
+    @Test func aBarcodePreservesBothBinaryPayloadsWithoutText() {
+        let barcode = RecognizedDocument.Barcode(
+            symbology: .qr, payloadText: nil, payloadData: Data([0, 255]), supplementalPayloadText: nil, supplementalPayloadData: Data([1, 2]),
+            supplementalCompositeType: .linked, isGS1DataCarrier: true, isColorInverted: false, quad: nil, confidence: nil)
+        expectNoDifference(try JSONValue(encoding: barcode), .object([
+            "symbology": .string("qr"), "payloadData": .string("AP8="), "supplementalPayloadData": .string("AQI="), "supplementalCompositeType": .string("linked"),
+            "isGS1DataCarrier": .bool(true), "isColorInverted": .bool(false)
+        ]))
+    }
+
     @Test(arguments: branches) private func aListRepeatingAnOpenBranchStaysClosedBetweenItsSiblings(
         path: [(content: Page, step: RecognizedDocument.List.Step)], content: Page, expanded: [Int], unexpanded: [Int]
     ) throws {

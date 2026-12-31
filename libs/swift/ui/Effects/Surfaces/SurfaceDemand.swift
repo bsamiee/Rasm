@@ -97,8 +97,8 @@ struct SurfaceDemand: Sendable {
         return wantsFrame && !isFull
     }
 
-    mutating func begin(at time: TimeInterval) -> SurfaceAttempt {
-        let attempt = SurfaceAttempt(generation: generation, revision: revision, content: faults.content, begun: time)
+    mutating func begin(at time: TimeInterval, onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil) -> SurfaceAttempt {
+        let attempt = SurfaceAttempt(generation: generation, revision: revision, content: faults.content, begun: time, onStatusChange: onStatusChange)
         encoding = attempt
         return attempt
     }
@@ -176,9 +176,12 @@ final class SurfaceAttempt: Sendable {
     let revision: UInt64
     let content: UInt64
     let begun: TimeInterval
+    let onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
     private let spent = Mutex<Duration?>(nil)
 
-    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
+    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval, onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil) {
+        (self.generation, self.revision, self.content, self.begun, self.onStatusChange) = (generation, revision, content, begun, onStatusChange)
+    }
 
     var gpuDuration: Duration? { spent.withLock(\.self) }
 

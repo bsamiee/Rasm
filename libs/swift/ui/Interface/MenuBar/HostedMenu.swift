@@ -1,4 +1,5 @@
 public import AppKit
+internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,7 +48,16 @@ public import SwiftUI
     }
 
     public func repostEvent(_ event: NSEvent, into window: NSWindow? = nil) {
-        let replay = window.map { window in { [weak window] in _ = Task { @MainActor in window?.sendEvent(event) } } }
+        let replay = (window ?? event.window).map { target in
+            { [weak target] in
+                _ = Task { @MainActor in
+                    switch target {
+                    case let window? where window.isVisible: window.sendEvent(event)
+                    case .some, nil: ()
+                    }
+                }
+            }
+        }
         switch tracking {
         case .some: tracking?.replay = replay
         case nil: replay?()
@@ -89,18 +99,21 @@ public import SwiftUI
 
 @MainActor public final class HostedScenes<Content: Scene> {
     public let representation: NSHostingSceneRepresentation<Content>
-    private var installation: (@MainActor (NSApplication) -> Void)?
+    private weak var host: NSApplication?
 
-    public init(@SceneBuilder rootScene: () -> Content) {
-        let representation = NSHostingSceneRepresentation(rootScene: rootScene)
-        self.representation = representation
-        installation = { $0.addSceneRepresentation(representation) }
-    }
+    public init(@SceneBuilder rootScene: () -> Content) { representation = NSHostingSceneRepresentation(rootScene: rootScene) }
 
-    public var isInstalled: Bool { installation == nil }
     public var environment: EnvironmentValues { representation.environment }
+    public var isInstalled: Bool { host != nil }
 
-    public func install(into application: NSApplication = .shared) { installation.take()?(application) }
+    public func install(into application: NSApplication = .shared) {
+        switch host {
+        case .some: ()
+        case nil:
+            host = application
+            application.addSceneRepresentation(representation)
+        }
+    }
 }
 
 private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
@@ -110,7 +123,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
         super.init(rootView: rootView)
         safeAreaRegions = []
         autoresizingMask = [.width]
-        self.rootView.resize = { [weak self] height in self?.fitHeight(height) }
+        rootView.state.resize = { [weak self] height in self?.fitHeight(height) }
     }
 
     required init?(coder _: NSCoder) { nil }
@@ -120,7 +133,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
         self.item = item
         synchronize(highlighted: item.isHighlighted)
         let fitting = fittingSize
-        setFrameSize(NSSize(width: rootView.width ?? fitting.width, height: fitting.height))
+        setFrameSize(NSSize(width: rootView.state.width ?? fitting.width, height: fitting.height))
     }
 
     // --- [MOUNTING]
@@ -128,7 +141,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         switch (item, newSize.width.positiveFinite) {
-        case (.some, let width?) where rootView.width != width: rootView.width = width
+        case (.some, let width?) where rootView.state.width != width: rootView.state.width = width
         default: ()
         }
     }
@@ -157,21 +170,20 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
         let requested =
             switch (highlighted, menu) {
             case (let highlighted?, _): highlighted
-            case (nil, let menu as InteractiveStatusMenu) where menu.delegate === menu: rootView.isHighlighted
+            case (nil, let menu as InteractiveStatusMenu) where menu.delegate === menu: rootView.state.isHighlighted
             default: unsafe window != nil && item?.isHighlighted == true
             }
         let font = menu?.font ?? .menuFont(ofSize: 0)
         let isHighlighted = item?.isEnabled == true && requested
-        let current = (rootView.title, rootView.font, rootView.isEnabled, rootView.isHighlighted, rootView.activate != nil)
+        let content = rootView.state
+        let current = (content.title, content.font, content.isEnabled, content.isHighlighted, content.activate != nil)
         switch item {
         case let item? where current != (item.title, font, item.isEnabled, isHighlighted, item.action != nil):
-            var content = rootView
             content.title = item.title
             content.font = font
             content.isEnabled = item.isEnabled
             content.isHighlighted = isHighlighted
             content.activate = item.action.map { _ in { [weak self] in self?.performItemAction() } }
-            rootView = content
         default: ()
         }
     }
@@ -203,29 +215,39 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
 @available(*, unavailable) extension HostedMenuCardRow: Sendable {}
 
 private struct HostedMenuCardContent<Label: View, Accessory: View>: View {
-    @Environment(\.theme) private var theme
+    @Environment(\.theme.radii.control) private var radius
 
     let label: Label
     let accessory: Accessory
-    var title = ""
-    var font = NSFont.menuFont(ofSize: 0)
-    var width: CGFloat?
-    var isEnabled = true
-    var isHighlighted = false
-    var activate: (() -> Void)?
-    var resize: ((CGFloat) -> Void)?
+    let state: State
+
+    @MainActor @Observable final class State {
+        var title = ""
+        var font = NSFont.menuFont(ofSize: 0)
+        var width: CGFloat?
+        var isEnabled = true
+        var isHighlighted = false
+        var activate: (() -> Void)?
+        var resize: ((CGFloat) -> Void)?
+    }
+
+    init(label: Label, accessory: Accessory, width: CGFloat?) {
+        (self.label, self.accessory, state) = (label, accessory, State())
+        state.width = width
+    }
 
     var body: some View {
         HStack {
-            switch activate {
+            switch state.activate {
             case let activate?:
-                Button(action: activate) { label.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).disabled(!isEnabled).accessibilityLabel(Text(title))
+                Button(action: activate) { label.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).disabled(!state.isEnabled).accessibilityLabel(
+                    Text(state.title))
             case nil: label
             }
             accessory
-        }.font(Font(font)).foregroundStyle(isHighlighted ? Color(nsColor: .selectedMenuItemTextColor) : .primary).frame(width: width, alignment: .leading).background {
-            isHighlighted ? RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous).fill(.selection) : nil
-        }.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self, of: \.size.height) { resize?($0) }
+        }.font(Font(state.font)).foregroundStyle(state.isHighlighted ? Color(nsColor: .selectedMenuItemTextColor) : .primary).frame(width: state.width, alignment: .leading).background {
+            state.isHighlighted ? RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.selection) : nil
+        }.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self, of: \.size.height) { state.resize?($0) }
     }
 }
 

@@ -67,6 +67,16 @@ private struct FittedScrollHeightLayout: Layout {
         }
     }
 
+    func spacing(subviews: Subviews, cache _: inout ()) -> ViewSpacing { subviews.first?.spacing ?? .zero }
+
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
+        subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGFloat? {
+        subviews.first?.dimensions(in: ProposedViewSize(bounds.size))[explicit: guide]
+    }
+
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }

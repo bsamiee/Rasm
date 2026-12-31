@@ -22,7 +22,7 @@ from rasm.bindings.listing import Choice
 from rasm.bindings.metal import Texture
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, completed, Outcome
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write, read_with
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.textures.materials.library import MaterialLibrary
@@ -342,11 +342,23 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Lists the places where another design of its library differs, or those that differ from the presets this one stands on."""
         if other is None:
             return Ok(tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed))))
-        count, read = ctypes.c_size_t(), partial(self.library.native.call, "material_design_changes_read", "design", self.handle, other.handle)
+        count, written = ctypes.c_size_t(), ctypes.c_size_t()
+        read = partial(self.library.native.call, "material_design_changes_read", "design", self.handle, other.handle)
+        decode = catch(bytes.decode, exception=UnicodeDecodeError)
+
+        def copied(row: int, place: bytes | None, /) -> Outcome[str]:
+            subject = f"Design change {row}"
+            return present(subject, "place", place).bind(lambda name: decode(name).map_error(partial(Fault.of, Reason.INVALID, subject)))
 
         def named(_: None, /) -> Outcome[tuple[str, ...]]:
+            if not count.value:
+                return Ok(())
             places = (ctypes.c_char_p * count.value)()
-            return read(places, len(places), ctypes.byref(count)).map(lambda _: tuple(place.decode() for place in places if place is not None))
+            return (
+                read(places, len(places), ctypes.byref(written))
+                .filter_with(lambda _: written.value == len(places), lambda _: Fault.of(Reason.OUTSIDE, "Design change count", written.value, member=len(places)))
+                .bind(lambda _: completed(starmap(copied, enumerate(places, 1))))
+            )
 
         return read(None, 0, ctypes.byref(count)).bind(named)
 

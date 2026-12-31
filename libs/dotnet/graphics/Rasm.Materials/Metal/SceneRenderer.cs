@@ -209,8 +209,10 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             from held in IO.lift(() => _standing.Filter(standing => standing.Shows(request.Scene)))
             from lighting in request.Lighting.Match(Some: IO.pure, None: () => Lit(request.Renderer, request.Scene.Light))
             from standing in held.Match(Some: IO.pure, None: () => Formed(request.Renderer, request.Scene))
-            from aim in IO.lift(() => Aimed(standing.Native, request))
-            from progress in Gathered(standing, lighting, aim, request, asked)
+            let previous = _gathering
+            from progress in IO.lift(() => Aimed(standing.Native, request)).Transferring(
+                aim => Gathered(standing, lighting, aim, request, asked),
+                aim => IO.lift(() => aim.Gathering.Filter(lease => previous != Some(lease) && _gathering != Some(lease)).Iter(static lease => lease.Dispose())))
             select progress).Bind(first => first.Match(Some: progress => Monad.recur(progress, Delivered).As().Map(Some), None: static () => IO.pure(Option<SceneFrame>.None)));
 
         IO<Option<Progress>> InTurn(IO<Progress> draw)
@@ -249,22 +251,26 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         Seq<MaterialProgram> used = (toSeq(programs.Values) + scene.Formations.Choose(static formation => formation is MaterialProgram program ? Some(program) : None)).Distinct().Strict();
         Seq<SceneShape.Contents> held = scene.Shapes.Map(static shape => shape.Held).Strict();
         HashMap<SceneShape.Contents, ulong> before = _standing.Map(static standing => standing.Contents).IfNone(HashMap<SceneShape.Contents, ulong>());
-        ulong first = _revision + 1UL;
-        _revision += (ulong)held.Count;
-        HashMap<SceneShape.Contents, ulong> contents = toHashMap(held.Distinct().Map((shape, at) => (shape, before.Find(shape).IfNone(first + (ulong)at))));
-        return NativeScene.Stated(library, _standing.Map(static standing => standing.Native), used,
-            pins => scene.Shapes.Zip(held).Traverse(row => contents.Find(row.Second).ToFin(Fault.Of(MetalReason.Missing, row.Second))
-                .Bind(number => row.First.Parameters(pins, programs, meshes, sheets, scene.Offset(row.First), number))).As(), cancellation)
-            .MapFail(error => {
-                ignore(toSeq(sheets.Values).Filter(_ => error.HasReason(MaterialReason.Stalled)).Iter(static lease => ignore(lease.Detached())));
-                return error;
-            })
-            .Map(native => {
-                ignore(_standing.Iter(standing => standing.Released(programs, meshes, sheets)));
-                Standing next = new(native, scene, contents, used, programs, meshes, sheets);
-                (_standing, _drawn) = (Some(next), None);
-                return next;
-            });
+        (Seq<SceneShape.Contents> kept, Seq<SceneShape.Contents> added) = held.Distinct().Strict().Partition(before.ContainsKey);
+        return Fault.Unless((ulong)added.Count <= ulong.MaxValue - _revision, MetalReason.Oversize, nameof(SceneShape.Contents)).Bind(_ => {
+            ulong last = _revision;
+            _revision += (ulong)added.Count;
+            HashMap<SceneShape.Contents, ulong> contents = toHashMap(kept.Choose(shape => before.Find(shape).Map(number => (shape, number)))
+                + added.Map((shape, at) => (shape, last + (ulong)at + 1UL)));
+            return NativeScene.Stated(library, _standing.Map(static standing => standing.Native), used,
+                pins => scene.Shapes.Zip(held).Traverse(row => contents.Find(row.Second).ToFin(Fault.Of(MetalReason.Missing, row.Second))
+                    .Bind(number => row.First.Parameters(pins, programs, meshes, sheets, scene.Offset(row.First), number))).As(), cancellation)
+                .MapFail(error => {
+                    ignore(toSeq(sheets.Values).Filter(_ => error.HasReason(MaterialReason.Stalled)).Iter(static lease => ignore(lease.Detached())));
+                    return error;
+                })
+                .Map(native => {
+                    ignore(_standing.Iter(standing => standing.Released(programs, meshes, sheets)));
+                    Standing next = new(native, scene, contents, used, programs, meshes, sheets);
+                    (_standing, _drawn) = (Some(next), None);
+                    return next;
+                });
+        });
     }
 
     // --- [PICTURES]
@@ -274,12 +280,14 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         (Vector3 Least, Vector3 Most) bounds = native.Bounds;
         return Fault.Unless(!cameras.IsEmpty, MetalReason.Missing, nameof(MaterialScene.Cameras)).Bind(_ => request.Target switch {
             PixelExtent extent =>
-                from views in Views(extent)
+                from fits in Fault.Unless(extent.Width <= request.Renderer.Textures.LargestSide / cameras.Count, MetalReason.Oversize, (extent.Width, cameras.Count))
                 from size in PixelExtent.Validated(extent.Width * cameras.Count, extent.Height)
+                from views in Views(extent)
                 from gathering in Gathering(request.Renderer, size)
                 select new Aim(request.Renderer, new ScenePicture(gathering.Texture) { Follows = _gathering.Filter(held => held != gathering).Map(static held => held.Texture) },
                     Some(gathering), views, bounds),
             ScenePicture picture =>
+                from split in Fault.Unless(picture.Radiance.Width % (nuint)cameras.Count is 0, MetalReason.Invalid, (picture.Radiance.Width, cameras.Count))
                 from extent in PixelExtent.Validated((int)picture.Radiance.Width / cameras.Count, (int)picture.Radiance.Height)
                 from views in Views(extent)
                 select new Aim(request.Renderer, picture, None, views.Map(view => view with { Depth = picture.Depth.IfNone(view.Depth) }).Strict(), bounds),
@@ -294,10 +302,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
 
     private Fin<TextureLease> Gathering(MetalRenderer renderer, PixelExtent size)
         => _gathering.Filter(held => held.Shape.Extent == size).Match(Some: Fin.Succ,
-            None: () => renderer.Textures.Leased(new TextureShape(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)).Map(static made => {
-                ignore(made.Detached());
-                return made;
-            }));
+            None: () => renderer.Textures.Leased(new TextureShape(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)));
 
     private IO<Progress> Gathered(Standing standing, NativeLighting lighting, Aim aim, SceneRequest request, CancellationToken asked) {
         ScenePicture picture = aim.Picture;
@@ -330,12 +335,13 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         IO<uint> Step(bool drawn, uint samples, material_picture planes, material_shot[] shots)
             => IO.lift(environment => {
                 using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(environment.Token, drawn ? asked : CancellationToken.None);
-                Fin<uint> total = standing.Native.Render(picture, planes, shots, drawn, samples, lighting, request.Pace, either.Token);
-                return total.Match(Succ: _ => Taken(whole: true), Fail: error => error switch {
-                    _ when error.IsCancellation => Taken(whole: false),
-                    _ when error.HasReason(MaterialReason.Stalled) => Abandoned(),
-                    _ => aim.Gathering.Filter(lease => _gathering != Some(lease)).Iter(static undrawn => undrawn.Dispose()),
-                }).Return(total);
+                return standing.Native.Render(picture, planes, shots, drawn, samples, lighting, request.Pace, either.Token, status => status switch {
+                    scheduling_status.done => Taken(whole: true),
+                    scheduling_status.cancelled => Taken(drawn),
+                    scheduling_status.timed_out or scheduling_status.interrupted => Abandoned(status),
+                    scheduling_status.failed or scheduling_status.invalid or scheduling_status.missing or scheduling_status.unsupported
+                        or scheduling_status.out_of_memory or scheduling_status.diverged => unit,
+                });
             });
 
         Unit Taken(bool whole) {
@@ -344,8 +350,15 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             return unit;
         }
 
-        Unit Abandoned() {
+        Unit Abandoned(scheduling_status status) {
+            Option<TextureLease> source = _gathering.Filter(_ => aim.Gathering.IsSome);
+            ignore((source.ToSeq() + aim.Gathering.ToSeq()).Distinct().Iter(static lease => ignore(lease.Detached())));
+            ignore(source.Iter(static lease => lease.Dispose()));
             (_gathering, _drawn) = (aim.Gathering.IsSome ? None : _gathering, None);
+            return status is scheduling_status.timed_out ? Detached() : unit;
+        }
+
+        Unit Detached() {
             ignore(lighting.Detached());
             ignore(standing.Used.Iter(static program => ignore(program.Pictures.Detached())));
             ignore(standing.Sheets.Values.Iter(static lease => ignore(lease.Detached())));
@@ -412,8 +425,9 @@ internal sealed unsafe class NativeScene : IDisposable {
         return samples;
     });
 
-    internal Fin<uint> Render(ScenePicture picture, material_picture stated, material_shot[] shots, bool drawn, uint samples, NativeLighting lighting, WorkPace pace, CancellationToken stop)
-        => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
+    internal Fin<uint> Render(ScenePicture picture, material_picture stated, material_shot[] shots, bool drawn, uint samples, NativeLighting lighting, WorkPace pace,
+        CancellationToken stop, Func<scheduling_status, Unit> ended)
+        => stop.IsCancellationRequested ? Errors.Cancelled : NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = drawn ? stated with { follows = null } : stated;
             foreach (ref material_shot shot in shots.AsSpan()) {
                 shot.restarts = picture.Restarts && !drawn ? 1u : 0u;
@@ -427,6 +441,7 @@ internal sealed unsafe class NativeScene : IDisposable {
                 bool holds = status is scheduling_status.done || (drawn && status is scheduling_status.cancelled);
                 uint total = holds ? MetalMaterials.Interface->scene_samples_read((material_scene*)address, planes.radiance) : 0u;
                 GC.KeepAlive(picture);
+                ignore(ended(status));
                 return (holds ? scheduling_status.done : status, total);
             }
         }, nameof(ScenePicture)))), stop);

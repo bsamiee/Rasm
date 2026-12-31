@@ -25,7 +25,8 @@ internal import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
+    public var drivers: EffectDriver { followed.drivers.union(.clock) }
+    public var authoredColors: [EffectColor] { followed.authoredColors }
 
     private var followed: [Field] { [raised, pushed, speedShare, walls].compactMap(\.self) }
 
@@ -49,10 +50,9 @@ internal import SimulationLayout
                 return [.plan(plan(of: step, into: step.states(in: state.surfaces).after, on: state.stream, over: grid, reading: supplied))]
             })
         return switch reading {
-        case .height: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
-        case .slope: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 1..<(grid.cells.z > 1 ? 4 : 3), unit: parameter_unit_one)
-        case .rate:
-            grid.field(of: try run.state.stream.recorded(in: graph).textures(of: simulation_wave_role.state, at: run.last), share: run.share, lanes: 1..<2, unit: parameter_unit_meter_per_second)
+        case .height: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 0..<1, unit: .meter)
+        case .slope: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 1..<(grid.cells.z > 1 ? 4 : 3), unit: .one)
+        case .rate: grid.field(of: try run.state.stream.recorded(in: graph).textures(of: simulation_wave_role.state, at: run.last), share: run.share, lanes: 1..<2, unit: .meterPerSecond)
         }
     }
 

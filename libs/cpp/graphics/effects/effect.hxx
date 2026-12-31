@@ -15,8 +15,10 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -89,28 +91,18 @@ inline auto pixel_share(packed_float2 extent, packed_float2 texel = {1.0F, 1.0F}
 
 // --- [CHAINS]
 
-template <typename Item>
-auto read_at(std::span<const std::byte> bytes, std::size_t place) -> Item {
-    Item item{};
-    std::ranges::copy(bytes.subspan(place, sizeof(Item)), std::as_writable_bytes(std::span{&item, 1UZ}).begin());
-    return item;
-}
-
-inline auto follower_of(const scheduling::Field_view& fields, std::size_t control) -> std::optional<std::size_t> {
-    const auto& [header, chain] = fields;
-
-    struct Walk {
-        std::size_t place{};
-        std::optional<std::size_t> found{};
+inline auto follower_of(const scheduling::Field_view& fields, std::size_t control) -> std::optional<std::span<const std::byte>> {
+    const auto chain = fields.bytes | std::views::drop(sizeof(field_chain_header));
+    const imaging::Steps<field_steps_limit> steps{chain, fields.header.steps};
+    const auto followers = [&](std::size_t index) {
+        const auto record = steps[index];
+        const auto step = imaging::loaded<field_step>(record);
+        const auto rows = record | std::views::drop(sizeof(step) + step.own * sizeof(field_follower));
+        return std::views::indices(std::min<std::size_t>(step.followers, rows.size() / sizeof(field_follower)))
+               | std::views::transform([rows](std::size_t row) { return rows.subspan(row * sizeof(field_follower)); });
     };
-
-    return std::ranges::fold_left(std::views::indices(header.steps), Walk{.place = sizeof(field_chain_header)}, [&](const Walk& walk, std::uint32_t) {
-        const auto step = read_at<field_step>(chain, walk.place);
-        const auto rows = std::views::indices(std::size_t{step.followers})
-                          | std::views::transform([&](std::size_t index) { return walk.place + sizeof(field_step) + ((step.own + index) * sizeof(field_follower)); });
-        const auto match = std::ranges::find_if(rows, [&](std::size_t row) { return read_at<field_follower>(chain, row).offset == control; });
-        return Walk{.place = walk.place + step.stride, .found = match != rows.end() ? std::optional{*match} : walk.found};
-    }).found;
+    const auto rows = std::views::indices(steps.starts().size() - 1UZ) | std::views::reverse | std::views::transform(followers) | std::views::join;
+    return data::outcomes::find(rows, control, [](auto row) static { return imaging::loaded<field_follower>(row).offset; });
 }
 
 // --- [RECORDS]

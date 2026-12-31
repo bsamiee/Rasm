@@ -220,7 +220,12 @@
           requires = [ "base" ];
           swift = { };
           links = lib.optionalAttrs isDarwin {
-            ".cache/listing-tools" = "${pkgs.symlinkJoin { name = "listing-tools"; paths = [ pkgs.bash pkgs.jq sysroot ]; }}";
+            ".cache/listing-tools" = "${pkgs.linkFarm "listing-tools" {
+              "bin/bash" = lib.getExe pkgs.bash;
+              "bin/jq" = lib.getExe pkgs.jq;
+              "bin/clang" = "${sysroot}/bin/clang";
+              "bin/clang.cfg" = "${sysroot}/bin/clang.cfg";
+            }}";
           };
           variables = {
             SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";

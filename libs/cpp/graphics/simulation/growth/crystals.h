@@ -92,7 +92,7 @@ extern "C" {
 // --- [PASS_ORDER]
 
 [[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same crystal at any frame rate") size_t simulation_crystal_plan(
-    const simulation_crystal_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const simulation_crystal_step* frame, SCHEDULING_OUTPUT);
 
 // --- [SOLVER]
 

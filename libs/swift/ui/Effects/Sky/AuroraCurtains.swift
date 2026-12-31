@@ -31,6 +31,7 @@ public import ShadingLayout
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
     public var drivers: EffectDriver { pictures.drivers.union(scene.drivers).union(isMoving ? .clock : []) }
+    public var authoredColors: [EffectColor] { pictures.authoredColors + scene.authoredColors }
 
     var readsContent: Bool { pictures.readsContent }
 
@@ -73,12 +74,10 @@ public import ShadingLayout
         let stated: [effect_aurora_role: FieldPicture?] = [.current: current?.electrons, .energy: current?.energy]
         let own = try stated.mapValues { picture throws(RenderingError) in try picture.map { picture throws(RenderingError) in try open(picture.holding(.data), device) } }
         let reading = own.merging(given) { own, given in given ?? own }
-        return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
-            way.map(\.held).withUnsafeBufferPointer { places in
-                var aurora = unsafe record(seen: view, at: time, encoding: encoding).held
-                unsafe aurora.way = places.baseAddress
-                return withUnsafePointer(to: aurora) { aurora in unsafe effect_aurora_plan(aurora, request, storage, bytes, refusal) }
-            }
+        return unsafe Pass.Plan(effect_aurora_plan, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary) { [self] arena in
+            var aurora = unsafe record(seen: view, at: time, encoding: encoding).held
+            unsafe aurora.way = arena.buffer(way.lazy.map(\.held))
+            return unsafe aurora
         }
     }
 

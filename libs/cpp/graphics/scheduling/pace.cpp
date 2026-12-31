@@ -6,7 +6,6 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
-#include <cstdlib>
 #include <expected>
 #include <format>
 #include <iterator>
@@ -16,6 +15,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <ratio>
 #include <utility>
 
 #include "data/outcomes/traversal.hxx"
@@ -63,7 +63,12 @@ auto stamp(std::chrono::steady_clock::time_point time) -> std::int64_t { return 
 
 auto ticks(std::floating_point auto seconds) -> std::int64_t { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>{seconds}).count(); }
 
-auto seconds_of(std::int64_t span) -> double { return std::chrono::duration<double>{std::chrono::nanoseconds{span}}.count(); }
+auto seconds_between(std::int64_t begin, std::int64_t end) -> double {
+    const auto [first, last] = std::minmax(begin, end);
+    const auto span = static_cast<std::uint64_t>(last) - static_cast<std::uint64_t>(first);
+    const auto seconds = std::chrono::duration<double>{std::chrono::duration<std::uint64_t, std::nano>{span}}.count();
+    return end < begin ? -seconds : seconds;
+}
 
 auto read(std::int64_t& place) -> std::int64_t { return std::atomic_ref{place}.load(std::memory_order_acquire); }
 
@@ -83,7 +88,8 @@ auto wake(std::int64_t& place) -> void { os_sync_wake_by_address_all(&place, siz
 #else
 auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::time_point now, std::int64_t most) -> void {
     std::unique_lock guard{clocks.lock};
-    clocks.changed.wait_until(guard, now + std::chrono::nanoseconds{most}, [&] { return read(place) != held; });
+    const auto deadline = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{std::saturating_add(stamp(now), most)}};
+    clocks.changed.wait_until(guard, deadline, [&] { return read(place) != held; });
 }
 
 auto wake(std::int64_t&) -> void {
@@ -104,7 +110,7 @@ auto dearer(const scheduling_cost& kept, const scheduling_cost& candidate) -> sc
 
 // --- [TURNS]
 
-Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, 0, claim_, 0.0); }
+Turn::~Turn() { claim_ != 0 && exchanged(clock_->next, claim_, 0) ? wake(clock_->next) : void(); }
 
 auto Turn::commit() -> std::expected<void, Failure> {
     return acquire(true).transform([this](std::chrono::steady_clock::time_point acquired) {
@@ -121,8 +127,8 @@ auto Turn::land(double measured) -> Taken {
 }
 
 auto Turn::left() const -> double {
-    const auto timeout = ticks(pace_.timeout);
-    return seconds_of(std::clamp(read(clock_->completed), committed_, committed_ + timeout) + timeout - stamp(now_()));
+    const auto progress = std::clamp(read(clock_->completed), committed_, std::saturating_add(committed_, ticks(pace_.timeout)));
+    return double{pace_.timeout} - seconds_between(progress, stamp(now_()));
 }
 
 auto Turn::acquire(bool committing) -> std::expected<std::chrono::steady_clock::time_point, Failure> {
@@ -190,32 +196,34 @@ extern "C" auto scheduling_clock_remaining(scheduling_clock* clock, scheduling_p
     const auto completed = read(clock->completed);
     const auto committed = read(clock->committed);
     const auto progress = std::max(entered, completed);
-    const auto rested = std::clamp(-read(clock->next), progress, progress + ticks(scheduling_pace_most.command / scheduling_pace_least.share));
+    const auto latest = std::saturating_add(progress, ticks(scheduling_pace_most.command / scheduling_pace_least.share));
+    const auto next = read(clock->next);
+    const auto rested = next < 0 ? std::clamp(std::saturating_sub(std::int64_t{}, next), progress, latest) : progress;
     const auto since = committed > completed ? std::min(committed, progress) : rested;
-    return seconds_of(since + ticks(scheduling_pace_resolve(pace).timeout) - now);
+    return double{scheduling_pace_resolve(pace).timeout} - seconds_between(since, now);
 }
 
 extern "C" auto scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> double {
     const auto [_, share, timeout] = scheduling_pace_resolve(pace);
     const auto next = read(clock->next);
-    const auto available = std::abs(next);
-    const auto until = now + ticks(timeout);
+    const auto available = std::max(next, std::saturating_sub(std::int64_t{}, next));
+    const auto until = std::saturating_add(now, ticks(timeout));
     const bool shared = share < scheduling_pace_most.share;
     const bool claimed = shared && available <= now && exchanged(clock->next, next, until);
     *claim = claimed ? until : 0;
-    return !shared || claimed ? 0.0 : seconds_of(std::max(available - now, std::int64_t{1}));
+    return !shared || claimed ? 0.0 : std::max(seconds_between(now, available), seconds_between(0, 1));
 }
 
 extern "C" auto scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> std::uint32_t {
-    const auto until = now + ticks(scheduling_pace_resolve(pace).timeout);
+    const auto until = std::saturating_add(now, ticks(scheduling_pace_resolve(pace).timeout));
     const bool holds = *claim == 0 || exchanged(clock->next, *claim, until);
     *claim = *claim != 0 && holds ? until : 0;
-    advance(clock->committed, holds ? now : 0);
+    holds ? advance(clock->committed, now) : void();
     return holds ? 1U : 0U;
 }
 
 extern "C" auto scheduling_clock_occupied(scheduling_clock* clock, std::int64_t committed, std::int64_t ended, double* measured) noexcept -> double {
-    const auto since = [&](std::int64_t began) { return seconds_of(std::max(ended - began, std::int64_t{})); };
+    const auto since = [&](std::int64_t began) { return ended > began ? seconds_between(began, ended) : 0.0; };
     const bool plausible = *measured > 0.0 && *measured <= since(committed);
     *measured = plausible ? *measured : 0.0;
     return plausible ? *measured : since(std::max(committed, read(clock->completed)));
@@ -223,7 +231,8 @@ extern "C" auto scheduling_clock_occupied(scheduling_clock* clock, std::int64_t 
 
 extern "C" auto scheduling_clock_land(scheduling_clock* clock, scheduling_pace pace, std::int64_t ended, std::int64_t claim, double seconds) noexcept -> void {
     const auto counted = std::fmin(std::fmax(seconds, 0.0), static_cast<double>(scheduling_pace_most.command));
-    const auto next = claim == 0 ? 0 : -ended - ticks(counted * (1.0 / static_cast<double>(scheduling_pace_resolve(pace).share) - 1.0));
+    const auto rest = ticks(counted * (1.0 / static_cast<double>(scheduling_pace_resolve(pace).share) - 1.0));
+    const auto next = claim == 0 ? 0 : std::saturating_sub(std::int64_t{}, std::saturating_add(ended, rest));
     advance(clock->completed, ended);
     std::atomic_ref{clock->next}.compare_exchange_strong(claim, next, std::memory_order_acq_rel);
     wake(clock->next);

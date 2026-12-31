@@ -5,40 +5,53 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 final class FramePoolTests {
-    private var pool = FramePool<Int, Int>(idleFrames: 2)
-    private var made = 0
+    private final class Buffer: Sendable {}
 
-    private func lend(_ keys: Int...) throws(RenderingError) -> [Int] {
-        try keys.map { key throws(RenderingError) in
-            try pool.lend(key) { () throws(RenderingError) in
-                made += 1
-                return made
-            }
-        }
-    }
+    private var pool = FramePool<Int, Buffer>(idleFrames: 2)
 
     @Test func eachUseOfAFrameGetsItsOwnElementAndTheNextFrameTheSameOnes() throws {
-        #expect(try lend(0, 0, 1) == [1, 2, 3])
+        let first = try pool.lend(0, Buffer.init)
+        let second = try pool.lend(0, Buffer.init)
+        let other = try pool.lend(1, Buffer.init)
+        #expect(first !== second)
         #expect(throws: RenderingError.cancelled) { try self.pool.lend(0) { () throws(RenderingError) in throw .cancelled } }
         pool.beginFrame()
-        #expect(try lend(0, 1, 0, 0) == [1, 3, 2, 4])
+        #expect(try pool.lend(0, Buffer.init) === first)
+        #expect(try pool.lend(1, Buffer.init) === other)
+        #expect(try pool.lend(0, Buffer.init) === second)
+        #expect(try pool.lend(0, Buffer.init) !== second)
+        #expect(pool.elements.count == 4)
+    }
+
+    @Test func returningTheFirstLoanKeepsTheLastOneReachableByIdentity() throws {
+        let first = try pool.lend(0, Buffer.init)
+        let middle = try pool.lend(0, Buffer.init)
+        let last = try pool.lend(0, Buffer.init)
+        pool.giveBack(first)
+        pool.giveBack(last)
+        pool.giveBack(last)
+        #expect(pool.lent.map(ObjectIdentifier.init) == [ObjectIdentifier(middle)])
+        #expect(try pool.lend(0, Buffer.init) === last)
+        #expect(try pool.lend(0, Buffer.init) === first)
     }
 
     @Test func aRefusedFrameTakesBackWhatItMadeAndLeavesTheRest() throws {
-        _ = try lend(0)
+        let held = try pool.lend(0, Buffer.init)
         pool.beginFrame()
-        #expect(try lend(0, 0) == [1, 2])
+        #expect(try pool.lend(0, Buffer.init) === held)
+        #expect(try pool.lend(0, Buffer.init) !== held)
         pool.discardFrame()
-        #expect(pool.elements.sorted() == [1])
+        #expect(pool.elements.map(ObjectIdentifier.init) == [ObjectIdentifier(held)])
     }
 
     @Test func anElementGoesOnceItStoodUnusedForLongerThanItsPoolKeepsIt() throws {
-        _ = try lend(0, 0)
-        let held = try (0..<5).map { _ in
-            pool.beginFrame()
-            _ = try lend(0)
-            return pool.elements.sorted()
-        }
-        #expect(held == [[1, 2], [1, 2], [1], [1], [1]])
+        let held = try pool.lend(0, Buffer.init)
+        weak var idle = try pool.lend(0, Buffer.init)
+        pool.beginFrame(after: 2)
+        #expect(idle != nil)
+        #expect(try pool.lend(0, Buffer.init) === held)
+        pool.beginFrame()
+        #expect(idle == nil)
+        #expect(try pool.lend(0, Buffer.init) === held)
     }
 }

@@ -38,8 +38,8 @@ struct RequestSchedule {
 
         var id: ObjectIdentifier { ObjectIdentifier(admission) }
         var workerID: ObjectIdentifier { ObjectIdentifier(worker) }
-        var configured: [AXUIElement] { leases.values.filter { $0.isConfigured && !destroyed.contains($0.handle) }.map(\.handle.element) }
-        var refusal: AccessibilityError? { worker.termination ?? (deadline.map { $0 <= worker.currentInstant() } == true ? .system(.timedOut) : nil) }
+        var configured: [AXUIElement] { leases.values.compactMap { $0.isConfigured ? $0.handle.element : nil } }
+        var refusal: AccessibilityError? { worker.termination ?? (destroyed.isEmpty ? nil : .notOpen) ?? (deadline.map { $0 <= worker.currentInstant() } == true ? .system(.timedOut) : nil) }
 
         func destroying(_ handle: AXElementHandle) -> Self {
             var request = self
@@ -95,13 +95,13 @@ struct RequestSchedule {
     mutating func reserve(_ handle: AXElementHandle, for id: ObjectIdentifier, until end: ContinuousClock.Instant?) throws(AccessibilityError) -> ContinuousClock.Instant? {
         let key = ObjectIdentifier(handle.element)
         let index = try active.index(forKey: id).required(or: .notOpen)
-        try AccessibilityError.require(!active.values[index].destroyed.contains(handle), .notOpen)
+        try AccessibilityError.require(active.values[index].destroyed.isEmpty, .notOpen)
         try AccessibilityError.require(reservations[key] == nil || reservations[key] == id, .system(.wouldBlock))
         reservations[key] = id
-        let held = active.values[index].leases[key]
-        let bound = [held?.end, end].compactMap(\.self).min()
-        active.values[index].leases[key] = Lease(handle: handle, end: bound, isConfigured: held?.isConfigured == true)
-        return bound
+        var lease = active.values[index].leases[key] ?? Lease(handle: handle)
+        lease.end = [lease.end, end].compactMap(\.self).min()
+        active.values[index].leases[key] = lease
+        return lease.end
     }
 
     mutating func destroy(_ handle: AXElementHandle) {

@@ -14,7 +14,7 @@ struct Incoming: Sendable {
         let context: InstrumentationContext
     }
 
-    let perform: @Sendable (Peer, Envelope.ID?) async throws(any Error) -> Data?
+    let perform: @Sendable () async throws(any Error) -> Server.Response
 }
 
 extension Incoming.Call {
@@ -85,7 +85,7 @@ private final class MethodDecoder: Decoder {
     init(_ method: String, in envelope: Envelope) throws(any Error) {
         let hasArguments = try envelope.fields.contains(.params) && !envelope.fields.decodeNil(forKey: .params)
         (self.method, codingPath, userInfo) = (method, envelope.fields.codingPath, envelope.userInfo)
-        arguments = try hasArguments ? envelope.fields.superDecoder(forKey: .params) : envelope.emptyArguments()
+        arguments = try hasArguments ? envelope.fields.superDecoder(forKey: .params) : EmptyArguments<Envelope.Key>(base: envelope.fields, userInfo: envelope.userInfo)
     }
 
     private var mismatch: DecodingError { .typeMismatch([String: Any].self, .init(codingPath: codingPath, debugDescription: "Expected a keyed method container")) }
@@ -124,12 +124,7 @@ private struct MethodContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
     func decode(_ type: Int128.Type, forKey key: Key) throws(any Error) -> Int128 { try superDecoder(forKey: key).singleValueContainer().decode(type) }
     func decode(_ type: UInt128.Type, forKey key: Key) throws(any Error) -> UInt128 { try superDecoder(forKey: key).singleValueContainer().decode(type) }
 
-    func decode<Value: Decodable>(_ type: Value.Type, forKey key: Key) throws(any Error) -> Value {
-        switch try superDecoder(forKey: key) {
-        case let empty as EmptyArguments<Envelope.Key>: try type.init(from: empty)
-        case let arguments: try arguments.singleValueContainer().decode(type)
-        }
-    }
+    func decode<Value: Decodable>(_ type: Value.Type, forKey key: Key) throws(any Error) -> Value { try superDecoder(forKey: key).singleValueContainer().decode(type) }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws(any Error) -> KeyedDecodingContainer<NestedKey> {
         try superDecoder(forKey: key).container(keyedBy: type)
@@ -138,26 +133,34 @@ private struct MethodContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
     func nestedUnkeyedContainer(forKey key: Key) throws(any Error) -> any UnkeyedDecodingContainer { try superDecoder(forKey: key).unkeyedContainer() }
 }
 
-private struct EmptyArguments<Key: CodingKey>: Decoder, KeyedDecodingAdapter {
-    let codingPath: [any CodingKey]
+private struct EmptyArguments<Key: CodingKey>: Decoder, KeyedDecodingAdapter, SingleValueDecodingContainer {
+    let base: KeyedDecodingContainer<Envelope.Key>
     let userInfo: [CodingUserInfoKey: Any]
-    let object: any Decoder
-    let base: KeyedDecodingContainer<Key>
 
+    var codingPath: [any CodingKey] { base.codingPath + [Envelope.Key.params] }
     var allKeys: [Key] { [] }
 
     func contains(_: Key) -> Bool { false }
 
-    func prepareKey(_ key: Key) throws(DecodingError) -> Key { throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Missing parameter \(key.stringValue)")) }
+    func prepareKey(_ key: Key) throws(DecodingError) -> Envelope.Key { throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Missing parameter \(key.stringValue)")) }
 
     func superDecoder() -> any Decoder { self }
 
-    func container<Nested: CodingKey>(keyedBy type: Nested.Type) throws(any Error) -> KeyedDecodingContainer<Nested> {
-        KeyedDecodingContainer(EmptyArguments<Nested>(codingPath: codingPath, userInfo: userInfo, object: object, base: try object.container(keyedBy: type)))
+    func container<Nested: CodingKey>(keyedBy _: Nested.Type) -> KeyedDecodingContainer<Nested> { KeyedDecodingContainer(EmptyArguments<Nested>(base: base, userInfo: userInfo)) }
+
+    func unkeyedContainer() throws(DecodingError) -> any UnkeyedDecodingContainer { throw mismatch([Any].self) }
+    func singleValueContainer() -> any SingleValueDecodingContainer { self }
+    func decodeNil() -> Bool { false }
+    func decode(_ type: Int128.Type) throws(DecodingError) -> Int128 { throw mismatch(type) }
+    func decode(_ type: UInt128.Type) throws(DecodingError) -> UInt128 { throw mismatch(type) }
+    func decode<Value: Decodable>(_ type: Value.Type) throws(any Error) -> Value {
+        switch type {
+        case is Bool.Type, is String.Type, is any FixedWidthInteger.Type, is any BinaryFloatingPoint.Type: throw mismatch(type)
+        default: return try type.init(from: self)
+        }
     }
 
-    func unkeyedContainer() throws(any Error) -> any UnkeyedDecodingContainer { try object.unkeyedContainer() }
-    func singleValueContainer() throws(any Error) -> any SingleValueDecodingContainer { try object.singleValueContainer() }
+    private func mismatch(_ type: Any.Type) -> DecodingError { .typeMismatch(type, .init(codingPath: codingPath, debugDescription: "Expected an empty object")) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -180,10 +183,5 @@ extension Envelope {
     func request<Request: Decodable>(_ type: Request.Type = Request.self, method: String) throws(any Error) -> Request {
         let decoder = try MethodDecoder(method, in: self)
         do { return try type.init(from: decoder) } catch where decoder.isRecognized == false && dialect.failures != .causes && !(error is JSONRPCError) { throw JSONRPCError.methodNotFound(method) }
-    }
-
-    fileprivate func emptyArguments() throws(any Error) -> any Decoder {
-        let object = try JSONDecoder().read(Data(#"{"params":{}}"#.utf8)) { decoder in try decoder.container(keyedBy: Key.self).superDecoder(forKey: .params) }
-        return EmptyArguments(codingPath: fields.codingPath + [Key.params], userInfo: userInfo, object: object, base: try object.container(keyedBy: Key.self))
     }
 }

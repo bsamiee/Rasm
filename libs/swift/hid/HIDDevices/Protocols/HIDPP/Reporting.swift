@@ -1,4 +1,5 @@
 private import AsyncAlgorithms
+private import CasePaths
 internal import Concurrency
 private import Encoding
 internal import Foundation
@@ -59,7 +60,7 @@ extension HIDPP {
     protocol ModeSwitchable: Switchable {
         static var switches: [(field: Field, offset: Int, bit: UInt8)] { get }
 
-        var mode: Data { get }
+        var mode: [UInt8] { get }
 
         func supports(_ field: Field) -> Bool
     }
@@ -77,20 +78,17 @@ extension HIDPP.Switchable {
 }
 
 extension HIDPP.ModeSwitchable {
+    var mode: [UInt8] { [reading[0], reading[1], reading[2]] }
     var reads: [HIDPP.Command] { [0, 1].map { function in HIDPP.Command(feature: reading.feature, function: function) } }
     var setter: HIDPP.Command { HIDPP.Command(feature: reading.feature, function: 2) }
 
     func supports(_: HIDPP.Field) -> Bool { true }
 
-    func value(_ field: HIDPP.Field) -> Bool? {
-        let bytes = Array(mode)
-        return Self.switches.first { $0.field == field && supports(field) }.map { row in bytes[row.offset] & row.bit != 0 }
-    }
+    func value(_ field: HIDPP.Field) -> Bool? { Self.switches.first { $0.field == field && supports(field) }.map { row in reading[row.offset] & row.bit != 0 } }
 
     func write(_ changes: [HIDPP.FieldChange], claim: UUID?) -> HIDConnection.Step {
-        let bytes = Self.switches.reduce(into: Array(mode)) { bytes, row in
-            let isOn = changes.first { $0.field == row.field }?.isOn ?? (bytes[row.offset] & row.bit != 0)
-            bytes[row.offset] = isOn ? bytes[row.offset] | row.bit : bytes[row.offset] & ~row.bit
+        let bytes = mode.enumerated().map { offset, value in
+            Self.switches.lazy.filter { $0.offset == offset }.reduce(value) { value, row in changes.first { $0.field == row.field }.map { $0.isOn ? value | row.bit : value & ~row.bit } ?? value }
         }
         return setter.feature.write(setter.function, bytes, fields: changes.map(\.field), storage: claim.map { _ in .temporary }, claim: claim)
     }
@@ -118,13 +116,21 @@ extension HIDPP {
 
     struct Claims: Sendable {
         struct Claim: Sendable {
+            enum Phase: Equatable, Sendable {
+                case unchanged
+                case pending
+                case submitted
+                case installed
+                case restoring(UUID)
+            }
+
             let state: any Switchable
             let change: FieldChange
             let interval: Duration
             var members: Set<UUID>
-            var confirmed: Bool
-            var submitted = false
-            var restoring: UUID?
+            var phase: Phase
+
+            var confirmed: Bool { phase == .unchanged || phase == .installed }
         }
 
         struct Scope: Sendable {
@@ -139,8 +145,6 @@ extension HIDPP {
             let claims: [Claim]
             let finished = Deferred<Void, Never>()
             var failure: DeviceError?
-
-            var restoration: @Sendable (HIDConnection) async -> Void { { connection in await connection.restore(self) } }
         }
 
         private var scopes: [UUID: Scope] = [:]
@@ -148,7 +152,7 @@ extension HIDPP {
         private var cleanups: [UUID: Cleanup] = [:]
         private var closing = false
 
-        var observesLinks: Bool { claims.contains { $0.change.field == .receiverNotification(1) && $0.confirmed && !$0.members.isEmpty } }
+        var observesLinks: Bool { claims.contains { $0.change.field == .receiverNotification(1) && $0.confirmed } }
         var restorations: [Deferred<Void, Never>] { cleanups.values.map(\.finished) }
 
         func hasClaims(on target: HIDConnection.Target) -> Bool { claims.contains { $0.state.target == target } }
@@ -168,34 +172,38 @@ extension HIDPP {
                 switch claims.firstIndex(where: { $0.state.target == scope.target && $0.change.field == change.field }) {
                 case let index?:
                     let prior = claims[index]
-                    try DeviceError.require(prior.restoring == nil && prior.confirmed && prior.change.isOn == change.isOn, .busy)
+                    try DeviceError.require(prior.confirmed && prior.change.isOn == change.isOn, .busy)
                     try DeviceError.require(current == change.isOn, .conflict)
                     claims[index].members.insert(id)
                     return nil
                 case nil:
                     try DeviceError.require(current == installation.state.value(change.field), .conflict)
-                    claims.append(Claim(state: live, change: change, interval: scope.interval, members: [id], confirmed: current == change.isOn))
+                    claims.append(Claim(state: live, change: change, interval: scope.interval, members: [id], phase: current == change.isOn ? .unchanged : .pending))
                     return current == change.isOn ? nil : change
                 }
             }.compactMap(\.self)
         }
 
-        mutating func admit(_ command: (index: UInt8, function: UInt8)?, claim: UUID?, to target: HIDConnection.Target, restoring: Bool) throws(DeviceError) {
+        mutating func admit(_ command: (index: UInt8, function: UInt8, device: HIDConnection.Target), request: HIDReport, claim: UUID?, restoring: Bool) throws(DeviceError) {
             let touched = claims.indices.filter { index in
                 let (subject, setter) = (claims[index].state.target, claims[index].state.setter)
-                let isSetter = command.map { $0.index == setter.feature.index && $0.function == setter.function } == true
-                return isSetter && subject.connectionID == target.connectionID && subject.position == target.position
+                let reset = setter.feature.id == 0x1B04 && command.function == 5
+                return subject.position == command.device.position && command.index == setter.feature.index
+                    && (reset || command.function == setter.function && request.wireBytes.dropFirst(4).starts(with: setter.arguments))
             }
-            let isOwner = claim.map { claim in restoring ? touched.contains { claims[$0].restoring == claim } : scopes[claim].map { $0.released == nil } == true }
+            let isOwner = claim.map { claim in restoring ? touched.contains { claims[$0].phase == .restoring(claim) } : scopes[claim].map { $0.released == nil } == true }
             try DeviceError.require(isOwner ?? touched.isEmpty, claim == nil ? .busy : restoring ? .staleTarget : .closed)
-            touched.forEach { index in claims[index].submitted = claims[index].submitted || !claims[index].confirmed }
+            touched.filter { claims[$0].phase == .pending }.forEach { claims[$0].phase = .submitted }
+        }
+
+        mutating func settle(_ scope: UUID, accepted: Bool) {
+            claims.indices.filter { claims[$0].phase == .submitted && claims[$0].members.contains(scope) }.forEach { claims[$0].phase = accepted ? .installed : .pending }
         }
 
         mutating func confirm(_ installation: Installation, live: any Switchable, scope id: UUID) throws(DeviceError) {
             try active(id)
             try DeviceError.require(installation.requested.allSatisfy { live.value($0.field) == $0.isOn }, .conflict)
-            let fields = Set(installation.requested.map(\.field))
-            claims.indices.filter { claims[$0].members.contains(id) && fields.contains(claims[$0].change.field) }.forEach { claims[$0].confirmed = true }
+            settle(id, accepted: true)
         }
 
         mutating func release(_ id: UUID?, target: HIDConnection.Target? = nil, error: DeviceError? = nil, closing: Bool = false, now: ContinuousClock.Instant) -> Cleanup? {
@@ -203,12 +211,15 @@ extension HIDPP {
             let cleanup = UUID()
             let retiring = Set(scopes.filter { key, scope in scope.released == nil && (id == nil || key == id) && (target == nil || scope.target == target) }.keys)
             claims = claims.compactMap { claim -> Claim? in
-                var next = claim
-                next.members.subtract(retiring)
-                next.restoring = next.members.isEmpty && claim.submitted ? claim.restoring ?? cleanup : claim.restoring
-                return next.members.isEmpty && next.restoring == nil ? nil : next
+                let members = claim.members.subtracting(retiring)
+                let phase: Claim.Phase? = switch (members.isEmpty, claim.phase) {
+                case (true, .pending), (true, .unchanged): nil
+                case (true, .installed), (true, .submitted): .restoring(cleanup)
+                default: claim.phase
+                }
+                return phase.map { Claim(state: claim.state, change: claim.change, interval: claim.interval, members: members, phase: $0) }
             }
-            let changed = claims.filter { $0.restoring == cleanup }
+            let changed = claims.filter { $0.phase == .restoring(cleanup) }
             let started = changed.isEmpty ? nil : Cleanup(id: cleanup, started: now, claims: changed.reversed())
             cleanups[cleanup] = started
             retiring.forEach { scope in scopes[scope]?.released = (error, started?.id) }
@@ -216,7 +227,7 @@ extension HIDPP {
         }
 
         mutating func finish(_ cleanup: Cleanup, failure: DeviceError?) {
-            claims.removeAll { $0.restoring == cleanup.id }
+            claims.removeAll { $0.phase == .restoring(cleanup.id) }
             cleanups[cleanup.id]?.failure = failure
         }
 
@@ -224,13 +235,21 @@ extension HIDPP {
 
         mutating func take(_ id: UUID) -> DeviceError? {
             let released = scopes.removeValue(forKey: id)?.released
-            let cleanup = closing ? nil : released?.cleanup.flatMap { cleanups.removeValue(forKey: $0) }
-            return closing ? .closed : cleanup?.failure ?? released?.error
+            let failure =
+                closing
+                ? nil
+                : released?.cleanup.flatMap { cleanup in
+                    let result = cleanups[cleanup]?.failure.take()
+                    cleanups[cleanup] = scopes.values.contains { $0.released?.cleanup == cleanup } ? cleanups[cleanup] : nil
+                    return result
+                }
+            return closing ? .closed : failure ?? released?.error
         }
 
         mutating func transfer() -> DeviceError? {
-            defer { (cleanups, scopes) = ([:], [:]) }
-            return DeviceError(cleanups.values.map(\.failure))
+            let failures = closing ? exchange(&cleanups, with: [:]).values.map(\.failure) : []
+            scopes = closing ? [:] : scopes
+            return DeviceError(failures)
         }
     }
 }
@@ -247,12 +266,14 @@ extension HIDPP.Device {
         let scope = UUID()
         return try await DeviceError.withCleanup { () async throws(DeviceError) in
             let installedThrough = try await turn(until: deadline) { turn async throws(DeviceError) in
-                try turn.claiming { claims throws(DeviceError) in try claims.begin(scope, on: target, interval: restorationTimeout) }
+                try turn.with { state throws(DeviceError) in try state.claims.begin(scope, on: target, interval: restorationTimeout) }
                 try await installations.async.forEach { installation async throws(DeviceError) in
                     try await turn.install(installation, over: try await installation.state.reread(on: turn), scope: scope)
                 }
-                _ = try turn.claiming { claims throws(DeviceError) in try claims.active(scope) }
-                return try turn.with { $0.capture.ordinal }
+                return try turn.with { state throws(DeviceError) in
+                    try state.claims.active(scope)
+                    return state.capture.ordinal
+                }
             }
             return try await withTaskCancellationHandler { () async throws(DeviceError) in
                 try DeviceError.checkCancellation()
@@ -280,10 +301,10 @@ extension HIDPP.Receiver {
         try DeviceError.require(kind == .unifying && restorationTimeout > .zero, .unsupportedRoute)
         let scope = UUID()
         let interruption = await DeviceError.failure { () async throws(DeviceError) in
-            try await connection.turn(to: target, until: deadline) { turn async throws(DeviceError) in
-                try turn.claiming { claims throws(DeviceError) in
-                    try DeviceError.require(!claims.observesLinks, .busy)
-                    try claims.begin(scope, on: target, interval: restorationTimeout)
+            try await turn(until: deadline) { turn async throws(DeviceError) in
+                try turn.with { state throws(DeviceError) in
+                    try DeviceError.require(!state.claims.observesLinks, .busy)
+                    try state.claims.begin(scope, on: target, interval: restorationTimeout)
                 }
                 let live = HIDPP.Notifications(reading: try await turn.query(.register(0x81, on: target), 0))
                 try await turn.install(.init(live, HIDPP.Notifications.switches.map { .init(field: $0.field, isOn: true) }), over: live, scope: scope)
@@ -298,19 +319,19 @@ extension HIDPP.Receiver {
 extension HIDConnection {
     fileprivate func finish(_ scope: UUID) async throws(DeviceError) {
         release(scope)
-        _ = await claims { $0.restoration(of: scope) }?.wait()
-        try claims { $0.take(scope) }?.raise()
+        _ = await state.withLock { $0.claims.restoration(of: scope) }?.wait()
+        try state.withLock { $0.claims.take(scope) }?.raise()
     }
 
     fileprivate func release(_ scope: UUID, error: DeviceError? = nil) {
         let now = watch.now()
-        restore([claims { $0.release(scope, error: error, now: now) }?.restoration])
+        restore([state.withLock { $0.claims.release(scope, error: error, now: now) }])
     }
 
-    fileprivate func restore(_ cleanup: HIDPP.Claims.Cleanup) async {
-        let failures = await Array(cleanup.claims.async.map { claim in await DeviceError.failure { () async throws(DeviceError) in try await self.restore(claim, for: cleanup) } })
+    func restore(_ cleanup: HIDPP.Claims.Cleanup) async {
+        let failures = await Array(cleanup.claims.async.map { [self] claim in await DeviceError.failure { () async throws(DeviceError) in try await restore(claim, for: cleanup) } })
         let failure = DeviceError(failures)
-        _ = claims { claims -> Void? in claims.finish(cleanup, failure: failure) }
+        state.withLock { $0.claims.finish(cleanup, failure: failure) }
         cleanup.finished.resolve()
     }
 
@@ -325,29 +346,15 @@ extension HIDConnection {
             try DeviceError.require(confirmed.value(original.field) == original.isOn, .conflict)
         }
     }
-
-    private func claims<Value: Sendable>(_ body: (inout HIDPP.Claims) -> Value?) -> Value? {
-        state.withLock { state in
-            (state.session as? HIDPP.Session).flatMap { current in
-                var session = current
-                defer { state.session = session }
-                return body(&session.claims)
-            }
-        }
-    }
 }
 
 extension HIDConnection.Turn {
-    func claiming<Value: Sendable>(_ body: (inout HIDPP.Claims) throws(DeviceError) -> Value) throws(DeviceError) -> Value {
-        try session(HIDPP.Session.self) { session throws(DeviceError) in try body(&session.claims) }
-    }
-
-    func observesLinks() throws(DeviceError) -> Bool { try with { state in (state.session as? HIDPP.Session)?.claims.observesLinks == true && state.observes(0x10) } }
+    func observesLinks() throws(DeviceError) -> Bool { try with { $0.claims.observesLinks && $0.observes(0x10) } }
 
     fileprivate func install(_ installation: HIDPP.Installation, over live: any HIDPP.Switchable, scope: UUID) async throws(DeviceError) {
         let ids = try session(HIDPP.Session.self) { $0.input }.filter { live.eventLengths.contains(HIDPP.length($0)) }
         try DeviceError.require(try ids.isEmpty ? false : with { state in ids.allSatisfy(state.observes) }, .unsupportedRoute)
-        let changes = try claiming { claims throws(DeviceError) in try claims.reserve(installation, live: live, scope: scope) }
+        let changes = try with { state throws(DeviceError) in try state.claims.reserve(installation, live: live, scope: scope) }
         switch changes.first {
         case .some: try await apply(changes, of: installation, over: live, scope: scope)
         case nil: ()
@@ -357,8 +364,14 @@ extension HIDConnection.Turn {
     private func apply(_ changes: [HIDPP.FieldChange], of installation: HIDPP.Installation, over live: any HIDPP.Switchable, scope: UUID) async throws(DeviceError) {
         try (live.reads + [live.setter]).forEach { command throws(DeviceError) in _ = try exchange(command) }
         try await verifyOccupant(live.target)
-        try await live.write(changes, claim: scope).perform(self)
+        do throws(DeviceError) { try await live.write(changes, claim: scope).perform(self) } catch {
+            switch error {
+            case .transaction(let write, let cause) where cause.is(\.refused) || write.submission.failure?.isUnresolved == false: try with { $0.claims.settle(scope, accepted: false) }
+            default: ()
+            }
+            throw error
+        }
         let confirmed = try await live.reread(on: self)
-        try claiming { claims throws(DeviceError) in try claims.confirm(installation, live: confirmed, scope: scope) }
+        try with { state throws(DeviceError) in try state.claims.confirm(installation, live: confirmed, scope: scope) }
     }
 }

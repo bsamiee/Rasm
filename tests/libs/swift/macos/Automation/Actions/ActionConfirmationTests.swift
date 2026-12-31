@@ -8,17 +8,17 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ActionConfirmationTests {
-    private let client = AccessibilityClient()
-
-    private func reading(of field: Int32 = 1, value: AttributeScalar? = nil, characters: Int, selection: Range<Int> = 0..<0) -> ActionStep.Delivery<ContinuousClock>.TextState {
-        let element = Element(element: ProcessRequests(pid: field).application, client: client, process: ProcessInstance(pid: 42, started: 100), owner: nil)
-        return .init(element: element, value: value, characters: characters, selection: selection)
-    }
-
-    @Test func aFieldChangedOnlyWhereBothReadingsStateItDifferently() {
-        let before = reading(characters: 4)
-        let after = [reading(characters: 5), reading(characters: 4, selection: 1..<1), reading(value: .text("ab"), characters: 4), reading(of: 2, characters: 5)]
-        expectNoDifference(after.map { state in state.change(from: before, ignoringSelection: false) }, [.value, .selection, nil, nil])
-        expectNoDifference(after.map { state in state.change(from: before, ignoringSelection: true) }, [.value, nil, nil, nil])
+    @Test(arguments: [true, false]) func aFieldChangedOnlyWhereBothReadingsStateItDifferently(ignoringSelection: Bool) async {
+        await AccessibilityClient.withClient { client in
+            func reading(of field: Int32 = .max, value: AttributeScalar? = nil, characters: Int = 4, selection: Range<Int> = 0..<0) -> ActionStep.Delivery<ContinuousClock>.TextState {
+                let element = Element(element: ProcessRequests(pid: field).application, client: client, process: ProcessInstance(pid: 42, started: 100))
+                return .init(element: element, value: value, characters: characters, selection: selection)
+            }
+            let before = reading()
+            let after = [reading(characters: 5), reading(selection: 1..<1), reading(value: .text("Save")), reading(of: .max - 1, characters: 5)]
+            expectNoDifference(after.map { $0.change(from: before, ignoringSelection: ignoringSelection) }, [.value, ignoringSelection ? nil : .selection, nil, nil])
+            let replaced = reading(value: .text("Save"), selection: 1..<1)
+            expectNoDifference(replaced.change(from: reading(value: .text("Open")), ignoringSelection: ignoringSelection), .value)
+        }
     }
 }

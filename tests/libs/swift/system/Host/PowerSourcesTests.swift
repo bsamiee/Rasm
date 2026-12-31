@@ -1,3 +1,4 @@
+internal import CDarwin.PowerSources
 internal import CustomDump
 internal import Encoding
 internal import Fixtures
@@ -35,7 +36,7 @@ private var earphone: [String: Any] {
 extension [String: Any] { fileprivate func with(_ fields: Self) -> Self { merging(fields) { _, next in next } } }
 
 private func read(
-    _ descriptions: [String: Any]..., accessories: Result<[PowerSources.Accessory], HostError> = .success([]), providing provider: String = kIOPMACPowerKey,
+    _ descriptions: [String: Any]..., accessories: PowerSources.AccessoryReadings = .read(sources: [], issues: []), providing provider: String = kIOPMACPowerKey,
     seconds: TimeInterval = kIOPSTimeRemainingUnlimited
 ) throws(HostError) -> PowerSources {
     try PowerSources(descriptions: descriptions, accessories: accessories, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapterWatts: nil)
@@ -76,19 +77,33 @@ private func read(
     @Test func keepsEveryAccessoryBesideTheFieldsItCannotRead() throws {
         let mouse = earphone.with(["Name": "Mouse", "Power Source ID": 5, "Accessory Category": "Mouse", "Part Identifier": "Unheard Of"])
         let rows = [earphone, earphone.filter { field in field.key != "Power Source State" }, mouse, earphone.with(["Power Source ID": 9, "Current Capacity": "low"])]
-        let sources = try read(battery, accessories: .success(PowerSources.accessories(rows)))
+        let sources = try read(battery, accessories: .read(sources: PowerSources.accessories(rows), issues: []))
         expectNoDifference(sources.sources.map(\.name), ["InternalBattery-0"])
         expectNoDifference(sources.accessories.map(\.identity.sourceID), [5, 7, 7, 9])
         expectNoDifference(sources.accessories.map(\.capacity), [0.4, 0.4, 0.4, nil])
         expectNoDifference(sources.accessories.map(\.supply), [.batteryPower, .batteryPower, nil, .batteryPower])
         expectNoDifference(sources.accessories.map(\.issues.count), [1, 0, 0, 1])
         expectNoDifference(sources.accessories.first?.issues, [.unrecognized(.powerSource("Part Identifier"), "Unheard Of")])
+        expectNoDifference(sources.accessories.first?.identity.part?.rawValue, "Unheard Of")
     }
 
-    @Test func aFailedAccessoryListLeavesTheSourcesReadable() throws {
-        let sources = try read(battery, accessories: .failure(.unsupported(.powerSources)))
-        expectNoDifference(sources.accessoryReadings, .failure(.unsupported(.powerSources)))
-        expectNoDifference([sources.sources.count, sources.accessories.count], [1, 0])
+    @Test(arguments: [
+        PowerSources.AccessoryReadings.unavailable, .failed(.absent(.accessoryPowerSources)), .read(sources: [], issues: []), .read(sources: [], issues: [.absent(.accessoryPowerSources)])
+    ]) func theReasonForAnEmptyAccessoryListSurvivesBesideTheBattery(readings: PowerSources.AccessoryReadings) throws {
+        let sources = try read(battery, accessories: readings)
+        expectNoDifference(sources.accessoryReadings, readings)
+        expectNoDifference(sources.sources.map(\.name), ["InternalBattery-0"])
+        #expect(sources.accessories.isEmpty)
+    }
+
+    @Test func anAbsentAccessoryStaysInTheReadingBesideAnUnfamiliarCategory() throws {
+        let rows = PowerSources.accessories([earphone.with(["Is Present": false]), earphone.with(["Power Source ID": 8, "Accessory Category": "Glove"])])
+        let reading = try read(accessories: .read(sources: rows, issues: [.absent(.powerSources)]))
+        expectNoDifference(reading.accessoryReadings, .read(sources: rows, issues: [.absent(.powerSources)]))
+        expectNoDifference(reading.accessories.map(\.identity.sourceID), [8])
+        expectNoDifference(reading.accessories.first?.category?.rawValue, "Glove")
+        expectNoDifference(reading.accessories.first?.issues, [.unrecognized(.powerSource("Accessory Category"), "Glove")])
+        expectNoDifference(PowerSources.Trigger.accessoryPowerSource.notificationName, kIOPSAccNotifyPowerSource)
     }
 
     @Test func countsAPartListedInItsGroupAndAloneOnce() {

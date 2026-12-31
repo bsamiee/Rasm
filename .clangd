@@ -22,12 +22,16 @@ CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 # --- [SWIFT_MODULES] --------------------------------------------------------------------
 
 ---
+If: { PathMatch: ['libs/swift/.*', 'libs/typescript/macos/darwin/.*', 'tests/support/swift/PackageClients/.*'], PathExclude: '.*/NativeHeaders/include/.*' }
+CompileFlags:
+    Compiler: /usr/bin/clang
+    BuiltinHeaders: QueryDriver
+    Add: -nobuiltininc
+---
 If: { PathMatch: 'libs/swift/.*', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags:
     CompilationDatabase: None
-    Compiler: /usr/bin/clang
-    BuiltinHeaders: QueryDriver
-    Add: [-nobuiltininc, -Iinclude, -I../../../cpp, -fobjc-arc, -Wall, -Werror, -ferror-limit=0]
+    Add: [-Iinclude, -I../../../cpp, -fobjc-arc, -Wall, -Werror, -ferror-limit=0]
 ---
 If: { PathMatch: 'libs/swift/.*\.[chm]', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Add: -std=c2y }

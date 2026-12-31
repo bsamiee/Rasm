@@ -72,7 +72,7 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
 
         var edgeCornerStyle: Edge.Corner.Style {
             switch self {
-            case .themed(let tier): .concentric(minimum: .fixed(CornerRadii.regular[tier]))
+            case .themed(let tier): Theme.system.cornerStyle(for: tier).edgeCornerStyle
             case .concentric: .concentric
             case .concentricMinimum(let minimum): .concentric(minimum: .fixed(minimum))
             case .fixed(let radius): .fixed(radius)
@@ -122,6 +122,7 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     public var popoverMinWidth: CGFloat = 220
     public var popoverIdealWidth: CGFloat = 320
     public var contextMenuVerticalOffset: CGFloat = 4
+    public var statusItemMargin: CGFloat = 4
     public var dialogWidth: ClosedRange<CGFloat> = 280...420
     public var promptWidth: ClosedRange<CGFloat> = 300...440
     public var choiceWidth: ClosedRange<CGFloat> = 280...460

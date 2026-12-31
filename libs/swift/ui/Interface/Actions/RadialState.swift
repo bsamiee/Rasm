@@ -75,6 +75,12 @@ public enum RadialOutcome: Hashable, Sendable {
 }
 
 public struct RadialState: Hashable, Sendable {
+    public enum Release: Hashable, Sendable {
+        case latched
+        case cancelled
+        case slot(index: Int, ring: Int)
+    }
+
     public let origin: CGPoint
     public let slotCount: Int
     public private(set) var lastAngleDegrees: Double?
@@ -85,6 +91,7 @@ public struct RadialState: Hashable, Sendable {
     public private(set) var cancelled: Bool
     public private(set) var accumulatedDelta: CGVector
     private var pointer: CGPoint?
+    private var hasMoved = false
     private var magnificationStep: Int128 = 0
 
     public init(
@@ -101,9 +108,19 @@ public struct RadialState: Hashable, Sendable {
         self.cancelled = cancelled
         self.pointer = pointer
         self.accumulatedDelta = accumulatedDelta
+        hasMoved = accumulatedDelta != .zero
     }
 
     public var virtualPointer: CGPoint { CGPoint(x: origin.x + accumulatedDelta.dx, y: origin.y + accumulatedDelta.dy) }
+
+    public func release(acceptingOnClick: Bool = false) -> Release {
+        switch currentSlot {
+        case _ where cancelled: .cancelled
+        case _ where !hasMoved: .latched
+        case nil: .cancelled
+        case let index?: acceptingOnClick ? .latched : .slot(index: index, ring: ringIndex)
+        }
+    }
 
     public func moving(to pointer: CGPoint, by movement: CGVector? = nil, within limit: Double = .infinity, metrics: RadialMetrics = .standard) -> (state: Self, outcome: RadialOutcome) {
         let previous = self.pointer ?? origin
@@ -126,6 +143,7 @@ public struct RadialState: Hashable, Sendable {
             case (_, _, _): .slot(index: slotIndex(at: angle, metrics: metrics), ring: ring)
             }
         var next = self
+        next.hasMoved = hasMoved || step != .zero
         (next.currentSlot, next.ringIndex, next.maxVisitedRing) =
             switch outcome {
             case .center, .cancelled: (nil, 0, maxVisitedRing)
@@ -143,6 +161,7 @@ public struct RadialState: Hashable, Sendable {
         next.ringIndex = ring(offsetBy: Int128(rings))
         next.maxVisitedRing = max(maxVisitedRing, next.ringIndex)
         let angle = Self.degrees(of: delta)
+        next.hasMoved = hasMoved || delta != .zero
         (next.lastAngleDegrees, next.currentSlot, next.cancelled, next.accumulatedDelta) =
             Double(hypot(delta.dx, delta.dy)) >= metrics.swipeStepThreshold
             ? (angle, slotIndex(at: angle, metrics: metrics), false, delta) : (lastAngleDegrees, currentSlot, cancelled, accumulatedDelta)

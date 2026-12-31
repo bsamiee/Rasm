@@ -84,9 +84,6 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             });
         };
         const architecture = readInfo('architecture', PROC_PIDARCHINFO, proc_archinfo);
-        const decodeUsage = Ffi.decodeStruct(rusage_info_v6.fields);
-        const decodeTicks = Ffi.decodeStruct(rusage_info_v6.units.mach_absolute_time);
-        const decodeBytes = Ffi.decodeStruct(rusage_info_v6.units.bytes);
         const listDescriptors = ({ pid }: Instance, method: string) => {
             const called = call(method, functions.proc_pidinfo, pid);
             return Ffi.readRows(proc_fdinfo.size, (area) => checkErrno(called, () => functions.proc_pidinfo(pid, PROC_PIDLISTFDS, 0n, area, area?.length ?? 0), isUnread), called).pipe(Effect.map(decodeDescriptors));
@@ -110,6 +107,9 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             Effect.asSome,
             Effect.catchReasons('PlatformError', { BadResource: () => Effect.succeedNone, NotFound: () => Effect.succeedNone }),
         );
+
+        // --- [SERVICE]
+
         return {
             list: Effect.gen(function* () {
                 const listed = yield* Effect.forEach(decodeRecords(yield* readTable), (record) => toEntry(record, 'list'));
@@ -204,6 +204,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
 }) {
     static readonly Instance = Instance;
     static readonly Entry = Entry;
+
     static readonly layerNoDeps = Layer.effect(this, this.make);
     static readonly layer = this.layerNoDeps.pipe(Layer.provide([DarwinNotifications.layer, Ffi.layer]));
 }
@@ -215,6 +216,10 @@ const decodeRecords = Ffi.decodeStructs(sdk.structs.kinfo_proc);
 const decodeStarts = Ffi.decodeStructs({ size: sdk.structs.kinfo_proc.size, fields: Struct.pick(sdk.structs.kinfo_proc.fields, ['kp_proc.p_pid', 'kp_proc.p_starttime.tv_sec', 'kp_proc.p_starttime.tv_usec']) });
 const decodeDescriptors = Ffi.decodeStructs(sdk.structs.proc_fdinfo);
 const decodeFile = Ffi.decodeStruct(sdk.structs.vnode_fdinfowithpath.fields);
+const decodeUsage = Ffi.decodeStruct(sdk.structs.rusage_info_v6.fields);
+const decodeTicks = Ffi.decodeStruct(sdk.structs.rusage_info_v6.units.mach_absolute_time);
+const decodeBytes = Ffi.decodeStruct(sdk.structs.rusage_info_v6.units.bytes);
+
 const startOf = (record: ReturnType<typeof decodeStarts>[number]) => record['kp_proc.p_starttime.tv_sec'] * 1_000_000n + BigInt(record['kp_proc.p_starttime.tv_usec']);
 const isUnread = (length: number, errno: number) => length <= 0 && errno !== 0;
 

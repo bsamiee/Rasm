@@ -1,6 +1,7 @@
 internal import SwiftDiagnostics
 internal import SwiftParser
 internal import SwiftSyntax
+internal import SwiftSyntaxBuilder
 internal import SwiftSyntaxMacros
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,10 +12,10 @@ struct TaggedCodableMacro: ConformanceMacro {
         let directions = try attribute.directions()
         let missing = directions.filter { !stated.contains($0.witness) }
         let (discriminator, isCapitalized) = try (attribute.discriminator(), attribute.isCapitalized())
-        let entries = missing.isEmpty ? [] : declaration.members.cases.map { Entry($0, isCapitalized: isCapitalized) }
+        let entries = missing.isEmpty ? [] : declaration.members.cases.map { Entry($0, discriminator: discriminator, isCapitalized: isCapitalized) }
         let fields = entries.flatMap(\.fields)
         let tags = Key.collisions(entries.map(\.tag), .duplicateTag) { "Tag '\($0)' names more than one case" }
-        let keys = entries.flatMap { entry in Key.collisions(entry.siblings(discriminator), .duplicateKey) { "Case '\(entry.element.name.unescaped)' writes key '\($0)' twice" } }
+        let keys = entries.flatMap { entry in Key.collisions(entry.siblings, .duplicateKey) { "Case '\(entry.element.name.unescaped)' writes key '\($0)' twice" } }
         let unread = missing.contains(.decode) ? fields.compactMap { $0.key == nil ? $0.parameter.defaultValue : nil } : []
         let anonymous = unread.map { Diagnostic(.anonymousDefault, at: $0.equal, "A defaulted payload needs a field name") }
         try context.report((tags + keys + anonymous).sorted { first, second in first.position < second.position })
@@ -41,8 +42,9 @@ private struct Entry {
     let element: EnumCaseElementSyntax
     let tag: Key
     let fields: [(key: Key?, parameter: EnumCaseParameterSyntax)]
+    let siblings: [Key]
 
-    init(_ element: EnumCaseElementSyntax, isCapitalized: Bool) {
+    init(_ element: EnumCaseElementSyntax, discriminator: Key, isCapitalized: Bool) {
         let name = element.name.unescaped
         let labels = element.parameters.map { parameter -> TokenSyntax? in parameter.label ?? (parameter.secondName?.tokenKind == .wildcard ? nil : parameter.secondName) }
         let isNumbered = labels.count { $0 == nil } > 1
@@ -53,30 +55,27 @@ private struct Entry {
             let position = isNumbered ? Key("_\(index)", at: parameter) : nil
             return (key: label.map { Key($0.unescaped, at: $0) } ?? position, parameter: parameter)
         }
+        siblings = [discriminator] + fields.compactMap(\.key)
     }
-
-    func siblings(_ discriminator: Key) -> [Key] { [discriminator] + fields.compactMap(\.key) }
 
     func write(_ discriminator: Key, to encoder: TokenSyntax, _ container: TokenSyntax, in context: some MacroExpansionContext) -> String {
         element.arm(in: context) { values in
-            let reserved = siblings(discriminator).map(\.name)
             let writes = zip(fields, values).map { field, value -> String in
                 let omitsNil = field.parameter.defaultValue?.value.is(NilLiteralExprSyntax.self) ?? true
                 let method = omitsNil ? "encodeIfPresent" : "encode"
                 let keyed: String? = field.key.map { "try \(container).\(method)(\(value), forKey: \($0.literal))" }
-                return keyed ?? "try \(encoder).encodePayload(\(value), besides: \(reserved))"
+                return keyed ?? "try \(encoder).encodePayload(\(value), besides: \(ExprSyntax(literal: siblings.map(\.name))))"
             }
             return ["try \(container).encode(\(tag.literal), forKey: \(discriminator.literal))"] + writes
         }
     }
 
-    func read(_ discriminator: Key, from decoder: TokenSyntax, _ container: TokenSyntax) -> String {
-        let reserved = siblings(discriminator).map(\.name)
+    func read(_: Key, from decoder: TokenSyntax, _ container: TokenSyntax) -> String {
         let values = fields.map { key, parameter -> String in
             let type = "(\(parameter.type.trimmed)).self"
             let fallback: String = parameter.defaultValue.map { ", default: \($0.value.trimmed)" } ?? ""
             let keyed: String? = key.map { "\(container).decode(forKey: \($0.literal), as: \(type)\(fallback))" }
-            return keyed ?? "\(decoder).decodePayload(\(type), besides: \(reserved))"
+            return keyed ?? "\(decoder).decodePayload(\(type), besides: \(ExprSyntax(literal: siblings.map(\.name))))"
         }
         return "case \(tag.literal):\nself = \(values.isEmpty ? "" : "try ")\(element.applied(to: values))"
     }
@@ -88,7 +87,7 @@ private struct Key {
 
     init(_ name: String, at source: some SyntaxProtocol) { (self.name, self.source) = (name, Syntax(source)) }
 
-    var literal: String { name.debugDescription }
+    var literal: String { StringLiteralExprSyntax(content: name).description }
 
     static func collisions(_ keys: [Self], _ id: CodingDiagnostic.ID, _ message: (String) -> String) -> [Diagnostic] {
         let firstUses = Dictionary(keys.map { ($0.name, $0.source) }) { first, _ in first }
@@ -104,7 +103,7 @@ private struct Key {
 
 extension AttributeSyntax {
     fileprivate func directions() throws(DiagnosticsError) -> [CodingDirection] {
-        let name = attributeName.lastToken(viewMode: .sourceAccurate) ?? atSign
+        let name = attributeName.as(IdentifierTypeSyntax.self)?.name ?? attributeName.as(MemberTypeSyntax.self)?.name ?? atSign
         return switch name.unescaped {
         case "TaggedEncodable": [.encode]
         case "TaggedDecodable": [.decode]

@@ -11,12 +11,15 @@ public protocol FieldSource: Codable, Hashable, Sendable {
     associatedtype Reading: Codable, Hashable, Sendable
 
     var drivers: EffectDriver { get }
+    var authoredColors: [EffectColor] { get }
 
     func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field
 }
 
 extension FieldSource {
-    public func reading(_ reading: Reading, unit: parameter_unit = parameter_unit_one, cells: Int = 128) -> Field {
+    public var authoredColors: [EffectColor] { [] }
+
+    public func reading(_ reading: Reading, unit: parameter_unit = .one, cells: Int = 128) -> Field {
         .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
     }
 }
@@ -26,18 +29,19 @@ struct FieldReading: PictureSource {
     let reading: any Codable & Hashable & Sendable
     let cells: Int
     let drivers: EffectDriver
+    private let identity: ComputeEffectSession.Identity
 
-    init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) { (self.source, self.reading, self.cells, drivers) = (source, reading, cells, source.drivers) }
+    init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) {
+        (self.source, self.reading, self.cells, drivers) = (source, reading, cells, source.drivers)
+        identity = .init(source, reading, cells)
+    }
 
     var isMoving: Bool { drivers.contains(.clock) }
     var name: String { "\(type(of: source)).\(reading)" }
 
-    static func == (left: Self, right: Self) -> Bool { left.cells == right.cells && AnyHashable(left.source) == AnyHashable(right.source) && AnyHashable(left.reading) == AnyHashable(right.reading) }
+    static func == (left: Self, right: Self) -> Bool { left.identity == right.identity }
 
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(AnyHashable(source))
-        hasher.combine(AnyHashable(reading))
-    }
+    func hash(into hasher: inout Hasher) { hasher.combine(identity) }
 
     func field(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         func solved<Source: FieldSource>(by source: Source) throws(RenderingError) -> Field {
@@ -73,7 +77,7 @@ extension FieldReading: Codable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AuthoredRecord.Member {
+extension AuthoredRecord.Member: EffectInput {
     var authoredColors: [EffectColor] {
         switch content {
         case .picture(let picture): picture.authoredColors
@@ -89,12 +93,12 @@ extension AuthoredRecord.Member {
     }
 }
 
-extension AuthoredRecord {
-    var authoredColors: [EffectColor] { members.flatMap(\.authoredColors) }
-    var drivers: EffectDriver { EffectDriver(members.map(\.drivers)) }
+extension AuthoredRecord: EffectInput {
+    var authoredColors: [EffectColor] { members.authoredColors }
+    var drivers: EffectDriver { members.drivers }
 }
 
-extension Field {
+extension Field: EffectInput {
     var authoredColors: [EffectColor] { record.authoredColors }
     public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) }
 }

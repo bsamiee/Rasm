@@ -211,6 +211,8 @@ inline auto parts_of(Window window, Texels side) {
 
 auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::uint32_t whole) -> std::vector<material_lane>;
 
+auto lanes_of(const material_supply& supply) -> std::vector<material_lane>;
+
 auto states_lane(const Library& library, const material_lane& lane) -> bool;
 
 auto states_supply(const Library& library, std::size_t index, const material_supply& supply) -> std::expected<void, scheduling::Failure>;

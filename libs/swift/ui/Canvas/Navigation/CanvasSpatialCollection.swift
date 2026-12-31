@@ -30,7 +30,7 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
 
     func entries(in region: CanvasRegion, margin: CGFloat, of index: SpatialIndex<ID>, retaining ids: Set<ID>) -> [SpatialIndex<ID>.Entry] {
         let seen = visible.flatMap { $0.region == region && $0.margin == margin && $0.index == index ? $0.entries : nil } ?? region.entries(in: index, margin: margin)
-        let held = pinned.flatMap { $0.ids == ids && $0.index == index ? $0.entries : nil } ?? (ids.isEmpty ? [] : index.entries.filter { ids.contains($0.id) })
+        let held = pinned.flatMap { $0.ids == ids && $0.index == index ? $0.entries : nil } ?? ids.compactMap(index.entry(for:)).sorted { lhs, rhs in lhs.order < rhs.order }
         visible = (region, margin, index, seen)
         pinned = (ids, index, held)
         return held.isEmpty ? seen : seen.merged(with: held) { lhs, rhs in lhs.order < rhs.order }
