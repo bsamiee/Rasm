@@ -1,4 +1,5 @@
 internal import SwiftSyntax
+internal import SwiftSyntaxBuilder
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

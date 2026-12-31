@@ -182,4 +182,4 @@ unneeded_override:
     affect_initializers: true
 unused_import:
     # Supplies conformances and literal initializers, which leave no reference in a file that needs its import
-    always_keep_imports: [System, Tagged]
+    always_keep_imports: [SwiftSyntaxBuilder, System, Tagged]
