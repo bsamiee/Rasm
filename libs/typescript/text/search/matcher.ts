@@ -19,8 +19,10 @@ const WITHIN_WORD = /^[\p{L}\p{Nd}]{2}$/v;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Range = readonly [start: number, end: number];
+type Alignment = { readonly range: Range; readonly score: number; readonly previous: Alignment } | undefined;
 type Occurrences = readonly (readonly Range[])[];
-type MatchMethod = (needle: string, rows: readonly Pick<Row<unknown>, 'texts'>[]) => { readonly isCandidate: (row: Pick<Row<unknown>, 'lower'>) => boolean; readonly locate: (text: FieldText) => readonly Range[] };
+type FieldMatch = { readonly ranges: readonly Range[]; readonly bonus?: number };
+type MatchMethod = (needle: string, rows: readonly Pick<Row<unknown>, 'texts'>[]) => { readonly isCandidate: (row: Pick<Row<unknown>, 'lower'>) => boolean; readonly locate: (text: FieldText) => FieldMatch };
 
 interface FieldText {
     readonly field: { readonly name: string; readonly weight: number; readonly bound: readonly [start: number, end: number]; readonly initials: boolean; readonly typos: boolean; readonly omissions: boolean };
@@ -40,6 +42,14 @@ interface Row<out A> {
     readonly tier: number;
     readonly matches: readonly Occurrences[];
 }
+
+const byLetters =
+    (enabled: (field: FieldText['field']) => boolean, locate: (text: FieldText, letters: Array.NonEmptyReadonlyArray<string>) => FieldMatch): MatchMethod =>
+    (needle) => {
+        const letters = /^[\p{L}\p{Nd}]{2,}$/v.test(needle) ? [...needle] : [];
+        const isCandidate = ({ lower }: Pick<FieldText, 'lower'>) => letters.length > 0 && letters.reduce((from, letter) => afterNext(lower, letter, from), 0) !== UNFOUND;
+        return { isCandidate, locate: (text) => (enabled(text.field) && Array.isReadonlyArrayNonEmpty(letters) && isCandidate(text) ? locate(text, letters) : { ranges: [] }) };
+    };
 
 class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly scores?: { readonly [K in keyof typeof SCORES]?: number }; readonly typos?: { readonly [K in keyof typeof TYPOS]?: number } }> {
     static readonly default = new SearchMatcher({});
@@ -163,21 +173,21 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const [, matched] = Array.mapAccum(methods, rows, (unmatched: readonly Row<A>[], method, tier) => {
             const { isCandidate, locate } = method(needle, unmatched);
             const [scored, remaining] = Array.partition(unmatched, (row) => {
-                const ranges = isCandidate(row) ? row.texts.map(locate) : [];
-                const score = best(ranges, (found, index) => this.#rate(Array.getUnsafe(row.texts, index), found));
-                return score === MISSED ? Result.fail(row) : Result.succeed({ ...row, score: row.score + score, tier: row.tier + tier, matches: ranges.map((found, index) => [...(row.matches[index] ?? []), found]) });
+                const matches = isCandidate(row) ? row.texts.map(locate) : [];
+                const score = best(matches, (found, index) => this.#rate(Array.getUnsafe(row.texts, index), found));
+                return score === MISSED ? Result.fail(row) : Result.succeed({ ...row, score: row.score + score, tier: row.tier + tier, matches: matches.map(({ ranges }, index) => [...(row.matches[index] ?? []), ranges]) });
             });
             return [remaining, scored];
         });
         return matched.flat();
     }
 
-    #rate({ field: { bound, weight }, foldedText }: FieldText, ranges: readonly Range[]): number {
+    #rate({ field: { bound, weight }, foldedText }: FieldText, { ranges, bonus = 0 }: FieldMatch): number {
         const { exact, left, match, prefix, right, word } = this.#scores;
         return best(ranges, ([start, end]) => {
             const leadingBreak = breakAt(foldedText, start);
             const trailingBreak = breakAt(foldedText, end);
-            return leadingBreak < bound[0] || trailingBreak < bound[1] ? MISSED : weight * (match + (leadingBreak * left) / 2 + (trailingBreak * right) / 2 + (leadingBreak * trailingBreak > 0 ? word : 0) + (start === 0 ? prefix : 0) + (end - start === foldedText.length ? exact : 0));
+            return leadingBreak < bound[0] || trailingBreak < bound[1] ? MISSED : weight * (match + bonus + (leadingBreak * left) / 2 + (trailingBreak * right) / 2 + (leadingBreak * trailingBreak > 0 ? word : 0) + (start === 0 ? prefix : 0) + (end - start === foldedText.length ? exact : 0));
         });
     }
 
@@ -199,7 +209,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const letters = [...needle.replaceAll(/[\p{P}\p{Z}]+/gv, '')];
         const [first = '', ...rest] = letters.map(RegExp.escape);
         const pattern = Number.between(letters.length, { ...this.#typos, minimum: 2 }) ? new globalThis.RegExp(`${first}(?<![\\p{L}\\p{Nd}]${first})${rest.map((letter) => String.String.raw`[\p{P}\p{Z}]*${letter}`).join('')}`, 'gv') : undefined;
-        return { isCandidate: ({ lower }) => pattern !== undefined && lower.search(pattern) !== -1, locate: ({ lower }) => (pattern === undefined ? [] : Array.fromIterable(lower.matchAll(pattern)).map(({ index, 0: { length } }) => [index, index + length] as const)) };
+        return { isCandidate: ({ lower }) => pattern !== undefined && lower.search(pattern) !== -1, locate: ({ lower }) => ({ ranges: pattern === undefined ? [] : Array.fromIterable(lower.matchAll(pattern)).map(({ index, 0: { length } }) => [index, index + length] as const) }) };
     };
 
     readonly #misspelled: MatchMethod = (needle, rows) => {
@@ -210,51 +220,35 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const candidates = Array.reduce(terms, Array.fromIterable(haystack.keys()), (remaining, term) => (remaining.length === 0 ? remaining : (this.#fuzzy.filter(haystack, term, remaining) ?? [])));
         const termRanges = candidates.length === 0 ? [] : terms.map((term) => this.#fuzzy.info(candidates, haystack, term).ranges);
         const rangesByText = new Map(candidates.map((candidate, order) => [texts[candidate], termRanges.flatMap((ranges) => Array.chunksOf(ranges[order] ?? [], 2)).map(([start, end = start]): Range => [start, end])] as const));
-        return { isCandidate: () => rangesByText.size > 0, locate: (text) => rangesByText.get(text) ?? [] };
+        return { isCandidate: () => rangesByText.size > 0, locate: (text) => ({ ranges: rangesByText.get(text) ?? [] }) };
     };
 
-    readonly #abbreviated: MatchMethod = (needle) => {
-        const letters = /^[\p{L}\p{Nd}]{2,}$/v.test(needle) ? [...needle] : [];
-        const isCandidate = ({ lower }: { readonly lower: string }) => hasLetters(lower, letters);
-        return {
-            isCandidate,
-            locate: (text) => {
-                const run = Array.findFirst(text.field.initials && isCandidate(text) ? this.#initials(text) : [], (starts) => {
-                    const from = starts.findIndex((_, offset) => letters.every((letter, index) => text.lower.startsWith(letter, starts[offset + index] ?? text.lower.length)));
-                    return from === -1 ? Option.none() : Option.some(starts.slice(from, from + letters.length));
-                });
-                return Option.getOrElse(run, Array.empty<number>).map((start, index) => [start, start + (letters[index] ?? '').length] as const);
-            },
-        };
-    };
-
-    readonly #shortened: MatchMethod = (needle) => {
-        const characters = /^[\p{L}\p{Nd}]+$/v.test(needle) ? [...needle] : [];
-        const letters = Number.between(characters.length, this.#typos) ? characters : [];
-        const isCandidate = ({ lower }: { readonly lower: string }) => hasLetters(lower, letters);
-        return { isCandidate, locate: (text) => (text.field.omissions && isCandidate(text) ? this.#align(text, letters) : []) };
-    };
-
-    #align({ foldedText, lower }: FieldText, letters: readonly string[]): readonly Range[] {
-        const { gap, together, word } = this.#scores;
-        const widths = letters.map(String.length);
-        const rateJump = (at: number) => (breakAt(foldedText, at) > 0 ? word : gap);
-        const opening = Array.makeBy(lower.length, (at) => (lower.startsWith(letters[0] ?? '', at) && breakAt(foldedText, at) > 0 ? 0 : MISSED));
-        const rows = Array.scan(Array.zip(letters.slice(1), widths), opening, (previous, [letter, width]) => {
-            const reached = Array.scan(previous, MISSED, Math.max);
-            return Array.makeBy(lower.length, (at) => (lower.startsWith(letter, at) ? Math.max((previous[at - width] ?? MISSED) + together, (reached[at - width] ?? MISSED) + rateJump(at)) : MISSED));
+    readonly #abbreviated = byLetters(Struct.get('initials'), (text, letters) => {
+        const run = Array.findFirst(this.#initials(text), (starts) => {
+            const from = starts.findIndex((_, offset) => letters.every((letter, index) => text.lower.startsWith(letter, starts[offset + index] ?? text.lower.length)));
+            return from === -1 ? Option.none<readonly number[]>() : Option.some(starts.slice(from, from + letters.length));
         });
-        const closing = Array.lastNonEmpty(rows);
-        const peak = best(closing, Function.identity);
-        return peak === MISSED
-            ? []
-            : mergeRanges(
-                  Array.scanRight(Array.zip(rows.slice(0, -1), widths), closing.indexOf(peak), (next, [row, width]) => {
-                      const scores = row.slice(0, Math.max(0, next - width + 1)).map((score, at) => score + (at + width === next ? together : rateJump(next)));
-                      return scores.indexOf(best(scores, Function.identity));
-                  }).map((start, index) => [start, start + (widths[index] ?? 1)] as const),
-              );
-    }
+        return { ranges: Array.zipWith(Option.getOrElse(run, Array.empty<number>), letters, (start, letter): Range => [start, start + letter.length]) };
+    });
+
+    readonly #shortened = byLetters(Struct.get('omissions'), ({ foldedText, lower }, [first, ...rest]) => {
+        const { gap, together, word } = this.#scores;
+        const better = (left: Alignment, right: Alignment) => ((left?.score ?? MISSED) >= (right?.score ?? MISSED) ? left : right);
+        const offsets = Array.scan(rest, first.length, (offset, letter) => offset + letter.length);
+        const omissions = lower.length - Array.lastNonEmpty(offsets);
+        const opening = Array.makeBy(omissions + 1, (start): Alignment => (lower.startsWith(first, start) && breakAt(foldedText, start) > 0 ? { range: [start, start + first.length], score: 0, previous: undefined } : undefined));
+        const closing = Array.zip(rest, offsets).reduce((previous, [letter, offset]) => {
+            const reached = Array.scan(previous, undefined, better);
+            return Array.makeBy(previous.length, (skipped) => {
+                const start = offset + skipped;
+                const extend = (path: Alignment, bonus: number): Alignment => path && { range: [start, start + letter.length], score: path.score + bonus, previous: path };
+                return lower.startsWith(letter, start) ? better(extend(reached[skipped], breakAt(foldedText, start) > 0 ? word : gap), extend(previous[skipped], together)) : undefined;
+            });
+        }, opening);
+        const bestPath = closing.reduce(better);
+        const ranges = Array.unfold(bestPath, (path) => (path === undefined ? Option.none() : Option.some([path.range, path.previous] as const)));
+        return { ranges: mergeRanges(ranges), bonus: bestPath?.score ?? 0 };
+    });
 
     readonly #initials = Function.memoize((text: FieldText) => {
         const offsets = this.#offsets(text)?.folded;
@@ -310,7 +304,7 @@ const best = <A>(values: readonly A[], rate: (value: A, index: number) => number
 
 const rangesOf = (text: string, needle: string): readonly Range[] => Array.unfold(needle === '' ? -1 : text.indexOf(needle), (start) => (start === -1 ? Option.none() : Option.some([[start, start + needle.length] as const, text.indexOf(needle, start + needle.length)] as const)));
 
-const exact = (needle: string): ReturnType<MatchMethod> => ({ isCandidate: ({ lower }) => lower.includes(needle), locate: ({ lower }) => rangesOf(lower, needle) });
+const exact = (needle: string): ReturnType<MatchMethod> => ({ isCandidate: ({ lower }) => lower.includes(needle), locate: ({ lower }) => ({ ranges: rangesOf(lower, needle) }) });
 
 const breakAt = (text: string, offset: number) => {
     const pair = text.slice(Math.max(0, offset - 1), offset + 1);
@@ -323,8 +317,6 @@ const afterNext = (text: string, letter: string, from: number) => {
     const index = text.indexOf(letter, from);
     return index === -1 ? UNFOUND : index + letter.length;
 };
-
-const hasLetters = (lower: string, letters: readonly string[]): boolean => letters.length > 0 && letters.reduce((from, letter) => afterNext(lower, letter, from), 0) !== UNFOUND;
 
 const mergeRanges = (ranges: readonly Range[]): readonly Range[] => {
     const sorted = Array.sort(
