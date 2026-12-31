@@ -67,22 +67,22 @@ class SwitcherPage {
         return this.#extension.startWorker().then((worker) => worker.evaluate(`(${run.toString()})((command, tab) => Promise.resolve(Reflect.apply(Reflect.get(browser.commands.onCommand, 'dispatch'), browser.commands.onCommand, [command, tab])), ${Formatter.formatJson(argument)})`));
     }
 
-    async contentScriptMessages() {
-        const worker = await this.#extension.startWorker();
-        const sent = await worker.evaluateHandle(() => {
-            const messages = new Set<unknown>();
-            browser.runtime.onConnect.addListener((port) => {
-                const post = port.postMessage.bind(port);
-                Reflect.set(port, 'postMessage', (message: unknown) => {
-                    if (port.sender?.frameId === 0) {
-                        messages.add(message);
-                    }
-                    post(message);
-                });
-            });
-            return messages;
-        });
-        return () => sent.evaluate((messages) => [...messages]);
+    async countReveals() {
+        await this.#extension.evaluate(
+            this.page,
+            `(() => {
+                const revealed = new Set();
+                const watch = (host) => {
+                    const popover = browser.dom.openOrClosedShadowRoot(host).querySelector('[popover]');
+                    const record = () => (popover.inert ? undefined : revealed.add(host));
+                    record();
+                    new MutationObserver(record).observe(popover, { attributeFilter: ['inert'] });
+                };
+                new MutationObserver((records) => records.flatMap(({ addedNodes }) => [...addedNodes]).filter(({ localName }) => localName === 'varaq-switcher').forEach(watch)).observe(document.documentElement, { childList: true, subtree: true });
+                Object.assign(globalThis, { revealed });
+            })()`,
+        );
+        return () => this.#extension.evaluate(this.page, 'globalThis.revealed.size');
     }
 
     async openIncognito() {

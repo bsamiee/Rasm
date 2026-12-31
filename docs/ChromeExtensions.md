@@ -9,6 +9,7 @@ Use `docs/Infrastructure.md` for service account `chrome-web-store` and its acce
 Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of the extension or its store item:
 - `manifest.json` — Manifest V3, with name and description read from `_locales/<locale>/messages.json`
 - `vite.config.ts` — plugins `extensionVite()` of `@rasm/web-extension/vite.node`, building each file the manifest names and imports ending in `?script` or `?function`
+- `<folder>/page.ts` — page the manifest names `<folder>/page.html`, exporting the effect that draws it
 - `icons/mark.svg` — master of every icon, painted in `config.brand` of `package.json`, unless `icon` of `extensionVite` names another `file`, `theme` or `frame`
 - `store.json` — listing and privacy answers of the store item, and its ID once the item exists
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub
@@ -20,6 +21,12 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `deferred` lays an overlay out unseen and inert until `reveal`, so a frame inside it paints first
 - `ExtensionOverlay` sits inside the modal dialog or full-screen element that leaves the rest of the page inert, and moves as either opens, closes or leaves
 - `ExtensionOverlay.open` answers `None` where nothing can be drawn, as over a full-screen video
+- `ExtensionOverlay.close` closes the open overlay of a tag and says whether one was, so one shortcut opens and closes
+- `embed` of an overlay shows a page of the extension in a frame, keeps what is typed until that page is drawn, and closes on a press outside the frame
+- `embed` lays the popover over the whole page with no fill, border or padding, so the overlay's `css` places the frame alone
+- `ExtensionFrame` is that frame as a service of its page, or the popup showing it: `reveal` shows the overlay and answers what was typed, `resize` writes `--frame-block-size` on the popover, `close` closes either, `tab` is the tab it stands over, and the page's `<html>` gets `data-embedded` and `data-incognito`
+- `ExtensionFrame.run` shows an `effect/ui` component as that page: the popover takes the height of its document, the overlay is revealed after the first paint with what was typed handed over, `messages` reach the component, its events are handled one after another, and the frame closes if its view fails
+- Frames and pages speak through a port, as a page reaches every frame of its window, a closed shadow root included
 - `ExtensionOverlay` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
 - `ExtensionOverlay.forwardPageZoom` in the service worker sends each zoom change to that overlay, which holds Chrome's own size under page zoom
 - Content scripts cannot read their page's zoom, so an overlay opened without `zoom` asks that worker and stays unseen until it answers
@@ -29,13 +36,17 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionAction.openPopup` opens a page as the popup of a tab without a press, until that tab loads another page
 - `ExtensionAction.isPinned` follows whether the icon sits on the toolbar
 - `openMenu` replaces the extension's menu, runs the `pick` of the row a person chose, and moves rows past the six Chrome shows for an icon under one more
-- `openMissingShortcuts` opens Chrome's shortcuts page where another extension holds a key the manifest suggests, for an extension to run on install
+- `ExtensionShortcut.list` answers each command with the key Chrome holds for it and the key its manifest suggests, written as Chrome writes keys on that system
+- `ExtensionShortcut.openMissing` opens Chrome's shortcuts page, or an effect it is given, where a suggested key stands unassigned, for an extension to run on install
+- Chrome assigns no suggested key another extension holds and none of its own (`Ctrl+T`), which a person assigns at `chrome://extensions/shortcuts` and Chrome then runs ahead of its own
 - `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
 - `ExtensionPort.open` decodes and encodes the messages of a port, and its type names an open port in a program's state
-- `ExtensionStorage` reads and writes the items of a storage area by the fields of a schema, a refused item falling back to its own default
+- `ExtensionStorage` reads and writes the items of a storage area by the fields of a schema, a refused item falling back to its own default, and its `schema` types the options page that edits them
 - `values` of `ExtensionStorage` starts with the stored items and follows each change, and `changes` follows alone
 - `ExtensionKeyValueStore.layer` serves a storage area as Effect's `KeyValueStore`
 - `ExtensionError` wraps browser extension API failures as Effect tagged errors
+- Pages the manifest names without an HTML file are built from the script of their name (`page.html` from `page.ts`), in a document that sets their language and direction and runs each effect the script exports
+- Such a script imports its style sheets, and its page takes the extension's name as title until the script sets another. An HTML file of that name is built in its place
 - Scripts of `content_scripts` build to one classic file each at the path the manifest states, and files under `public/` are copied as they are
 - Style sheets, rule files, the managed storage schema and web resources stated by name are copied, while a pattern (`images/*`) names what the build or `public/` writes
 - `import { path } from './ruler?script'` builds a classic script for `files` of `executeScript`, and `?function` each export of a module for `func`

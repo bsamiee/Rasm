@@ -72,7 +72,8 @@ class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManife
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const listPaths = (value: unknown): readonly string[] => Array.dedupe(Predicate.isString(value) ? [value] : Object.values(Predicate.isObjectOrArray(value) ? value : {}).flatMap(listPaths));
-const scriptEntry = (fileName: string) => ({ id: fileName.replace(/\.js$/v, ''), fileName });
+const withoutExtension = (path: string) => path.replace(/\.(?:html|js)$/v, '');
+const scriptEntry = (fileName: string) => ({ id: withoutExtension(fileName), fileName });
 
 const compile = (context: Rolldown.PluginContext, entry: string, plugins: () => readonly PluginOption[], output: Pick<Rolldown.OutputOptions, 'name' | 'exports'> = {}) => {
     const { config } = context.environment;
@@ -131,7 +132,10 @@ const findSources = Effect.fnUntraced(function* (root: string, manifest: BuildMa
     const resolveId = createIdResolver(config);
     const environment = new BuildEnvironment('client', config);
     const { chunks, assets } = yield* manifest.sources(config.publicDir);
-    return yield* Effect.forEach([...chunks, ...assets], ({ id }) => ExtensionError.call(id, () => resolveId(environment, join(root, id)), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), { concurrency: 'unbounded' });
+    const find = (path: string) => resolveId(environment, join(root, path));
+    return yield* Effect.forEach([...chunks, ...assets], ({ id }) => ExtensionError.call(id, () => find(id).then((path) => path ?? find(withoutExtension(id))), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
+        concurrency: 'unbounded',
+    });
 });
 
 const extensionVite = Object.assign(
@@ -213,6 +217,20 @@ const extensionVite = Object.assign(
                         this.emitFile(asset);
                     });
                 }).pipe(Effect.provide(layer), Effect.runPromise);
+            },
+            resolveId: { filter: { id: /\.html$/v }, handler: (source, importer) => (importer === undefined ? source : null) },
+            load: {
+                filter: { id: /\.html$/v },
+                handler: (id) =>
+                    FileSystem.FileSystem.use((fs) => fs.exists(id)).pipe(
+                        Effect.map((isWritten) =>
+                            isWritten
+                                ? null
+                                : `<!DOCTYPE html><html><head><meta charset="utf-8" /><script type="module">import { localize } from '@rasm/web-extension/localize'; import { Effect } from 'effect'; import * as page from ${Formatter.formatJson(`./${parse(id).name}`)}; document.title = browser.runtime.getManifest().name; localize(document.documentElement); Object.values(page).forEach((program) => Effect.runFork(Effect.ignoreCause(program, { log: 'Warn' })));</script></head><body></body></html>`,
+                        ),
+                        Effect.provide(layer),
+                        Effect.runPromise,
+                    ),
             },
             generateBundle(_, bundle) {
                 Record.toEntries(bundle)

@@ -2,9 +2,9 @@ import { ExtensionAction } from '@rasm/web-extension/action';
 import { ExtensionKeyValueStore } from '@rasm/web-extension/key-value-store';
 import { localize } from '@rasm/web-extension/localize';
 import { openMenu } from '@rasm/web-extension/open-menu';
-import { openMissingShortcuts } from '@rasm/web-extension/open-missing-shortcuts';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { ExtensionPort } from '@rasm/web-extension/port';
+import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
 import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Array, Effect, Logger, Option, Queue, Schema, Stream } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
@@ -50,6 +50,7 @@ const modules = {
     ExtensionAction,
     ExtensionKeyValueStore,
     ExtensionPort,
+    ExtensionShortcut,
     KeyValueStore,
     Logger,
     Message,
@@ -60,7 +61,6 @@ const modules = {
     findTab,
     localize,
     openMenu,
-    openMissingShortcuts,
     showDialogs,
     drawShare,
     injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }),

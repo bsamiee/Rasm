@@ -88,12 +88,12 @@ it('steps once per press in visit order when tab switches and presses arrive bac
 it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, extension, switcher }) => {
     await switcher.openTab('https://previous.test/', 'Previous');
     await switcher.open();
-    const messages = await switcher.contentScriptMessages();
     await switcher.pressShortcut();
     await switcher.dismiss();
-    const reveal = expect.objectContaining({ _tag: 'Reveal' });
-    expect(await messages()).toContainEqual(reveal);
-    const slow = await messages();
+    const countReveals = await switcher.countReveals();
+    await switcher.pressShortcut();
+    await switcher.dismiss();
+    expect(await countReveals()).toBe(1);
     await page.evaluate(() => {
         const mounted = new MutationObserver(() => {
             if (document.querySelector('varaq-switcher') !== null) {
@@ -107,8 +107,7 @@ it('switches straight to the previous tab without revealing the panel when the m
     await extension.dispatchCommand('cycle-forward', page);
 
     await expect.poll(() => switcher.activeUrl()).toBe('https://previous.test/');
-    const sent = await messages();
-    expect(sent.slice(slow.length)).not.toContainEqual(reveal);
+    expect(await countReveals()).toBe(1);
 });
 
 // --- [FALLBACKS]

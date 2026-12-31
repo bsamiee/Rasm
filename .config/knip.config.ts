@@ -103,11 +103,12 @@ const configuration = Effect.gen(function* () {
 
     // --- [CONFIGURATION]
 
+    const exportable = [...chromeEntries.flat(), ...declarations];
     const exported = matchGlobPaths(
         Record.toEntries(manifests).flatMap(([root, manifest]) => NxWorkspace.exportTargets(manifest.exports).map((file) => join(root, file))),
-        declarations,
+        exportable,
     );
-    const { '.': rootFiles = [], ...entries } = Array.groupBy([...claudeEntries.flat(), ...chromeEntries.flat(), ...generators, ...scripts, ...declarations.filter((_, index) => exported[index] !== true), ...generatorEntries], workspaceOf);
+    const { '.': rootFiles = [], ...entries } = Array.groupBy([...claudeEntries.flat(), ...generators, ...scripts, ...exportable.filter((_, index) => exported[index] !== true), ...generatorEntries], workspaceOf);
     const { '.': rootTools, ...dependencies } = Record.fromEntries(dependencyIgnores);
     return {
         cycles: { dynamicImports: true },

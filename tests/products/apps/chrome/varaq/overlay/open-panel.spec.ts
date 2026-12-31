@@ -82,7 +82,7 @@ it('opens its frame at the height of its panel, which then resizes it no more', 
         .locator('.panel')
         .evaluate(readSize)
         .then((size) => size.height);
-    await expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector('[popover]').style.getPropertyValue('--panel-block-size')")).toBe(`${height}px`);
+    await expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector('[popover]').style.getPropertyValue('--frame-block-size')")).toBe(`${height}px`);
     await waitForPaint(page);
     await waitForPaint(panel);
     expect(await panel.locator('html').getAttribute('data-resized-to')).toBeNull();
